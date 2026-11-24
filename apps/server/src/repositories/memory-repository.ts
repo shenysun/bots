@@ -6,6 +6,15 @@ import {
   DEFAULT_PRIME_BOT_CONFIG,
 } from './bot-defaults.js';
 import {
+  InMemoryChatRunStore,
+  type ChatRunRecord,
+  type ClaimChatRunInput,
+  type ClaimChatRunResult,
+  type FailStaleChatRunsInput,
+  type FinishChatRunInput,
+} from './chat-runs-store.js';
+import { InMemorySandboxStore } from './memory-sandboxes.js';
+import {
   DefaultBotProtectedError,
   EmailAlreadyExistsError,
   type AuthSessionRecord,
@@ -46,13 +55,25 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly usersById = new Map<string, UserRecord>();
   private readonly userIdByEmail = new Map<string, string>();
   private readonly sessionsById = new Map<string, AuthSessionRecord>();
-  private readonly cloudSandboxesByUserId = new Map<string, CloudSandboxRecord>();
+  private readonly sandboxes = new InMemorySandboxStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
   private readonly threadsById = new Map<string, StoredThread>();
   private readonly transcriptRows: StoredTranscriptRow[] = [];
   private readonly transcriptIdentityKeys = new Set<string>();
   private nextTranscriptId = 1;
+  private readonly chatRuns: InMemoryChatRunStore;
+
+  constructor() {
+    this.chatRuns = new InMemoryChatRunStore(async (threadId, userId) => {
+      const thread = this.threadsById.get(threadId);
+      return (
+        thread !== undefined &&
+        thread.userId === userId &&
+        thread.deletedAt === null
+      );
+    });
+  }
 
   async createUserWithDefaultBotAndThread(
     input: CreateUserWithDefaultBotInput,
@@ -514,63 +535,60 @@ export class InMemoryBotsRepository implements BotsRepository {
   async findCloudSandboxByUserId(
     userId: string,
   ): Promise<CloudSandboxRecord | null> {
-    const existing = this.cloudSandboxesByUserId.get(userId);
-    return existing ? { ...existing } : null;
+    return this.sandboxes.findByUserId(userId);
   }
 
   async upsertCloudSandbox(
     input: UpsertCloudSandboxInput,
   ): Promise<CloudSandboxRecord> {
-    const now = new Date();
-    const existing = this.cloudSandboxesByUserId.get(input.userId);
-    const record: CloudSandboxRecord = {
-      userId: input.userId,
-      sandboxId: input.sandboxId,
-      workspaceRoot: input.workspaceRoot,
-      status: input.status,
-      lastActiveAt: now,
-      statusUpdatedAt: now,
-      createdAt: existing?.createdAt ?? now,
-    };
-    this.cloudSandboxesByUserId.set(input.userId, record);
-    return { ...record };
+    return this.sandboxes.upsert(input);
   }
 
   async updateCloudSandboxStatus(
     userId: string,
     status: CloudSandboxStatus,
   ): Promise<CloudSandboxRecord | null> {
-    const existing = this.cloudSandboxesByUserId.get(userId);
-    if (!existing) {
-      return null;
-    }
-    const now = new Date();
-    const updated: CloudSandboxRecord = {
-      ...existing,
-      status,
-      statusUpdatedAt: now,
-      lastActiveAt: now,
-    };
-    this.cloudSandboxesByUserId.set(userId, updated);
-    return { ...updated };
+    return this.sandboxes.updateStatus(userId, status);
   }
 
   async touchCloudSandboxActivity(userId: string): Promise<void> {
-    const existing = this.cloudSandboxesByUserId.get(userId);
-    if (!existing) {
-      return;
-    }
-    this.cloudSandboxesByUserId.set(userId, {
-      ...existing,
-      lastActiveAt: new Date(),
-    });
+    this.sandboxes.touchActivity(userId);
   }
 
   async deleteCloudSandboxByUserId(userId: string): Promise<void> {
-    this.cloudSandboxesByUserId.delete(userId);
+    this.sandboxes.deleteByUserId(userId);
   }
 
   async close(): Promise<void> {
     // No external resources to close
+  }
+
+  claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> {
+    return this.chatRuns.claimChatRun(input);
+  }
+
+  findChatRunById(runId: string): Promise<ChatRunRecord | null> {
+    return this.chatRuns.findChatRunById(runId);
+  }
+
+  findRunningChatRunByThreadId(
+    threadId: string,
+  ): Promise<ChatRunRecord | null> {
+    return this.chatRuns.findRunningChatRunByThreadId(threadId);
+  }
+
+  finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> {
+    return this.chatRuns.finishChatRun(runId, input);
+  }
+
+  touchChatRunHeartbeats(
+    runIds: readonly string[],
+    heartbeatAt: Date,
+  ): Promise<void> {
+    return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt);
+  }
+
+  failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> {
+    return this.chatRuns.failStaleChatRuns(input);
   }
 }

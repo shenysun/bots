@@ -6,6 +6,7 @@ import { parseServerEnv } from '../src/config/env.js';
 import {
   botsAuthSessions,
   botsBots,
+  botsChatRuns,
   botsCloudSandboxes,
   botsThreads,
   botsTranscriptEntries,
@@ -21,6 +22,7 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsThreads,
       botsTranscriptEntries,
       botsCloudSandboxes,
+      botsChatRuns,
     ];
 
     for (const table of tables) {
@@ -48,6 +50,7 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(getTableConfig(botsCloudSandboxes).name).toBe(
       'bots_cloud_sandboxes',
     );
+    expect(getTableConfig(botsChatRuns).name).toBe('bots_chat_runs');
   });
 
   it('validates generated SQL migration files only touch bots_* tables', () => {
@@ -67,6 +70,24 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
         expect(match[1]?.startsWith('bots_')).toBe(true);
       }
       expect(sql).not.toMatch(/DROP DATABASE|CREATE DATABASE|USE `/i);
+    }
+
+    const journal = JSON.parse(
+      fs.readFileSync(path.join(drizzleDir, 'meta/_journal.json'), 'utf8'),
+    ) as { entries: Array<{ idx: number; tag: string }> };
+    expect(journal.entries.map((entry) => entry.idx)).toEqual(
+      journal.entries.map((_, index) => index),
+    );
+    for (const entry of journal.entries) {
+      expect(fs.existsSync(path.join(drizzleDir, `${entry.tag}.sql`))).toBe(
+        true,
+      );
+      const prefix = String(entry.idx).padStart(4, '0');
+      expect(
+        fs.existsSync(
+          path.join(drizzleDir, `meta/${prefix}_snapshot.json`),
+        ),
+      ).toBe(true);
     }
   });
 

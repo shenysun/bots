@@ -72,14 +72,29 @@ export function buildBotSystemPrompt(bot: BotDto): string {
   return sections.join('\n\n');
 }
 
+const DEFAULT_THREAD_TITLE = 'New Thread';
+
 export function deriveThreadTitle(firstUserMessage: string): string {
   const collapsed = firstUserMessage.replace(/\s+/g, ' ').trim();
   if (collapsed.length === 0) {
-    return 'New Thread';
+    return DEFAULT_THREAD_TITLE;
   }
   const maxLength = 42;
   if (collapsed.length <= maxLength) {
     return collapsed;
   }
   return `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+/**
+ * The title a Thread takes from its very first turn, or `null` to keep its
+ * current one.
+ */
+export function firstTurnTitle(
+  thread: { readonly sdkSessionId: string | null; readonly title: string },
+  prompt: string,
+): string | null {
+  return thread.sdkSessionId === null && thread.title === DEFAULT_THREAD_TITLE
+    ? deriveThreadTitle(prompt)
+    : null;
 }

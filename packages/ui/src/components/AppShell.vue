@@ -15,6 +15,7 @@ const emit = defineEmits<{
   createThread: [];
   deleteThread: [threadId: string];
   sendMessage: [threadId: string, content: string];
+  stopRun: [threadId: string];
   logout: [];
 }>();
 
@@ -67,6 +68,11 @@ function handleCreateThread(): void {
 function handleSendMessage(content: string): void {
   if (!props.state.selectedThreadId) return;
   emit('sendMessage', props.state.selectedThreadId, content);
+}
+
+function handleStopRun(): void {
+  if (!props.state.selectedThreadId) return;
+  emit('stopRun', props.state.selectedThreadId);
 }
 </script>
 
@@ -188,6 +194,7 @@ function handleSendMessage(content: string): void {
         :chat-error="activeChatError"
         :ws-status="props.state.wsStatus"
         @send-message="handleSendMessage"
+        @stop-run="handleStopRun"
         @create-thread="handleCreateThread"
       />
     </main>

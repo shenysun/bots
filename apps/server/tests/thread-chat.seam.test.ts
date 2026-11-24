@@ -2,13 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
-import {
-  createBotsClient,
-  type BotsClient,
-  type PlatformBridge,
-  type WebSocketLike,
-} from '@bots/client-core';
+import { createBotsClient, type BotsClient } from '@bots/client-core';
 import { buildServer, type BotsServerContext } from '../src/app.js';
 import { parseServerEnv } from '../src/config/env.js';
 import type {
@@ -18,57 +12,8 @@ import type {
 } from '../src/orchestrator/types.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { MySqlBotsRepository } from '../src/repositories/mysql-repository.js';
-
-function createNodePlatformBridge(): PlatformBridge {
-  const cookies = new Map<string, string>();
-  const storageMap = new Map<string, string>();
-
-  const nodeFetch: typeof globalThis.fetch = async (input, init) => {
-    const headers = new Headers(init?.headers);
-    if (cookies.size > 0) {
-      headers.set(
-        'cookie',
-        [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; '),
-      );
-    }
-
-    const res = await globalThis.fetch(input, { ...init, headers });
-    const setCookies =
-      typeof res.headers.getSetCookie === 'function'
-        ? res.headers.getSetCookie()
-        : [];
-    for (const raw of setCookies) {
-      const [pair] = raw.split(';');
-      if (!pair) continue;
-      const eqIdx = pair.indexOf('=');
-      if (eqIdx <= 0) continue;
-      const name = pair.slice(0, eqIdx).trim();
-      const val = pair.slice(eqIdx + 1).trim();
-      if (val === '' || raw.includes('Max-Age=0')) {
-        cookies.delete(name);
-      } else {
-        cookies.set(name, val);
-      }
-    }
-    return res;
-  };
-
-  return {
-    fetch: nodeFetch,
-    createWebSocket: (url: string) =>
-      new WebSocket(url) as unknown as WebSocketLike,
-    storage: {
-      getItem: (k) => storageMap.get(k) ?? null,
-      setItem: (k, v) => {
-        storageMap.set(k, v);
-      },
-      removeItem: (k) => {
-        storageMap.delete(k);
-      },
-    },
-    randomUUID: () => crypto.randomUUID(),
-  };
-}
+import { waitFor } from './support/async.js';
+import { createNodePlatformBridge } from './support/node-platform-bridge.js';
 
 class ProgrammableInferenceRunner implements InferenceRunner {
   readonly requests: InferenceRunRequest[] = [];
@@ -200,19 +145,6 @@ class ProgrammableInferenceRunner implements InferenceRunner {
         createdAt: nowIso,
       },
     };
-  }
-}
-
-async function waitFor(
-  predicate: () => boolean,
-  timeoutMs = 3000,
-): Promise<void> {
-  const start = Date.now();
-  while (!predicate()) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
-    }
-    await new Promise((r) => setTimeout(r, 10));
   }
 }
 

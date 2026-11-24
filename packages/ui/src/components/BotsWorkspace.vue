@@ -41,6 +41,10 @@ async function handleDeleteThread(threadId: string): Promise<void> {
 async function handleSendMessage(threadId: string, content: string): Promise<void> {
   await props.client.sendMessage(threadId, content).catch(() => undefined);
 }
+
+async function handleStopRun(threadId: string): Promise<void> {
+  await props.client.stopRun(threadId).catch(() => undefined);
+}
 </script>
 
 <template>
@@ -70,6 +74,7 @@ async function handleSendMessage(threadId: string, content: string): Promise<voi
     @create-thread="handleCreateThread"
     @delete-thread="handleDeleteThread"
     @send-message="handleSendMessage"
+    @stop-run="handleStopRun"
     @logout="handleLogout"
   />
 </template>

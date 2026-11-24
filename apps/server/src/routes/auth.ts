@@ -15,7 +15,7 @@ import {
   type BotsRepository,
   type UserRecord,
 } from '../repositories/types.js';
-import type { WsConnectionRegistry } from '../ws/gateway.js';
+import type { WsConnectionRegistry } from '../ws/connection.js';
 
 export const SESSION_COOKIE_NAME = 'bots_session';
 

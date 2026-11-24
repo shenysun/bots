@@ -12,6 +12,7 @@ export const ErrorCodeSchema = z.enum([
   'VALIDATION_ERROR',
   'BAD_REQUEST',
   'CONFLICT',
+  'THREAD_BUSY',
   'INTERNAL_ERROR',
   'NOT_CONNECTED',
   'REQUEST_TIMEOUT',

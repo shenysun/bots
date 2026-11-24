@@ -43,6 +43,7 @@ interface PendingRequest {
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  onResult?: (data: unknown) => void;
 }
 
 export class WsClient {
@@ -144,9 +145,16 @@ export class WsClient {
     this.setStatus('disconnected');
   }
 
+  /**
+   * Requests `method` and resolves with its answer. `onResult`, when given, is
+   * called with the answer as its frame is read, ahead of any event frame read
+   * after it. A continuation of the returned promise is not: frames read
+   * together are all dispatched before it runs.
+   */
   async call<M extends WsMethodName>(
     method: M,
     params: WsMethodMap[M]['params'],
+    onResult?: (result: WsMethodMap[M]['result']) => void,
   ): Promise<WsMethodMap[M]['result']> {
     if (!this.ws || this.ws.readyState !== WS_READY_STATE.OPEN) {
       throw new WsRpcError('NOT_CONNECTED', 'WebSocket is not connected');
@@ -170,6 +178,9 @@ export class WsClient {
         resolve: resolve as (data: unknown) => void,
         reject,
         timer,
+        ...(onResult === undefined
+          ? {}
+          : { onResult: onResult as (data: unknown) => void }),
       });
 
       try {
@@ -281,6 +292,12 @@ export class WsClient {
     this.pending.delete(frame.id);
 
     if (frame.ok) {
+      try {
+        entry.onResult?.(frame.data);
+      } catch (err) {
+        entry.reject(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
       entry.resolve(frame.data);
     } else {
       const code = frame.error?.code ?? 'INTERNAL_ERROR';

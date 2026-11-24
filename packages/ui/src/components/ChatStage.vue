@@ -15,6 +15,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   sendMessage: [content: string];
+  stopRun: [];
   createThread: [];
 }>();
 
@@ -43,7 +44,9 @@ watch(
 
 function submitDraft(): void {
   const text = draft.value.trim();
-  if (!text || !props.thread || props.wsStatus !== 'connected') {
+  // A turn still going holds the Thread: the draft is kept for once it is over.
+  const canSend = props.wsStatus === 'connected' && !props.activeRun;
+  if (!text || !props.thread || !canSend) {
     return;
   }
   draft.value = '';
@@ -211,6 +214,17 @@ function handleKeydown(event: KeyboardEvent): void {
             @keydown="handleKeydown"
           />
           <button
+            v-if="props.activeRun"
+            type="button"
+            data-testid="chat-stop-btn"
+            :disabled="props.wsStatus !== 'connected'"
+            class="shrink-0 rounded-xl bg-zinc-100 px-3.5 py-1.5 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            @click="emit('stopRun')"
+          >
+            Stop
+          </button>
+          <button
+            v-else
             type="submit"
             data-testid="chat-send-btn"
             :disabled="!draft.trim() || props.wsStatus !== 'connected'"

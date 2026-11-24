@@ -76,7 +76,16 @@ export const ThreadDtoSchema = z.object({
 
 export type ThreadDto = z.infer<typeof ThreadDtoSchema>;
 
-export const ToolCallStatusSchema = z.enum(['running', 'completed', 'error']);
+/**
+ * `cancelled` marks a tool call that was still running when its chat run was
+ * stopped.
+ */
+export const ToolCallStatusSchema = z.enum([
+  'running',
+  'completed',
+  'error',
+  'cancelled',
+]);
 export type ToolCallStatus = z.infer<typeof ToolCallStatusSchema>;
 
 export const ToolCallProjectionSchema = z.object({

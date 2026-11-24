@@ -24,6 +24,9 @@ function toTranscriptInsert(entry: SessionStoreEntry): TranscriptEntryInsert {
   };
 }
 
+/** `projectKey` under which the host itself appends transcript entries. */
+export const HOST_TRANSCRIPT_PROJECT_KEY = 'bots-projection';
+
 /**
  * In-process implementation of the Claude Agent SDK `SessionStore` backed by
  * `BotsRepository` (`MySqlBotsRepository` or `InMemoryBotsRepository`).
@@ -62,6 +65,11 @@ export class BotsSessionStore implements SessionStore {
     await run;
   }
 
+  /** Resolves once every `append` started before it has been written. */
+  async settle(): Promise<void> {
+    await this.appendTail;
+  }
+
   async load(key: SessionKey): Promise<SessionStoreEntry[] | null> {
     const rawEntries = await this.repository.loadTranscriptEntries({
       sessionId: key.sessionId,
@@ -79,7 +87,7 @@ export class BotsSessionStore implements SessionStore {
     sessionId: string,
   ): Promise<SessionStoreEntry[] | null> {
     return this.load({
-      projectKey: 'bots-projection',
+      projectKey: HOST_TRANSCRIPT_PROJECT_KEY,
       sessionId,
     });
   }

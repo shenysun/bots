@@ -14,7 +14,8 @@ import type { InferenceRunner } from './orchestrator/types.js';
 import type { BotsRepository } from './repositories/types.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { BotsSessionStore } from './transcript/session-store.js';
-import { registerWsGateway, WsConnectionRegistry } from './ws/gateway.js';
+import { WsConnectionRegistry } from './ws/connection.js';
+import { registerWsGateway } from './ws/gateway.js';
 
 export interface BuildServerOptions {
   env: ServerEnv;
@@ -45,13 +46,8 @@ export async function buildServer(
   const wsTicketStore =
     options.wsTicketStore ?? new WsTicketStore(env.WS_TICKET_TTL_MS);
   const registry = options.registry ?? new WsConnectionRegistry();
-  const sessionStore = options.sessionStore ?? new BotsSessionStore(repository);
-  const runner =
-    options.inferenceRunner ??
-    new ClaudeSdkInferenceRunner({
-      anthropicApiKey: env.ANTHROPIC_API_KEY,
-      anthropicBaseUrl: env.ANTHROPIC_BASE_URL,
-    });
+  const sessionStore =
+    options.sessionStore ?? new BotsSessionStore(repository);
   const sandboxDriver =
     options.sandboxDriver ??
     new E2bSandboxDriver({
@@ -69,19 +65,27 @@ export async function buildServer(
     idleTimeoutMs:
       options.sandboxIdleTimeoutMs ?? env.BOTS_SANDBOX_IDLE_TIMEOUT_MS,
   });
-  const orchestrator = new ThreadOrchestrator({
-    repository,
-    sessionStore,
-    runner,
-    registry,
-    model: env.BOTS_LLM_MODEL,
-    leaseTtlMs: env.BOTS_THREAD_LEASE_TTL_MS,
-    cloudSandboxManager,
-  });
 
   const app = Fastify({
     logger: env.NODE_ENV === 'development',
   });
+  const orchestrator = new ThreadOrchestrator({
+    repository,
+    sessionStore,
+    runner: inferenceRunnerOf(options),
+    registry,
+    model: env.BOTS_LLM_MODEL,
+    logger: app.log,
+    leaseTtlMs: env.BOTS_THREAD_LEASE_TTL_MS,
+    heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,
+    staleThresholdMs: env.BOTS_RUN_STALE_THRESHOLD_MS,
+    sweepIntervalMs: env.BOTS_RUN_SWEEP_INTERVAL_MS,
+    bufferRetentionMs: env.BOTS_RUN_BUFFER_RETENTION_MS,
+    cloudSandboxManager,
+  });
+  // Before serving traffic, so the runs left `running` by a previous process
+  // cannot keep their Threads locked.
+  await orchestrator.start();
 
   await app.register(fastifyCookie);
   await app.register(fastifyCors, {
@@ -126,4 +130,14 @@ export async function buildServer(
     orchestrator,
     cloudSandboxManager,
   };
+}
+
+function inferenceRunnerOf(options: BuildServerOptions): InferenceRunner {
+  return (
+    options.inferenceRunner ??
+    new ClaudeSdkInferenceRunner({
+      anthropicApiKey: options.env.ANTHROPIC_API_KEY,
+      anthropicBaseUrl: options.env.ANTHROPIC_BASE_URL,
+    })
+  );
 }

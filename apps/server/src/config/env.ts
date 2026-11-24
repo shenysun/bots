@@ -25,6 +25,10 @@ const BaseEnvSchema = z.object({
   SESSION_TTL_MS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60 * 1000),
   BOTS_LLM_MODEL: z.string().trim().min(1).default('claude-sonnet-4-6'),
   BOTS_THREAD_LEASE_TTL_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
+  BOTS_RUN_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().positive().default(5_000),
+  BOTS_RUN_STALE_THRESHOLD_MS: z.coerce.number().int().positive().default(30_000),
+  BOTS_RUN_SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(15_000),
+  BOTS_RUN_BUFFER_RETENTION_MS: z.coerce.number().int().positive().default(60_000),
   ANTHROPIC_API_KEY: z.string().trim().min(1).optional(),
   ANTHROPIC_BASE_URL: z.string().trim().min(1).optional(),
   E2B_API_KEY: z.string().trim().min(1).optional(),
@@ -64,6 +68,14 @@ export function parseServerEnv(
         code: z.ZodIssueCode.custom,
         path: ['ENABLE_DEV_LOGIN'],
         message: 'ENABLE_DEV_LOGIN cannot be enabled in production',
+      });
+    }
+    if (env.BOTS_RUN_STALE_THRESHOLD_MS <= env.BOTS_RUN_HEARTBEAT_INTERVAL_MS) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['BOTS_RUN_STALE_THRESHOLD_MS'],
+        message:
+          'BOTS_RUN_STALE_THRESHOLD_MS must be greater than BOTS_RUN_HEARTBEAT_INTERVAL_MS',
       });
     }
   }).safeParse(rawEnv);

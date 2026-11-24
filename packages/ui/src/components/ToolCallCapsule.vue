@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { ToolCallProjection } from '@bots/protocol';
+import type { ToolCallProjection, ToolCallStatus } from '@bots/protocol';
 
 const props = defineProps<{
   toolCalls: ToolCallProjection[];
@@ -18,15 +18,37 @@ const hasError = computed(() =>
   props.toolCalls.some((tc) => tc.status === 'error'),
 );
 
+const hasCancelled = computed(() =>
+  props.toolCalls.some((tc) => tc.status === 'cancelled'),
+);
+
 const capsuleLabel = computed(() => {
   if (runningTool.value) {
     return runningTool.value.summary;
   }
   const count = props.toolCalls.length;
   const stepWord = count === 1 ? 'step' : 'steps';
-  return hasError.value
-    ? `${count} tool ${stepWord} (with errors)`
-    : `${count} tool ${stepWord} completed`;
+  if (hasError.value) {
+    return `${count} tool ${stepWord} (with errors)`;
+  }
+  if (hasCancelled.value) {
+    return `${count} tool ${stepWord} stopped`;
+  }
+  return `${count} tool ${stepWord} completed`;
+});
+
+const STATUS_TONE: Record<ToolCallStatus, string> = {
+  running: 'bg-amber-500/15 text-amber-300',
+  completed: 'bg-emerald-500/15 text-emerald-300',
+  error: 'bg-rose-500/15 text-rose-300',
+  cancelled: 'bg-zinc-500/15 text-zinc-300',
+};
+
+const dotClass = computed(() => {
+  if (isRunning.value) return 'bg-amber-400 animate-pulse';
+  if (hasError.value) return 'bg-rose-400';
+  if (hasCancelled.value) return 'bg-zinc-400';
+  return 'bg-emerald-400';
 });
 
 function formatPayload(value: unknown): string {
@@ -52,13 +74,7 @@ function formatPayload(value: unknown): string {
     >
       <span
         class="w-1.5 h-1.5 rounded-full shrink-0"
-        :class="
-          isRunning
-            ? 'bg-amber-400 animate-pulse'
-            : hasError
-              ? 'bg-rose-400'
-              : 'bg-emerald-400'
-        "
+        :class="dotClass"
       />
       <span class="truncate">{{ capsuleLabel }}</span>
       <svg
@@ -87,13 +103,7 @@ function formatPayload(value: unknown): string {
           <span class="font-medium text-zinc-200 truncate">{{ tool.summary }}</span>
           <span
             class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase"
-            :class="
-              tool.status === 'running'
-                ? 'bg-amber-500/15 text-amber-300'
-                : tool.status === 'error'
-                  ? 'bg-rose-500/15 text-rose-300'
-                  : 'bg-emerald-500/15 text-emerald-300'
-            "
+            :class="STATUS_TONE[tool.status]"
           >
             {{ tool.status }}
           </span>

@@ -1,0 +1,203 @@
+import type { BotDto, ThreadMessageDto, ToolCallProjection } from '@bots/protocol';
+import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
+import type { InferenceStreamEvent } from './types.js';
+
+/**
+ * A claimed turn while its record is `running`, from launch until its outcome
+ * is settled.
+ */
+export interface ActiveRun {
+  readonly runId: string;
+  readonly threadId: string;
+  readonly userId: string;
+  readonly botId: string;
+  readonly bot: BotDto;
+  readonly systemPrompt: string;
+  /** The turn's prompt, as sent to the model. */
+  readonly prompt: string;
+  readonly userMessage: ThreadMessageDto;
+  /** Title to give the Thread once its first turn completes. */
+  readonly autoTitle: string | null;
+  readonly controller: AbortController;
+  /** Buffer of the run's published events, numbered by `seq`. */
+  readonly buffer: RunBuffer;
+  readonly sdkSessionId: string | null;
+  readonly projection: RunProjection;
+}
+
+/** A run whose lease is open, so its turn can stream. */
+export interface OpenedRun extends ActiveRun {
+  readonly claudeConfigDir: string;
+  /** Transcript length when the run opened: the turn's entries follow. */
+  readonly baselineEntryCount: number;
+}
+
+/** Whether a run has opened its lease, from when its own entries start. */
+export function isOpenedRun(run: ActiveRun): run is OpenedRun {
+  return 'baselineEntryCount' in run;
+}
+
+export type StreamOutcome =
+  | { readonly kind: 'completed'; readonly message: ThreadMessageDto }
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'failed'; readonly error: unknown };
+
+/** Everything a run has generated so far, rebuilt from its stream events. */
+export interface RunProjection {
+  readonly thinking: string;
+  readonly content: string;
+  readonly toolCalls: readonly ToolCallProjection[];
+}
+
+export const EMPTY_RUN_PROJECTION: RunProjection = {
+  thinking: '',
+  content: '',
+  toolCalls: [],
+};
+
+/**
+ * Folds one stream event into the run's state; `session_id` and `completed`
+ * change nothing.
+ */
+export function applyRunEvent(
+  projection: RunProjection,
+  event: InferenceStreamEvent,
+): RunProjection {
+  switch (event.type) {
+    case 'thinking_delta':
+      return { ...projection, thinking: projection.thinking + event.delta };
+    case 'text_delta':
+      return { ...projection, content: projection.content + event.delta };
+    case 'tool_started':
+      return {
+        ...projection,
+        toolCalls: [...projection.toolCalls, toRunningToolCall(event)],
+      };
+    case 'tool_completed':
+      return {
+        ...projection,
+        toolCalls: projection.toolCalls.map((toolCall) =>
+          settleToolCall(toolCall, event),
+        ),
+      };
+    case 'session_id':
+    case 'completed':
+      return projection;
+  }
+}
+
+/**
+ * The event frame a stream event is published as, or `null` for the events the
+ * orchestrator handles itself (`session_id`, `completed`).
+ */
+export function toRunEnvelope(
+  event: InferenceStreamEvent,
+  scope: { readonly threadId: string; readonly runId: string },
+): ChatRunEnvelope | null {
+  const { threadId, runId } = scope;
+  switch (event.type) {
+    case 'session_id':
+    case 'completed':
+      return null;
+    case 'thinking_delta':
+      return {
+        event: 'chat.thinking.delta',
+        payload: { threadId, runId, delta: event.delta },
+      };
+    case 'text_delta':
+      return {
+        event: 'chat.text.delta',
+        payload: { threadId, runId, delta: event.delta },
+      };
+    case 'tool_started':
+      return {
+        event: 'chat.tool.started',
+        payload: {
+          threadId,
+          runId,
+          toolCallId: event.toolCallId,
+          name: event.name,
+          summary: event.summary,
+          ...(event.input !== undefined ? { input: event.input } : {}),
+        },
+      };
+    case 'tool_completed':
+      return {
+        event: 'chat.tool.completed',
+        payload: {
+          threadId,
+          runId,
+          toolCallId: event.toolCallId,
+          name: event.name,
+          summary: event.summary,
+          ...(event.output !== undefined ? { output: event.output } : {}),
+          ...(event.isError !== undefined ? { isError: event.isError } : {}),
+        },
+      };
+  }
+}
+
+/** Marks the tool calls that were still running when their run was stopped. */
+export function stopRunningToolCalls(
+  toolCalls: readonly ToolCallProjection[],
+): ToolCallProjection[] {
+  return toolCalls.map((toolCall) =>
+    toolCall.status === 'running'
+      ? { ...toolCall, status: 'cancelled' }
+      : toolCall,
+  );
+}
+
+export function toAssistantMessage(
+  projection: RunProjection,
+  id: string,
+): ThreadMessageDto {
+  return {
+    id,
+    role: 'assistant',
+    content: projection.content,
+    ...(projection.thinking.length > 0
+      ? { thinking: projection.thinking }
+      : {}),
+    ...(projection.toolCalls.length > 0
+      ? { toolCalls: [...projection.toolCalls] }
+      : {}),
+    createdAt: new Date().toISOString(),
+  };
+}
+
+type ToolStartedEvent = Extract<InferenceStreamEvent, { type: 'tool_started' }>;
+type ToolCompletedEvent = Extract<
+  InferenceStreamEvent,
+  { type: 'tool_completed' }
+>;
+
+function toRunningToolCall(event: ToolStartedEvent): ToolCallProjection {
+  return {
+    id: event.toolCallId,
+    name: event.name,
+    status: 'running',
+    summary: event.summary,
+    ...(event.input !== undefined ? { input: event.input } : {}),
+  };
+}
+
+/**
+ * The tool call as the event left it, or as it was if the event was not its
+ * own.
+ */
+function settleToolCall(
+  toolCall: ToolCallProjection,
+  event: ToolCompletedEvent,
+): ToolCallProjection {
+  if (toolCall.id !== event.toolCallId) {
+    return toolCall;
+  }
+  return {
+    ...toolCall,
+    status: event.isError === true ? 'error' : 'completed',
+    summary: event.summary,
+    ...(event.output !== undefined ? { output: event.output } : {}),
+    ...(event.isError !== undefined ? { isError: event.isError } : {}),
+  };
+}

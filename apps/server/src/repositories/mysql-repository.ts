@@ -9,6 +9,14 @@ import {
   botsThreads,
   botsUsers,
 } from '../db/schema.js';
+import { MySqlChatRunStore } from './chat-runs-store.js';
+import type {
+  ChatRunRecord,
+  ClaimChatRunInput,
+  ClaimChatRunResult,
+  FailStaleChatRunsInput,
+  FinishChatRunInput,
+} from './chat-runs-store.js';
 import {
   buildResetBotValues,
   DEFAULT_BOT_CAPABILITIES,
@@ -17,10 +25,10 @@ import {
 import {
   toBotDto,
   toThreadDto,
-  toThreadRecord,
   toUserRecord,
 } from './mappers.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
+import { MySqlThreadHelpers } from './mysql-threads.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
   DefaultBotProtectedError,
@@ -45,12 +53,16 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly db: MySql2Database;
   private readonly transcript: MySqlTranscriptHelpers;
   private readonly sandboxes: MySqlSandboxHelpers;
+  private readonly threads: MySqlThreadHelpers;
+  private readonly chatRuns: MySqlChatRunStore;
 
   constructor(mysqlUrl: string) {
     this.pool = mysql.createPool(mysqlUrl);
     this.db = drizzle(this.pool);
     this.transcript = new MySqlTranscriptHelpers(this.db);
     this.sandboxes = new MySqlSandboxHelpers(this.db);
+    this.threads = new MySqlThreadHelpers(this.db);
+    this.chatRuns = new MySqlChatRunStore(this.db);
   }
 
   async createUserWithDefaultBotAndThread(
@@ -357,128 +369,46 @@ export class MySqlBotsRepository implements BotsRepository {
     });
   }
 
-  async listThreadsByBotId(botId: string, userId: string): Promise<ThreadDto[]> {
-    const rows = await this.db
-      .select()
-      .from(botsThreads)
-      .where(
-        and(
-          eq(botsThreads.botId, botId),
-          eq(botsThreads.userId, userId),
-          isNull(botsThreads.deletedAt),
-        ),
-      )
-      .orderBy(desc(botsThreads.updatedAt));
-    return rows.map(toThreadDto);
+  listThreadsByBotId(botId: string, userId: string): Promise<ThreadDto[]> {
+    return this.threads.listByBotId(botId, userId);
   }
 
-  async createThread(input: {
+  createThread(input: {
     botId: string;
     userId: string;
     title?: string;
   }): Promise<ThreadRecord | null> {
-    const bot = await this.findBotByIdForUser(input.botId, input.userId);
-    if (!bot) {
-      return null;
-    }
-    const now = new Date();
-    const row = {
-      id: randomUUID(),
-      botId: input.botId,
-      userId: input.userId,
-      title: input.title ?? 'New Thread',
-      sdkSessionId: null,
-      deletedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.db.insert(botsThreads).values(row);
-    return toThreadRecord(row);
+    return this.threads.create(input, (b, u) => this.findBotByIdForUser(b, u));
   }
 
-  async findThreadByIdForUser(
+  findThreadByIdForUser(
     threadId: string,
     userId: string,
   ): Promise<ThreadRecord | null> {
-    const rows = await this.db
-      .select()
-      .from(botsThreads)
-      .where(
-        and(
-          eq(botsThreads.id, threadId),
-          eq(botsThreads.userId, userId),
-          isNull(botsThreads.deletedAt),
-        ),
-      )
-      .limit(1);
-    return rows[0] ? toThreadRecord(rows[0]) : null;
+    return this.threads.findByIdForUser(threadId, userId);
   }
 
-  async updateThreadSdkSessionId(
+  updateThreadSdkSessionId(
     threadId: string,
     userId: string,
     sdkSessionId: string,
   ): Promise<ThreadRecord | null> {
-    const now = new Date();
-    await this.db
-      .update(botsThreads)
-      .set({ sdkSessionId, updatedAt: now })
-      .where(
-        and(
-          eq(botsThreads.id, threadId),
-          eq(botsThreads.userId, userId),
-          isNull(botsThreads.deletedAt),
-        ),
-      );
-    return this.findThreadByIdForUser(threadId, userId);
+    return this.threads.updateSdkSessionId(threadId, userId, sdkSessionId);
   }
 
-  async updateThreadTitle(
+  updateThreadTitle(
     threadId: string,
     userId: string,
     title: string,
   ): Promise<ThreadRecord | null> {
-    const now = new Date();
-    await this.db
-      .update(botsThreads)
-      .set({ title, updatedAt: now })
-      .where(
-        and(
-          eq(botsThreads.id, threadId),
-          eq(botsThreads.userId, userId),
-          isNull(botsThreads.deletedAt),
-        ),
-      );
-    return this.findThreadByIdForUser(threadId, userId);
+    return this.threads.updateTitle(threadId, userId, title);
   }
 
-  async softDeleteThread(
+  softDeleteThread(
     threadId: string,
     userId: string,
   ): Promise<{ botId: string; threadId: string } | null> {
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(botsThreads)
-        .where(
-          and(
-            eq(botsThreads.id, threadId),
-            eq(botsThreads.userId, userId),
-            isNull(botsThreads.deletedAt),
-          ),
-        )
-        .limit(1);
-      const thread = rows[0];
-      if (!thread) {
-        return null;
-      }
-      const now = new Date();
-      await tx
-        .update(botsThreads)
-        .set({ deletedAt: now, updatedAt: now })
-        .where(eq(botsThreads.id, threadId));
-      return { botId: thread.botId, threadId: thread.id };
-    });
+    return this.threads.softDelete(threadId, userId);
   }
 
   async deleteBot(botId: string, userId: string): Promise<boolean> {
@@ -574,5 +504,34 @@ export class MySqlBotsRepository implements BotsRepository {
 
   async close(): Promise<void> {
     await this.pool.end();
+  }
+
+  claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> {
+    return this.chatRuns.claimChatRun(input);
+  }
+
+  findChatRunById(runId: string): Promise<ChatRunRecord | null> {
+    return this.chatRuns.findChatRunById(runId);
+  }
+
+  findRunningChatRunByThreadId(
+    threadId: string,
+  ): Promise<ChatRunRecord | null> {
+    return this.chatRuns.findRunningChatRunByThreadId(threadId);
+  }
+
+  finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> {
+    return this.chatRuns.finishChatRun(runId, input);
+  }
+
+  touchChatRunHeartbeats(
+    runIds: readonly string[],
+    heartbeatAt: Date,
+  ): Promise<void> {
+    return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt);
+  }
+
+  failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> {
+    return this.chatRuns.failStaleChatRuns(input);
   }
 }

@@ -1,17 +1,21 @@
 import type {
   BotDto,
+  ChatRunEventName,
   LoginRequest,
   RegisterRequest,
   ThreadDto,
   ThreadMessageDto,
-  ToolCallProjection,
   UserDto,
+  WsEventMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import {
   DEFAULT_EXECUTION_TARGET_STATUS,
   INITIAL_CLIENT_STATE,
-  type ActiveThreadRun,
+  nextThreadIdOf,
+  reduceBotCreated,
+  reduceBotDeleted,
+  reduceBotsList,
   type AuthStatus,
   type BotsClientOptions,
   type ClientState,
@@ -20,19 +24,40 @@ import {
   createBrowserPlatformBridge,
   type PlatformBridge,
 } from './platform-bridge.js';
-import { WsClient } from './ws-client.js';
+import {
+  appendOnce,
+  messagesOf,
+  omitKeys,
+  runCancelled,
+  runCompleted,
+  runFailed,
+  runStarted,
+  textDelta,
+  thinkingDelta,
+  toolCompleted,
+  toolStarted,
+  withMessages,
+  type RunReducer,
+} from './run-events.js';
+import { ThreadResynchronizer, type RunCursor } from './thread-sync.js';
+import { WsClient, WsRpcError, type WsConnectionStatus } from './ws-client.js';
 
-export type { ActiveThreadRun, AuthStatus, BotsClientOptions, ClientState };
+export type { AuthStatus, BotsClientOptions, ClientState };
 
 export class BotsClient {
+  private readonly bridge: PlatformBridge;
   private readonly auth: AuthClient;
   readonly ws: WsClient;
+  private readonly sync: ThreadResynchronizer;
   private state: ClientState = INITIAL_CLIENT_STATE;
   private readonly listeners = new Set<(state: ClientState) => void>();
   private readonly unsubscribers: Array<() => void> = [];
+  /** Threads whose messages are complete as of this connection. */
+  private readonly currentThreadIds = new Set<string>();
 
   constructor(options: BotsClientOptions) {
     const bridge = options.bridge ?? createBrowserPlatformBridge();
+    this.bridge = bridge;
     this.auth = new AuthClient(options.baseUrl, bridge);
     this.ws = new WsClient({
       wsUrl: options.wsUrl,
@@ -45,11 +70,18 @@ export class BotsClient {
       requestTimeoutMs: options.requestTimeoutMs,
       baseReconnectDelayMs: options.baseReconnectDelayMs,
     });
+    this.sync = new ThreadResynchronizer({
+      getState: () => this.state,
+      isCurrent: (threadId) => this.currentThreadIds.has(threadId),
+      apply: (patch) => this.updateState(patch),
+      readThreadMessages: (threadId) => this.readThreadMessages(threadId),
+      subscribe: async (threadId, cursor, take) => {
+        await this.ws.call('threads.subscribe', { threadId, ...cursor }, take);
+      },
+    });
 
     this.unsubscribers.push(
-      this.ws.onStatusChange((wsStatus) => {
-        this.updateState({ wsStatus });
-      }),
+      this.ws.onStatusChange((wsStatus) => this.applyWsStatus(wsStatus)),
       this.ws.onEvent('connection.ready', (payload) => {
         if (payload.executionTargetStatus) {
           this.updateState({
@@ -63,26 +95,7 @@ export class BotsClient {
         });
       }),
       this.ws.onEvent('bots.created', (payload) => {
-        const exists = this.state.bots.some((b) => b.id === payload.bot.id);
-        const nextBots = exists
-          ? this.state.bots.map((b) =>
-              b.id === payload.bot.id ? payload.bot : b,
-            )
-          : [...this.state.bots, payload.bot];
-        const existingThreads =
-          this.state.threadsByBotId[payload.bot.id] ?? [];
-        const hasInitialThread = existingThreads.some(
-          (t) => t.id === payload.initialThread.id,
-        );
-        this.updateState({
-          bots: nextBots,
-          threadsByBotId: {
-            ...this.state.threadsByBotId,
-            [payload.bot.id]: hasInitialThread
-              ? existingThreads
-              : [payload.initialThread, ...existingThreads],
-          },
-        });
+        this.updateState(reduceBotCreated(this.state, payload));
       }),
       this.ws.onEvent('bots.updated', (payload) => {
         this.applyBotsList(payload.bots);
@@ -91,147 +104,16 @@ export class BotsClient {
         this.applyBotDeleted(payload.botId);
       }),
       this.ws.onEvent('threads.updated', (payload) => {
-        const nextSelectedThreadId =
-          this.state.selectedBotId === payload.botId &&
-          this.state.selectedThreadId !== null &&
-          !payload.threads.some((t) => t.id === this.state.selectedThreadId)
-            ? (payload.threads[0]?.id ?? null)
-            : this.state.selectedThreadId;
-        this.updateState({
-          threadsByBotId: {
-            ...this.state.threadsByBotId,
-            [payload.botId]: payload.threads,
-          },
-          selectedThreadId: nextSelectedThreadId,
-        });
+        this.applyThreadsUpdate(payload);
       }),
-      this.ws.onEvent('chat.run.started', (payload) => {
-        const existing = this.state.messagesByThreadId[payload.threadId] ?? [];
-        const alreadyHas = existing.some((m) => m.id === payload.userMessage.id);
-        this.updateState({
-          messagesByThreadId: {
-            ...this.state.messagesByThreadId,
-            [payload.threadId]: alreadyHas
-              ? existing
-              : [...existing, payload.userMessage],
-          },
-          activeRunByThreadId: {
-            ...this.state.activeRunByThreadId,
-            [payload.threadId]: {
-              runId: payload.runId,
-              status: 'thinking',
-              thinking: '',
-              content: '',
-              toolCalls: [],
-            },
-          },
-          chatErrorByThreadId: {
-            ...this.state.chatErrorByThreadId,
-            [payload.threadId]: null,
-          },
-        });
-      }),
-      this.ws.onEvent('chat.thinking.delta', (payload) => {
-        const current = this.state.activeRunByThreadId[payload.threadId];
-        if (!current || current.runId !== payload.runId) return;
-        this.updateState({
-          activeRunByThreadId: {
-            ...this.state.activeRunByThreadId,
-            [payload.threadId]: {
-              ...current,
-              status: 'thinking',
-              thinking: current.thinking + payload.delta,
-            },
-          },
-        });
-      }),
-      this.ws.onEvent('chat.text.delta', (payload) => {
-        const current = this.state.activeRunByThreadId[payload.threadId];
-        if (!current || current.runId !== payload.runId) return;
-        this.updateState({
-          activeRunByThreadId: {
-            ...this.state.activeRunByThreadId,
-            [payload.threadId]: {
-              ...current,
-              status: 'streaming',
-              content: current.content + payload.delta,
-            },
-          },
-        });
-      }),
-      this.ws.onEvent('chat.tool.started', (payload) => {
-        const current = this.state.activeRunByThreadId[payload.threadId];
-        if (!current || current.runId !== payload.runId) return;
-        const nextTool: ToolCallProjection = {
-          id: payload.toolCallId,
-          name: payload.name,
-          status: 'running',
-          summary: payload.summary,
-          ...(payload.input !== undefined ? { input: payload.input } : {}),
-        };
-        this.updateState({
-          activeRunByThreadId: {
-            ...this.state.activeRunByThreadId,
-            [payload.threadId]: {
-              ...current,
-              toolCalls: [...current.toolCalls, nextTool],
-            },
-          },
-        });
-      }),
-      this.ws.onEvent('chat.tool.completed', (payload) => {
-        const current = this.state.activeRunByThreadId[payload.threadId];
-        if (!current || current.runId !== payload.runId) return;
-        const nextToolCalls = current.toolCalls.map((tc) =>
-          tc.id === payload.toolCallId
-            ? {
-                ...tc,
-                status: (payload.isError ? 'error' : 'completed') as
-                  | 'error'
-                  | 'completed',
-                summary: payload.summary,
-                ...(payload.output !== undefined
-                  ? { output: payload.output }
-                  : {}),
-                ...(payload.isError !== undefined
-                  ? { isError: payload.isError }
-                  : {}),
-              }
-            : tc,
-        );
-        this.updateState({
-          activeRunByThreadId: {
-            ...this.state.activeRunByThreadId,
-            [payload.threadId]: {
-              ...current,
-              toolCalls: nextToolCalls,
-            },
-          },
-        });
-      }),
-      this.ws.onEvent('chat.run.completed', (payload) => {
-        const existing = this.state.messagesByThreadId[payload.threadId] ?? [];
-        const { [payload.threadId]: _removed, ...restActiveRuns } =
-          this.state.activeRunByThreadId;
-        this.updateState({
-          messagesByThreadId: {
-            ...this.state.messagesByThreadId,
-            [payload.threadId]: [...existing, payload.message],
-          },
-          activeRunByThreadId: restActiveRuns,
-        });
-      }),
-      this.ws.onEvent('chat.run.failed', (payload) => {
-        const { [payload.threadId]: _removed, ...restActiveRuns } =
-          this.state.activeRunByThreadId;
-        this.updateState({
-          activeRunByThreadId: restActiveRuns,
-          chatErrorByThreadId: {
-            ...this.state.chatErrorByThreadId,
-            [payload.threadId]: payload.error.message,
-          },
-        });
-      }),
+      this.listenRunEvent('chat.run.started', runStarted),
+      this.listenRunEvent('chat.thinking.delta', thinkingDelta),
+      this.listenRunEvent('chat.text.delta', textDelta),
+      this.listenRunEvent('chat.tool.started', toolStarted),
+      this.listenRunEvent('chat.tool.completed', toolCompleted),
+      this.listenRunEvent('chat.run.completed', runCompleted),
+      this.listenRunEvent('chat.run.cancelled', runCancelled),
+      this.listenRunEvent('chat.run.failed', runFailed),
       this.ws.onEvent('session.revoked', () => {
         this.clearSessionState();
       }),
@@ -341,25 +223,23 @@ export class BotsClient {
     if (this.state.selectedBotId === botId) {
       return;
     }
-    const existingThreads = this.state.threadsByBotId[botId];
-    const nextThreadId = existingThreads?.[0]?.id ?? null;
+    const knownThreads = this.state.threadsByBotId[botId];
+    const nextThreadId = knownThreads?.[0]?.id ?? null;
     this.updateState({
       selectedBotId: botId,
       selectedThreadId: nextThreadId,
     });
 
-    if (!existingThreads) {
+    if (knownThreads === undefined) {
       await this.loadThreadsForBot(botId);
-    } else if (nextThreadId) {
-      await this.loadThreadMessages(nextThreadId);
+    } else if (nextThreadId !== null) {
+      await this.showThread(nextThreadId, true);
     }
   }
 
   async selectThread(threadId: string): Promise<void> {
     this.updateState({ selectedThreadId: threadId });
-    if (!this.state.messagesByThreadId[threadId]) {
-      await this.loadThreadMessages(threadId);
-    }
+    await this.showThread(threadId, false);
   }
 
   async createThread(botId: string, title?: string): Promise<ThreadDto> {
@@ -367,76 +247,93 @@ export class BotsClient {
       botId,
       ...(title ? { title } : {}),
     });
-    const existing = this.state.threadsByBotId[botId] ?? [];
-    const nextThreads = existing.some((t) => t.id === thread.id)
-      ? existing
-      : [thread, ...existing];
+    const known = this.state.threadsByBotId[botId] ?? [];
+    // A new Thread has no messages, so there are none left unread.
+    this.currentThreadIds.add(thread.id);
+    const threads = known.some((t) => t.id === thread.id)
+      ? known
+      : [thread, ...known];
     this.updateState({
-      threadsByBotId: {
-        ...this.state.threadsByBotId,
-        [botId]: nextThreads,
-      },
+      threadsByBotId: { ...this.state.threadsByBotId, [botId]: threads },
       selectedBotId: botId,
       selectedThreadId: thread.id,
-      messagesByThreadId: {
-        ...this.state.messagesByThreadId,
-        [thread.id]: this.state.messagesByThreadId[thread.id] ?? [],
-      },
+      messagesByThreadId: withMessages(
+        this.state.messagesByThreadId,
+        thread.id,
+        messagesOf(this.state, thread.id),
+      ),
     });
     return thread;
   }
 
   async deleteThread(threadId: string): Promise<void> {
-    const { botId } = await this.ws.call('threads.delete', { threadId });
-    const existing = this.state.threadsByBotId[botId] ?? [];
-    const nextThreads = existing.filter((t) => t.id !== threadId);
-    const { [threadId]: _removedMsgs, ...restMessages } =
-      this.state.messagesByThreadId;
-    const { [threadId]: _removedRun, ...restRuns } =
-      this.state.activeRunByThreadId;
-
-    const nextSelectedThreadId =
-      this.state.selectedThreadId === threadId
-        ? (nextThreads[0]?.id ?? null)
-        : this.state.selectedThreadId;
-
-    this.updateState({
-      threadsByBotId: {
-        ...this.state.threadsByBotId,
-        [botId]: nextThreads,
-      },
-      selectedThreadId: nextSelectedThreadId,
-      messagesByThreadId: restMessages,
-      activeRunByThreadId: restRuns,
-    });
-
-    if (nextSelectedThreadId && !this.state.messagesByThreadId[nextSelectedThreadId]) {
-      await this.loadThreadMessages(nextSelectedThreadId);
-    }
+    // The `threads.updated` event sent ahead of the response has already taken
+    // the Thread away, and moved the selection on if it was the one on screen.
+    await this.ws.call('threads.delete', { threadId });
   }
 
+  /** The Thread's messages, once it is known whether its run is still going. */
   async loadThreadMessages(threadId: string): Promise<ThreadMessageDto[]> {
-    const { messages } = await this.ws.call('threads.messages.list', {
-      threadId,
-    });
-    this.updateState({
-      messagesByThreadId: {
-        ...this.state.messagesByThreadId,
-        [threadId]: messages,
-      },
-    });
-    return messages;
+    await this.sync.settled(threadId);
+    return this.readThreadMessages(threadId);
   }
 
-  async sendMessage(threadId: string, content: string): Promise<void> {
+  /**
+   * Starts the Thread's next turn. Resending a message with the
+   * `clientMessageId` of a turn still going joins that turn instead of
+   * starting another.
+   */
+  async sendMessage(
+    threadId: string,
+    content: string,
+    options?: { clientMessageId?: string },
+  ): Promise<void> {
     const trimmed = content.trim();
     if (!trimmed) {
       return;
     }
-    await this.ws.call('chat.send', {
+    const clientMessageId =
+      options?.clientMessageId ?? this.bridge.randomUUID();
+    try {
+      const result = await this.ws.call('chat.send', {
+        threadId,
+        content: trimmed,
+        clientMessageId,
+      });
+      if (result.deduplicated) {
+        // The turn is already under way: its run is joined, not begun again.
+        this.followThread(threadId);
+      }
+    } catch (err) {
+      if (err instanceof WsRpcError && err.code === 'THREAD_BUSY') {
+        // A turn is going that nothing here is streaming: join it, so that it
+        // can be followed and stopped.
+        this.updateState({
+          chatErrorByThreadId: {
+            ...this.state.chatErrorByThreadId,
+            [threadId]: err.message,
+          },
+        });
+        this.followThread(threadId);
+      }
+      throw err;
+    }
+  }
+
+  /** Stops the Thread's run, resolving once the server has settled it. */
+  async stopRun(threadId: string): Promise<void> {
+    const run = this.state.activeRunByThreadId[threadId];
+    if (run === undefined) {
+      return;
+    }
+    const result = await this.ws.call('chat.stop', {
       threadId,
-      content: trimmed,
+      runId: run.runId,
     });
+    // The run followed here was not the one stopped: ask what became of it.
+    if (!result.stopped) {
+      this.followThread(threadId);
+    }
   }
 
   clearAuthError(): void {
@@ -450,6 +347,7 @@ export class BotsClient {
       unsub();
     }
     this.unsubscribers.length = 0;
+    this.sync.reset();
     this.ws.disconnect('Client disposed');
     this.listeners.clear();
   }
@@ -471,70 +369,158 @@ export class BotsClient {
     }
   }
 
-  private async loadThreadsForBot(botId: string): Promise<void> {
-    const { threads } = await this.ws.call('threads.list', { botId });
-    const currentSelected =
-      this.state.selectedBotId === botId
-        ? threads.some((t) => t.id === this.state.selectedThreadId)
-          ? this.state.selectedThreadId
-          : (threads[0]?.id ?? null)
-        : this.state.selectedThreadId;
+  /** Folds one run event into the state, then does what it left undone. */
+  private listenRunEvent<E extends ChatRunEventName>(
+    event: E,
+    reduce: RunReducer<E>,
+  ): () => void {
+    return this.ws.onEvent(event, (payload, frame) => {
+      const { state, followUp } = reduce(this.state, payload, frame.seq);
+      if (state !== null) {
+        this.updateState(state);
+      }
+      if (followUp !== null) {
+        this.sync.follow(followUp);
+      }
+    });
+  }
 
+  private applyWsStatus(wsStatus: WsConnectionStatus): void {
+    this.updateState({ wsStatus });
+    // Signing in loads the workspace itself once its connection is up.
+    if (
+      wsStatus !== 'connected' ||
+      this.state.authStatus !== 'authenticated' ||
+      this.state.isLoadingWorkspace
+    ) {
+      return;
+    }
+    void this.resyncAfterReconnect();
+  }
+
+  /**
+   * Rereads what may have changed while the connection was down. Every Thread
+   * read earlier is stale from here on: those with a run being followed, and
+   * the one on screen, are caught up now from their last event, and the Bots
+   * and their Threads are listed again.
+   */
+  private async resyncAfterReconnect(): Promise<void> {
+    this.currentThreadIds.clear();
+    await this.sync.reconnected();
+    await this.refreshBots().catch(() => undefined);
+  }
+
+  private applyThreadsUpdate(payload: WsEventMap['threads.updated']): void {
+    const toShow = this.adoptThreads(payload.botId, payload.threads);
+    if (toShow !== null) {
+      void this.showThread(toShow, false).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Takes a Bot's Threads as they now are. A Thread that is gone takes its
+   * messages and run with it. Returns the Thread whose messages are to be read:
+   * the one the selection moved to, or the selected one once it is no longer
+   * current; `null` when none.
+   */
+  private adoptThreads(botId: string, threads: ThreadDto[]): string | null {
+    const previousSelected = this.state.selectedThreadId;
+    const known = this.state.threadsByBotId[botId] ?? [];
+    const gone = known
+      .filter((t) => !threads.some((n) => n.id === t.id))
+      .map((t) => t.id);
+    const selectedThreadId = nextThreadIdOf(this.state, botId, threads);
     this.updateState({
       threadsByBotId: {
         ...this.state.threadsByBotId,
         [botId]: threads,
       },
-      selectedThreadId: currentSelected,
+      selectedThreadId,
+      messagesByThreadId: omitKeys(this.state.messagesByThreadId, gone),
+      activeRunByThreadId: omitKeys(this.state.activeRunByThreadId, gone),
+      chatErrorByThreadId: omitKeys(this.state.chatErrorByThreadId, gone),
     });
+    for (const threadId of gone) {
+      this.currentThreadIds.delete(threadId);
+      this.sync.forget(threadId);
+    }
+    if (
+      selectedThreadId === null ||
+      (selectedThreadId === previousSelected &&
+        this.currentThreadIds.has(selectedThreadId))
+    ) {
+      return null;
+    }
+    return selectedThreadId;
+  }
 
-    if (currentSelected && !this.state.messagesByThreadId[currentSelected]) {
-      await this.loadThreadMessages(currentSelected).catch(() => undefined);
+  /** Shows a Thread: reads its messages unless current, then follows it. */
+  private async showThread(threadId: string, reload: boolean): Promise<void> {
+    if (reload || !this.currentThreadIds.has(threadId)) {
+      await this.loadThreadMessages(threadId);
+    }
+    this.followThread(threadId);
+  }
+
+  private async loadThreadsForBot(botId: string): Promise<void> {
+    const { threads } = await this.ws.call('threads.list', { botId });
+    const toShow = this.adoptThreads(botId, threads);
+    if (toShow !== null) {
+      await this.showThread(toShow, false).catch(() => undefined);
     }
   }
 
-  private applyBotDeleted(botId: string): void {
-    const nextBots = this.state.bots.filter((b) => b.id !== botId);
-    const { [botId]: _removedThreads, ...restThreadsByBot } =
-      this.state.threadsByBotId;
-    const wasSelected = this.state.selectedBotId === botId;
-    const nextSelectedBotId = wasSelected
-      ? (nextBots.find((b) => b.isDefault)?.id ?? nextBots[0]?.id ?? null)
-      : this.state.selectedBotId;
-    const nextThreads = nextSelectedBotId
-      ? (restThreadsByBot[nextSelectedBotId] ?? [])
-      : [];
-    const nextSelectedThreadId = wasSelected
-      ? (nextThreads[0]?.id ?? null)
-      : this.state.selectedThreadId;
+  /**
+   * Reads the Thread's messages whole, and shows them: a run still going is not
+   * among what is stored yet, so its prompt is put back on screen until its
+   * last event lands. Resolves with what is on screen.
+   */
+  private async readThreadMessages(
+    threadId: string,
+  ): Promise<ThreadMessageDto[]> {
+    // Shown as the answer is read: the server leaves a run out of the list up
+    // to its last event, which may be read right after the answer.
+    await this.ws.call('threads.messages.list', { threadId }, ({ messages }) =>
+      this.showStoredMessages(threadId, messages),
+    );
+    return messagesOf(this.state, threadId);
+  }
 
+  /** Shows what the Thread stored, and the prompt of its run still going. */
+  private showStoredMessages(threadId: string, messages: ThreadMessageDto[]) {
+    const run = this.state.activeRunByThreadId[threadId];
+    const shown =
+      run === undefined ? messages : appendOnce(messages, run.prompt);
+    this.currentThreadIds.add(threadId);
     this.updateState({
-      bots: nextBots,
-      threadsByBotId: restThreadsByBot,
-      selectedBotId: nextSelectedBotId,
-      selectedThreadId: nextSelectedThreadId,
+      messagesByThreadId: withMessages(
+        this.state.messagesByThreadId,
+        threadId,
+        shown,
+      ),
     });
+  }
 
-    if (wasSelected && nextSelectedBotId && !restThreadsByBot[nextSelectedBotId]) {
-      void this.loadThreadsForBot(nextSelectedBotId).catch(() => undefined);
+  /** Asks what became of the Thread's run, without holding anything up. */
+  private followThread(threadId: string, cursor?: RunCursor): void {
+    void this.sync.attach(threadId, cursor).catch(() => undefined);
+  }
+
+  private applyBotDeleted(botId: string): void {
+    const { patch, botIdToLoadThreads } = reduceBotDeleted(this.state, botId);
+    this.updateState(patch);
+    if (botIdToLoadThreads) {
+      void this.loadThreadsForBot(botIdToLoadThreads).catch(() => undefined);
     }
   }
 
   private applyBotsList(bots: BotDto[]): void {
-    const currentSelected = this.state.selectedBotId;
-    const stillExists =
-      currentSelected !== null && bots.some((b) => b.id === currentSelected);
-    const nextSelectedBotId = stillExists
-      ? currentSelected
-      : (bots.find((b) => b.isDefault)?.id ?? bots[0]?.id ?? null);
-
-    this.updateState({
-      bots,
-      selectedBotId: nextSelectedBotId,
-    });
+    this.updateState(reduceBotsList(this.state, bots));
   }
 
   private clearSessionState(): void {
+    this.sync.reset();
+    this.currentThreadIds.clear();
     this.updateState({
       authStatus: 'unauthenticated',
       user: null,

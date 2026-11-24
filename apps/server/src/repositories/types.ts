@@ -4,6 +4,7 @@ import type {
   CreateDerivedBotInput,
   CreateDerivedBotResult,
 } from './bot-defaults.js';
+import type { ChatRunStore } from './chat-runs-store.js';
 
 export type {
   BotUpdatePatch,
@@ -83,7 +84,7 @@ export class DefaultBotProtectedError extends Error {
   }
 }
 
-export interface BotsRepository {
+export interface BotsRepository extends ChatRunStore {
   createUserWithDefaultBotAndThread(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

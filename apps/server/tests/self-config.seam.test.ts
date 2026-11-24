@@ -270,7 +270,11 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
 
     // 2. Next turn in same Thread picks up new prompt, memoryNotes, and disables WebSearch/WebFetch
     await clientA.sendMessage(initialThreadId, 'Review my module');
-    await waitFor(() => runner.requests.length === 2);
+    await waitFor(
+      () =>
+        runner.requests.length === 2 &&
+        !clientA.getState().activeRunByThreadId[initialThreadId],
+    );
 
     const secondReq = runner.requests[1]!;
     expect(secondReq.resumeSessionId).toBeTruthy();
@@ -303,7 +307,11 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
       },
     ]);
     await clientA.sendMessage(initialThreadId, 'Create a SQL Reviewer bot.');
-    await waitFor(() => clientB.getState().bots.length === 2);
+    await waitFor(
+      () =>
+        clientB.getState().bots.length === 2 &&
+        !clientA.getState().activeRunByThreadId[initialThreadId],
+    );
 
     const derivedBot = clientB
       .getState()
@@ -340,7 +348,11 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
       },
     ]);
     await clientA.sendMessage(initialThreadId, 'Yes, confirmed. Delete SQL Reviewer.');
-    await waitFor(() => !clientB.getState().bots.some((b) => b.id === derivedBot.id));
+    await waitFor(
+      () =>
+        !clientB.getState().bots.some((b) => b.id === derivedBot.id) &&
+        !clientA.getState().activeRunByThreadId[initialThreadId],
+    );
 
     expect(clientA.getState().bots.some((b) => b.id === derivedBot.id)).toBe(false);
     expect(clientB.getState().selectedBotId).toBe(defaultBotId);
@@ -372,7 +384,11 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     await clientA.sendMessage(initialThreadId, 'Okay, reset to factory defaults.');
     await waitFor(() => {
       const botB = clientB.getState().bots.find((b) => b.id === defaultBotId);
-      return botB?.name === 'Prime' && botB.memoryNotes === '';
+      return (
+        botB?.name === 'Prime' &&
+        botB.memoryNotes === '' &&
+        !clientA.getState().activeRunByThreadId[initialThreadId]
+      );
     });
 
     const resetBot = clientA.getState().bots.find((b) => b.id === defaultBotId)!;

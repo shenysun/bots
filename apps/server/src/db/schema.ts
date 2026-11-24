@@ -137,3 +137,40 @@ export const botsCloudSandboxes = botsTable(
     index('idx_bots_cloud_sandboxes_status').on(table.status),
   ],
 );
+
+/**
+ * Durable record of one inference turn. A `running` row is the Thread's
+ * concurrency lock: it only exists while an instance heartbeats it, so a row
+ * whose heartbeat went stale belongs to a dead owner and is recovered to
+ * `failed`.
+ */
+export const botsChatRuns = botsTable(
+  'chat_runs',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    threadId: varchar('thread_id', { length: 36 }).notNull(),
+    botId: varchar('bot_id', { length: 36 }).notNull(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    // Client-chosen idempotency key; null when the sender did not provide one.
+    clientMessageId: varchar('client_message_id', { length: 128 }),
+    status: varchar('status', { length: 16 }).notNull(),
+    ownerInstanceId: varchar('owner_instance_id', { length: 64 }).notNull(),
+    heartbeatAt: timestamp('heartbeat_at', { fsp: 3 }).notNull(),
+    errorCode: varchar('error_code', { length: 64 }),
+    errorMessage: varchar('error_message', { length: 500 }),
+    startedAt: timestamp('started_at', { fsp: 3 }).notNull(),
+    completedAt: timestamp('completed_at', { fsp: 3 }),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_chat_runs_thread_client_msg').on(
+      table.threadId,
+      table.clientMessageId,
+    ),
+    index('idx_bots_chat_runs_thread_status').on(table.threadId, table.status),
+    index('idx_bots_chat_runs_status_heartbeat').on(
+      table.status,
+      table.heartbeatAt,
+    ),
+    index('idx_bots_chat_runs_user_id').on(table.userId),
+  ],
+);

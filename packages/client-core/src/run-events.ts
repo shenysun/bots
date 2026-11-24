@@ -1,0 +1,368 @@
+import type {
+  ChatRunEventName,
+  ChatRunSnapshot,
+  ThreadMessageDto,
+  ToolCallProjection,
+  WsEventMap,
+} from '@bots/protocol';
+
+/** A run in progress, as this client has received it so far. */
+export interface ActiveThreadRun {
+  runId: string;
+  /** The prompt being answered. It stays on screen ahead of the reply. */
+  prompt: ThreadMessageDto;
+  /**
+   * `seq` of the run's last event applied. A resubscription resumes after it.
+   */
+  lastSeq: number;
+  status: 'thinking' | 'streaming';
+  thinking: string;
+  content: string;
+  toolCalls: ToolCallProjection[];
+}
+
+/** The per-Thread state that run events are folded into. */
+export interface RunSyncState {
+  readonly messagesByThreadId: Record<string, ThreadMessageDto[]>;
+  readonly activeRunByThreadId: Record<string, ActiveThreadRun | undefined>;
+  readonly chatErrorByThreadId: Record<string, string | null | undefined>;
+}
+
+/** What an event cannot settle by itself, and asks to have done for it. */
+export type RunFollowUp =
+  /** Events of the run were missed: they are asked to be sent again. */
+  | {
+      readonly kind: 'catchUp';
+      readonly threadId: string;
+      readonly runId: string;
+      readonly afterSeq: number;
+    }
+  /**
+   * A run ended that nothing here streamed, so the Thread's messages are
+   * behind.
+   */
+  | { readonly kind: 'reload'; readonly threadId: string };
+
+export interface RunEventOutcome {
+  /** The change the event makes, or `null` when it makes none. */
+  readonly state: Partial<RunSyncState> | null;
+  readonly followUp: RunFollowUp | null;
+}
+
+/**
+ * Folds one run event into the state. `seq` is the event frame's, when it has
+ * one.
+ */
+export type RunReducer<E extends ChatRunEventName> = (
+  state: RunSyncState,
+  payload: WsEventMap[E],
+  seq: number | undefined,
+) => RunEventOutcome;
+
+interface RunAddress {
+  readonly threadId: string;
+  readonly runId: string;
+}
+
+const NOTHING: RunEventOutcome = { state: null, followUp: null };
+
+/** Where an event's `seq` falls relative to the last one applied to its run. */
+function orderOf(
+  seq: number | undefined,
+  lastSeq: number,
+): 'next' | 'duplicate' | 'ahead' {
+  if (seq === undefined) {
+    return 'next';
+  }
+  if (seq <= lastSeq) {
+    return 'duplicate';
+  }
+  return seq === lastSeq + 1 ? 'next' : 'ahead';
+}
+
+/** The run an event addresses, provided that run is the one being followed. */
+function followedRun(
+  state: RunSyncState,
+  { threadId, runId }: RunAddress,
+): ActiveThreadRun | undefined {
+  const run = state.activeRunByThreadId[threadId];
+  return run?.runId === runId ? run : undefined;
+}
+
+/** Appends `message`, unless one with the same id is already there. */
+export function appendOnce(
+  messages: readonly ThreadMessageDto[],
+  message: ThreadMessageDto,
+): ThreadMessageDto[] {
+  return messages.some((existing) => existing.id === message.id)
+    ? [...messages]
+    : [...messages, message];
+}
+
+/** A copy of `record` without `keys`; the record itself when there are none. */
+export function omitKeys<T>(
+  record: Record<string, T>,
+  keys: readonly string[],
+): Record<string, T> {
+  if (keys.length === 0) {
+    return record;
+  }
+  return Object.fromEntries(
+    Object.entries(record).filter(([key]) => !keys.includes(key)),
+  );
+}
+
+/** The Thread's messages as last read or streamed. */
+export function messagesOf(
+  state: RunSyncState,
+  threadId: string,
+): ThreadMessageDto[] {
+  return state.messagesByThreadId[threadId] ?? [];
+}
+
+/** The Thread's messages as last read, a run still going ahead of its reply. */
+export function withMessages(
+  record: RunSyncState['messagesByThreadId'],
+  threadId: string,
+  messages: ThreadMessageDto[],
+): RunSyncState['messagesByThreadId'] {
+  return { ...record, [threadId]: messages };
+}
+
+/** The run a `resume` answer carries, followed from its last event on. */
+export function activeRunFromSnapshot(
+  snapshot: ChatRunSnapshot,
+): ActiveThreadRun {
+  return {
+    runId: snapshot.runId,
+    prompt: snapshot.userMessage,
+    lastSeq: snapshot.seq,
+    status: snapshot.status,
+    thinking: snapshot.thinking,
+    content: snapshot.content,
+    toolCalls: snapshot.toolCalls.map((tool) => ({ ...tool })),
+  };
+}
+
+function withEntry<T>(
+  record: Record<string, T>,
+  key: string,
+  value: T,
+): Record<string, T> {
+  return { ...record, [key]: value };
+}
+
+function hasReply(message: ThreadMessageDto): boolean {
+  return message.content.length > 0 || (message.toolCalls?.length ?? 0) > 0;
+}
+
+/**
+ * Applies a mid-run event to the run it belongs to. Events of a run are
+ * numbered in order, so a gap in `seq` means the ones in between were lost
+ * with the connection: they are asked for, not skipped over.
+ */
+function streamed(
+  state: RunSyncState,
+  payload: RunAddress,
+  seq: number | undefined,
+  patch: (run: ActiveThreadRun) => ActiveThreadRun,
+): RunEventOutcome {
+  const { threadId } = payload;
+  const run = followedRun(state, payload);
+  if (run === undefined) {
+    return NOTHING;
+  }
+  switch (orderOf(seq, run.lastSeq)) {
+    case 'next':
+      return {
+        state: {
+          activeRunByThreadId: withEntry(state.activeRunByThreadId, threadId, {
+            ...patch(run),
+            lastSeq: seq ?? run.lastSeq,
+          }),
+        },
+        followUp: null,
+      };
+    case 'duplicate':
+      return NOTHING;
+    default:
+      return {
+        state: null,
+        followUp: {
+          kind: 'catchUp',
+          threadId,
+          runId: run.runId,
+          afterSeq: run.lastSeq,
+        },
+      };
+  }
+}
+
+export const runStarted: RunReducer<'chat.run.started'> = (
+  state,
+  payload,
+  seq,
+) => {
+  const { threadId } = payload;
+  const followed = state.activeRunByThreadId[threadId];
+  if (followed?.runId === payload.runId) {
+    // Already being followed, so already counted from its first event.
+    return NOTHING;
+  }
+  const run: ActiveThreadRun = {
+    runId: payload.runId,
+    prompt: payload.userMessage,
+    lastSeq: seq ?? 0,
+    status: 'thinking',
+    thinking: '',
+    content: '',
+    toolCalls: [],
+  };
+  return {
+    state: {
+      messagesByThreadId: withEntry(
+        state.messagesByThreadId,
+        threadId,
+        appendOnce(messagesOf(state, threadId), run.prompt),
+      ),
+      activeRunByThreadId: withEntry(state.activeRunByThreadId, threadId, run),
+      chatErrorByThreadId: withEntry(state.chatErrorByThreadId, threadId, null),
+    },
+    // Another run was being followed: how it ended is only in the Thread's
+    // messages.
+    followUp: followed === undefined ? null : { kind: 'reload', threadId },
+  };
+};
+
+export const thinkingDelta: RunReducer<'chat.thinking.delta'> = (
+  state,
+  payload,
+  seq,
+) =>
+  streamed(state, payload, seq, (run) => ({
+    ...run,
+    status: 'thinking',
+    thinking: run.thinking + payload.delta,
+  }));
+
+export const textDelta: RunReducer<'chat.text.delta'> = (
+  state,
+  payload,
+  seq,
+) =>
+  streamed(state, payload, seq, (run) => ({
+    ...run,
+    status: 'streaming',
+    content: run.content + payload.delta,
+  }));
+
+export const toolStarted: RunReducer<'chat.tool.started'> = (
+  state,
+  payload,
+  seq,
+) =>
+  streamed(state, payload, seq, (run) => ({
+    ...run,
+    toolCalls: [
+      ...run.toolCalls,
+      {
+        id: payload.toolCallId,
+        name: payload.name,
+        status: 'running',
+        summary: payload.summary,
+        ...(payload.input !== undefined ? { input: payload.input } : {}),
+      },
+    ],
+  }));
+
+export const toolCompleted: RunReducer<'chat.tool.completed'> = (
+  state,
+  payload,
+  seq,
+) =>
+  streamed(state, payload, seq, (run) => ({
+    ...run,
+    toolCalls: run.toolCalls.map((tool) =>
+      tool.id === payload.toolCallId ? settledToolCall(tool, payload) : tool,
+    ),
+  }));
+
+function settledToolCall(
+  tool: ToolCallProjection,
+  payload: WsEventMap['chat.tool.completed'],
+): ToolCallProjection {
+  return {
+    ...tool,
+    status: payload.isError === true ? 'error' : 'completed',
+    summary: payload.summary,
+    ...(payload.output !== undefined ? { output: payload.output } : {}),
+    ...(payload.isError !== undefined ? { isError: payload.isError } : {}),
+  };
+}
+
+/**
+ * Closes the run with the whole message its last event carries. Unlike a delta
+ * that message needs nothing that came before it, so it lands even while
+ * earlier events are still owed.
+ */
+function endRun(
+  state: RunSyncState,
+  payload: RunAddress & { readonly message: ThreadMessageDto },
+  seq: number | undefined,
+): RunEventOutcome {
+  const { threadId } = payload;
+  const run = followedRun(state, payload);
+  if (run === undefined) {
+    // Nothing here streamed this run, so its prompt is not on screen either:
+    // the Thread's messages are read whole rather than its reply alone. While
+    // another run of the Thread is being followed, that run brings them up to
+    // date.
+    return state.activeRunByThreadId[threadId] === undefined
+      ? { state: null, followUp: { kind: 'reload', threadId } }
+      : NOTHING;
+  }
+  if (orderOf(seq, run.lastSeq) === 'duplicate') {
+    return NOTHING;
+  }
+  const messages = messagesOf(state, threadId);
+  const withReply = hasReply(payload.message)
+    ? appendOnce(messages, payload.message)
+    : messages;
+  return {
+    state: {
+      messagesByThreadId: withEntry(
+        state.messagesByThreadId,
+        threadId,
+        withReply,
+      ),
+      activeRunByThreadId: omitKeys(state.activeRunByThreadId, [threadId]),
+    },
+    followUp: null,
+  };
+}
+
+export const runCompleted: RunReducer<'chat.run.completed'> = endRun;
+export const runCancelled: RunReducer<'chat.run.cancelled'> = endRun;
+
+export const runFailed: RunReducer<'chat.run.failed'> = (
+  state,
+  payload,
+  seq,
+) => {
+  const { threadId } = payload;
+  const run = followedRun(state, payload);
+  if (run === undefined || orderOf(seq, run.lastSeq) === 'duplicate') {
+    return NOTHING;
+  }
+  return {
+    state: {
+      activeRunByThreadId: omitKeys(state.activeRunByThreadId, [threadId]),
+      chatErrorByThreadId: withEntry(
+        state.chatErrorByThreadId,
+        threadId,
+        payload.error.message,
+      ),
+    },
+    followUp: null,
+  };
+};

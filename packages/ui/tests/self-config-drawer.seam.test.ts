@@ -207,6 +207,17 @@ function createSelfConfigChannel() {
         content,
         createdAt: new Date().toISOString(),
       };
+      activeSocket?.emitEvent('chat.run.started', {
+        threadId,
+        runId: 'run-1',
+        botId: 'bot-prime',
+        userMessage: {
+          id: `user-${crypto.randomUUID().slice(0, 8)}`,
+          role: 'user',
+          content: 'Update config',
+          createdAt: new Date().toISOString(),
+        },
+      });
       activeSocket?.emitEvent('chat.run.completed', {
         threadId,
         runId: 'run-1',

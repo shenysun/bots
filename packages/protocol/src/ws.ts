@@ -4,6 +4,7 @@ import {
   ExecutionTargetStatusSchema,
   ThreadDtoSchema,
   ThreadMessageDtoSchema,
+  ToolCallProjectionSchema,
   UserDtoSchema,
 } from './domain.js';
 import { ProtocolErrorSchema } from './errors.js';
@@ -97,14 +98,21 @@ export const ThreadsMessagesListResultSchema = z.object({
   messages: z.array(ThreadMessageDtoSchema),
 });
 
+/**
+ * `clientMessageId` makes a send idempotent: resending the same id on the
+ * same Thread returns the original run instead of starting (or rejecting)
+ * another.
+ */
 export const ChatSendParamsSchema = z.object({
   threadId: z.string().min(1),
   content: z.string().trim().min(1).max(32_000),
+  clientMessageId: z.string().trim().min(1).max(128).optional(),
 });
 
 export const ChatSendResultSchema = z.object({
   runId: z.string().min(1),
   threadId: z.string().min(1),
+  deduplicated: z.boolean().optional(),
 });
 
 export const ExecutionStatusGetParamsSchema = z.object({}).optional();
@@ -112,6 +120,88 @@ export const ExecutionStatusGetParamsSchema = z.object({}).optional();
 export const ExecutionStatusGetResultSchema = z.object({
   status: ExecutionTargetStatusSchema,
 });
+
+/** Stops the active run of a Thread; `runId` pins the stop to one run. */
+export const ChatStopParamsSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1).optional(),
+});
+
+/**
+ * `stopped: false` with `runId: null` is the idempotent answer when nothing
+ * is left to stop.
+ */
+export const ChatStopResultSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().nullable(),
+  stopped: z.boolean(),
+});
+
+/**
+ * Attaches a connection to a Thread's run stream. The cursor (`runId` +
+ * `afterSeq`) names the last event the caller has already applied. Run-scoped
+ * events carry a per-run `seq` on the event frame that increases by one from
+ * the first event of the run.
+ */
+export const ThreadsSubscribeParamsSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1).optional(),
+  afterSeq: z.number().int().nonnegative().optional(),
+});
+
+export const ChatRunStatusSchema = z.enum([
+  'running',
+  'completed',
+  'cancelled',
+  'failed',
+]);
+
+export type ChatRunStatus = z.infer<typeof ChatRunStatusSchema>;
+
+/** Full in-memory state of an active run, as of `seq`. */
+export const ChatRunSnapshotSchema = z.object({
+  runId: z.string().min(1),
+  botId: z.string().min(1),
+  userMessage: ThreadMessageDtoSchema,
+  status: z.enum(['thinking', 'streaming']),
+  thinking: z.string(),
+  content: z.string(),
+  toolCalls: z.array(ToolCallProjectionSchema),
+  seq: z.number().int().positive(),
+});
+
+export type ChatRunSnapshot = z.infer<typeof ChatRunSnapshotSchema>;
+
+/**
+ * - `replay`: the events the caller was missing follow right after this
+ *   response, each on its own event frame; `runId` + `toSeq` name the last
+ *   one sent, which is the caller's new cursor. The live stream continues
+ *   while `active`.
+ * - `resume`: nothing is resent; `run` is the run's whole state as of
+ *   `run.seq`, which becomes the caller's new cursor.
+ * - `snapshot`: nothing can be streamed from memory; drop any local run state
+ *   and realign with `threads.messages.list`.
+ */
+export const ThreadsSubscribeResultSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('replay'),
+    threadId: z.string().min(1),
+    runId: z.string().min(1),
+    toSeq: z.number().int().positive(),
+    active: z.boolean(),
+  }),
+  z.object({
+    mode: z.literal('resume'),
+    threadId: z.string().min(1),
+    run: ChatRunSnapshotSchema,
+  }),
+  z.object({
+    mode: z.literal('snapshot'),
+    threadId: z.string().min(1),
+    runId: z.string().nullable(),
+    status: ChatRunStatusSchema.nullable(),
+  }),
+]);
 
 // Typed WS Event Payloads
 export const ConnectionReadyPayloadSchema = z.object({
@@ -196,6 +286,16 @@ export const ChatRunFailedPayloadSchema = z.object({
   error: ProtocolErrorSchema,
 });
 
+/**
+ * Terminal event of a stopped run; `message` holds everything generated
+ * before the stop.
+ */
+export const ChatRunCancelledPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  message: ThreadMessageDtoSchema,
+});
+
 export interface WsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
@@ -229,6 +329,14 @@ export interface WsMethodMap {
     params: Record<string, never>;
     result: z.infer<typeof ExecutionStatusGetResultSchema>;
   };
+  'chat.stop': {
+    params: z.infer<typeof ChatStopParamsSchema>;
+    result: z.infer<typeof ChatStopResultSchema>;
+  };
+  'threads.subscribe': {
+    params: z.infer<typeof ThreadsSubscribeParamsSchema>;
+    result: z.infer<typeof ThreadsSubscribeResultSchema>;
+  };
 }
 
 export type WsMethodName = keyof WsMethodMap;
@@ -247,7 +355,22 @@ export interface WsEventMap {
   'chat.tool.started': z.infer<typeof ChatToolStartedPayloadSchema>;
   'chat.tool.completed': z.infer<typeof ChatToolCompletedPayloadSchema>;
   'chat.run.completed': z.infer<typeof ChatRunCompletedPayloadSchema>;
+  'chat.run.cancelled': z.infer<typeof ChatRunCancelledPayloadSchema>;
   'chat.run.failed': z.infer<typeof ChatRunFailedPayloadSchema>;
 }
 
 export type WsEventName = keyof WsEventMap;
+
+/** Every event scoped to one chat run: the frames that carry a `seq`. */
+export const CHAT_RUN_EVENT_NAMES = [
+  'chat.run.started',
+  'chat.thinking.delta',
+  'chat.text.delta',
+  'chat.tool.started',
+  'chat.tool.completed',
+  'chat.run.completed',
+  'chat.run.cancelled',
+  'chat.run.failed',
+] as const satisfies readonly WsEventName[];
+
+export type ChatRunEventName = (typeof CHAT_RUN_EVENT_NAMES)[number];
