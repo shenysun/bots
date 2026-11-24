@@ -3,15 +3,29 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ThreadMessageDto } from '@bots/protocol';
+import {
+  createSelfConfigMcpServer,
+  createSelfConfigToolDispatcher,
+} from '../mcp/self-config-mcp.js';
 import type { BotsRepository } from '../repositories/types.js';
 import { projectTranscriptToMessages } from '../transcript/projection.js';
 import { BotsSessionStore } from '../transcript/session-store.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
-import { buildBotSystemPrompt, deriveThreadTitle } from './system-prompt.js';
+import {
+  computeAllowedTools,
+  computeDisallowedTools,
+} from './claude-sdk-runner.js';
+import {
+  buildBotSystemPrompt,
+  computeBotConfigFingerprint,
+  deriveThreadTitle,
+} from './system-prompt.js';
 import type { InferenceRunner } from './types.js';
 
 interface ThreadLease {
   threadId: string;
+  botId: string;
+  botConfigFingerprint: string;
   claudeConfigDir: string;
   sdkSessionId: string | null;
   activeRuns: number;
@@ -78,6 +92,13 @@ export class ThreadOrchestrator {
     );
   }
 
+  async releaseLeasesForBot(botId: string): Promise<void> {
+    const matchingThreadIds = [...this.leases.values()]
+      .filter((lease) => lease.botId === botId)
+      .map((lease) => lease.threadId);
+    await Promise.all(matchingThreadIds.map((id) => this.releaseLease(id)));
+  }
+
   async dispose(): Promise<void> {
     const threadIds = [...this.leases.keys()];
     await Promise.all(threadIds.map((id) => this.releaseLease(id)));
@@ -112,8 +133,6 @@ export class ThreadOrchestrator {
           runId,
           userId: input.userId,
           threadId: input.threadId,
-          botId: bot.id,
-          systemPrompt: buildBotSystemPrompt(bot),
           content: input.content,
         }),
       )
@@ -131,24 +150,32 @@ export class ThreadOrchestrator {
 
   private async acquireLease(
     threadId: string,
+    botId: string,
+    botConfigFingerprint: string,
     persistedSessionId: string | null,
   ): Promise<ThreadLease> {
     const existing = this.leases.get(threadId);
     if (existing) {
-      if (existing.idleTimer) {
-        clearTimeout(existing.idleTimer);
-        existing.idleTimer = null;
+      if (existing.botConfigFingerprint !== botConfigFingerprint) {
+        await this.releaseLease(threadId);
+      } else {
+        if (existing.idleTimer) {
+          clearTimeout(existing.idleTimer);
+          existing.idleTimer = null;
+        }
+        if (!existing.sdkSessionId && persistedSessionId) {
+          existing.sdkSessionId = persistedSessionId;
+        }
+        return existing;
       }
-      if (!existing.sdkSessionId && persistedSessionId) {
-        existing.sdkSessionId = persistedSessionId;
-      }
-      return existing;
     }
 
     const rawConfigDir = await mkdtemp(join(tmpdir(), 'bots-claude-cfg-'));
     const canonicalConfigDir = await realpath(rawConfigDir);
     const lease: ThreadLease = {
       threadId,
+      botId,
+      botConfigFingerprint,
       claudeConfigDir: canonicalConfigDir,
       sdkSessionId: persistedSessionId,
       activeRuns: 0,
@@ -175,8 +202,6 @@ export class ThreadOrchestrator {
     runId: string;
     userId: string;
     threadId: string;
-    botId: string;
-    systemPrompt: string;
     content: string;
   }): Promise<void> {
     const latestThread = await this.deps.repository.findThreadByIdForUser(
@@ -187,8 +212,19 @@ export class ThreadOrchestrator {
       return;
     }
 
+    const latestBot = await this.deps.repository.findBotByIdForUser(
+      latestThread.botId,
+      params.userId,
+    );
+    if (!latestBot) {
+      return;
+    }
+
+    const fingerprint = computeBotConfigFingerprint(latestBot);
     const lease = await this.acquireLease(
       params.threadId,
+      latestBot.id,
+      fingerprint,
       latestThread.sdkSessionId,
     );
     lease.activeRuns += 1;
@@ -203,7 +239,7 @@ export class ThreadOrchestrator {
     this.deps.registry.broadcastToUser(params.userId, 'chat.run.started', {
       threadId: params.threadId,
       runId: params.runId,
-      botId: params.botId,
+      botId: latestBot.id,
       userMessage,
     });
 
@@ -211,16 +247,32 @@ export class ThreadOrchestrator {
     const shouldAutoTitle =
       isFirstTurn && latestThread.title === 'New Thread';
 
+    const mutatedBotIds = new Set<string>();
+    const selfConfigCtx = {
+      userId: params.userId,
+      currentBotId: latestBot.id,
+      repository: this.deps.repository,
+      registry: this.deps.registry,
+      onBotMutated: (mutatedBotId: string) => {
+        mutatedBotIds.add(mutatedBotId);
+      },
+    };
+
     try {
       let completedMessage: ThreadMessageDto | null = null;
       const stream = this.deps.runner.runTurn({
         threadId: params.threadId,
+        bot: latestBot,
         userMessage: params.content,
-        systemPrompt: params.systemPrompt,
+        systemPrompt: buildBotSystemPrompt(latestBot),
         model: this.deps.model,
         resumeSessionId: lease.sdkSessionId,
         claudeConfigDir: lease.claudeConfigDir,
         sessionStore: this.deps.sessionStore,
+        disallowedTools: computeDisallowedTools(latestBot.webSearchEnabled),
+        allowedTools: computeAllowedTools(latestBot.webSearchEnabled),
+        selfConfigMcpServer: createSelfConfigMcpServer(selfConfigCtx),
+        selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),
       });
 
       for await (const event of stream) {
@@ -310,11 +362,11 @@ export class ThreadOrchestrator {
           nextTitle,
         );
         const threads = await this.deps.repository.listThreadsByBotId(
-          params.botId,
+          latestBot.id,
           params.userId,
         );
         this.deps.registry.broadcastToUser(params.userId, 'threads.updated', {
-          botId: params.botId,
+          botId: latestBot.id,
           threads,
         });
       }
@@ -342,7 +394,13 @@ export class ThreadOrchestrator {
       });
     } finally {
       lease.activeRuns = Math.max(0, lease.activeRuns - 1);
-      this.scheduleLeaseIdleTimeout(lease);
+      if (mutatedBotIds.size > 0) {
+        await Promise.all(
+          [...mutatedBotIds].map((id) => this.releaseLeasesForBot(id)),
+        );
+      } else {
+        this.scheduleLeaseIdleTimeout(lease);
+      }
     }
   }
 }

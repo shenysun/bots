@@ -1,19 +1,54 @@
 import type { BotDto } from '@bots/protocol';
 
-export function buildBotSystemPrompt(
-  bot: BotDto,
-  memoryNotes: readonly string[] = [],
-): string {
-  const sections = [
-    `# Identity\nYou are "${bot.name}".`,
-    bot.description ? `Description: ${bot.description}` : '',
-    `# Persona & Instructions\n${bot.systemPrompt}`,
-    '# Execution Boundary\nYou are running as a cloud reasoning brain. Local host filesystem and shell tools are disabled.',
-  ].filter((section) => section.length > 0);
+export function computeBotConfigFingerprint(bot: BotDto): string {
+  return JSON.stringify({
+    name: bot.name,
+    description: bot.description,
+    avatar: bot.avatar,
+    systemPrompt: bot.systemPrompt,
+    memoryNotes: bot.memoryNotes,
+    executionEnabled: bot.executionEnabled,
+    webSearchEnabled: bot.webSearchEnabled,
+    targetPreference: bot.targetPreference,
+    updatedAt: bot.updatedAt,
+  });
+}
 
-  if (memoryNotes.length > 0) {
-    const notesBlock = memoryNotes.map((note) => `- ${note}`).join('\n');
-    sections.push(`# Memory Notes\n${notesBlock}`);
+export function buildBotSystemPrompt(bot: BotDto): string {
+  const identityLines = [
+    '# Identity',
+    `You are "${bot.name}" (avatar: ${bot.avatar}, role: ${bot.isDefault ? 'Default Main Bot' : 'Specialist Bot'}).`,
+  ];
+  if (bot.description) {
+    identityLines.push(`Description: ${bot.description}`);
+  }
+
+  const capabilityLines = [
+    '# Capabilities & Execution Policy',
+    `- Remote Execution (executionEnabled): ${bot.executionEnabled ? 'enabled' : 'disabled'}`,
+    `- Web Search & Fetch (webSearchEnabled): ${bot.webSearchEnabled ? 'enabled' : 'disabled'}`,
+    `- Execution Target Preference (targetPreference): ${bot.targetPreference}`,
+    '- Execution Boundary: You are running as a cloud reasoning brain. Local host filesystem and shell tools are disabled.',
+  ];
+
+  const selfConfigLines = [
+    '# Self-Configuration Guidelines',
+    '- You have in-process MCP tools (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`) to evolve yourself or derive new specialist Bots.',
+    '- Always respond naturally in conversation about configuration changes; never render raw configuration forms or inline undo cards.',
+    '- Before deleting any derived Bot with `delete_bot`, you MUST first ask the user for explicit verbal confirmation in conversation. Only pass `userConfirmed: true` after the user explicitly agrees.',
+    '- The default main Bot (`isDefault: true`) CANNOT be deleted. If the user asks to delete the default main Bot, explain that the main entry Bot is protected and offer or execute `reset_self_bot` to restore factory defaults and clear memory notes.',
+  ];
+
+  const sections = [
+    identityLines.join('\n'),
+    `# Persona & Instructions\n${bot.systemPrompt}`,
+    capabilityLines.join('\n'),
+    selfConfigLines.join('\n'),
+  ];
+
+  const trimmedNotes = bot.memoryNotes.trim();
+  if (trimmedNotes.length > 0) {
+    sections.push(`# Memory Notes (Shared Across Threads)\n${trimmedNotes}`);
   }
 
   return sections.join('\n\n');

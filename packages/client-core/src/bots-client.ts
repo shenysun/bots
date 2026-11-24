@@ -9,68 +9,24 @@ import type {
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import {
+  INITIAL_CLIENT_STATE,
+  type ActiveThreadRun,
+  type AuthStatus,
+  type BotsClientOptions,
+  type ClientState,
+} from './bots-client-state.js';
+import {
   createBrowserPlatformBridge,
   type PlatformBridge,
 } from './platform-bridge.js';
-import { WsClient, type WsConnectionStatus } from './ws-client.js';
+import { WsClient } from './ws-client.js';
 
-export type AuthStatus = 'unknown' | 'authenticated' | 'unauthenticated';
-
-export interface ActiveThreadRun {
-  runId: string;
-  status: 'thinking' | 'streaming';
-  thinking: string;
-  content: string;
-  toolCalls: ToolCallProjection[];
-}
-
-export interface ClientState {
-  authStatus: AuthStatus;
-  user: UserDto | null;
-  wsStatus: WsConnectionStatus;
-  bots: BotDto[];
-  selectedBotId: string | null;
-  threadsByBotId: Record<string, ThreadDto[]>;
-  selectedThreadId: string | null;
-  messagesByThreadId: Record<string, ThreadMessageDto[]>;
-  activeRunByThreadId: Record<string, ActiveThreadRun | undefined>;
-  chatErrorByThreadId: Record<string, string | null | undefined>;
-  isLoadingAuth: boolean;
-  isLoadingWorkspace: boolean;
-  authError: string | null;
-  devLoginEnabled: boolean;
-}
-
-export interface BotsClientOptions {
-  baseUrl: string;
-  wsUrl: string;
-  bridge?: PlatformBridge;
-  heartbeatIntervalMs?: number;
-  requestTimeoutMs?: number;
-  baseReconnectDelayMs?: number;
-}
-
-const INITIAL_STATE: ClientState = {
-  authStatus: 'unknown',
-  user: null,
-  wsStatus: 'disconnected',
-  bots: [],
-  selectedBotId: null,
-  threadsByBotId: {},
-  selectedThreadId: null,
-  messagesByThreadId: {},
-  activeRunByThreadId: {},
-  chatErrorByThreadId: {},
-  isLoadingAuth: false,
-  isLoadingWorkspace: false,
-  authError: null,
-  devLoginEnabled: false,
-};
+export type { ActiveThreadRun, AuthStatus, BotsClientOptions, ClientState };
 
 export class BotsClient {
   private readonly auth: AuthClient;
   readonly ws: WsClient;
-  private state: ClientState = INITIAL_STATE;
+  private state: ClientState = INITIAL_CLIENT_STATE;
   private readonly listeners = new Set<(state: ClientState) => void>();
   private readonly unsubscribers: Array<() => void> = [];
 
@@ -93,8 +49,33 @@ export class BotsClient {
       this.ws.onStatusChange((wsStatus) => {
         this.updateState({ wsStatus });
       }),
+      this.ws.onEvent('bots.created', (payload) => {
+        const exists = this.state.bots.some((b) => b.id === payload.bot.id);
+        const nextBots = exists
+          ? this.state.bots.map((b) =>
+              b.id === payload.bot.id ? payload.bot : b,
+            )
+          : [...this.state.bots, payload.bot];
+        const existingThreads =
+          this.state.threadsByBotId[payload.bot.id] ?? [];
+        const hasInitialThread = existingThreads.some(
+          (t) => t.id === payload.initialThread.id,
+        );
+        this.updateState({
+          bots: nextBots,
+          threadsByBotId: {
+            ...this.state.threadsByBotId,
+            [payload.bot.id]: hasInitialThread
+              ? existingThreads
+              : [payload.initialThread, ...existingThreads],
+          },
+        });
+      }),
       this.ws.onEvent('bots.updated', (payload) => {
         this.applyBotsList(payload.bots);
+      }),
+      this.ws.onEvent('bots.deleted', (payload) => {
+        this.applyBotDeleted(payload.botId);
       }),
       this.ws.onEvent('threads.updated', (payload) => {
         const nextSelectedThreadId =
@@ -496,6 +477,33 @@ export class BotsClient {
 
     if (currentSelected && !this.state.messagesByThreadId[currentSelected]) {
       await this.loadThreadMessages(currentSelected).catch(() => undefined);
+    }
+  }
+
+  private applyBotDeleted(botId: string): void {
+    const nextBots = this.state.bots.filter((b) => b.id !== botId);
+    const { [botId]: _removedThreads, ...restThreadsByBot } =
+      this.state.threadsByBotId;
+    const wasSelected = this.state.selectedBotId === botId;
+    const nextSelectedBotId = wasSelected
+      ? (nextBots.find((b) => b.isDefault)?.id ?? nextBots[0]?.id ?? null)
+      : this.state.selectedBotId;
+    const nextThreads = nextSelectedBotId
+      ? (restThreadsByBot[nextSelectedBotId] ?? [])
+      : [];
+    const nextSelectedThreadId = wasSelected
+      ? (nextThreads[0]?.id ?? null)
+      : this.state.selectedThreadId;
+
+    this.updateState({
+      bots: nextBots,
+      threadsByBotId: restThreadsByBot,
+      selectedBotId: nextSelectedBotId,
+      selectedThreadId: nextSelectedThreadId,
+    });
+
+    if (wasSelected && nextSelectedBotId && !restThreadsByBot[nextSelectedBotId]) {
+      void this.loadThreadsForBot(nextSelectedBotId).catch(() => undefined);
     }
   }
 

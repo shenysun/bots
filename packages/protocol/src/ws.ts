@@ -112,8 +112,17 @@ export const ConnectionReadyPayloadSchema = z.object({
   connectionId: z.string().min(1),
 });
 
+export const BotsCreatedPayloadSchema = z.object({
+  bot: BotDtoSchema,
+  initialThread: ThreadDtoSchema,
+});
+
 export const BotsUpdatedPayloadSchema = z.object({
   bots: z.array(BotDtoSchema),
+});
+
+export const BotsDeletedPayloadSchema = z.object({
+  botId: z.string().min(1),
 });
 
 export const ThreadsUpdatedPayloadSchema = z.object({
@@ -210,7 +219,9 @@ export type WsMethodName = keyof WsMethodMap;
 
 export interface WsEventMap {
   'connection.ready': z.infer<typeof ConnectionReadyPayloadSchema>;
+  'bots.created': z.infer<typeof BotsCreatedPayloadSchema>;
   'bots.updated': z.infer<typeof BotsUpdatedPayloadSchema>;
+  'bots.deleted': z.infer<typeof BotsDeletedPayloadSchema>;
   'threads.updated': z.infer<typeof ThreadsUpdatedPayloadSchema>;
   'session.revoked': z.infer<typeof SessionRevokedPayloadSchema>;
   'chat.run.started': z.infer<typeof ChatRunStartedPayloadSchema>;

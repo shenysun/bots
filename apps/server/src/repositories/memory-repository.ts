@@ -1,10 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { BotDto, ThreadDto } from '@bots/protocol';
 import {
+  buildResetBotValues,
+  DEFAULT_BOT_CAPABILITIES,
+  DEFAULT_PRIME_BOT_CONFIG,
+} from './bot-defaults.js';
+import {
   DefaultBotProtectedError,
   EmailAlreadyExistsError,
   type AuthSessionRecord,
   type BotsRepository,
+  type BotUpdatePatch,
+  type CreateDerivedBotInput,
+  type CreateDerivedBotResult,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type ThreadRecord,
@@ -67,12 +75,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     const defaultBot: StoredBot = {
       id: botId,
       userId,
-      name: 'Prime',
-      description:
-        'Your personal main Bot. Ask me anything or tell me how to evolve.',
-      avatar: 'sparkles',
-      systemPrompt:
-        'You are Prime, the user’s default personal Bot. Be concise, helpful, and collaborative.',
+      ...DEFAULT_PRIME_BOT_CONFIG,
       isDefault: true,
       deletedAt: null,
       createdAt: nowIso,
@@ -179,6 +182,109 @@ export class InMemoryBotsRepository implements BotsRepository {
       return null;
     }
     const { deletedAt: _del, ...dto } = bot;
+    return dto;
+  }
+
+  async createDerivedBotWithInitialThread(
+    input: CreateDerivedBotInput,
+  ): Promise<CreateDerivedBotResult> {
+    const nowIso = new Date().toISOString();
+    const botId = randomUUID();
+    const threadId = randomUUID();
+
+    const storedBot: StoredBot = {
+      id: botId,
+      userId: input.userId,
+      name: input.name,
+      description: input.description ?? '',
+      avatar: input.avatar ?? 'bot',
+      systemPrompt: input.systemPrompt,
+      memoryNotes: input.memoryNotes ?? DEFAULT_BOT_CAPABILITIES.memoryNotes,
+      executionEnabled:
+        input.executionEnabled ?? DEFAULT_BOT_CAPABILITIES.executionEnabled,
+      webSearchEnabled:
+        input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
+      targetPreference:
+        input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
+      isDefault: false,
+      deletedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const initialThread: StoredThread = {
+      id: threadId,
+      botId,
+      userId: input.userId,
+      title: input.initialThreadTitle ?? 'New Thread',
+      sdkSessionId: null,
+      deletedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    this.botsById.set(botId, storedBot);
+    this.threadsById.set(threadId, initialThread);
+
+    const { deletedAt: _bDel, ...botDto } = storedBot;
+    const { deletedAt: _tDel, sdkSessionId: _tSdk, ...threadDto } = initialThread;
+    return { bot: botDto, initialThread: threadDto };
+  }
+
+  async updateBot(
+    botId: string,
+    userId: string,
+    patch: BotUpdatePatch,
+  ): Promise<BotDto | null> {
+    const existing = this.botsById.get(botId);
+    if (!existing || existing.userId !== userId || existing.deletedAt !== null) {
+      return null;
+    }
+    const updated: StoredBot = {
+      ...existing,
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.description !== undefined
+        ? { description: patch.description }
+        : {}),
+      ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+      ...(patch.systemPrompt !== undefined
+        ? { systemPrompt: patch.systemPrompt }
+        : {}),
+      ...(patch.memoryNotes !== undefined
+        ? { memoryNotes: patch.memoryNotes }
+        : {}),
+      ...(patch.executionEnabled !== undefined
+        ? { executionEnabled: patch.executionEnabled }
+        : {}),
+      ...(patch.webSearchEnabled !== undefined
+        ? { webSearchEnabled: patch.webSearchEnabled }
+        : {}),
+      ...(patch.targetPreference !== undefined
+        ? { targetPreference: patch.targetPreference }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    this.botsById.set(botId, updated);
+    const { deletedAt: _del, ...dto } = updated;
+    return dto;
+  }
+
+  async resetBotToDefaults(
+    botId: string,
+    userId: string,
+  ): Promise<BotDto | null> {
+    const existing = this.botsById.get(botId);
+    if (!existing || existing.userId !== userId || existing.deletedAt !== null) {
+      return null;
+    }
+    const defaults = buildResetBotValues(existing.isDefault);
+    const updated: StoredBot = {
+      ...existing,
+      ...defaults,
+      updatedAt: new Date().toISOString(),
+    };
+    this.botsById.set(botId, updated);
+    const { deletedAt: _del, ...dto } = updated;
     return dto;
   }
 

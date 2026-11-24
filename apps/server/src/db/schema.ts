@@ -54,6 +54,12 @@ export const botsBots = botsTable(
     description: varchar('description', { length: 500 }).notNull(),
     avatar: varchar('avatar', { length: 64 }).notNull(),
     systemPrompt: text('system_prompt').notNull(),
+    memoryNotes: text('memory_notes').notNull(),
+    executionEnabled: boolean('execution_enabled').notNull().default(true),
+    webSearchEnabled: boolean('web_search_enabled').notNull().default(true),
+    targetPreference: varchar('target_preference', { length: 32 })
+      .notNull()
+      .default('auto'),
     isDefault: boolean('is_default').notNull().default(false),
     deletedAt: timestamp('deleted_at', { fsp: 3 }),
     createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),

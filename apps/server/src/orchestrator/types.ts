@@ -1,4 +1,6 @@
-import type { ThreadMessageDto } from '@bots/protocol';
+import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
+import type { BotDto, ThreadMessageDto } from '@bots/protocol';
+import type { SelfConfigToolDispatcher } from '../mcp/self-config-mcp.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
 
 export type InferenceStreamEvent =
@@ -24,12 +26,17 @@ export type InferenceStreamEvent =
 
 export interface InferenceRunRequest {
   threadId: string;
+  bot: BotDto;
   userMessage: string;
   systemPrompt: string;
   model: string;
   resumeSessionId: string | null;
   claudeConfigDir: string;
   sessionStore: BotsSessionStore;
+  disallowedTools: readonly string[];
+  allowedTools: readonly string[];
+  selfConfigMcpServer: McpSdkServerConfigWithInstance;
+  selfConfigTools: SelfConfigToolDispatcher;
   signal?: AbortSignal;
 }
 

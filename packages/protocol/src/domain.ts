@@ -9,6 +9,41 @@ export const UserDtoSchema = z.object({
 
 export type UserDto = z.infer<typeof UserDtoSchema>;
 
+export const TargetPreferenceSchema = z.enum([
+  'auto',
+  'cloud_only',
+  'prefer_desktop',
+]);
+
+export type TargetPreference = z.infer<typeof TargetPreferenceSchema>;
+
+export const ExecutionTargetKindSchema = z.enum([
+  'cloud_sandbox',
+  'desktop_host',
+]);
+
+export type ExecutionTargetKind = z.infer<typeof ExecutionTargetKindSchema>;
+
+export const ExecutionTargetStatusCodeSchema = z.enum([
+  'uninitialized',
+  'sleeping',
+  'ready',
+  'connected',
+  'offline',
+]);
+
+export type ExecutionTargetStatusCode = z.infer<
+  typeof ExecutionTargetStatusCodeSchema
+>;
+
+export const ExecutionTargetStatusSchema = z.object({
+  kind: ExecutionTargetKindSchema,
+  status: ExecutionTargetStatusCodeSchema,
+  label: z.string().min(1).max(120),
+});
+
+export type ExecutionTargetStatus = z.infer<typeof ExecutionTargetStatusSchema>;
+
 export const BotDtoSchema = z.object({
   id: z.string().min(1),
   userId: z.string().min(1),
@@ -16,6 +51,10 @@ export const BotDtoSchema = z.object({
   description: z.string().max(500),
   avatar: z.string().min(1).max(64),
   systemPrompt: z.string(),
+  memoryNotes: z.string(),
+  executionEnabled: z.boolean(),
+  webSearchEnabled: z.boolean(),
+  targetPreference: TargetPreferenceSchema,
   isDefault: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),

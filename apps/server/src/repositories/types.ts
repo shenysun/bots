@@ -1,4 +1,15 @@
 import type { BotDto, ThreadDto, UserDto } from '@bots/protocol';
+import type {
+  BotUpdatePatch,
+  CreateDerivedBotInput,
+  CreateDerivedBotResult,
+} from './bot-defaults.js';
+
+export type {
+  BotUpdatePatch,
+  CreateDerivedBotInput,
+  CreateDerivedBotResult,
+};
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
@@ -68,6 +79,15 @@ export interface BotsRepository {
 
   listBotsByUserId(userId: string): Promise<BotDto[]>;
   findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null>;
+  createDerivedBotWithInitialThread(
+    input: CreateDerivedBotInput,
+  ): Promise<CreateDerivedBotResult>;
+  updateBot(
+    botId: string,
+    userId: string,
+    patch: BotUpdatePatch,
+  ): Promise<BotDto | null>;
+  resetBotToDefaults(botId: string, userId: string): Promise<BotDto | null>;
   listThreadsByBotId(botId: string, userId: string): Promise<ThreadDto[]>;
   createThread(input: {
     botId: string;

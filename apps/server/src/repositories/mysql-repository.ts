@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull } from 'drizzle-orm';
 import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import mysql from 'mysql2/promise';
 import type { BotDto, ThreadDto } from '@bots/protocol';
@@ -7,14 +7,28 @@ import {
   botsAuthSessions,
   botsBots,
   botsThreads,
-  botsTranscriptEntries,
   botsUsers,
 } from '../db/schema.js';
+import {
+  buildResetBotValues,
+  DEFAULT_BOT_CAPABILITIES,
+  DEFAULT_PRIME_BOT_CONFIG,
+} from './bot-defaults.js';
+import {
+  toBotDto,
+  toThreadDto,
+  toThreadRecord,
+  toUserRecord,
+} from './mappers.js';
+import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
   DefaultBotProtectedError,
   EmailAlreadyExistsError,
   type AuthSessionRecord,
   type BotsRepository,
+  type BotUpdatePatch,
+  type CreateDerivedBotInput,
+  type CreateDerivedBotResult,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type ThreadRecord,
@@ -22,55 +36,15 @@ import {
   type UserRecord,
 } from './types.js';
 
-function toUserRecord(row: typeof botsUsers.$inferSelect): UserRecord {
-  return {
-    id: row.id,
-    email: row.email,
-    passwordHash: row.passwordHash,
-    displayName: row.displayName,
-    createdAt: row.createdAt.toISOString(),
-  };
-}
-
-function toBotDto(row: typeof botsBots.$inferSelect): BotDto {
-  return {
-    id: row.id,
-    userId: row.userId,
-    name: row.name,
-    description: row.description,
-    avatar: row.avatar,
-    systemPrompt: row.systemPrompt,
-    isDefault: row.isDefault,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-function toThreadDto(row: typeof botsThreads.$inferSelect): ThreadDto {
-  return {
-    id: row.id,
-    botId: row.botId,
-    userId: row.userId,
-    title: row.title,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-function toThreadRecord(row: typeof botsThreads.$inferSelect): ThreadRecord {
-  return {
-    ...toThreadDto(row),
-    sdkSessionId: row.sdkSessionId ?? null,
-  };
-}
-
 export class MySqlBotsRepository implements BotsRepository {
   private readonly pool: mysql.Pool;
   private readonly db: MySql2Database;
+  private readonly transcript: MySqlTranscriptHelpers;
 
   constructor(mysqlUrl: string) {
     this.pool = mysql.createPool(mysqlUrl);
     this.db = drizzle(this.pool);
+    this.transcript = new MySqlTranscriptHelpers(this.db);
   }
 
   async createUserWithDefaultBotAndThread(
@@ -106,12 +80,7 @@ export class MySqlBotsRepository implements BotsRepository {
         const defaultBotRow = {
           id: botId,
           userId,
-          name: 'Prime',
-          description:
-            'Your personal main Bot. Ask me anything or tell me how to evolve.',
-          avatar: 'sparkles',
-          systemPrompt:
-            'You are Prime, the user’s default personal Bot. Be concise, helpful, and collaborative.',
+          ...DEFAULT_PRIME_BOT_CONFIG,
           isDefault: true,
           deletedAt: null,
           createdAt: now,
@@ -251,6 +220,135 @@ export class MySqlBotsRepository implements BotsRepository {
       )
       .limit(1);
     return rows[0] ? toBotDto(rows[0]) : null;
+  }
+
+  async createDerivedBotWithInitialThread(
+    input: CreateDerivedBotInput,
+  ): Promise<CreateDerivedBotResult> {
+    const now = new Date();
+    const botId = randomUUID();
+    const threadId = randomUUID();
+
+    return this.db.transaction(async (tx) => {
+      const botRow = {
+        id: botId,
+        userId: input.userId,
+        name: input.name,
+        description: input.description ?? '',
+        avatar: input.avatar ?? 'bot',
+        systemPrompt: input.systemPrompt,
+        memoryNotes: input.memoryNotes ?? DEFAULT_BOT_CAPABILITIES.memoryNotes,
+        executionEnabled:
+          input.executionEnabled ?? DEFAULT_BOT_CAPABILITIES.executionEnabled,
+        webSearchEnabled:
+          input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
+        targetPreference:
+          input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
+        isDefault: false,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await tx.insert(botsBots).values(botRow);
+
+      const threadRow = {
+        id: threadId,
+        botId,
+        userId: input.userId,
+        title: input.initialThreadTitle ?? 'New Thread',
+        sdkSessionId: null,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await tx.insert(botsThreads).values(threadRow);
+
+      return {
+        bot: toBotDto(botRow),
+        initialThread: toThreadDto(threadRow),
+      };
+    });
+  }
+
+  async updateBot(
+    botId: string,
+    userId: string,
+    patch: BotUpdatePatch,
+  ): Promise<BotDto | null> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+      const existing = rows[0];
+      if (!existing) {
+        return null;
+      }
+      const now = new Date();
+      const nextValues = {
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.description !== undefined
+          ? { description: patch.description }
+          : {}),
+        ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+        ...(patch.systemPrompt !== undefined
+          ? { systemPrompt: patch.systemPrompt }
+          : {}),
+        ...(patch.memoryNotes !== undefined
+          ? { memoryNotes: patch.memoryNotes }
+          : {}),
+        ...(patch.executionEnabled !== undefined
+          ? { executionEnabled: patch.executionEnabled }
+          : {}),
+        ...(patch.webSearchEnabled !== undefined
+          ? { webSearchEnabled: patch.webSearchEnabled }
+          : {}),
+        ...(patch.targetPreference !== undefined
+          ? { targetPreference: patch.targetPreference }
+          : {}),
+        updatedAt: now,
+      };
+      await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
+      return toBotDto({ ...existing, ...nextValues });
+    });
+  }
+
+  async resetBotToDefaults(
+    botId: string,
+    userId: string,
+  ): Promise<BotDto | null> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+      const existing = rows[0];
+      if (!existing) {
+        return null;
+      }
+      const now = new Date();
+      const defaults = buildResetBotValues(existing.isDefault);
+      const nextValues = {
+        ...defaults,
+        updatedAt: now,
+      };
+      await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
+      return toBotDto({ ...existing, ...nextValues });
+    });
   }
 
   async listThreadsByBotId(botId: string, userId: string): Promise<ThreadDto[]> {
@@ -414,105 +512,31 @@ export class MySqlBotsRepository implements BotsRepository {
     subpath: string;
     entries: TranscriptEntryInsert[];
   }): Promise<void> {
-    if (input.entries.length === 0) {
-      return;
-    }
-    const now = new Date();
-    await this.db.transaction(async (tx) => {
-      for (const entry of input.entries) {
-        await tx
-          .insert(botsTranscriptEntries)
-          .values({
-            projectKey: input.projectKey,
-            sessionId: input.sessionId,
-            subpath: input.subpath,
-            entryType: entry.entryType,
-            entryKey: entry.entryKey,
-            entryJson: entry.entryJson,
-            createdAt: now,
-          })
-          .onDuplicateKeyUpdate({
-            set: {
-              entryJson: sql`entry_json`,
-            },
-          });
-      }
-    });
+    return this.transcript.appendEntries(input);
   }
 
   async loadTranscriptEntries(input: {
     sessionId: string;
     subpath: string;
   }): Promise<string[] | null> {
-    const rows = await this.db
-      .select({ entryJson: botsTranscriptEntries.entryJson })
-      .from(botsTranscriptEntries)
-      .where(
-        and(
-          eq(botsTranscriptEntries.sessionId, input.sessionId),
-          eq(botsTranscriptEntries.subpath, input.subpath),
-        ),
-      )
-      .orderBy(asc(botsTranscriptEntries.id));
-
-    if (rows.length === 0) {
-      return null;
-    }
-    return rows.map((row) => row.entryJson);
+    return this.transcript.loadEntries(input);
   }
 
   async listTranscriptSubkeys(sessionId: string): Promise<string[]> {
-    const rows = await this.db
-      .selectDistinct({ subpath: botsTranscriptEntries.subpath })
-      .from(botsTranscriptEntries)
-      .where(
-        and(
-          eq(botsTranscriptEntries.sessionId, sessionId),
-          ne(botsTranscriptEntries.subpath, ''),
-        ),
-      )
-      .orderBy(asc(botsTranscriptEntries.subpath));
-    return rows.map((row) => row.subpath);
+    return this.transcript.listSubkeys(sessionId);
   }
 
   async listTranscriptSessions(
     projectKey: string,
   ): Promise<Array<{ sessionId: string; mtime: number }>> {
-    const rows = await this.db
-      .select({
-        sessionId: botsTranscriptEntries.sessionId,
-        maxCreatedAt: sql<Date>`MAX(${botsTranscriptEntries.createdAt})`,
-      })
-      .from(botsTranscriptEntries)
-      .where(
-        and(
-          eq(botsTranscriptEntries.projectKey, projectKey),
-          eq(botsTranscriptEntries.subpath, ''),
-        ),
-      )
-      .groupBy(botsTranscriptEntries.sessionId);
-
-    return rows.map((row) => ({
-      sessionId: row.sessionId,
-      mtime:
-        row.maxCreatedAt instanceof Date
-          ? Math.floor(row.maxCreatedAt.getTime())
-          : Math.floor(new Date(row.maxCreatedAt).getTime()),
-    }));
+    return this.transcript.listSessions(projectKey);
   }
 
   async deleteTranscriptEntries(input: {
     sessionId: string;
     subpath: string;
   }): Promise<void> {
-    await this.db
-      .delete(botsTranscriptEntries)
-      .where(
-        and(
-          eq(botsTranscriptEntries.sessionId, input.sessionId),
-          eq(botsTranscriptEntries.subpath, input.subpath),
-        ),
-      );
+    return this.transcript.deleteEntries(input);
   }
 
   async close(): Promise<void> {

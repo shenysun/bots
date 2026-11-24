@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ToolCallProjection } from '@bots/protocol';
+import {
+  SELF_CONFIG_ALLOWED_MCP_TOOLS,
+  SELF_CONFIG_MCP_SERVER_NAME,
+} from '../mcp/self-config-mcp.js';
 import { summarizeToolCall } from '../transcript/projection.js';
 import type {
   InferenceRunRequest,
@@ -8,7 +12,7 @@ import type {
   InferenceStreamEvent,
 } from './types.js';
 
-export const HOST_DISALLOWED_TOOLS = [
+export const BASE_HOST_DISALLOWED_TOOLS = [
   'Bash',
   'Read',
   'Edit',
@@ -17,13 +21,30 @@ export const HOST_DISALLOWED_TOOLS = [
   'Glob',
   'Grep',
   'NotebookEdit',
-  'WebFetch',
-  'WebSearch',
   'TodoWrite',
   'Task',
   'KillShell',
   'BashOutput',
 ] as const;
+
+export const WEB_SEARCH_TOOLS = ['WebFetch', 'WebSearch'] as const;
+
+export const HOST_DISALLOWED_TOOLS = [
+  ...BASE_HOST_DISALLOWED_TOOLS,
+  ...WEB_SEARCH_TOOLS,
+] as const;
+
+export function computeDisallowedTools(webSearchEnabled: boolean): string[] {
+  return webSearchEnabled
+    ? [...BASE_HOST_DISALLOWED_TOOLS]
+    : [...BASE_HOST_DISALLOWED_TOOLS, ...WEB_SEARCH_TOOLS];
+}
+
+export function computeAllowedTools(webSearchEnabled: boolean): string[] {
+  return webSearchEnabled
+    ? [...SELF_CONFIG_ALLOWED_MCP_TOOLS, ...WEB_SEARCH_TOOLS]
+    : [...SELF_CONFIG_ALLOWED_MCP_TOOLS];
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -59,8 +80,12 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
     const options: Options = {
       model: request.model,
       systemPrompt: request.systemPrompt,
-      tools: [],
-      disallowedTools: [...HOST_DISALLOWED_TOOLS],
+      tools: request.bot.webSearchEnabled ? [...WEB_SEARCH_TOOLS] : [],
+      disallowedTools: [...request.disallowedTools],
+      allowedTools: [...request.allowedTools],
+      mcpServers: {
+        [SELF_CONFIG_MCP_SERVER_NAME]: request.selfConfigMcpServer,
+      },
       settingSources: [],
       permissionMode: 'dontAsk',
       includePartialMessages: true,

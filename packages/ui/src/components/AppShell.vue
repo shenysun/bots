@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import type { ClientState } from '@bots/client-core';
 import ChatStage from './ChatStage.vue';
+import ProfileDrawer from './ProfileDrawer.vue';
 import SidebarContent from './SidebarContent.vue';
 
 const props = defineProps<{
@@ -18,6 +19,7 @@ const emit = defineEmits<{
 }>();
 
 const isMobileDrawerOpen = ref(false);
+const isProfileDrawerOpen = ref(false);
 
 const activeBot = computed(
   () => props.state.bots.find((b) => b.id === props.state.selectedBotId) ?? null,
@@ -136,9 +138,14 @@ function handleSendMessage(content: string): void {
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
-        <div class="text-sm font-medium text-white truncate px-2">
+        <button
+          type="button"
+          data-testid="mobile-open-profile-drawer-btn"
+          class="text-sm font-medium text-white truncate px-2 py-1 rounded-lg hover:bg-zinc-900 transition-colors"
+          @click="isProfileDrawerOpen = !isProfileDrawerOpen"
+        >
           {{ activeBot?.name ?? 'Bots' }}
-        </div>
+        </button>
         <div class="w-8" />
       </header>
 
@@ -147,9 +154,14 @@ function handleSendMessage(content: string): void {
         class="hidden md:flex items-center justify-between px-6 h-14 border-b border-white/10 shrink-0"
       >
         <div class="flex items-center gap-3 min-w-0">
-          <h2 class="text-sm font-semibold text-white truncate">
-            {{ activeBot?.name ?? 'Bots' }}
-          </h2>
+          <button
+            type="button"
+            data-testid="open-profile-drawer-btn"
+            class="flex items-center gap-2 rounded-lg px-2 py-1 -ml-2 text-sm font-semibold text-white hover:bg-zinc-900 transition-colors truncate"
+            @click="isProfileDrawerOpen = !isProfileDrawerOpen"
+          >
+            <span class="truncate">{{ activeBot?.name ?? 'Bots' }}</span>
+          </button>
           <span
             v-if="activeBot?.isDefault"
             class="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-300"
@@ -179,5 +191,13 @@ function handleSendMessage(content: string): void {
         @create-thread="handleCreateThread"
       />
     </main>
+
+    <!-- Read-Only Bot Profile Drawer -->
+    <ProfileDrawer
+      :bot="activeBot"
+      :open="isProfileDrawerOpen"
+      :execution-target-status="props.state.executionTargetStatus"
+      @close="isProfileDrawerOpen = false"
+    />
   </div>
 </template>
