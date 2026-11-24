@@ -43,6 +43,7 @@ export interface ThreadOrchestratorOptions {
 
 export class ThreadOrchestrator {
   private readonly leases = new Map<string, ThreadLease>();
+  private readonly releasingLeases = new Map<string, Promise<void>>();
   private readonly threadQueue = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: ThreadOrchestratorOptions) {}
@@ -79,17 +80,41 @@ export class ThreadOrchestrator {
   }
 
   async releaseLease(threadId: string): Promise<void> {
+    const inFlight = this.releasingLeases.get(threadId);
+    if (inFlight) {
+      await inFlight;
+      return;
+    }
+
     const lease = this.leases.get(threadId);
     if (!lease) {
       return;
     }
     if (lease.idleTimer) {
       clearTimeout(lease.idleTimer);
+      lease.idleTimer = null;
     }
-    this.leases.delete(threadId);
-    await rm(lease.claudeConfigDir, { recursive: true, force: true }).catch(
-      () => undefined,
-    );
+
+    const releasePromise = (async () => {
+      try {
+        await rm(lease.claudeConfigDir, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+      } finally {
+        if (this.leases.get(threadId) === lease) {
+          this.leases.delete(threadId);
+        }
+      }
+    })();
+
+    this.releasingLeases.set(threadId, releasePromise);
+    try {
+      await releasePromise;
+    } finally {
+      if (this.releasingLeases.get(threadId) === releasePromise) {
+        this.releasingLeases.delete(threadId);
+      }
+    }
   }
 
   async releaseLeasesForBot(botId: string): Promise<void> {
@@ -154,6 +179,11 @@ export class ThreadOrchestrator {
     botConfigFingerprint: string,
     persistedSessionId: string | null,
   ): Promise<ThreadLease> {
+    const inFlightRelease = this.releasingLeases.get(threadId);
+    if (inFlightRelease) {
+      await inFlightRelease;
+    }
+
     const existing = this.leases.get(threadId);
     if (existing) {
       if (existing.botConfigFingerprint !== botConfigFingerprint) {
@@ -256,6 +286,22 @@ export class ThreadOrchestrator {
       onBotMutated: (mutatedBotId: string) => {
         mutatedBotIds.add(mutatedBotId);
       },
+    };
+
+    let finalized = false;
+    const finalizeLease = async () => {
+      if (finalized) {
+        return;
+      }
+      finalized = true;
+      lease.activeRuns = Math.max(0, lease.activeRuns - 1);
+      if (mutatedBotIds.size > 0) {
+        await Promise.all(
+          [...mutatedBotIds].map((id) => this.releaseLeasesForBot(id)),
+        );
+      } else {
+        this.scheduleLeaseIdleTimeout(lease);
+      }
     };
 
     try {
@@ -371,6 +417,8 @@ export class ThreadOrchestrator {
         });
       }
 
+      await finalizeLease();
+
       this.deps.registry.broadcastToUser(params.userId, 'chat.run.completed', {
         threadId: params.threadId,
         runId: params.runId,
@@ -393,14 +441,7 @@ export class ThreadOrchestrator {
         },
       });
     } finally {
-      lease.activeRuns = Math.max(0, lease.activeRuns - 1);
-      if (mutatedBotIds.size > 0) {
-        await Promise.all(
-          [...mutatedBotIds].map((id) => this.releaseLeasesForBot(id)),
-        );
-      } else {
-        this.scheduleLeaseIdleTimeout(lease);
-      }
+      await finalizeLease();
     }
   }
 }

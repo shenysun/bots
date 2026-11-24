@@ -18,6 +18,7 @@ import type {
   InferenceStreamEvent,
 } from '../src/orchestrator/types.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
+import { MySqlBotsRepository } from '../src/repositories/mysql-repository.js';
 import { DefaultBotProtectedError } from '../src/repositories/types.js';
 
 function createNodePlatformBridge(): PlatformBridge {
@@ -194,12 +195,16 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
   });
 
   it('executes real self-config MCP tools, invalidates leases immediately, toggles webSearch, protects default Bot, and broadcasts to all user clients', async () => {
+    const mysqlUrl = process.env.BOTS_TEST_MYSQL_URL;
     const env = parseServerEnv({
       NODE_ENV: 'test',
       SESSION_SECRET: 'test-secret-value-at-least-16',
       BOTS_THREAD_LEASE_TTL_MS: '60000',
+      ...(mysqlUrl ? { MYSQL_URL: mysqlUrl } : {}),
     });
-    const repository = new InMemoryBotsRepository();
+    const repository = mysqlUrl
+      ? new MySqlBotsRepository(mysqlUrl)
+      : new InMemoryBotsRepository();
     const runner = new SelfConfigProgrammableRunner();
 
     serverCtx = await buildServer({ env, repository, inferenceRunner: runner });
