@@ -1,0 +1,263 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import {
+  LoginRequestSchema,
+  RegisterRequestSchema,
+  type ErrorCode,
+  type UserDto,
+} from '@bots/protocol';
+import { hashPassword, verifyPassword } from '../auth/password.js';
+import { generateSessionToken, hashSessionToken } from '../auth/session-token.js';
+import type { WsTicketStore } from '../auth/ws-ticket-store.js';
+import type { ServerEnv } from '../config/env.js';
+import {
+  EmailAlreadyExistsError,
+  type AuthSessionRecord,
+  type BotsRepository,
+  type UserRecord,
+} from '../repositories/types.js';
+import type { WsConnectionRegistry } from '../ws/gateway.js';
+
+export const SESSION_COOKIE_NAME = 'bots_session';
+
+function toUserDto(user: UserRecord): UserDto {
+  return {
+    id: user.id,
+    email: user.email,
+    displayName: user.displayName,
+    createdAt: user.createdAt,
+  };
+}
+
+function sendHttpError(
+  reply: FastifyReply,
+  status: number,
+  code: ErrorCode,
+  message: string,
+  details?: unknown,
+): FastifyReply {
+  return reply.code(status).send({
+    error: {
+      code,
+      message,
+      ...(details !== undefined ? { details } : {}),
+    },
+  });
+}
+
+function setSessionCookie(
+  reply: FastifyReply,
+  rawToken: string,
+  env: ServerEnv,
+): void {
+  reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: env.NODE_ENV === 'production',
+    maxAge: Math.floor(env.SESSION_TTL_MS / 1000),
+  });
+}
+
+async function resolveSession(
+  request: FastifyRequest,
+  repository: BotsRepository,
+  secret: string,
+): Promise<{ session: AuthSessionRecord; user: UserRecord } | null> {
+  const rawToken = request.cookies?.[SESSION_COOKIE_NAME];
+  if (!rawToken) {
+    return null;
+  }
+  const tokenHash = hashSessionToken(rawToken, secret);
+  const session = await repository.findActiveSessionByTokenHash(tokenHash);
+  if (!session) {
+    return null;
+  }
+  const user = await repository.findUserById(session.userId);
+  if (!user) {
+    return null;
+  }
+  return { session, user };
+}
+
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  deps: {
+    env: ServerEnv;
+    repository: BotsRepository;
+    wsTicketStore: WsTicketStore;
+    registry: WsConnectionRegistry;
+  },
+): void {
+  const { env, repository, wsTicketStore, registry } = deps;
+
+  app.post('/api/auth/register', async (request, reply) => {
+    const parsed = RegisterRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendHttpError(
+        reply,
+        400,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Invalid registration input',
+        parsed.error.issues,
+      );
+    }
+
+    const { email, password, displayName } = parsed.data;
+    const derivedName =
+      displayName ?? (email.split('@')[0]?.slice(0, 100) || 'User');
+    const passwordHash = await hashPassword(password);
+
+    try {
+      const created = await repository.createUserWithDefaultBotAndThread({
+        email,
+        passwordHash,
+        displayName: derivedName,
+      });
+
+      const rawToken = generateSessionToken();
+      const tokenHash = hashSessionToken(rawToken, env.SESSION_SECRET);
+      await repository.createSession({
+        userId: created.user.id,
+        tokenHash,
+        expiresAt: new Date(Date.now() + env.SESSION_TTL_MS),
+      });
+
+      setSessionCookie(reply, rawToken, env);
+      return reply.code(201).send({ user: toUserDto(created.user) });
+    } catch (err) {
+      if (err instanceof EmailAlreadyExistsError) {
+        return sendHttpError(
+          reply,
+          409,
+          'EMAIL_ALREADY_EXISTS',
+          'An account with this email already exists',
+        );
+      }
+      throw err;
+    }
+  });
+
+  app.post('/api/auth/login', async (request, reply) => {
+    const parsed = LoginRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return sendHttpError(
+        reply,
+        400,
+        'VALIDATION_ERROR',
+        parsed.error.issues[0]?.message ?? 'Invalid login input',
+      );
+    }
+
+    const user = await repository.findUserByEmail(parsed.data.email);
+    if (!user) {
+      return sendHttpError(
+        reply,
+        401,
+        'INVALID_CREDENTIALS',
+        'Invalid email or password',
+      );
+    }
+
+    const valid = await verifyPassword(parsed.data.password, user.passwordHash);
+    if (!valid) {
+      return sendHttpError(
+        reply,
+        401,
+        'INVALID_CREDENTIALS',
+        'Invalid email or password',
+      );
+    }
+
+    const rawToken = generateSessionToken();
+    const tokenHash = hashSessionToken(rawToken, env.SESSION_SECRET);
+    await repository.createSession({
+      userId: user.id,
+      tokenHash,
+      expiresAt: new Date(Date.now() + env.SESSION_TTL_MS),
+    });
+
+    setSessionCookie(reply, rawToken, env);
+    return reply.code(200).send({ user: toUserDto(user) });
+  });
+
+  app.post('/api/auth/dev-login', async (_request, reply) => {
+    if (!env.ENABLE_DEV_LOGIN || env.NODE_ENV === 'production') {
+      return sendHttpError(
+        reply,
+        403,
+        'FORBIDDEN',
+        'Development quick login is disabled',
+      );
+    }
+
+    const devEmail = 'dev@bots.local';
+    let user = await repository.findUserByEmail(devEmail);
+    if (!user) {
+      const passwordHash = await hashPassword('dev-account-secret-password');
+      const created = await repository.createUserWithDefaultBotAndThread({
+        email: devEmail,
+        passwordHash,
+        displayName: 'Dev Explorer',
+      });
+      user = created.user;
+    }
+
+    const rawToken = generateSessionToken();
+    const tokenHash = hashSessionToken(rawToken, env.SESSION_SECRET);
+    await repository.createSession({
+      userId: user.id,
+      tokenHash,
+      expiresAt: new Date(Date.now() + env.SESSION_TTL_MS),
+    });
+
+    setSessionCookie(reply, rawToken, env);
+    return reply.code(200).send({ user: toUserDto(user) });
+  });
+
+  app.get('/api/auth/me', async (request, reply) => {
+    const resolved = await resolveSession(
+      request,
+      repository,
+      env.SESSION_SECRET,
+    );
+    if (!resolved) {
+      return sendHttpError(reply, 401, 'UNAUTHORIZED', 'Authentication required');
+    }
+    return reply.code(200).send({ user: toUserDto(resolved.user) });
+  });
+
+  app.post('/api/auth/logout', async (request, reply) => {
+    const resolved = await resolveSession(
+      request,
+      repository,
+      env.SESSION_SECRET,
+    );
+    if (resolved) {
+      await repository.revokeSession(resolved.session.id);
+      registry.revokeSessionConnections(
+        resolved.session.id,
+        'User logged out',
+      );
+    }
+
+    reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    return reply.code(200).send({ ok: true });
+  });
+
+  app.post('/api/auth/ws-ticket', async (request, reply) => {
+    const resolved = await resolveSession(
+      request,
+      repository,
+      env.SESSION_SECRET,
+    );
+    if (!resolved) {
+      return sendHttpError(reply, 401, 'UNAUTHORIZED', 'Authentication required');
+    }
+
+    const issued = wsTicketStore.issue(resolved.user.id, resolved.session.id);
+    return reply.code(200).send({
+      ticket: issued.ticket,
+      expiresAt: issued.expiresAt.toISOString(),
+    });
+  });
+}

@@ -1,0 +1,30 @@
+import { buildServer } from './app.js';
+import { parseServerEnv } from './config/env.js';
+import { MySqlBotsRepository } from './repositories/mysql-repository.js';
+
+async function main(): Promise<void> {
+  const env = parseServerEnv(process.env, { requireMysql: true });
+  if (!env.MYSQL_URL) {
+    throw new Error('MYSQL_URL is required');
+  }
+
+  const repository = new MySqlBotsRepository(env.MYSQL_URL);
+  const { app } = await buildServer({ env, repository });
+
+  const shutdown = async () => {
+    await app.close();
+    process.exit(0);
+  };
+
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
+
+  await app.listen({ port: env.PORT, host: env.HOST });
+}
+
+main().catch((err) => {
+  process.stderr.write(
+    `Failed to start bots-server: ${err instanceof Error ? err.message : String(err)}\n`,
+  );
+  process.exit(1);
+});

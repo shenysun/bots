@@ -1,0 +1,63 @@
+import { z } from 'zod';
+
+const BooleanFlagSchema = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((val) => val === 'true');
+
+const BaseEnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  HOST: z.string().min(1).default('0.0.0.0'),
+  PORT: z.coerce.number().int().min(0).max(65535).default(3000),
+  MYSQL_URL: z
+    .string()
+    .trim()
+    .refine((val) => val.startsWith('mysql://') || val.startsWith('mysql2://'), {
+      message: 'MYSQL_URL must be a valid mysql:// connection string',
+    })
+    .optional(),
+  SESSION_SECRET: z
+    .string()
+    .min(16, 'SESSION_SECRET must be at least 16 characters long'),
+  ENABLE_DEV_LOGIN: BooleanFlagSchema,
+  CORS_ORIGIN: z.string().trim().min(1).optional(),
+  WS_TICKET_TTL_MS: z.coerce.number().int().positive().default(30_000),
+  SESSION_TTL_MS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60 * 1000),
+});
+
+export type ServerEnv = z.infer<typeof BaseEnvSchema>;
+
+export interface ParseServerEnvOptions {
+  requireMysql?: boolean;
+}
+
+export function parseServerEnv(
+  rawEnv: Record<string, string | undefined>,
+  options: ParseServerEnvOptions = {},
+): ServerEnv {
+  const parsed = BaseEnvSchema.superRefine((env, ctx) => {
+    if (options.requireMysql && !env.MYSQL_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['MYSQL_URL'],
+        message: 'MYSQL_URL is required when starting server with MySQL persistence',
+      });
+    }
+    if (env.NODE_ENV === 'production' && env.ENABLE_DEV_LOGIN) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ENABLE_DEV_LOGIN'],
+        message: 'ENABLE_DEV_LOGIN cannot be enabled in production',
+      });
+    }
+  }).safeParse(rawEnv);
+
+  if (!parsed.success) {
+    const formatted = parsed.error.issues
+      .map((issue) => `${issue.path.join('.') || 'env'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid server environment configuration: ${formatted}`);
+  }
+
+  return parsed.data;
+}

@@ -1,0 +1,81 @@
+import {
+  boolean,
+  index,
+  mysqlTableCreator,
+  text,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from 'drizzle-orm/mysql-core';
+
+/**
+ * ADR-0003: Mandatory global `bots_` prefix for all tables,
+ * and `idx_bots_*` / `uq_bots_*` naming for all indexes and unique constraints.
+ */
+export const botsTable = mysqlTableCreator((name) => `bots_${name}`);
+
+export const botsUsers = botsTable(
+  'users',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    email: varchar('email', { length: 255 }).notNull(),
+    passwordHash: varchar('password_hash', { length: 255 }).notNull(),
+    displayName: varchar('display_name', { length: 100 }).notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex('uq_bots_users_email').on(table.email)],
+);
+
+export const botsAuthSessions = botsTable(
+  'auth_sessions',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+    expiresAt: timestamp('expires_at', { fsp: 3 }).notNull(),
+    revokedAt: timestamp('revoked_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_auth_sessions_token_hash').on(table.tokenHash),
+    index('idx_bots_auth_sessions_user_id').on(table.userId),
+  ],
+);
+
+export const botsBots = botsTable(
+  'bots',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    description: varchar('description', { length: 500 }).notNull(),
+    avatar: varchar('avatar', { length: 64 }).notNull(),
+    systemPrompt: text('system_prompt').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    deletedAt: timestamp('deleted_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_bots_user_id').on(table.userId),
+    index('idx_bots_bots_user_default').on(table.userId, table.isDefault),
+  ],
+);
+
+export const botsThreads = botsTable(
+  'threads',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    botId: varchar('bot_id', { length: 36 }).notNull(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    title: varchar('title', { length: 200 }).notNull(),
+    deletedAt: timestamp('deleted_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_threads_bot_id').on(table.botId),
+    index('idx_bots_threads_user_id').on(table.userId),
+  ],
+);

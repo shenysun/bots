@@ -1,0 +1,28 @@
+import { z } from 'zod';
+
+export const ErrorCodeSchema = z.enum([
+  'UNAUTHORIZED',
+  'INVALID_CREDENTIALS',
+  'EMAIL_ALREADY_EXISTS',
+  'SESSION_REVOKED',
+  'INVALID_WS_TICKET',
+  'WS_TICKET_EXPIRED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'VALIDATION_ERROR',
+  'BAD_REQUEST',
+  'CONFLICT',
+  'INTERNAL_ERROR',
+  'NOT_CONNECTED',
+  'REQUEST_TIMEOUT',
+]);
+
+export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
+
+export const ProtocolErrorSchema = z.object({
+  code: ErrorCodeSchema,
+  message: z.string(),
+  details: z.unknown().optional(),
+});
+
+export type ProtocolError = z.infer<typeof ProtocolErrorSchema>;

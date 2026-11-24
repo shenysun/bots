@@ -1,0 +1,166 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { ClientState } from '@bots/client-core';
+import SidebarContent from './SidebarContent.vue';
+
+const props = defineProps<{
+  state: ClientState;
+}>();
+
+const emit = defineEmits<{
+  selectBot: [botId: string];
+  selectThread: [threadId: string];
+  logout: [];
+}>();
+
+const isMobileDrawerOpen = ref(false);
+
+const activeBot = computed(
+  () => props.state.bots.find((b) => b.id === props.state.selectedBotId) ?? null,
+);
+
+const activeThreads = computed(() => {
+  if (!props.state.selectedBotId) return [];
+  return props.state.threadsByBotId[props.state.selectedBotId] ?? [];
+});
+
+const activeThread = computed(
+  () => activeThreads.value.find((t) => t.id === props.state.selectedThreadId) ?? null,
+);
+
+function handleSelectBot(botId: string): void {
+  emit('selectBot', botId);
+  isMobileDrawerOpen.value = false;
+}
+
+function handleSelectThread(threadId: string): void {
+  emit('selectThread', threadId);
+  isMobileDrawerOpen.value = false;
+}
+</script>
+
+<template>
+  <div class="h-dvh w-full overflow-hidden flex bg-zinc-950 text-zinc-100">
+    <!-- Desktop Persistent Sidebar -->
+    <aside class="hidden md:flex md:w-72 md:shrink-0 border-r border-white/10 flex-col">
+      <SidebarContent
+        v-if="props.state.user"
+        :user="props.state.user"
+        :bots="props.state.bots"
+        :selected-bot-id="props.state.selectedBotId"
+        :threads="activeThreads"
+        :selected-thread-id="props.state.selectedThreadId"
+        :ws-status="props.state.wsStatus"
+        @select-bot="handleSelectBot"
+        @select-thread="handleSelectThread"
+        @logout="emit('logout')"
+      />
+    </aside>
+
+    <!-- Mobile Slide-Over Drawer -->
+    <div
+      v-if="isMobileDrawerOpen"
+      data-testid="mobile-drawer-backdrop"
+      class="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs md:hidden"
+      @click="isMobileDrawerOpen = false"
+    />
+    <aside
+      data-testid="mobile-drawer"
+      :data-open="isMobileDrawerOpen ? 'true' : 'false'"
+      class="fixed inset-y-0 left-0 z-50 w-72 border-r border-white/10 bg-zinc-900 transform transition-transform duration-200 ease-out md:hidden pt-[env(safe-area-inset-top)]"
+      :class="isMobileDrawerOpen ? 'translate-x-0' : '-translate-x-full'"
+    >
+      <SidebarContent
+        v-if="props.state.user"
+        :user="props.state.user"
+        :bots="props.state.bots"
+        :selected-bot-id="props.state.selectedBotId"
+        :threads="activeThreads"
+        :selected-thread-id="props.state.selectedThreadId"
+        :ws-status="props.state.wsStatus"
+        :show-close-button="true"
+        @select-bot="handleSelectBot"
+        @select-thread="handleSelectThread"
+        @logout="emit('logout')"
+        @close-drawer="isMobileDrawerOpen = false"
+      />
+    </aside>
+
+    <!-- Main Stage -->
+    <main class="flex-1 min-w-0 flex flex-col h-full">
+      <!-- Mobile Top Bar -->
+      <header
+        class="md:hidden flex items-center justify-between px-4 min-h-14 pt-[env(safe-area-inset-top)] border-b border-white/10 bg-zinc-950/90 shrink-0"
+      >
+        <button
+          type="button"
+          data-testid="mobile-drawer-toggle"
+          aria-label="Open navigation"
+          class="rounded-lg p-2 -ml-2 text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors"
+          @click="isMobileDrawerOpen = !isMobileDrawerOpen"
+        >
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <div class="text-sm font-medium text-white truncate px-2">
+          {{ activeBot?.name ?? 'Bots' }}
+        </div>
+        <div class="w-8" />
+      </header>
+
+      <!-- Desktop Context Header -->
+      <header
+        class="hidden md:flex items-center justify-between px-6 h-14 border-b border-white/10 shrink-0"
+      >
+        <div class="flex items-center gap-3 min-w-0">
+          <h2 class="text-sm font-semibold text-white truncate">
+            {{ activeBot?.name ?? 'Bots' }}
+          </h2>
+          <span
+            v-if="activeBot?.isDefault"
+            class="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-medium text-zinc-300"
+          >
+            Main Bot
+          </span>
+          <span v-if="activeThread" class="text-zinc-600">/</span>
+          <span v-if="activeThread" class="text-xs text-zinc-400 truncate">
+            {{ activeThread.title }}
+          </span>
+        </div>
+      </header>
+
+      <!-- Minimalist Stage Skeleton -->
+      <div
+        class="flex-1 overflow-y-auto px-4 md:px-8 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] flex flex-col items-center justify-center"
+      >
+        <div class="w-full max-w-xl text-center space-y-4">
+          <div
+            class="mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-white/10 flex items-center justify-center text-lg text-zinc-200"
+          >
+            ✦
+          </div>
+          <div class="space-y-1.5">
+            <h3 data-testid="stage-bot-name" class="text-xl font-semibold text-white">
+              {{ activeBot?.name ?? 'Ready' }}
+            </h3>
+            <p class="text-sm text-zinc-400 max-w-md mx-auto">
+              {{
+                activeBot?.description ??
+                'Your personal cloud Bot workspace is connected and ready.'
+              }}
+            </p>
+          </div>
+          <div
+            v-if="activeThread"
+            data-testid="stage-thread-title"
+            class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-zinc-900/80 px-3.5 py-1 text-xs text-zinc-300"
+          >
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span>{{ activeThread.title }}</span>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</template>

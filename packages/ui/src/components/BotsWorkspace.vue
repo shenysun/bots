@@ -1,0 +1,60 @@
+<script setup lang="ts">
+import type { BotsClient } from '@bots/client-core';
+import { useBotsClient } from '../composables/useBotsClient.js';
+import AppShell from './AppShell.vue';
+import AuthView from './AuthView.vue';
+
+const props = defineProps<{
+  client: BotsClient;
+}>();
+
+const state = useBotsClient(props.client);
+
+async function handleLogin(payload: { email: string; password: string }): Promise<void> {
+  await props.client.login(payload).catch(() => undefined);
+}
+
+async function handleRegister(payload: {
+  email: string;
+  password: string;
+  displayName?: string;
+}): Promise<void> {
+  await props.client.register(payload).catch(() => undefined);
+}
+
+async function handleDevLogin(): Promise<void> {
+  await props.client.devQuickLogin().catch(() => undefined);
+}
+
+async function handleLogout(): Promise<void> {
+  await props.client.logout();
+}
+</script>
+
+<template>
+  <div
+    v-if="state.authStatus === 'unknown'"
+    class="min-h-dvh w-full bg-zinc-950 text-zinc-400 flex items-center justify-center text-sm"
+  >
+    Loading workspace...
+  </div>
+
+  <AuthView
+    v-else-if="state.authStatus === 'unauthenticated'"
+    :is-loading="state.isLoadingAuth"
+    :error="state.authError"
+    :dev-login-enabled="state.devLoginEnabled"
+    @login="handleLogin"
+    @register="handleRegister"
+    @dev-login="handleDevLogin"
+    @clear-error="props.client.clearAuthError()"
+  />
+
+  <AppShell
+    v-else
+    :state="state"
+    @select-bot="(id) => props.client.selectBot(id)"
+    @select-thread="(id) => props.client.selectThread(id)"
+    @logout="handleLogout"
+  />
+</template>
