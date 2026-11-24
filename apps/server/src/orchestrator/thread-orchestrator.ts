@@ -1,0 +1,355 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ThreadMessageDto } from '@bots/protocol';
+import type { BotsRepository } from '../repositories/types.js';
+import { projectTranscriptToMessages } from '../transcript/projection.js';
+import { BotsSessionStore } from '../transcript/session-store.js';
+import type { WsConnectionRegistry } from '../ws/gateway.js';
+import { buildBotSystemPrompt, deriveThreadTitle } from './system-prompt.js';
+import type { InferenceRunner } from './types.js';
+
+interface ThreadLease {
+  threadId: string;
+  claudeConfigDir: string;
+  sdkSessionId: string | null;
+  activeRuns: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+}
+
+export interface ThreadOrchestratorOptions {
+  repository: BotsRepository;
+  sessionStore: BotsSessionStore;
+  runner: InferenceRunner;
+  registry: WsConnectionRegistry;
+  model: string;
+  leaseTtlMs: number;
+}
+
+export class ThreadOrchestrator {
+  private readonly leases = new Map<string, ThreadLease>();
+  private readonly threadQueue = new Map<string, Promise<void>>();
+
+  constructor(private readonly deps: ThreadOrchestratorOptions) {}
+
+  getActiveLeaseCount(): number {
+    return this.leases.size;
+  }
+
+  hasActiveLease(threadId: string): boolean {
+    return this.leases.has(threadId);
+  }
+
+  async loadThreadMessages(
+    threadId: string,
+    userId: string,
+  ): Promise<ThreadMessageDto[] | null> {
+    const thread = await this.deps.repository.findThreadByIdForUser(
+      threadId,
+      userId,
+    );
+    if (!thread) {
+      return null;
+    }
+    if (!thread.sdkSessionId) {
+      return [];
+    }
+    const entries = await this.deps.sessionStore.loadMainTranscript(
+      thread.sdkSessionId,
+    );
+    if (!entries) {
+      return [];
+    }
+    return projectTranscriptToMessages(entries);
+  }
+
+  async releaseLease(threadId: string): Promise<void> {
+    const lease = this.leases.get(threadId);
+    if (!lease) {
+      return;
+    }
+    if (lease.idleTimer) {
+      clearTimeout(lease.idleTimer);
+    }
+    this.leases.delete(threadId);
+    await rm(lease.claudeConfigDir, { recursive: true, force: true }).catch(
+      () => undefined,
+    );
+  }
+
+  async dispose(): Promise<void> {
+    const threadIds = [...this.leases.keys()];
+    await Promise.all(threadIds.map((id) => this.releaseLease(id)));
+  }
+
+  async startChatTurn(input: {
+    userId: string;
+    threadId: string;
+    content: string;
+  }): Promise<{ runId: string; threadId: string }> {
+    const thread = await this.deps.repository.findThreadByIdForUser(
+      input.threadId,
+      input.userId,
+    );
+    if (!thread) {
+      throw new ThreadNotFoundError(input.threadId);
+    }
+
+    const bot = await this.deps.repository.findBotByIdForUser(
+      thread.botId,
+      input.userId,
+    );
+    if (!bot) {
+      throw new ThreadNotFoundError(input.threadId);
+    }
+
+    const runId = randomUUID();
+    const prev = this.threadQueue.get(input.threadId) ?? Promise.resolve();
+    const next = prev
+      .then(() =>
+        this.executeTurn({
+          runId,
+          userId: input.userId,
+          threadId: input.threadId,
+          botId: bot.id,
+          systemPrompt: buildBotSystemPrompt(bot),
+          content: input.content,
+        }),
+      )
+      .catch(() => undefined);
+
+    this.threadQueue.set(input.threadId, next);
+    void next.finally(() => {
+      if (this.threadQueue.get(input.threadId) === next) {
+        this.threadQueue.delete(input.threadId);
+      }
+    });
+
+    return { runId, threadId: input.threadId };
+  }
+
+  private async acquireLease(
+    threadId: string,
+    persistedSessionId: string | null,
+  ): Promise<ThreadLease> {
+    const existing = this.leases.get(threadId);
+    if (existing) {
+      if (existing.idleTimer) {
+        clearTimeout(existing.idleTimer);
+        existing.idleTimer = null;
+      }
+      if (!existing.sdkSessionId && persistedSessionId) {
+        existing.sdkSessionId = persistedSessionId;
+      }
+      return existing;
+    }
+
+    const rawConfigDir = await mkdtemp(join(tmpdir(), 'bots-claude-cfg-'));
+    const canonicalConfigDir = await realpath(rawConfigDir);
+    const lease: ThreadLease = {
+      threadId,
+      claudeConfigDir: canonicalConfigDir,
+      sdkSessionId: persistedSessionId,
+      activeRuns: 0,
+      idleTimer: null,
+    };
+    this.leases.set(threadId, lease);
+    return lease;
+  }
+
+  private scheduleLeaseIdleTimeout(lease: ThreadLease): void {
+    if (lease.activeRuns > 0 || !this.leases.has(lease.threadId)) {
+      return;
+    }
+    if (lease.idleTimer) {
+      clearTimeout(lease.idleTimer);
+    }
+    lease.idleTimer = setTimeout(() => {
+      void this.releaseLease(lease.threadId);
+    }, this.deps.leaseTtlMs);
+    lease.idleTimer.unref?.();
+  }
+
+  private async executeTurn(params: {
+    runId: string;
+    userId: string;
+    threadId: string;
+    botId: string;
+    systemPrompt: string;
+    content: string;
+  }): Promise<void> {
+    const latestThread = await this.deps.repository.findThreadByIdForUser(
+      params.threadId,
+      params.userId,
+    );
+    if (!latestThread) {
+      return;
+    }
+
+    const lease = await this.acquireLease(
+      params.threadId,
+      latestThread.sdkSessionId,
+    );
+    lease.activeRuns += 1;
+
+    const userMessage: ThreadMessageDto = {
+      id: randomUUID(),
+      role: 'user',
+      content: params.content,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.deps.registry.broadcastToUser(params.userId, 'chat.run.started', {
+      threadId: params.threadId,
+      runId: params.runId,
+      botId: params.botId,
+      userMessage,
+    });
+
+    const isFirstTurn = latestThread.sdkSessionId === null;
+    const shouldAutoTitle =
+      isFirstTurn && latestThread.title === 'New Thread';
+
+    try {
+      let completedMessage: ThreadMessageDto | null = null;
+      const stream = this.deps.runner.runTurn({
+        threadId: params.threadId,
+        userMessage: params.content,
+        systemPrompt: params.systemPrompt,
+        model: this.deps.model,
+        resumeSessionId: lease.sdkSessionId,
+        claudeConfigDir: lease.claudeConfigDir,
+        sessionStore: this.deps.sessionStore,
+      });
+
+      for await (const event of stream) {
+        switch (event.type) {
+          case 'session_id': {
+            if (event.sessionId !== lease.sdkSessionId) {
+              lease.sdkSessionId = event.sessionId;
+              await this.deps.repository.updateThreadSdkSessionId(
+                params.threadId,
+                params.userId,
+                event.sessionId,
+              );
+            }
+            break;
+          }
+          case 'thinking_delta': {
+            this.deps.registry.broadcastToUser(
+              params.userId,
+              'chat.thinking.delta',
+              {
+                threadId: params.threadId,
+                runId: params.runId,
+                delta: event.delta,
+              },
+            );
+            break;
+          }
+          case 'text_delta': {
+            this.deps.registry.broadcastToUser(
+              params.userId,
+              'chat.text.delta',
+              {
+                threadId: params.threadId,
+                runId: params.runId,
+                delta: event.delta,
+              },
+            );
+            break;
+          }
+          case 'tool_started': {
+            this.deps.registry.broadcastToUser(
+              params.userId,
+              'chat.tool.started',
+              {
+                threadId: params.threadId,
+                runId: params.runId,
+                toolCallId: event.toolCallId,
+                name: event.name,
+                summary: event.summary,
+                ...(event.input !== undefined ? { input: event.input } : {}),
+              },
+            );
+            break;
+          }
+          case 'tool_completed': {
+            this.deps.registry.broadcastToUser(
+              params.userId,
+              'chat.tool.completed',
+              {
+                threadId: params.threadId,
+                runId: params.runId,
+                toolCallId: event.toolCallId,
+                name: event.name,
+                summary: event.summary,
+                ...(event.output !== undefined
+                  ? { output: event.output }
+                  : {}),
+                ...(event.isError !== undefined
+                  ? { isError: event.isError }
+                  : {}),
+              },
+            );
+            break;
+          }
+          case 'completed': {
+            completedMessage = event.message;
+            break;
+          }
+        }
+      }
+
+      if (shouldAutoTitle) {
+        const nextTitle = deriveThreadTitle(params.content);
+        await this.deps.repository.updateThreadTitle(
+          params.threadId,
+          params.userId,
+          nextTitle,
+        );
+        const threads = await this.deps.repository.listThreadsByBotId(
+          params.botId,
+          params.userId,
+        );
+        this.deps.registry.broadcastToUser(params.userId, 'threads.updated', {
+          botId: params.botId,
+          threads,
+        });
+      }
+
+      this.deps.registry.broadcastToUser(params.userId, 'chat.run.completed', {
+        threadId: params.threadId,
+        runId: params.runId,
+        message: completedMessage ?? {
+          id: randomUUID(),
+          role: 'assistant',
+          content: '',
+          createdAt: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Inference turn failed';
+      this.deps.registry.broadcastToUser(params.userId, 'chat.run.failed', {
+        threadId: params.threadId,
+        runId: params.runId,
+        error: {
+          code: 'INTERNAL_ERROR',
+          message,
+        },
+      });
+    } finally {
+      lease.activeRuns = Math.max(0, lease.activeRuns - 1);
+      this.scheduleLeaseIdleTimeout(lease);
+    }
+  }
+}
+
+export class ThreadNotFoundError extends Error {
+  constructor(threadId: string) {
+    super(`Thread not found: ${threadId}`);
+    this.name = 'ThreadNotFoundError';
+  }
+}

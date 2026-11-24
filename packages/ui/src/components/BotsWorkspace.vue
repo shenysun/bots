@@ -29,6 +29,18 @@ async function handleDevLogin(): Promise<void> {
 async function handleLogout(): Promise<void> {
   await props.client.logout();
 }
+async function handleCreateThread(): Promise<void> {
+  if (!state.value.selectedBotId) return;
+  await props.client.createThread(state.value.selectedBotId).catch(() => undefined);
+}
+
+async function handleDeleteThread(threadId: string): Promise<void> {
+  await props.client.deleteThread(threadId).catch(() => undefined);
+}
+
+async function handleSendMessage(threadId: string, content: string): Promise<void> {
+  await props.client.sendMessage(threadId, content).catch(() => undefined);
+}
 </script>
 
 <template>
@@ -53,8 +65,11 @@ async function handleLogout(): Promise<void> {
   <AppShell
     v-else
     :state="state"
-    @select-bot="(id) => props.client.selectBot(id)"
-    @select-thread="(id) => props.client.selectThread(id)"
+    @select-bot="(id) => void props.client.selectBot(id)"
+    @select-thread="(id) => void props.client.selectThread(id)"
+    @create-thread="handleCreateThread"
+    @delete-thread="handleDeleteThread"
+    @send-message="handleSendMessage"
     @logout="handleLogout"
   />
 </template>

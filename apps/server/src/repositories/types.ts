@@ -4,6 +4,16 @@ export interface UserRecord extends UserDto {
   passwordHash: string;
 }
 
+export interface ThreadRecord extends ThreadDto {
+  sdkSessionId: string | null;
+}
+
+export interface TranscriptEntryInsert {
+  entryType: string;
+  entryKey: string | null;
+  entryJson: string;
+}
+
 export interface AuthSessionRecord {
   id: string;
   userId: string;
@@ -59,7 +69,49 @@ export interface BotsRepository {
   listBotsByUserId(userId: string): Promise<BotDto[]>;
   findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null>;
   listThreadsByBotId(botId: string, userId: string): Promise<ThreadDto[]>;
+  createThread(input: {
+    botId: string;
+    userId: string;
+    title?: string;
+  }): Promise<ThreadRecord | null>;
+  findThreadByIdForUser(
+    threadId: string,
+    userId: string,
+  ): Promise<ThreadRecord | null>;
+  updateThreadSdkSessionId(
+    threadId: string,
+    userId: string,
+    sdkSessionId: string,
+  ): Promise<ThreadRecord | null>;
+  updateThreadTitle(
+    threadId: string,
+    userId: string,
+    title: string,
+  ): Promise<ThreadRecord | null>;
+  softDeleteThread(
+    threadId: string,
+    userId: string,
+  ): Promise<{ botId: string; threadId: string } | null>;
   deleteBot(botId: string, userId: string): Promise<boolean>;
+
+  appendTranscriptEntries(input: {
+    projectKey: string;
+    sessionId: string;
+    subpath: string;
+    entries: TranscriptEntryInsert[];
+  }): Promise<void>;
+  loadTranscriptEntries(input: {
+    sessionId: string;
+    subpath: string;
+  }): Promise<string[] | null>;
+  listTranscriptSubkeys(sessionId: string): Promise<string[]>;
+  listTranscriptSessions(
+    projectKey: string,
+  ): Promise<Array<{ sessionId: string; mtime: number }>>;
+  deleteTranscriptEntries(input: {
+    sessionId: string;
+    subpath: string;
+  }): Promise<void>;
 
   close(): Promise<void>;
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import mysql from 'mysql2/promise';
 import type { BotDto, ThreadDto } from '@bots/protocol';
@@ -7,6 +7,7 @@ import {
   botsAuthSessions,
   botsBots,
   botsThreads,
+  botsTranscriptEntries,
   botsUsers,
 } from '../db/schema.js';
 import {
@@ -16,6 +17,8 @@ import {
   type BotsRepository,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type ThreadRecord,
+  type TranscriptEntryInsert,
   type UserRecord,
 } from './types.js';
 
@@ -51,6 +54,13 @@ function toThreadDto(row: typeof botsThreads.$inferSelect): ThreadDto {
     title: row.title,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toThreadRecord(row: typeof botsThreads.$inferSelect): ThreadRecord {
+  return {
+    ...toThreadDto(row),
+    sdkSessionId: row.sdkSessionId ?? null,
   };
 }
 
@@ -114,6 +124,7 @@ export class MySqlBotsRepository implements BotsRepository {
           botId,
           userId,
           title: 'Welcome to Bots',
+          sdkSessionId: null,
           deletedAt: null,
           createdAt: now,
           updatedAt: now,
@@ -257,6 +268,115 @@ export class MySqlBotsRepository implements BotsRepository {
     return rows.map(toThreadDto);
   }
 
+  async createThread(input: {
+    botId: string;
+    userId: string;
+    title?: string;
+  }): Promise<ThreadRecord | null> {
+    const bot = await this.findBotByIdForUser(input.botId, input.userId);
+    if (!bot) {
+      return null;
+    }
+    const now = new Date();
+    const row = {
+      id: randomUUID(),
+      botId: input.botId,
+      userId: input.userId,
+      title: input.title ?? 'New Thread',
+      sdkSessionId: null,
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.db.insert(botsThreads).values(row);
+    return toThreadRecord(row);
+  }
+
+  async findThreadByIdForUser(
+    threadId: string,
+    userId: string,
+  ): Promise<ThreadRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(botsThreads)
+      .where(
+        and(
+          eq(botsThreads.id, threadId),
+          eq(botsThreads.userId, userId),
+          isNull(botsThreads.deletedAt),
+        ),
+      )
+      .limit(1);
+    return rows[0] ? toThreadRecord(rows[0]) : null;
+  }
+
+  async updateThreadSdkSessionId(
+    threadId: string,
+    userId: string,
+    sdkSessionId: string,
+  ): Promise<ThreadRecord | null> {
+    const now = new Date();
+    await this.db
+      .update(botsThreads)
+      .set({ sdkSessionId, updatedAt: now })
+      .where(
+        and(
+          eq(botsThreads.id, threadId),
+          eq(botsThreads.userId, userId),
+          isNull(botsThreads.deletedAt),
+        ),
+      );
+    return this.findThreadByIdForUser(threadId, userId);
+  }
+
+  async updateThreadTitle(
+    threadId: string,
+    userId: string,
+    title: string,
+  ): Promise<ThreadRecord | null> {
+    const now = new Date();
+    await this.db
+      .update(botsThreads)
+      .set({ title, updatedAt: now })
+      .where(
+        and(
+          eq(botsThreads.id, threadId),
+          eq(botsThreads.userId, userId),
+          isNull(botsThreads.deletedAt),
+        ),
+      );
+    return this.findThreadByIdForUser(threadId, userId);
+  }
+
+  async softDeleteThread(
+    threadId: string,
+    userId: string,
+  ): Promise<{ botId: string; threadId: string } | null> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsThreads)
+        .where(
+          and(
+            eq(botsThreads.id, threadId),
+            eq(botsThreads.userId, userId),
+            isNull(botsThreads.deletedAt),
+          ),
+        )
+        .limit(1);
+      const thread = rows[0];
+      if (!thread) {
+        return null;
+      }
+      const now = new Date();
+      await tx
+        .update(botsThreads)
+        .set({ deletedAt: now, updatedAt: now })
+        .where(eq(botsThreads.id, threadId));
+      return { botId: thread.botId, threadId: thread.id };
+    });
+  }
+
   async deleteBot(botId: string, userId: string): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const rows = await tx
@@ -286,6 +406,113 @@ export class MySqlBotsRepository implements BotsRepository {
         .where(eq(botsBots.id, botId));
       return true;
     });
+  }
+
+  async appendTranscriptEntries(input: {
+    projectKey: string;
+    sessionId: string;
+    subpath: string;
+    entries: TranscriptEntryInsert[];
+  }): Promise<void> {
+    if (input.entries.length === 0) {
+      return;
+    }
+    const now = new Date();
+    await this.db.transaction(async (tx) => {
+      for (const entry of input.entries) {
+        await tx
+          .insert(botsTranscriptEntries)
+          .values({
+            projectKey: input.projectKey,
+            sessionId: input.sessionId,
+            subpath: input.subpath,
+            entryType: entry.entryType,
+            entryKey: entry.entryKey,
+            entryJson: entry.entryJson,
+            createdAt: now,
+          })
+          .onDuplicateKeyUpdate({
+            set: {
+              entryJson: sql`entry_json`,
+            },
+          });
+      }
+    });
+  }
+
+  async loadTranscriptEntries(input: {
+    sessionId: string;
+    subpath: string;
+  }): Promise<string[] | null> {
+    const rows = await this.db
+      .select({ entryJson: botsTranscriptEntries.entryJson })
+      .from(botsTranscriptEntries)
+      .where(
+        and(
+          eq(botsTranscriptEntries.sessionId, input.sessionId),
+          eq(botsTranscriptEntries.subpath, input.subpath),
+        ),
+      )
+      .orderBy(asc(botsTranscriptEntries.id));
+
+    if (rows.length === 0) {
+      return null;
+    }
+    return rows.map((row) => row.entryJson);
+  }
+
+  async listTranscriptSubkeys(sessionId: string): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({ subpath: botsTranscriptEntries.subpath })
+      .from(botsTranscriptEntries)
+      .where(
+        and(
+          eq(botsTranscriptEntries.sessionId, sessionId),
+          ne(botsTranscriptEntries.subpath, ''),
+        ),
+      )
+      .orderBy(asc(botsTranscriptEntries.subpath));
+    return rows.map((row) => row.subpath);
+  }
+
+  async listTranscriptSessions(
+    projectKey: string,
+  ): Promise<Array<{ sessionId: string; mtime: number }>> {
+    const rows = await this.db
+      .select({
+        sessionId: botsTranscriptEntries.sessionId,
+        maxCreatedAt: sql<Date>`MAX(${botsTranscriptEntries.createdAt})`,
+      })
+      .from(botsTranscriptEntries)
+      .where(
+        and(
+          eq(botsTranscriptEntries.projectKey, projectKey),
+          eq(botsTranscriptEntries.subpath, ''),
+        ),
+      )
+      .groupBy(botsTranscriptEntries.sessionId);
+
+    return rows.map((row) => ({
+      sessionId: row.sessionId,
+      mtime:
+        row.maxCreatedAt instanceof Date
+          ? Math.floor(row.maxCreatedAt.getTime())
+          : Math.floor(new Date(row.maxCreatedAt).getTime()),
+    }));
+  }
+
+  async deleteTranscriptEntries(input: {
+    sessionId: string;
+    subpath: string;
+  }): Promise<void> {
+    await this.db
+      .delete(botsTranscriptEntries)
+      .where(
+        and(
+          eq(botsTranscriptEntries.sessionId, input.sessionId),
+          eq(botsTranscriptEntries.subpath, input.subpath),
+        ),
+      );
   }
 
   async close(): Promise<void> {

@@ -9,13 +9,20 @@ import {
   type WebSocketLike,
   type WebSocketMessageEventLike,
 } from '@bots/client-core';
-import type { BotDto, ThreadDto, UserDto, WsReqFrame } from '@bots/protocol';
+import type {
+  BotDto,
+  ChatMessageProjection,
+  ThreadDto,
+  UserDto,
+  WsReqFrame,
+} from '@bots/protocol';
 import { BotsWorkspace } from '../src/index.js';
 
 function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
   let currentUser: UserDto | null = null;
   let bots: BotDto[] = [];
   let threadsByBot: Record<string, ThreadDto[]> = {};
+  let messagesByThread: Record<string, ChatMessageProjection[]> = {};
   let activeSocket: InMemoryWs | null = null;
 
   class InMemoryWs implements WebSocketLike {
@@ -30,14 +37,21 @@ function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
         this.readyState = WS_READY_STATE.OPEN;
         this.onopen?.({});
         if (currentUser) {
-          this.onmessage?.({
-            data: JSON.stringify({
-              type: 'event',
-              event: 'connection.ready',
-              payload: { user: currentUser, connectionId: 'conn-1' },
-            }),
+          this.emitEvent('connection.ready', {
+            user: currentUser,
+            connectionId: 'conn-1',
           });
         }
+      });
+    }
+
+    emitEvent(event: string, payload: unknown): void {
+      this.onmessage?.({
+        data: JSON.stringify({
+          type: 'event',
+          event,
+          payload,
+        }),
       });
     }
 
@@ -61,6 +75,106 @@ function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
             ok: true,
             data: { threads: threadsByBot[botId] ?? [] },
           }),
+        });
+      } else if (req.method === 'threads.create') {
+        const params = req.params as { botId: string; title?: string };
+        const now = new Date().toISOString();
+        const created: ThreadDto = {
+          id: `thread-${crypto.randomUUID().slice(0, 8)}`,
+          botId: params.botId,
+          userId: currentUser?.id ?? 'user-1',
+          title: params.title ?? 'New Thread',
+          createdAt: now,
+          updatedAt: now,
+        };
+        threadsByBot = {
+          ...threadsByBot,
+          [params.botId]: [created, ...(threadsByBot[params.botId] ?? [])],
+        };
+        messagesByThread = {
+          ...messagesByThread,
+          [created.id]: [],
+        };
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { thread: created },
+          }),
+        });
+      } else if (req.method === 'threads.delete') {
+        const params = req.params as { threadId: string };
+        let deletedBotId = '';
+        for (const [botId, list] of Object.entries(threadsByBot)) {
+          const found = list.find((t) => t.id === params.threadId);
+          if (found) {
+            deletedBotId = botId;
+            const nextList = list.filter((t) => t.id !== params.threadId);
+            threadsByBot = {
+              ...threadsByBot,
+              [botId]: nextList,
+            };
+            this.emitEvent('threads.updated', {
+              botId,
+              threads: nextList,
+            });
+            break;
+          }
+        }
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { botId: deletedBotId, threadId: params.threadId },
+          }),
+        });
+      } else if (req.method === 'threads.messages.list') {
+        const params = req.params as { threadId: string };
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: {
+              threadId: params.threadId,
+              messages: messagesByThread[params.threadId] ?? [],
+            },
+          }),
+        });
+      } else if (req.method === 'chat.send') {
+        const params = req.params as { threadId: string; content: string };
+        const userMessage: ChatMessageProjection = {
+          id: `user-msg-${crypto.randomUUID().slice(0, 8)}`,
+          role: 'user',
+          content: params.content,
+          createdAt: new Date().toISOString(),
+        };
+        const runId = 'run-stream-1';
+        messagesByThread = {
+          ...messagesByThread,
+          [params.threadId]: [
+            ...(messagesByThread[params.threadId] ?? []),
+            userMessage,
+          ],
+        };
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: {
+              runId,
+              threadId: params.threadId,
+              userMessage,
+            },
+          }),
+        });
+        this.emitEvent('chat.run.started', {
+          threadId: params.threadId,
+          runId,
+          userMessage,
         });
       } else if (req.method === 'system.ping') {
         this.onmessage?.({
@@ -288,6 +402,175 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     expect(client.getState().authStatus).toBe('authenticated');
     expect(client.getState().user?.email).toBe('dev@bots.local');
     expect(wrapper.find('[data-testid="stage-bot-name"]').text()).toBe('Prime');
+
+    wrapper.unmount();
+  });
+
+  it('creates/switches/deletes threads, renders streaming deltas incrementally, and toggles ToolCallCapsule collapse/expand', async () => {
+    const channel = createFakeServerChannel({ devLoginEnabled: true });
+    const client = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: channel.bridge,
+      heartbeatIntervalMs: 0,
+    });
+    clients.push(client);
+
+    const wrapper = mount(BotsWorkspace, {
+      props: { client },
+    });
+
+    await client.initialize();
+    await flushPromises();
+
+    // Quick Dev Login
+    await wrapper.find('[data-testid="dev-login-btn"]').trigger('click');
+    await flushPromises();
+
+    const desktopSidebar = wrapper.find('aside');
+
+    // 1. Create a new Thread via sidebar button
+    await desktopSidebar.find('[data-testid="new-thread-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(desktopSidebar.findAll('[data-testid="thread-item"]')).toHaveLength(2);
+    expect(wrapper.find('[data-testid="stage-thread-title"]').text()).toBe(
+      'New Thread',
+    );
+    const createdThreadId = client.getState().selectedThreadId!;
+
+    // 2. Send a message via composer
+    await wrapper.find('[data-testid="chat-input"]').setValue('Run tool test');
+    await wrapper.find('form').trigger('submit.prevent');
+    await flushPromises();
+
+    expect(wrapper.findAll('[data-testid="user-message"]')).toHaveLength(1);
+    expect(wrapper.find('[data-testid="user-message"]').text()).toContain(
+      'Run tool test',
+    );
+
+    // 3. Emit streaming events incrementally via InMemoryWs
+    const ws = channel.getActiveSocket() as unknown as {
+      emitEvent: (event: string, payload: unknown) => void;
+    };
+    const runId = 'run-stream-1';
+
+    ws.emitEvent('chat.thinking.delta', {
+      threadId: createdThreadId,
+      runId,
+      delta: 'Checking tools...',
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="streaming-turn"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="streaming-thinking"]').text()).toContain(
+      'Checking tools...',
+    );
+
+    ws.emitEvent('chat.tool.started', {
+      threadId: createdThreadId,
+      runId,
+      toolCallId: 'tool-1',
+      name: 'sandbox_exec',
+      summary: 'sandbox_exec: uname -a',
+      input: { command: 'uname -a' },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="tool-capsule"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="tool-capsule-toggle"]').text()).toContain(
+      'sandbox_exec: uname -a',
+    );
+
+    // Incremental text delta typing
+    ws.emitEvent('chat.text.delta', {
+      threadId: createdThreadId,
+      runId,
+      delta: 'Hello ',
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="streaming-text"]').text()).toBe('Hello');
+
+    ws.emitEvent('chat.text.delta', {
+      threadId: createdThreadId,
+      runId,
+      delta: 'world!',
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="streaming-text"]').text()).toBe(
+      'Hello world!',
+    );
+
+    ws.emitEvent('chat.tool.completed', {
+      threadId: createdThreadId,
+      runId,
+      toolCallId: 'tool-1',
+      name: 'sandbox_exec',
+      summary: 'sandbox_exec: uname -a',
+      output: 'Darwin 27.2.0',
+      isError: false,
+    });
+
+    ws.emitEvent('chat.run.completed', {
+      threadId: createdThreadId,
+      runId,
+      message: {
+        id: 'assistant-msg-1',
+        role: 'assistant',
+        content: 'Hello world!',
+        thinking: 'Checking tools...',
+        toolCalls: [
+          {
+            id: 'tool-1',
+            name: 'sandbox_exec',
+            status: 'completed',
+            summary: 'sandbox_exec: uname -a',
+            input: { command: 'uname -a' },
+            output: 'Darwin 27.2.0',
+            isError: false,
+          },
+        ],
+        createdAt: new Date().toISOString(),
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="streaming-turn"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid="assistant-message"]')).toHaveLength(1);
+    expect(wrapper.find('[data-testid="assistant-message"]').text()).toContain(
+      'Hello world!',
+    );
+
+    // 4. ToolCallCapsule is collapsed by default, expands on click, collapses on second click
+    expect(wrapper.find('[data-testid="tool-capsule-details"]').exists()).toBe(
+      false,
+    );
+    await wrapper.find('[data-testid="tool-capsule-toggle"]').trigger('click');
+    expect(wrapper.find('[data-testid="tool-capsule-details"]').exists()).toBe(
+      true,
+    );
+    expect(wrapper.find('[data-testid="tool-capsule-details"]').text()).toContain(
+      'Darwin 27.2.0',
+    );
+    await wrapper.find('[data-testid="tool-capsule-toggle"]').trigger('click');
+    expect(wrapper.find('[data-testid="tool-capsule-details"]').exists()).toBe(
+      false,
+    );
+
+    // 5. Switch to the welcome thread and verify messages isolate per thread
+    const threadItems = desktopSidebar.findAll('[data-testid="thread-item"]');
+    await threadItems[1]!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="stage-thread-title"]').text()).toBe(
+      'Welcome to Bots',
+    );
+    expect(wrapper.findAll('[data-testid="assistant-message"]')).toHaveLength(0);
+
+    // 6. Delete the created thread
+    const deleteButtons = desktopSidebar.findAll('[data-testid="delete-thread-btn"]');
+    await deleteButtons[0]!.trigger('click');
+    await flushPromises();
+    expect(desktopSidebar.findAll('[data-testid="thread-item"]')).toHaveLength(1);
 
     wrapper.unmount();
   });

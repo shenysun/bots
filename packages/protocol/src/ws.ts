@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { BotDtoSchema, ThreadDtoSchema, UserDtoSchema } from './domain.js';
+import {
+  BotDtoSchema,
+  ThreadDtoSchema,
+  ThreadMessageDtoSchema,
+  UserDtoSchema,
+} from './domain.js';
 import { ProtocolErrorSchema } from './errors.js';
 
 export const WsReqFrameSchema = z.object({
@@ -63,6 +68,44 @@ export const ThreadsListResultSchema = z.object({
   threads: z.array(ThreadDtoSchema),
 });
 
+export const ThreadsCreateParamsSchema = z.object({
+  botId: z.string().min(1),
+  title: z.string().trim().min(1).max(200).optional(),
+});
+
+export const ThreadsCreateResultSchema = z.object({
+  thread: ThreadDtoSchema,
+});
+
+export const ThreadsDeleteParamsSchema = z.object({
+  threadId: z.string().min(1),
+});
+
+export const ThreadsDeleteResultSchema = z.object({
+  deleted: z.literal(true),
+  threadId: z.string().min(1),
+  botId: z.string().min(1),
+});
+
+export const ThreadsMessagesListParamsSchema = z.object({
+  threadId: z.string().min(1),
+});
+
+export const ThreadsMessagesListResultSchema = z.object({
+  threadId: z.string().min(1),
+  messages: z.array(ThreadMessageDtoSchema),
+});
+
+export const ChatSendParamsSchema = z.object({
+  threadId: z.string().min(1),
+  content: z.string().trim().min(1).max(32_000),
+});
+
+export const ChatSendResultSchema = z.object({
+  runId: z.string().min(1),
+  threadId: z.string().min(1),
+});
+
 // Typed WS Event Payloads
 export const ConnectionReadyPayloadSchema = z.object({
   user: UserDtoSchema,
@@ -82,6 +125,56 @@ export const SessionRevokedPayloadSchema = z.object({
   reason: z.string(),
 });
 
+export const ChatRunStartedPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  botId: z.string().min(1),
+  userMessage: ThreadMessageDtoSchema,
+});
+
+export const ChatThinkingDeltaPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  delta: z.string(),
+});
+
+export const ChatTextDeltaPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  delta: z.string(),
+});
+
+export const ChatToolStartedPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  toolCallId: z.string().min(1),
+  name: z.string().min(1),
+  summary: z.string(),
+  input: z.unknown().optional(),
+});
+
+export const ChatToolCompletedPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  toolCallId: z.string().min(1),
+  name: z.string().min(1),
+  summary: z.string(),
+  output: z.unknown().optional(),
+  isError: z.boolean().optional(),
+});
+
+export const ChatRunCompletedPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  message: ThreadMessageDtoSchema,
+});
+
+export const ChatRunFailedPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  error: ProtocolErrorSchema,
+});
+
 export interface WsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
@@ -95,6 +188,22 @@ export interface WsMethodMap {
     params: z.infer<typeof ThreadsListParamsSchema>;
     result: z.infer<typeof ThreadsListResultSchema>;
   };
+  'threads.create': {
+    params: z.infer<typeof ThreadsCreateParamsSchema>;
+    result: z.infer<typeof ThreadsCreateResultSchema>;
+  };
+  'threads.delete': {
+    params: z.infer<typeof ThreadsDeleteParamsSchema>;
+    result: z.infer<typeof ThreadsDeleteResultSchema>;
+  };
+  'threads.messages.list': {
+    params: z.infer<typeof ThreadsMessagesListParamsSchema>;
+    result: z.infer<typeof ThreadsMessagesListResultSchema>;
+  };
+  'chat.send': {
+    params: z.infer<typeof ChatSendParamsSchema>;
+    result: z.infer<typeof ChatSendResultSchema>;
+  };
 }
 
 export type WsMethodName = keyof WsMethodMap;
@@ -104,6 +213,13 @@ export interface WsEventMap {
   'bots.updated': z.infer<typeof BotsUpdatedPayloadSchema>;
   'threads.updated': z.infer<typeof ThreadsUpdatedPayloadSchema>;
   'session.revoked': z.infer<typeof SessionRevokedPayloadSchema>;
+  'chat.run.started': z.infer<typeof ChatRunStartedPayloadSchema>;
+  'chat.thinking.delta': z.infer<typeof ChatThinkingDeltaPayloadSchema>;
+  'chat.text.delta': z.infer<typeof ChatTextDeltaPayloadSchema>;
+  'chat.tool.started': z.infer<typeof ChatToolStartedPayloadSchema>;
+  'chat.tool.completed': z.infer<typeof ChatToolCompletedPayloadSchema>;
+  'chat.run.completed': z.infer<typeof ChatRunCompletedPayloadSchema>;
+  'chat.run.failed': z.infer<typeof ChatRunFailedPayloadSchema>;
 }
 
 export type WsEventName = keyof WsEventMap;

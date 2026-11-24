@@ -7,6 +7,8 @@ import {
   type BotsRepository,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type ThreadRecord,
+  type TranscriptEntryInsert,
   type UserRecord,
 } from './types.js';
 
@@ -14,8 +16,19 @@ interface StoredBot extends BotDto {
   deletedAt: Date | null;
 }
 
-interface StoredThread extends ThreadDto {
+interface StoredThread extends ThreadRecord {
   deletedAt: Date | null;
+}
+
+interface StoredTranscriptRow {
+  id: number;
+  projectKey: string;
+  sessionId: string;
+  subpath: string;
+  entryType: string;
+  entryKey: string | null;
+  entryJson: string;
+  createdAtMs: number;
 }
 
 export class InMemoryBotsRepository implements BotsRepository {
@@ -25,6 +38,9 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
   private readonly threadsById = new Map<string, StoredThread>();
+  private readonly transcriptRows: StoredTranscriptRow[] = [];
+  private readonly transcriptIdentityKeys = new Set<string>();
+  private nextTranscriptId = 1;
 
   async createUserWithDefaultBotAndThread(
     input: CreateUserWithDefaultBotInput,
@@ -68,6 +84,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       botId,
       userId,
       title: 'Welcome to Bots',
+      sdkSessionId: null,
       deletedAt: null,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -79,7 +96,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     this.threadsById.set(threadId, initialThread);
 
     const { deletedAt: _bDel, ...botDto } = defaultBot;
-    const { deletedAt: _tDel, ...threadDto } = initialThread;
+    const { deletedAt: _tDel, sdkSessionId: _tSdk, ...threadDto } = initialThread;
 
     return {
       user: { ...user },
@@ -173,11 +190,102 @@ export class InMemoryBotsRepository implements BotsRepository {
         thread.userId === userId &&
         thread.deletedAt === null
       ) {
-        const { deletedAt: _del, ...dto } = thread;
+        const { deletedAt: _del, sdkSessionId: _sdk, ...dto } = thread;
         result.push(dto);
       }
     }
     return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async createThread(input: {
+    botId: string;
+    userId: string;
+    title?: string;
+  }): Promise<ThreadRecord | null> {
+    const bot = await this.findBotByIdForUser(input.botId, input.userId);
+    if (!bot) {
+      return null;
+    }
+    const nowIso = new Date().toISOString();
+    const thread: StoredThread = {
+      id: randomUUID(),
+      botId: input.botId,
+      userId: input.userId,
+      title: input.title ?? 'New Thread',
+      sdkSessionId: null,
+      deletedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    this.threadsById.set(thread.id, thread);
+    const { deletedAt: _del, ...record } = thread;
+    return record;
+  }
+
+  async findThreadByIdForUser(
+    threadId: string,
+    userId: string,
+  ): Promise<ThreadRecord | null> {
+    const thread = this.threadsById.get(threadId);
+    if (!thread || thread.userId !== userId || thread.deletedAt !== null) {
+      return null;
+    }
+    const { deletedAt: _del, ...record } = thread;
+    return record;
+  }
+
+  async updateThreadSdkSessionId(
+    threadId: string,
+    userId: string,
+    sdkSessionId: string,
+  ): Promise<ThreadRecord | null> {
+    const thread = this.threadsById.get(threadId);
+    if (!thread || thread.userId !== userId || thread.deletedAt !== null) {
+      return null;
+    }
+    const updated: StoredThread = {
+      ...thread,
+      sdkSessionId,
+      updatedAt: new Date().toISOString(),
+    };
+    this.threadsById.set(threadId, updated);
+    const { deletedAt: _del, ...record } = updated;
+    return record;
+  }
+
+  async updateThreadTitle(
+    threadId: string,
+    userId: string,
+    title: string,
+  ): Promise<ThreadRecord | null> {
+    const thread = this.threadsById.get(threadId);
+    if (!thread || thread.userId !== userId || thread.deletedAt !== null) {
+      return null;
+    }
+    const updated: StoredThread = {
+      ...thread,
+      title,
+      updatedAt: new Date().toISOString(),
+    };
+    this.threadsById.set(threadId, updated);
+    const { deletedAt: _del, ...record } = updated;
+    return record;
+  }
+
+  async softDeleteThread(
+    threadId: string,
+    userId: string,
+  ): Promise<{ botId: string; threadId: string } | null> {
+    const thread = this.threadsById.get(threadId);
+    if (!thread || thread.userId !== userId || thread.deletedAt !== null) {
+      return null;
+    }
+    this.threadsById.set(threadId, {
+      ...thread,
+      deletedAt: new Date(),
+      updatedAt: new Date().toISOString(),
+    });
+    return { botId: thread.botId, threadId: thread.id };
   }
 
   async deleteBot(botId: string, userId: string): Promise<boolean> {
@@ -194,6 +302,103 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     });
     return true;
+  }
+
+  async appendTranscriptEntries(input: {
+    projectKey: string;
+    sessionId: string;
+    subpath: string;
+    entries: TranscriptEntryInsert[];
+  }): Promise<void> {
+    const nowMs = Date.now();
+    for (const entry of input.entries) {
+      if (entry.entryKey !== null) {
+        const identityKey = JSON.stringify([
+          input.sessionId,
+          input.subpath,
+          entry.entryKey,
+        ]);
+        if (this.transcriptIdentityKeys.has(identityKey)) {
+          continue;
+        }
+        this.transcriptIdentityKeys.add(identityKey);
+      }
+      this.transcriptRows.push({
+        id: this.nextTranscriptId++,
+        projectKey: input.projectKey,
+        sessionId: input.sessionId,
+        subpath: input.subpath,
+        entryType: entry.entryType,
+        entryKey: entry.entryKey,
+        entryJson: entry.entryJson,
+        createdAtMs: nowMs,
+      });
+    }
+  }
+
+  async loadTranscriptEntries(input: {
+    sessionId: string;
+    subpath: string;
+  }): Promise<string[] | null> {
+    const matched = this.transcriptRows
+      .filter(
+        (row) =>
+          row.sessionId === input.sessionId && row.subpath === input.subpath,
+      )
+      .sort((a, b) => a.id - b.id);
+    if (matched.length === 0) {
+      return null;
+    }
+    return matched.map((row) => row.entryJson);
+  }
+
+  async listTranscriptSubkeys(sessionId: string): Promise<string[]> {
+    const subkeys = new Set<string>();
+    for (const row of this.transcriptRows) {
+      if (row.sessionId === sessionId && row.subpath !== '') {
+        subkeys.add(row.subpath);
+      }
+    }
+    return [...subkeys].sort((a, b) => a.localeCompare(b));
+  }
+
+  async listTranscriptSessions(
+    projectKey: string,
+  ): Promise<Array<{ sessionId: string; mtime: number }>> {
+    const mtimeBySession = new Map<string, number>();
+    for (const row of this.transcriptRows) {
+      if (row.projectKey === projectKey && row.subpath === '') {
+        const prev = mtimeBySession.get(row.sessionId) ?? 0;
+        if (row.createdAtMs > prev) {
+          mtimeBySession.set(row.sessionId, row.createdAtMs);
+        }
+      }
+    }
+    return [...mtimeBySession.entries()].map(([sessionId, mtime]) => ({
+      sessionId,
+      mtime,
+    }));
+  }
+
+  async deleteTranscriptEntries(input: {
+    sessionId: string;
+    subpath: string;
+  }): Promise<void> {
+    for (let i = this.transcriptRows.length - 1; i >= 0; i -= 1) {
+      const row = this.transcriptRows[i];
+      if (
+        row &&
+        row.sessionId === input.sessionId &&
+        row.subpath === input.subpath
+      ) {
+        if (row.entryKey !== null) {
+          this.transcriptIdentityKeys.delete(
+            JSON.stringify([row.sessionId, row.subpath, row.entryKey]),
+          );
+        }
+        this.transcriptRows.splice(i, 1);
+      }
+    }
   }
 
   async close(): Promise<void> {

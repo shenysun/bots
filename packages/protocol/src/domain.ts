@@ -33,3 +33,32 @@ export const ThreadDtoSchema = z.object({
 });
 
 export type ThreadDto = z.infer<typeof ThreadDtoSchema>;
+
+export const ToolCallStatusSchema = z.enum(['running', 'completed', 'error']);
+export type ToolCallStatus = z.infer<typeof ToolCallStatusSchema>;
+
+export const ToolCallProjectionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  status: ToolCallStatusSchema,
+  summary: z.string(),
+  input: z.unknown().optional(),
+  output: z.unknown().optional(),
+  isError: z.boolean().optional(),
+});
+
+export type ToolCallProjection = z.infer<typeof ToolCallProjectionSchema>;
+
+export const ThreadMessageRoleSchema = z.enum(['user', 'assistant']);
+export type ThreadMessageRole = z.infer<typeof ThreadMessageRoleSchema>;
+
+export const ThreadMessageDtoSchema = z.object({
+  id: z.string().min(1),
+  role: ThreadMessageRoleSchema,
+  content: z.string(),
+  thinking: z.string().optional(),
+  toolCalls: z.array(ToolCallProjectionSchema).optional(),
+  createdAt: z.string(),
+});
+
+export type ThreadMessageDto = z.infer<typeof ThreadMessageDtoSchema>;

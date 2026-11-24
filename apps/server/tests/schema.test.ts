@@ -7,12 +7,19 @@ import {
   botsAuthSessions,
   botsBots,
   botsThreads,
+  botsTranscriptEntries,
   botsUsers,
 } from '../src/db/schema.js';
 
 describe('ADR-0003 MySQL Schema & Env Validation', () => {
   it('enforces bots_ table prefix and idx_bots_* / uq_bots_* index names on all tables', () => {
-    const tables = [botsUsers, botsAuthSessions, botsBots, botsThreads];
+    const tables = [
+      botsUsers,
+      botsAuthSessions,
+      botsBots,
+      botsThreads,
+      botsTranscriptEntries,
+    ];
 
     for (const table of tables) {
       const cfg = getTableConfig(table);
@@ -33,6 +40,9 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(getTableConfig(botsAuthSessions).name).toBe('bots_auth_sessions');
     expect(getTableConfig(botsBots).name).toBe('bots_bots');
     expect(getTableConfig(botsThreads).name).toBe('bots_threads');
+    expect(getTableConfig(botsTranscriptEntries).name).toBe(
+      'bots_transcript_entries',
+    );
   });
 
   it('validates generated SQL migration files only touch bots_* tables', () => {
@@ -44,9 +54,11 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
 
     for (const file of sqlFiles) {
       const sql = fs.readFileSync(path.join(drizzleDir, file), 'utf8');
-      const createTableMatches = [...sql.matchAll(/CREATE TABLE `([^`]+)`/g)];
-      expect(createTableMatches.length).toBeGreaterThan(0);
-      for (const match of createTableMatches) {
+      const tableMatches = [
+        ...sql.matchAll(/(?:CREATE|ALTER) TABLE `([^`]+)`/g),
+      ];
+      expect(tableMatches.length).toBeGreaterThan(0);
+      for (const match of tableMatches) {
         expect(match[1]?.startsWith('bots_')).toBe(true);
       }
       expect(sql).not.toMatch(/DROP DATABASE|CREATE DATABASE|USE `/i);

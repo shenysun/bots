@@ -2,8 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import {
+  ChatSendParamsSchema,
   SystemPingParamsSchema,
+  ThreadsCreateParamsSchema,
+  ThreadsDeleteParamsSchema,
   ThreadsListParamsSchema,
+  ThreadsMessagesListParamsSchema,
   WsFrameSchema,
   type ErrorCode,
   type WsEventFrame,
@@ -13,6 +17,10 @@ import {
   type WsResFrame,
 } from '@bots/protocol';
 import type { WsTicketStore } from '../auth/ws-ticket-store.js';
+import {
+  ThreadNotFoundError,
+  type ThreadOrchestrator,
+} from '../orchestrator/thread-orchestrator.js';
 import type { BotsRepository } from '../repositories/types.js';
 
 interface ActiveConnection {
@@ -143,8 +151,13 @@ function sendError(
 async function handleReqFrame(
   req: WsReqFrame,
   conn: ActiveConnection,
-  repository: BotsRepository,
+  deps: {
+    repository: BotsRepository;
+    registry: WsConnectionRegistry;
+    orchestrator: ThreadOrchestrator;
+  },
 ): Promise<void> {
+  const { repository, registry, orchestrator } = deps;
   switch (req.method) {
     case 'system.ping': {
       const parsed = SystemPingParamsSchema.safeParse(req.params ?? {});
@@ -208,6 +221,146 @@ async function handleReqFrame(
       return;
     }
 
+    case 'threads.create': {
+      const parsed = ThreadsCreateParamsSchema.safeParse(req.params);
+      if (!parsed.success) {
+        sendError(
+          conn.socket,
+          req.id,
+          'VALIDATION_ERROR',
+          'Invalid threads.create params',
+        );
+        return;
+      }
+      const created = await repository.createThread({
+        botId: parsed.data.botId,
+        userId: conn.userId,
+        title: parsed.data.title,
+      });
+      if (!created) {
+        sendError(conn.socket, req.id, 'NOT_FOUND', 'Bot not found');
+        return;
+      }
+      const { sdkSessionId: _sdk, ...threadDto } = created;
+      const threads = await repository.listThreadsByBotId(
+        parsed.data.botId,
+        conn.userId,
+      );
+      registry.broadcastToUser(conn.userId, 'threads.updated', {
+        botId: parsed.data.botId,
+        threads,
+      });
+      sendRes(conn.socket, {
+        type: 'res',
+        id: req.id,
+        ok: true,
+        data: { thread: threadDto },
+      });
+      return;
+    }
+
+    case 'threads.delete': {
+      const parsed = ThreadsDeleteParamsSchema.safeParse(req.params);
+      if (!parsed.success) {
+        sendError(
+          conn.socket,
+          req.id,
+          'VALIDATION_ERROR',
+          'threadId is required for threads.delete',
+        );
+        return;
+      }
+      const deleted = await repository.softDeleteThread(
+        parsed.data.threadId,
+        conn.userId,
+      );
+      if (!deleted) {
+        sendError(conn.socket, req.id, 'NOT_FOUND', 'Thread not found');
+        return;
+      }
+      await orchestrator.releaseLease(deleted.threadId);
+      const threads = await repository.listThreadsByBotId(
+        deleted.botId,
+        conn.userId,
+      );
+      registry.broadcastToUser(conn.userId, 'threads.updated', {
+        botId: deleted.botId,
+        threads,
+      });
+      sendRes(conn.socket, {
+        type: 'res',
+        id: req.id,
+        ok: true,
+        data: {
+          deleted: true,
+          threadId: deleted.threadId,
+          botId: deleted.botId,
+        },
+      });
+      return;
+    }
+
+    case 'threads.messages.list': {
+      const parsed = ThreadsMessagesListParamsSchema.safeParse(req.params);
+      if (!parsed.success) {
+        sendError(
+          conn.socket,
+          req.id,
+          'VALIDATION_ERROR',
+          'threadId is required for threads.messages.list',
+        );
+        return;
+      }
+      const messages = await orchestrator.loadThreadMessages(
+        parsed.data.threadId,
+        conn.userId,
+      );
+      if (!messages) {
+        sendError(conn.socket, req.id, 'NOT_FOUND', 'Thread not found');
+        return;
+      }
+      sendRes(conn.socket, {
+        type: 'res',
+        id: req.id,
+        ok: true,
+        data: { threadId: parsed.data.threadId, messages },
+      });
+      return;
+    }
+
+    case 'chat.send': {
+      const parsed = ChatSendParamsSchema.safeParse(req.params);
+      if (!parsed.success) {
+        sendError(
+          conn.socket,
+          req.id,
+          'VALIDATION_ERROR',
+          'Invalid chat.send params',
+        );
+        return;
+      }
+      try {
+        const result = await orchestrator.startChatTurn({
+          userId: conn.userId,
+          threadId: parsed.data.threadId,
+          content: parsed.data.content,
+        });
+        sendRes(conn.socket, {
+          type: 'res',
+          id: req.id,
+          ok: true,
+          data: result,
+        });
+      } catch (err) {
+        if (err instanceof ThreadNotFoundError) {
+          sendError(conn.socket, req.id, 'NOT_FOUND', 'Thread not found');
+          return;
+        }
+        throw err;
+      }
+      return;
+    }
+
     default: {
       sendError(
         conn.socket,
@@ -225,6 +378,7 @@ export function registerWsGateway(
     repository: BotsRepository;
     wsTicketStore: WsTicketStore;
     registry: WsConnectionRegistry;
+    orchestrator: ThreadOrchestrator;
   },
 ): void {
   app.get('/ws', { websocket: true }, async (socket, request) => {
@@ -290,7 +444,11 @@ export function registerWsGateway(
       if (!parsed.success || parsed.data.type !== 'req') {
         return;
       }
-      void handleReqFrame(parsed.data, conn, deps.repository).catch(() => {
+      void handleReqFrame(parsed.data, conn, {
+        repository: deps.repository,
+        registry: deps.registry,
+        orchestrator: deps.orchestrator,
+      }).catch(() => {
         sendError(
           conn.socket,
           parsed.data.type === 'req' ? parsed.data.id : 'unknown',

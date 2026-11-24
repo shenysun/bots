@@ -1,6 +1,8 @@
 import {
+  bigint,
   boolean,
   index,
+  longtext,
   mysqlTableCreator,
   text,
   timestamp,
@@ -70,6 +72,7 @@ export const botsThreads = botsTable(
     botId: varchar('bot_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     title: varchar('title', { length: 200 }).notNull(),
+    sdkSessionId: varchar('sdk_session_id', { length: 128 }),
     deletedAt: timestamp('deleted_at', { fsp: 3 }),
     createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
@@ -77,5 +80,33 @@ export const botsThreads = botsTable(
   (table) => [
     index('idx_bots_threads_bot_id').on(table.botId),
     index('idx_bots_threads_user_id').on(table.userId),
+  ],
+);
+
+export const botsTranscriptEntries = botsTable(
+  'transcript_entries',
+  {
+    id: bigint('id', { mode: 'bigint', unsigned: true })
+      .autoincrement()
+      .primaryKey(),
+    projectKey: varchar('project_key', { length: 512 }).notNull(),
+    sessionId: varchar('session_id', { length: 128 }).notNull(),
+    subpath: varchar('subpath', { length: 255 }).notNull().default(''),
+    entryType: varchar('entry_type', { length: 64 }).notNull(),
+    entryKey: varchar('entry_key', { length: 128 }),
+    entryJson: longtext('entry_json').notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_transcript_entries_identity').on(
+      table.sessionId,
+      table.subpath,
+      table.entryKey,
+    ),
+    index('idx_bots_transcript_entries_session').on(
+      table.sessionId,
+      table.subpath,
+      table.id,
+    ),
   ],
 );

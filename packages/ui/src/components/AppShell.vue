@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { ClientState } from '@bots/client-core';
+import ChatStage from './ChatStage.vue';
 import SidebarContent from './SidebarContent.vue';
 
 const props = defineProps<{
@@ -10,6 +11,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   selectBot: [botId: string];
   selectThread: [threadId: string];
+  createThread: [];
+  deleteThread: [threadId: string];
+  sendMessage: [threadId: string, content: string];
   logout: [];
 }>();
 
@@ -28,6 +32,21 @@ const activeThread = computed(
   () => activeThreads.value.find((t) => t.id === props.state.selectedThreadId) ?? null,
 );
 
+const activeMessages = computed(() => {
+  if (!props.state.selectedThreadId) return [];
+  return props.state.messagesByThreadId[props.state.selectedThreadId] ?? [];
+});
+
+const activeRun = computed(() => {
+  if (!props.state.selectedThreadId) return undefined;
+  return props.state.activeRunByThreadId[props.state.selectedThreadId];
+});
+
+const activeChatError = computed(() => {
+  if (!props.state.selectedThreadId) return null;
+  return props.state.chatErrorByThreadId[props.state.selectedThreadId] ?? null;
+});
+
 function handleSelectBot(botId: string): void {
   emit('selectBot', botId);
   isMobileDrawerOpen.value = false;
@@ -36,6 +55,16 @@ function handleSelectBot(botId: string): void {
 function handleSelectThread(threadId: string): void {
   emit('selectThread', threadId);
   isMobileDrawerOpen.value = false;
+}
+
+function handleCreateThread(): void {
+  emit('createThread');
+  isMobileDrawerOpen.value = false;
+}
+
+function handleSendMessage(content: string): void {
+  if (!props.state.selectedThreadId) return;
+  emit('sendMessage', props.state.selectedThreadId, content);
 }
 </script>
 
@@ -53,6 +82,8 @@ function handleSelectThread(threadId: string): void {
         :ws-status="props.state.wsStatus"
         @select-bot="handleSelectBot"
         @select-thread="handleSelectThread"
+        @create-thread="handleCreateThread"
+        @delete-thread="(id) => emit('deleteThread', id)"
         @logout="emit('logout')"
       />
     </aside>
@@ -81,6 +112,8 @@ function handleSelectThread(threadId: string): void {
         :show-close-button="true"
         @select-bot="handleSelectBot"
         @select-thread="handleSelectThread"
+        @create-thread="handleCreateThread"
+        @delete-thread="(id) => emit('deleteThread', id)"
         @logout="emit('logout')"
         @close-drawer="isMobileDrawerOpen = false"
       />
@@ -124,43 +157,27 @@ function handleSelectThread(threadId: string): void {
             Main Bot
           </span>
           <span v-if="activeThread" class="text-zinc-600">/</span>
-          <span v-if="activeThread" class="text-xs text-zinc-400 truncate">
+          <span
+            v-if="activeThread"
+            data-testid="stage-thread-title"
+            class="text-xs text-zinc-400 truncate"
+          >
             {{ activeThread.title }}
           </span>
         </div>
       </header>
 
-      <!-- Minimalist Stage Skeleton -->
-      <div
-        class="flex-1 overflow-y-auto px-4 md:px-8 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] flex flex-col items-center justify-center"
-      >
-        <div class="w-full max-w-xl text-center space-y-4">
-          <div
-            class="mx-auto w-12 h-12 rounded-2xl bg-zinc-900 border border-white/10 flex items-center justify-center text-lg text-zinc-200"
-          >
-            ✦
-          </div>
-          <div class="space-y-1.5">
-            <h3 data-testid="stage-bot-name" class="text-xl font-semibold text-white">
-              {{ activeBot?.name ?? 'Ready' }}
-            </h3>
-            <p class="text-sm text-zinc-400 max-w-md mx-auto">
-              {{
-                activeBot?.description ??
-                'Your personal cloud Bot workspace is connected and ready.'
-              }}
-            </p>
-          </div>
-          <div
-            v-if="activeThread"
-            data-testid="stage-thread-title"
-            class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-zinc-900/80 px-3.5 py-1 text-xs text-zinc-300"
-          >
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            <span>{{ activeThread.title }}</span>
-          </div>
-        </div>
-      </div>
+      <!-- Streaming Chat Stage -->
+      <ChatStage
+        :bot="activeBot"
+        :thread="activeThread"
+        :messages="activeMessages"
+        :active-run="activeRun"
+        :chat-error="activeChatError"
+        :ws-status="props.state.wsStatus"
+        @send-message="handleSendMessage"
+        @create-thread="handleCreateThread"
+      />
     </main>
   </div>
 </template>

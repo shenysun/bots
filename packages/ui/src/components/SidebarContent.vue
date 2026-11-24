@@ -15,6 +15,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   selectBot: [botId: string];
   selectThread: [threadId: string];
+  createThread: [];
+  deleteThread: [threadId: string];
   logout: [];
   closeDrawer: [];
 }>();
@@ -101,28 +103,59 @@ function statusDotClass(status: WsConnectionStatus): string {
 
       <!-- Threads Section -->
       <section class="space-y-1.5">
-        <div class="px-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-          Threads
+        <div class="flex items-center justify-between px-2">
+          <span class="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            Threads
+          </span>
+          <button
+            v-if="props.selectedBotId"
+            type="button"
+            data-testid="new-thread-btn"
+            aria-label="New thread"
+            title="New thread"
+            class="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white transition-colors"
+            @click="emit('createThread')"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
         </div>
         <div v-if="props.threads.length === 0" class="px-2 py-2 text-xs text-zinc-500">
           No threads yet
         </div>
         <div v-else class="space-y-1">
-          <button
+          <div
             v-for="thread in props.threads"
             :key="thread.id"
-            type="button"
-            data-testid="thread-item"
-            class="w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors"
+            class="group flex items-center gap-1 rounded-xl transition-colors"
             :class="
               thread.id === props.selectedThreadId
                 ? 'bg-zinc-800/70 text-white font-medium'
                 : 'text-zinc-400 hover:bg-zinc-800/40 hover:text-zinc-200'
             "
-            @click="emit('selectThread', thread.id)"
           >
-            <span class="truncate">{{ thread.title }}</span>
-          </button>
+            <button
+              type="button"
+              data-testid="thread-item"
+              class="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-2 text-left text-xs"
+              @click="emit('selectThread', thread.id)"
+            >
+              <span class="truncate">{{ thread.title }}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="delete-thread-btn"
+              aria-label="Delete thread"
+              title="Delete thread"
+              class="mr-1.5 rounded-md p-1 text-zinc-500 opacity-70 md:opacity-0 md:group-hover:opacity-100 hover:bg-zinc-700/70 hover:text-rose-300 transition-opacity"
+              @click.stop="emit('deleteThread', thread.id)"
+            >
+              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
         </div>
       </section>
     </div>
