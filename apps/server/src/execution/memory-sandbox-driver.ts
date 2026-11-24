@@ -20,16 +20,35 @@ export class InMemorySandboxInstance implements SandboxInstance {
   readonly dirs = new Set<string>(['/', '/home', '/home/user', '/home/user/workspace']);
   readonly executedCommands: Array<{ command: string; cwd: string }> = [];
   killed = false;
+  paused = false;
+  expired = false;
 
   constructor(
     readonly sandboxId: string,
     private readonly commandHandler?: InMemoryCommandHandler,
+    private readonly onPause?: () => void,
   ) {}
+
+  private assertOperational(): void {
+    if (this.expired || this.killed) {
+      throw new ExecutionTargetError(
+        'SANDBOX_EXPIRED',
+        `Sandbox ${this.sandboxId} has expired or been destroyed`,
+      );
+    }
+    if (this.paused) {
+      throw new ExecutionTargetError(
+        'SANDBOX_UNAVAILABLE',
+        `Sandbox ${this.sandboxId} is paused and must be reconnected before use`,
+      );
+    }
+  }
 
   async runCommand(
     command: string,
     options: SandboxCommandOptions,
   ): Promise<SandboxCommandResult> {
+    this.assertOperational();
     this.executedCommands.push({ command, cwd: options.cwd });
 
     if (this.commandHandler) {
@@ -102,6 +121,7 @@ export class InMemorySandboxInstance implements SandboxInstance {
   }
 
   async readFileText(filePath: string): Promise<string> {
+    this.assertOperational();
     const normalized = path.posix.resolve(filePath);
     const content = this.files.get(normalized);
     if (content === undefined) {
@@ -111,12 +131,14 @@ export class InMemorySandboxInstance implements SandboxInstance {
   }
 
   async writeFileText(filePath: string, content: string): Promise<void> {
+    this.assertOperational();
     const normalized = path.posix.resolve(filePath);
     await this.makeDir(path.posix.dirname(normalized));
     this.files.set(normalized, content);
   }
 
   async makeDir(dirPath: string): Promise<void> {
+    this.assertOperational();
     const normalized = path.posix.resolve(dirPath);
     const parts = normalized.split('/').filter(Boolean);
     let current = '';
@@ -127,6 +149,7 @@ export class InMemorySandboxInstance implements SandboxInstance {
   }
 
   async listEntries(dirPath: string): Promise<SandboxFileEntry[]> {
+    this.assertOperational();
     const normalized = path.posix.resolve(dirPath);
     if (!this.dirs.has(normalized)) {
       throw new ExecutionTargetError(
@@ -163,8 +186,22 @@ export class InMemorySandboxInstance implements SandboxInstance {
   }
 
   async exists(targetPath: string): Promise<boolean> {
+    this.assertOperational();
     const normalized = path.posix.resolve(targetPath);
     return this.files.has(normalized) || this.dirs.has(normalized);
+  }
+
+  async pause(): Promise<void> {
+    if (this.expired || this.killed) {
+      throw new ExecutionTargetError(
+        'SANDBOX_EXPIRED',
+        `Sandbox ${this.sandboxId} has expired or been destroyed`,
+      );
+    }
+    if (!this.paused) {
+      this.paused = true;
+      this.onPause?.();
+    }
   }
 
   async kill(): Promise<void> {
@@ -175,6 +212,7 @@ export class InMemorySandboxInstance implements SandboxInstance {
 export class InMemoryCloudSandboxDriver implements SandboxDriver {
   createdCount = 0;
   connectCount = 0;
+  pauseCount = 0;
   private readonly instances = new Map<string, InMemorySandboxInstance>();
   private commandHandler?: InMemoryCommandHandler;
   private createDelayMs = 0;
@@ -191,13 +229,28 @@ export class InMemoryCloudSandboxDriver implements SandboxDriver {
     return this.instances.get(sandboxId);
   }
 
+  expireSandbox(sandboxId: string): boolean {
+    const existing = this.instances.get(sandboxId);
+    if (!existing) {
+      return false;
+    }
+    existing.expired = true;
+    return true;
+  }
+
   async createSandbox(): Promise<SandboxInstance> {
     if (this.createDelayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, this.createDelayMs));
     }
     this.createdCount += 1;
     const sandboxId = `mem-sbx-${randomUUID().slice(0, 8)}`;
-    const instance = new InMemorySandboxInstance(sandboxId, this.commandHandler);
+    const instance = new InMemorySandboxInstance(
+      sandboxId,
+      this.commandHandler,
+      () => {
+        this.pauseCount += 1;
+      },
+    );
     this.instances.set(sandboxId, instance);
     return instance;
   }
@@ -205,12 +258,13 @@ export class InMemoryCloudSandboxDriver implements SandboxDriver {
   async connectSandbox(sandboxId: string): Promise<SandboxInstance> {
     this.connectCount += 1;
     const existing = this.instances.get(sandboxId);
-    if (!existing || existing.killed) {
+    if (!existing || existing.killed || existing.expired) {
       throw new ExecutionTargetError(
-        'NOT_FOUND',
-        `Sandbox not found: ${sandboxId}`,
+        'SANDBOX_EXPIRED',
+        `Sandbox not found or expired: ${sandboxId}`,
       );
     }
+    existing.paused = false;
     return existing;
   }
 }

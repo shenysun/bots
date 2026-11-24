@@ -1,0 +1,342 @@
+import path from 'node:path';
+import {
+  assertCommandLength,
+  assertWriteContentBudget,
+  IGNORED_WALK_DIRS,
+  MAX_FIND_FILES,
+  MAX_LIST_ENTRIES,
+  MAX_READ_FILE_BYTES,
+  MAX_SEARCH_LINE_LENGTH,
+  MAX_SEARCH_MATCHES,
+  MAX_SHELL_OUTPUT_BYTES,
+  resolveShellTimeoutMs,
+  truncateUtf8WithMarker,
+} from './guards.js';
+import {
+  ExecutionTargetError,
+  type EditFileInput,
+  type EditFileResult,
+  type ExecutionTarget,
+  type FindFilesInput,
+  type FindFilesResult,
+  type ListDirectoryInput,
+  type ListDirectoryResult,
+  type ReadFileInput,
+  type ReadFileResult,
+  type SandboxInstance,
+  type SearchContentInput,
+  type SearchContentResult,
+  type SearchMatch,
+  type ShellExecInput,
+  type ShellExecResult,
+  type WriteFileInput,
+  type WriteFileResult,
+} from './types.js';
+import {
+  getBotWorkspaceDir,
+  resolveWorkspacePath,
+  WORKSPACE_ROOT,
+} from './workspace-paths.js';
+
+export type SandboxOperationRunner = <T>(
+  operation: (
+    instance: SandboxInstance,
+    context: { recreated: boolean },
+  ) => Promise<T>,
+) => Promise<{ result: T; recreated: boolean }>;
+
+function globToRegExp(pattern: string): RegExp {
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '___GLOBSTAR___')
+    .replace(/\*/g, '[^/]*')
+    .replace(/___GLOBSTAR___/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(`^${escaped}$`);
+}
+
+export function createBotExecutionTarget(
+  botId: string,
+  runWithRecovery: SandboxOperationRunner,
+): ExecutionTarget {
+  const botDir = getBotWorkspaceDir(botId);
+
+  return {
+    async shell(input: ShellExecInput): Promise<ShellExecResult> {
+      assertCommandLength(input.command);
+      const timeoutMs = resolveShellTimeoutMs(input.timeoutMs);
+      const cwd = input.cwd ? resolveWorkspacePath(input.cwd, botId) : botDir;
+
+      const { result: raw } = await runWithRecovery((instance) =>
+        instance.runCommand(input.command, {
+          cwd,
+          timeoutMs,
+          signal: input.signal,
+        }),
+      );
+
+      const stdoutTruncated = truncateUtf8WithMarker(
+        raw.stdout,
+        MAX_SHELL_OUTPUT_BYTES,
+      );
+      const stderrTruncated = truncateUtf8WithMarker(
+        raw.stderr,
+        MAX_SHELL_OUTPUT_BYTES,
+      );
+
+      return {
+        exitCode: raw.exitCode,
+        stdout: stdoutTruncated.text,
+        stderr: stderrTruncated.text,
+        stdoutTruncated: stdoutTruncated.truncated,
+        stderrTruncated: stderrTruncated.truncated,
+        cwd,
+      };
+    },
+
+    async readFile(input: ReadFileInput): Promise<ReadFileResult> {
+      const targetPath = resolveWorkspacePath(input.path, botId);
+      const { result: rawContent } = await runWithRecovery(
+        async (instance, ctx) => {
+          try {
+            return await instance.readFileText(targetPath);
+          } catch (err) {
+            if (
+              ctx.recreated &&
+              err instanceof ExecutionTargetError &&
+              err.code === 'NOT_FOUND'
+            ) {
+              throw new ExecutionTargetError(
+                'NOT_FOUND',
+                `File not found: ${targetPath}. Note: previous Cloud Sandbox expired and was transparently recreated with a fresh workspace.`,
+              );
+            }
+            throw err;
+          }
+        },
+      );
+
+      const lines = rawContent.split('\n');
+      const totalLines = lines.length;
+      const startLine = Math.max(1, input.offset ?? 1);
+      const maxLines = input.limit ?? totalLines;
+      const slice = lines.slice(startLine - 1, startLine - 1 + maxLines);
+      const slicedText = slice.join('\n');
+      const truncatedResult = truncateUtf8WithMarker(
+        slicedText,
+        MAX_READ_FILE_BYTES,
+      );
+      const endLine =
+        slice.length > 0 ? startLine + slice.length - 1 : startLine - 1;
+
+      return {
+        path: targetPath,
+        content: truncatedResult.text,
+        totalLines,
+        startLine,
+        endLine,
+        truncated:
+          truncatedResult.truncated ||
+          startLine - 1 + slice.length < totalLines,
+      };
+    },
+
+    async writeFile(input: WriteFileInput): Promise<WriteFileResult> {
+      const targetPath = resolveWorkspacePath(input.path, botId);
+      const bytesWritten = assertWriteContentBudget(input.content);
+      await runWithRecovery(async (instance) => {
+        await instance.makeDir(path.posix.dirname(targetPath));
+        await instance.writeFileText(targetPath, input.content);
+      });
+      return { path: targetPath, bytesWritten };
+    },
+
+    async editFile(input: EditFileInput): Promise<EditFileResult> {
+      const targetPath = resolveWorkspacePath(input.path, botId);
+      if (input.oldText.length === 0) {
+        throw new ExecutionTargetError(
+          'VALIDATION_ERROR',
+          'oldText must not be empty.',
+        );
+      }
+
+      const { result: replacements } = await runWithRecovery(
+        async (instance) => {
+          const existing = await instance.readFileText(targetPath);
+          const occurrences = existing.split(input.oldText).length - 1;
+
+          if (occurrences === 0) {
+            throw new ExecutionTargetError(
+              'EDIT_CONFLICT',
+              `oldText not found in "${targetPath}".`,
+            );
+          }
+          if (!input.replaceAll && occurrences > 1) {
+            throw new ExecutionTargetError(
+              'EDIT_CONFLICT',
+              `oldText matched ${occurrences} times in "${targetPath}". Provide more context or set replaceAll=true.`,
+            );
+          }
+
+          const updated = input.replaceAll
+            ? existing.split(input.oldText).join(input.newText)
+            : existing.replace(input.oldText, input.newText);
+
+          assertWriteContentBudget(updated);
+          await instance.writeFileText(targetPath, updated);
+          return input.replaceAll ? occurrences : 1;
+        },
+      );
+
+      return { path: targetPath, replacements };
+    },
+
+    async listDirectory(
+      input: ListDirectoryInput,
+    ): Promise<ListDirectoryResult> {
+      const targetPath = input.path
+        ? resolveWorkspacePath(input.path, botId)
+        : botDir;
+      const { result: entries } = await runWithRecovery((instance) =>
+        instance.listEntries(targetPath),
+      );
+
+      const truncated = entries.length > MAX_LIST_ENTRIES;
+      return {
+        path: targetPath,
+        entries: entries.slice(0, MAX_LIST_ENTRIES),
+        truncated,
+      };
+    },
+
+    async findFiles(input: FindFilesInput): Promise<FindFilesResult> {
+      const basePath = input.path
+        ? resolveWorkspacePath(input.path, botId)
+        : botDir;
+      const matcher = globToRegExp(input.pattern);
+
+      const { result } = await runWithRecovery(async (instance) => {
+        const matches: string[] = [];
+        let truncated = false;
+
+        async function walk(dir: string): Promise<void> {
+          if (matches.length >= MAX_FIND_FILES) {
+            truncated = true;
+            return;
+          }
+          const entries = await instance.listEntries(dir);
+          for (const entry of entries) {
+            if (matches.length >= MAX_FIND_FILES) {
+              truncated = true;
+              return;
+            }
+            if (entry.type === 'dir') {
+              if (IGNORED_WALK_DIRS.has(entry.name)) continue;
+              if (dir === `${WORKSPACE_ROOT}/bots` && entry.name !== botId) {
+                continue;
+              }
+              await walk(entry.path);
+            } else {
+              const rel = path.posix.relative(basePath, entry.path);
+              if (matcher.test(rel) || matcher.test(entry.name)) {
+                matches.push(entry.path);
+              }
+            }
+          }
+        }
+
+        await walk(basePath);
+        return { basePath, files: matches, truncated };
+      });
+
+      return result;
+    },
+
+    async searchContent(
+      input: SearchContentInput,
+    ): Promise<SearchContentResult> {
+      if (!input.query) {
+        throw new ExecutionTargetError(
+          'VALIDATION_ERROR',
+          'Search query must not be empty.',
+        );
+      }
+      const basePath = input.path
+        ? resolveWorkspacePath(input.path, botId)
+        : botDir;
+
+      let regex: RegExp | null = null;
+      if (input.isRegex) {
+        try {
+          regex = new RegExp(input.query, input.caseSensitive ? '' : 'i');
+        } catch (err) {
+          throw new ExecutionTargetError(
+            'VALIDATION_ERROR',
+            `Invalid search regex: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      const needle = input.caseSensitive
+        ? input.query
+        : input.query.toLowerCase();
+
+      const { result } = await runWithRecovery(async (instance) => {
+        const matches: SearchMatch[] = [];
+        let truncated = false;
+
+        async function walk(dir: string): Promise<void> {
+          if (matches.length >= MAX_SEARCH_MATCHES) {
+            truncated = true;
+            return;
+          }
+          const entries = await instance.listEntries(dir);
+          for (const entry of entries) {
+            if (matches.length >= MAX_SEARCH_MATCHES) {
+              truncated = true;
+              return;
+            }
+            if (entry.type === 'dir') {
+              if (IGNORED_WALK_DIRS.has(entry.name)) continue;
+              if (dir === `${WORKSPACE_ROOT}/bots` && entry.name !== botId) {
+                continue;
+              }
+              await walk(entry.path);
+            } else {
+              const content = await instance.readFileText(entry.path);
+              const lines = content.split('\n');
+              for (let idx = 0; idx < lines.length; idx += 1) {
+                const lineText = lines[idx] ?? '';
+                const matched = regex
+                  ? regex.test(lineText)
+                  : (input.caseSensitive
+                      ? lineText
+                      : lineText.toLowerCase()
+                    ).includes(needle);
+                if (matched) {
+                  matches.push({
+                    path: entry.path,
+                    line: idx + 1,
+                    text:
+                      lineText.length > MAX_SEARCH_LINE_LENGTH
+                        ? `${lineText.slice(0, MAX_SEARCH_LINE_LENGTH)}…`
+                        : lineText,
+                  });
+                  if (matches.length >= MAX_SEARCH_MATCHES) {
+                    truncated = true;
+                    return;
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        await walk(basePath);
+        return { basePath, matches, truncated };
+      });
+
+      return result;
+    },
+  };
+}

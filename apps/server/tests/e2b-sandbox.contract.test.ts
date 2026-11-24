@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { CloudSandboxManager } from '../src/execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from '../src/execution/e2b-driver.js';
+import { FakeSandboxClock } from '../src/execution/sandbox-idle-scheduler.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { WsConnectionRegistry } from '../src/ws/gateway.js';
 
@@ -92,5 +93,76 @@ describe.skipIf(!hasE2bContractEnv)(
       });
       expect(searched.matches.length).toBeGreaterThan(0);
     }, 60_000);
+
+    it('pauses on idle, wakes up with files preserved, and self-heals when sandbox is killed', async () => {
+      const lifecycleRepo = new InMemoryBotsRepository();
+      const clock = new FakeSandboxClock();
+      const lifecycleManager = new CloudSandboxManager({
+        repository: lifecycleRepo,
+        driver,
+        registry,
+        sandboxTemplate: process.env.E2B_TEMPLATE,
+        sandboxTimeoutMs: 120_000,
+        clock,
+        idleTimeoutMs: 10 * 60 * 1000,
+      });
+      const lifecycleUserId = 'e2b-contract-lifecycle-user';
+
+      try {
+        const bot = lifecycleManager.getTargetForBot(lifecycleUserId, 'bot-life');
+        await bot.writeFile({
+          path: 'persisted.txt',
+          content: 'survives-e2b-pause',
+        });
+        await bot.writeFile({
+          path: '/home/user/workspace/shared/shared-persisted.txt',
+          content: 'shared-survives-e2b-pause',
+        });
+
+        await clock.advanceBy(10 * 60 * 1000);
+        await lifecycleManager.waitForIdleTasks();
+
+        const sleepingStatus =
+          await lifecycleManager.getExecutionTargetStatus(lifecycleUserId);
+        expect(sleepingStatus.status).toBe('sleeping');
+
+        const wokenPrivate = await bot.readFile({ path: 'persisted.txt' });
+        expect(wokenPrivate.content).toBe('survives-e2b-pause');
+        const wokenShared = await bot.readFile({
+          path: '/home/user/workspace/shared/shared-persisted.txt',
+        });
+        expect(wokenShared.content).toBe('shared-survives-e2b-pause');
+
+        const beforeKill =
+          await lifecycleRepo.findCloudSandboxByUserId(lifecycleUserId);
+        expect(beforeKill).not.toBeNull();
+        const instance = await driver.connectSandbox(beforeKill!.sandboxId);
+        await instance.kill();
+
+        // Next operation should transparently recreate a brand new E2B sandbox
+        const pwd = await bot.shell({ command: 'pwd' });
+        expect(pwd.exitCode).toBe(0);
+        expect(pwd.stdout.trim()).toBe('/home/user/workspace/bots/bot-life');
+
+        const afterHeal =
+          await lifecycleRepo.findCloudSandboxByUserId(lifecycleUserId);
+        expect(afterHeal?.sandboxId).toBeTruthy();
+        expect(afterHeal?.sandboxId).not.toBe(beforeKill!.sandboxId);
+        expect(afterHeal?.status).toBe('ready');
+      } finally {
+        const record =
+          await lifecycleRepo.findCloudSandboxByUserId(lifecycleUserId);
+        if (record) {
+          try {
+            const inst = await driver.connectSandbox(record.sandboxId);
+            await inst.kill();
+          } catch {
+            // Best-effort cleanup
+          }
+        }
+        await lifecycleManager.dispose();
+        await lifecycleRepo.close();
+      }
+    }, 120_000);
   },
 );

@@ -5,6 +5,7 @@ export type ExecutionErrorCode =
   | 'TIMEOUT'
   | 'NOT_FOUND'
   | 'EDIT_CONFLICT'
+  | 'SANDBOX_EXPIRED'
   | 'SANDBOX_UNAVAILABLE'
   | 'EXECUTION_ERROR';
 
@@ -162,6 +163,7 @@ export interface SandboxInstance {
   makeDir(path: string): Promise<void>;
   listEntries(path: string): Promise<SandboxFileEntry[]>;
   exists(path: string): Promise<boolean>;
+  pause(): Promise<void>;
   kill(): Promise<void>;
 }
 

@@ -4,6 +4,8 @@ import {
   FileType,
   Sandbox,
   SandboxNotFoundError,
+  SandboxNotRunningError,
+  SandboxUnreachableError,
   TimeoutError,
 } from 'e2b';
 import {
@@ -19,6 +21,33 @@ export interface E2bSandboxDriverOptions {
   apiKey?: string;
   template?: string;
   defaultTimeoutMs?: number;
+}
+
+function isSandboxExpiredError(err: unknown): boolean {
+  return (
+    err instanceof SandboxNotFoundError ||
+    err instanceof SandboxNotRunningError ||
+    err instanceof SandboxUnreachableError
+  );
+}
+
+function mapE2bOperationError(
+  err: unknown,
+  fallbackMessage: string,
+): ExecutionTargetError {
+  if (err instanceof FileNotFoundError) {
+    return new ExecutionTargetError('NOT_FOUND', err.message || fallbackMessage);
+  }
+  if (isSandboxExpiredError(err)) {
+    return new ExecutionTargetError(
+      'SANDBOX_EXPIRED',
+      err instanceof Error ? err.message : fallbackMessage,
+    );
+  }
+  return new ExecutionTargetError(
+    'EXECUTION_ERROR',
+    err instanceof Error ? err.message : fallbackMessage,
+  );
 }
 
 class E2bSandboxInstance implements SandboxInstance {
@@ -50,6 +79,12 @@ class E2bSandboxInstance implements SandboxInstance {
           stderr: err.stderr,
         };
       }
+      if (isSandboxExpiredError(err)) {
+        throw new ExecutionTargetError(
+          'SANDBOX_EXPIRED',
+          err instanceof Error ? err.message : 'E2B sandbox expired or stopped',
+        );
+      }
       if (err instanceof TimeoutError) {
         throw new ExecutionTargetError(
           'TIMEOUT',
@@ -67,13 +102,7 @@ class E2bSandboxInstance implements SandboxInstance {
     try {
       return await this.sandbox.files.read(filePath, { format: 'text' });
     } catch (err) {
-      if (err instanceof FileNotFoundError) {
-        throw new ExecutionTargetError('NOT_FOUND', `File not found: ${filePath}`);
-      }
-      throw new ExecutionTargetError(
-        'EXECUTION_ERROR',
-        err instanceof Error ? err.message : `Failed to read file: ${filePath}`,
-      );
+      throw mapE2bOperationError(err, `Failed to read file: ${filePath}`);
     }
   }
 
@@ -81,10 +110,7 @@ class E2bSandboxInstance implements SandboxInstance {
     try {
       await this.sandbox.files.write(filePath, content);
     } catch (err) {
-      throw new ExecutionTargetError(
-        'EXECUTION_ERROR',
-        err instanceof Error ? err.message : `Failed to write file: ${filePath}`,
-      );
+      throw mapE2bOperationError(err, `Failed to write file: ${filePath}`);
     }
   }
 
@@ -92,11 +118,9 @@ class E2bSandboxInstance implements SandboxInstance {
     try {
       await this.sandbox.files.makeDir(dirPath);
     } catch (err) {
-      throw new ExecutionTargetError(
-        'EXECUTION_ERROR',
-        err instanceof Error
-          ? err.message
-          : `Failed to create directory: ${dirPath}`,
+      throw mapE2bOperationError(
+        err,
+        `Failed to create directory: ${dirPath}`,
       );
     }
   }
@@ -111,23 +135,43 @@ class E2bSandboxInstance implements SandboxInstance {
         size: entry.size,
       }));
     } catch (err) {
-      if (err instanceof FileNotFoundError) {
-        throw new ExecutionTargetError(
-          'NOT_FOUND',
-          `Directory not found: ${dirPath}`,
-        );
-      }
-      throw new ExecutionTargetError(
-        'EXECUTION_ERROR',
-        err instanceof Error
-          ? err.message
-          : `Failed to list directory: ${dirPath}`,
+      throw mapE2bOperationError(
+        err,
+        `Failed to list directory: ${dirPath}`,
       );
     }
   }
 
   async exists(targetPath: string): Promise<boolean> {
-    return this.sandbox.files.exists(targetPath);
+    try {
+      return await this.sandbox.files.exists(targetPath);
+    } catch (err) {
+      throw mapE2bOperationError(
+        err,
+        `Failed to check existence: ${targetPath}`,
+      );
+    }
+  }
+
+  async pause(): Promise<void> {
+    try {
+      await this.sandbox.pause();
+    } catch (err) {
+      if (isSandboxExpiredError(err)) {
+        throw new ExecutionTargetError(
+          'SANDBOX_EXPIRED',
+          err instanceof Error
+            ? err.message
+            : `Sandbox already expired: ${this.sandboxId}`,
+        );
+      }
+      throw new ExecutionTargetError(
+        'SANDBOX_UNAVAILABLE',
+        err instanceof Error
+          ? err.message
+          : `Failed to pause sandbox: ${this.sandboxId}`,
+      );
+    }
   }
 
   async kill(): Promise<void> {
@@ -180,10 +224,10 @@ export class E2bSandboxDriver implements SandboxDriver {
       });
       return new E2bSandboxInstance(sandbox);
     } catch (err) {
-      if (err instanceof SandboxNotFoundError) {
+      if (isSandboxExpiredError(err)) {
         throw new ExecutionTargetError(
-          'NOT_FOUND',
-          `Sandbox not found: ${sandboxId}`,
+          'SANDBOX_EXPIRED',
+          `Sandbox not found or expired: ${sandboxId}`,
         );
       }
       throw new ExecutionTargetError(

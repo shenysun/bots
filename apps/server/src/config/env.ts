@@ -34,6 +34,11 @@ const BaseEnvSchema = z.object({
     .int()
     .positive()
     .default(5 * 60 * 1000),
+  BOTS_SANDBOX_IDLE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(10 * 60 * 1000),
 });
 
 export type ServerEnv = z.infer<typeof BaseEnvSchema>;

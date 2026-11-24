@@ -49,9 +49,11 @@ const targetStatusDotClass = computed(() => {
     case 'connected':
       return 'bg-emerald-400';
     case 'sleeping':
+      return 'bg-indigo-400';
     case 'waking':
+      return 'bg-amber-400 animate-pulse';
     case 'recreating':
-      return 'bg-amber-400';
+      return 'bg-sky-400 animate-pulse';
     case 'offline':
     case 'unavailable':
       return 'bg-rose-400';
@@ -231,8 +233,12 @@ const targetStatusLabel = computed(() => {
             {{ props.executionTargetStatus.label }}
           </span>
           <span class="inline-flex items-center gap-1.5 shrink-0 text-[11px] text-zinc-400">
-            <span class="w-2 h-2 rounded-full" :class="targetStatusDotClass" />
-            <span>{{ targetStatusLabel }}</span>
+            <span
+              data-testid="profile-drawer-target-dot"
+              class="w-2 h-2 rounded-full"
+              :class="targetStatusDotClass"
+            />
+            <span data-testid="profile-drawer-target-status">{{ targetStatusLabel }}</span>
           </span>
         </div>
       </section>

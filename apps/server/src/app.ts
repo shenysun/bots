@@ -6,6 +6,7 @@ import { WsTicketStore } from './auth/ws-ticket-store.js';
 import type { ServerEnv } from './config/env.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
+import type { SandboxClock } from './execution/sandbox-idle-scheduler.js';
 import type { SandboxDriver } from './execution/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
 import { ThreadOrchestrator } from './orchestrator/thread-orchestrator.js';
@@ -23,6 +24,8 @@ export interface BuildServerOptions {
   sessionStore?: BotsSessionStore;
   inferenceRunner?: InferenceRunner;
   sandboxDriver?: SandboxDriver;
+  sandboxClock?: SandboxClock;
+  sandboxIdleTimeoutMs?: number;
 }
 
 export interface BotsServerContext {
@@ -62,6 +65,9 @@ export async function buildServer(
     registry,
     sandboxTemplate: env.E2B_TEMPLATE,
     sandboxTimeoutMs: env.E2B_SANDBOX_TIMEOUT_MS,
+    clock: options.sandboxClock,
+    idleTimeoutMs:
+      options.sandboxIdleTimeoutMs ?? env.BOTS_SANDBOX_IDLE_TIMEOUT_MS,
   });
   const orchestrator = new ThreadOrchestrator({
     repository,
@@ -106,6 +112,7 @@ export async function buildServer(
   });
 
   app.addHook('onClose', async () => {
+    await cloudSandboxManager.dispose();
     await orchestrator.dispose();
     await repository.close();
   });
