@@ -11,12 +11,15 @@ import {
   type AuthSessionRecord,
   type BotsRepository,
   type BotUpdatePatch,
+  type CloudSandboxRecord,
+  type CloudSandboxStatus,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type ThreadRecord,
   type TranscriptEntryInsert,
+  type UpsertCloudSandboxInput,
   type UserRecord,
 } from './types.js';
 
@@ -43,6 +46,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly usersById = new Map<string, UserRecord>();
   private readonly userIdByEmail = new Map<string, string>();
   private readonly sessionsById = new Map<string, AuthSessionRecord>();
+  private readonly cloudSandboxesByUserId = new Map<string, CloudSandboxRecord>();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
   private readonly threadsById = new Map<string, StoredThread>();
@@ -505,6 +509,65 @@ export class InMemoryBotsRepository implements BotsRepository {
         this.transcriptRows.splice(i, 1);
       }
     }
+  }
+
+  async findCloudSandboxByUserId(
+    userId: string,
+  ): Promise<CloudSandboxRecord | null> {
+    const existing = this.cloudSandboxesByUserId.get(userId);
+    return existing ? { ...existing } : null;
+  }
+
+  async upsertCloudSandbox(
+    input: UpsertCloudSandboxInput,
+  ): Promise<CloudSandboxRecord> {
+    const now = new Date();
+    const existing = this.cloudSandboxesByUserId.get(input.userId);
+    const record: CloudSandboxRecord = {
+      userId: input.userId,
+      sandboxId: input.sandboxId,
+      workspaceRoot: input.workspaceRoot,
+      status: input.status,
+      lastActiveAt: now,
+      statusUpdatedAt: now,
+      createdAt: existing?.createdAt ?? now,
+    };
+    this.cloudSandboxesByUserId.set(input.userId, record);
+    return { ...record };
+  }
+
+  async updateCloudSandboxStatus(
+    userId: string,
+    status: CloudSandboxStatus,
+  ): Promise<CloudSandboxRecord | null> {
+    const existing = this.cloudSandboxesByUserId.get(userId);
+    if (!existing) {
+      return null;
+    }
+    const now = new Date();
+    const updated: CloudSandboxRecord = {
+      ...existing,
+      status,
+      statusUpdatedAt: now,
+      lastActiveAt: now,
+    };
+    this.cloudSandboxesByUserId.set(userId, updated);
+    return { ...updated };
+  }
+
+  async touchCloudSandboxActivity(userId: string): Promise<void> {
+    const existing = this.cloudSandboxesByUserId.get(userId);
+    if (!existing) {
+      return;
+    }
+    this.cloudSandboxesByUserId.set(userId, {
+      ...existing,
+      lastActiveAt: new Date(),
+    });
+  }
+
+  async deleteCloudSandboxByUserId(userId: string): Promise<void> {
+    this.cloudSandboxesByUserId.delete(userId);
   }
 
   async close(): Promise<void> {

@@ -3,6 +3,11 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ThreadMessageDto } from '@bots/protocol';
+import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
+import {
+  createExecutionTargetMcpServer,
+  createExecutionTargetToolDispatcher,
+} from '../mcp/execution-target-mcp.js';
 import {
   createSelfConfigMcpServer,
   createSelfConfigToolDispatcher,
@@ -39,6 +44,7 @@ export interface ThreadOrchestratorOptions {
   registry: WsConnectionRegistry;
   model: string;
   leaseTtlMs: number;
+  cloudSandboxManager?: CloudSandboxManager;
 }
 
 export class ThreadOrchestrator {
@@ -306,6 +312,17 @@ export class ThreadOrchestrator {
 
     try {
       let completedMessage: ThreadMessageDto | null = null;
+      const executionTargetCtx =
+        latestBot.executionEnabled && this.deps.cloudSandboxManager
+          ? {
+              executionEnabled: true,
+              target: this.deps.cloudSandboxManager.getTargetForBot(
+                params.userId,
+                latestBot.id,
+              ),
+            }
+          : null;
+
       const stream = this.deps.runner.runTurn({
         threadId: params.threadId,
         bot: latestBot,
@@ -315,10 +332,24 @@ export class ThreadOrchestrator {
         resumeSessionId: lease.sdkSessionId,
         claudeConfigDir: lease.claudeConfigDir,
         sessionStore: this.deps.sessionStore,
-        disallowedTools: computeDisallowedTools(latestBot.webSearchEnabled),
-        allowedTools: computeAllowedTools(latestBot.webSearchEnabled),
+        disallowedTools: computeDisallowedTools(
+          latestBot.webSearchEnabled,
+          Boolean(executionTargetCtx),
+        ),
+        allowedTools: computeAllowedTools(
+          latestBot.webSearchEnabled,
+          Boolean(executionTargetCtx),
+        ),
         selfConfigMcpServer: createSelfConfigMcpServer(selfConfigCtx),
         selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),
+        ...(executionTargetCtx
+          ? {
+              executionTargetMcpServer:
+                createExecutionTargetMcpServer(executionTargetCtx),
+              executionTargetTools:
+                createExecutionTargetToolDispatcher(executionTargetCtx),
+            }
+          : {}),
       });
 
       for await (const event of stream) {

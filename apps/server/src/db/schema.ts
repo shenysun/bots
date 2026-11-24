@@ -116,3 +116,24 @@ export const botsTranscriptEntries = botsTable(
     ),
   ],
 );
+
+export const botsCloudSandboxes = botsTable(
+  'cloud_sandboxes',
+  {
+    userId: varchar('user_id', { length: 36 }).primaryKey(),
+    sandboxId: varchar('sandbox_id', { length: 128 }).notNull(),
+    workspaceRoot: varchar('workspace_root', { length: 255 })
+      .notNull()
+      .default('/home/user/workspace'),
+    status: varchar('status', { length: 32 }).notNull().default('ready'),
+    lastActiveAt: timestamp('last_active_at', { fsp: 3 }).notNull().defaultNow(),
+    statusUpdatedAt: timestamp('status_updated_at', { fsp: 3 })
+      .notNull()
+      .defaultNow(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_cloud_sandboxes_sandbox_id').on(table.sandboxId),
+    index('idx_bots_cloud_sandboxes_status').on(table.status),
+  ],
+);

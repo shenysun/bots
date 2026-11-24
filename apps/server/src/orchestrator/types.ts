@@ -1,5 +1,6 @@
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import type { BotDto, ThreadMessageDto } from '@bots/protocol';
+import type { ExecutionTargetToolDispatcher } from '../mcp/execution-target-mcp.js';
 import type { SelfConfigToolDispatcher } from '../mcp/self-config-mcp.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
 
@@ -37,6 +38,8 @@ export interface InferenceRunRequest {
   allowedTools: readonly string[];
   selfConfigMcpServer: McpSdkServerConfigWithInstance;
   selfConfigTools: SelfConfigToolDispatcher;
+  executionTargetMcpServer?: McpSdkServerConfigWithInstance;
+  executionTargetTools?: ExecutionTargetToolDispatcher;
   signal?: AbortSignal;
 }
 

@@ -4,6 +4,9 @@ import fastifyCors from '@fastify/cors';
 import fastifyWebsocket from '@fastify/websocket';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
 import type { ServerEnv } from './config/env.js';
+import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
+import { E2bSandboxDriver } from './execution/e2b-driver.js';
+import type { SandboxDriver } from './execution/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
 import { ThreadOrchestrator } from './orchestrator/thread-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
@@ -19,6 +22,7 @@ export interface BuildServerOptions {
   registry?: WsConnectionRegistry;
   sessionStore?: BotsSessionStore;
   inferenceRunner?: InferenceRunner;
+  sandboxDriver?: SandboxDriver;
 }
 
 export interface BotsServerContext {
@@ -28,6 +32,7 @@ export interface BotsServerContext {
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
   orchestrator: ThreadOrchestrator;
+  cloudSandboxManager: CloudSandboxManager;
 }
 
 export async function buildServer(
@@ -44,6 +49,20 @@ export async function buildServer(
       anthropicApiKey: env.ANTHROPIC_API_KEY,
       anthropicBaseUrl: env.ANTHROPIC_BASE_URL,
     });
+  const sandboxDriver =
+    options.sandboxDriver ??
+    new E2bSandboxDriver({
+      apiKey: env.E2B_API_KEY,
+      template: env.E2B_TEMPLATE,
+      defaultTimeoutMs: env.E2B_SANDBOX_TIMEOUT_MS,
+    });
+  const cloudSandboxManager = new CloudSandboxManager({
+    repository,
+    driver: sandboxDriver,
+    registry,
+    sandboxTemplate: env.E2B_TEMPLATE,
+    sandboxTimeoutMs: env.E2B_SANDBOX_TIMEOUT_MS,
+  });
   const orchestrator = new ThreadOrchestrator({
     repository,
     sessionStore,
@@ -51,6 +70,7 @@ export async function buildServer(
     registry,
     model: env.BOTS_LLM_MODEL,
     leaseTtlMs: env.BOTS_THREAD_LEASE_TTL_MS,
+    cloudSandboxManager,
   });
 
   const app = Fastify({
@@ -82,6 +102,7 @@ export async function buildServer(
     wsTicketStore,
     registry,
     orchestrator,
+    cloudSandboxManager,
   });
 
   app.addHook('onClose', async () => {
@@ -96,5 +117,6 @@ export async function buildServer(
     repository,
     sessionStore,
     orchestrator,
+    cloudSandboxManager,
   };
 }

@@ -9,6 +9,7 @@ import type {
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import {
+  DEFAULT_EXECUTION_TARGET_STATUS,
   INITIAL_CLIENT_STATE,
   type ActiveThreadRun,
   type AuthStatus,
@@ -48,6 +49,18 @@ export class BotsClient {
     this.unsubscribers.push(
       this.ws.onStatusChange((wsStatus) => {
         this.updateState({ wsStatus });
+      }),
+      this.ws.onEvent('connection.ready', (payload) => {
+        if (payload.executionTargetStatus) {
+          this.updateState({
+            executionTargetStatus: payload.executionTargetStatus,
+          });
+        }
+      }),
+      this.ws.onEvent('execution.target.updated', (payload) => {
+        this.updateState({
+          executionTargetStatus: payload.status,
+        });
       }),
       this.ws.onEvent('bots.created', (payload) => {
         const exists = this.state.bots.some((b) => b.id === payload.bot.id);
@@ -536,6 +549,7 @@ export class BotsClient {
       isLoadingAuth: false,
       isLoadingWorkspace: false,
       authError: null,
+      executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     });
   }
 

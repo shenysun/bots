@@ -49,7 +49,7 @@ export interface BotsClientOptions {
 export const DEFAULT_EXECUTION_TARGET_STATUS: ExecutionTargetStatus = {
   kind: 'cloud_sandbox',
   status: 'uninitialized',
-  label: 'Cloud Sandbox · On-Demand',
+  label: 'Personal Cloud Sandbox',
 };
 
 export const INITIAL_CLIENT_STATE: ClientState = {

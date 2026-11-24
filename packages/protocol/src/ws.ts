@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   BotDtoSchema,
+  ExecutionTargetStatusSchema,
   ThreadDtoSchema,
   ThreadMessageDtoSchema,
   UserDtoSchema,
@@ -106,10 +107,21 @@ export const ChatSendResultSchema = z.object({
   threadId: z.string().min(1),
 });
 
+export const ExecutionStatusGetParamsSchema = z.object({}).optional();
+
+export const ExecutionStatusGetResultSchema = z.object({
+  status: ExecutionTargetStatusSchema,
+});
+
 // Typed WS Event Payloads
 export const ConnectionReadyPayloadSchema = z.object({
   user: UserDtoSchema,
   connectionId: z.string().min(1),
+  executionTargetStatus: ExecutionTargetStatusSchema.optional(),
+});
+
+export const ExecutionTargetUpdatedPayloadSchema = z.object({
+  status: ExecutionTargetStatusSchema,
 });
 
 export const BotsCreatedPayloadSchema = z.object({
@@ -213,12 +225,17 @@ export interface WsMethodMap {
     params: z.infer<typeof ChatSendParamsSchema>;
     result: z.infer<typeof ChatSendResultSchema>;
   };
+  'execution.status.get': {
+    params: Record<string, never>;
+    result: z.infer<typeof ExecutionStatusGetResultSchema>;
+  };
 }
 
 export type WsMethodName = keyof WsMethodMap;
 
 export interface WsEventMap {
   'connection.ready': z.infer<typeof ConnectionReadyPayloadSchema>;
+  'execution.target.updated': z.infer<typeof ExecutionTargetUpdatedPayloadSchema>;
   'bots.created': z.infer<typeof BotsCreatedPayloadSchema>;
   'bots.updated': z.infer<typeof BotsUpdatedPayloadSchema>;
   'bots.deleted': z.infer<typeof BotsDeletedPayloadSchema>;

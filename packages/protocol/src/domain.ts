@@ -27,9 +27,12 @@ export type ExecutionTargetKind = z.infer<typeof ExecutionTargetKindSchema>;
 export const ExecutionTargetStatusCodeSchema = z.enum([
   'uninitialized',
   'sleeping',
+  'waking',
+  'recreating',
   'ready',
   'connected',
   'offline',
+  'unavailable',
 ]);
 
 export type ExecutionTargetStatusCode = z.infer<

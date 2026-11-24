@@ -49,8 +49,11 @@ const targetStatusDotClass = computed(() => {
     case 'connected':
       return 'bg-emerald-400';
     case 'sleeping':
+    case 'waking':
+    case 'recreating':
       return 'bg-amber-400';
     case 'offline':
+    case 'unavailable':
       return 'bg-rose-400';
     default:
       return 'bg-zinc-500';
@@ -65,8 +68,14 @@ const targetStatusLabel = computed(() => {
       return 'Connected';
     case 'sleeping':
       return 'Sleeping';
+    case 'waking':
+      return 'Waking…';
+    case 'recreating':
+      return 'Recreating…';
     case 'offline':
       return 'Offline';
+    case 'unavailable':
+      return 'Unavailable';
     default:
       return 'Uninitialized';
   }

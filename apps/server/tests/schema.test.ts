@@ -6,6 +6,7 @@ import { parseServerEnv } from '../src/config/env.js';
 import {
   botsAuthSessions,
   botsBots,
+  botsCloudSandboxes,
   botsThreads,
   botsTranscriptEntries,
   botsUsers,
@@ -19,6 +20,7 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsBots,
       botsThreads,
       botsTranscriptEntries,
+      botsCloudSandboxes,
     ];
 
     for (const table of tables) {
@@ -42,6 +44,9 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(getTableConfig(botsThreads).name).toBe('bots_threads');
     expect(getTableConfig(botsTranscriptEntries).name).toBe(
       'bots_transcript_entries',
+    );
+    expect(getTableConfig(botsCloudSandboxes).name).toBe(
+      'bots_cloud_sandboxes',
     );
   });
 

@@ -20,6 +20,7 @@ import {
   toThreadRecord,
   toUserRecord,
 } from './mappers.js';
+import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
   DefaultBotProtectedError,
@@ -27,12 +28,15 @@ import {
   type AuthSessionRecord,
   type BotsRepository,
   type BotUpdatePatch,
+  type CloudSandboxRecord,
+  type CloudSandboxStatus,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type ThreadRecord,
   type TranscriptEntryInsert,
+  type UpsertCloudSandboxInput,
   type UserRecord,
 } from './types.js';
 
@@ -40,11 +44,13 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly pool: mysql.Pool;
   private readonly db: MySql2Database;
   private readonly transcript: MySqlTranscriptHelpers;
+  private readonly sandboxes: MySqlSandboxHelpers;
 
   constructor(mysqlUrl: string) {
     this.pool = mysql.createPool(mysqlUrl);
     this.db = drizzle(this.pool);
     this.transcript = new MySqlTranscriptHelpers(this.db);
+    this.sandboxes = new MySqlSandboxHelpers(this.db);
   }
 
   async createUserWithDefaultBotAndThread(
@@ -537,6 +543,33 @@ export class MySqlBotsRepository implements BotsRepository {
     subpath: string;
   }): Promise<void> {
     return this.transcript.deleteEntries(input);
+  }
+
+  async findCloudSandboxByUserId(
+    userId: string,
+  ): Promise<CloudSandboxRecord | null> {
+    return this.sandboxes.findByUserId(userId);
+  }
+
+  async upsertCloudSandbox(
+    input: UpsertCloudSandboxInput,
+  ): Promise<CloudSandboxRecord> {
+    return this.sandboxes.upsert(input);
+  }
+
+  async updateCloudSandboxStatus(
+    userId: string,
+    status: CloudSandboxStatus,
+  ): Promise<CloudSandboxRecord | null> {
+    return this.sandboxes.updateStatus(userId, status);
+  }
+
+  async touchCloudSandboxActivity(userId: string): Promise<void> {
+    return this.sandboxes.touchActivity(userId);
+  }
+
+  async deleteCloudSandboxByUserId(userId: string): Promise<void> {
+    return this.sandboxes.deleteByUserId(userId);
   }
 
   async close(): Promise<void> {

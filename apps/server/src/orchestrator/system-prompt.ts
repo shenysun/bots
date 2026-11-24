@@ -1,4 +1,8 @@
 import type { BotDto } from '@bots/protocol';
+import {
+  getBotWorkspaceDir,
+  getSharedWorkspaceDir,
+} from '../execution/workspace-paths.js';
 
 export function computeBotConfigFingerprint(bot: BotDto): string {
   return JSON.stringify({
@@ -45,6 +49,20 @@ export function buildBotSystemPrompt(bot: BotDto): string {
     capabilityLines.join('\n'),
     selfConfigLines.join('\n'),
   ];
+
+  if (bot.executionEnabled) {
+    const botDir = getBotWorkspaceDir(bot.id);
+    const sharedDir = getSharedWorkspaceDir();
+    sections.push(
+      [
+        '# Execution Workspace (Personal Cloud Sandbox)',
+        `- Your dedicated default working directory is \`${botDir}\`. All relative paths and \`shell\` commands start here by default.`,
+        `- Your cross-Bot shared collaboration directory is \`${sharedDir}\`. Use this directory when sharing files or handing off artifacts with other Bots under the same user account.`,
+        '- You cannot access other Bots’ private directories (`../<otherBotId>`) or paths outside `/home/user/workspace`.',
+        '- Available execution tools: `shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`.',
+      ].join('\n'),
+    );
+  }
 
   const trimmedNotes = bot.memoryNotes.trim();
   if (trimmedNotes.length > 0) {

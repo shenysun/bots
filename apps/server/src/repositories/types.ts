@@ -34,6 +34,29 @@ export interface AuthSessionRecord {
   createdAt: Date;
 }
 
+export type CloudSandboxStatus =
+  | 'ready'
+  | 'sleeping'
+  | 'recreating'
+  | 'unavailable';
+
+export interface CloudSandboxRecord {
+  userId: string;
+  sandboxId: string;
+  workspaceRoot: string;
+  status: CloudSandboxStatus;
+  lastActiveAt: Date;
+  statusUpdatedAt: Date;
+  createdAt: Date;
+}
+
+export interface UpsertCloudSandboxInput {
+  userId: string;
+  sandboxId: string;
+  workspaceRoot: string;
+  status: CloudSandboxStatus;
+}
+
 export interface CreateUserWithDefaultBotInput {
   email: string;
   passwordHash: string;
@@ -132,6 +155,17 @@ export interface BotsRepository {
     sessionId: string;
     subpath: string;
   }): Promise<void>;
+
+  findCloudSandboxByUserId(userId: string): Promise<CloudSandboxRecord | null>;
+  upsertCloudSandbox(
+    input: UpsertCloudSandboxInput,
+  ): Promise<CloudSandboxRecord>;
+  updateCloudSandboxStatus(
+    userId: string,
+    status: CloudSandboxStatus,
+  ): Promise<CloudSandboxRecord | null>;
+  touchCloudSandboxActivity(userId: string): Promise<void>;
+  deleteCloudSandboxByUserId(userId: string): Promise<void>;
 
   close(): Promise<void>;
 }

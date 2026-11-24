@@ -27,6 +27,13 @@ const BaseEnvSchema = z.object({
   BOTS_THREAD_LEASE_TTL_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
   ANTHROPIC_API_KEY: z.string().trim().min(1).optional(),
   ANTHROPIC_BASE_URL: z.string().trim().min(1).optional(),
+  E2B_API_KEY: z.string().trim().min(1).optional(),
+  E2B_TEMPLATE: z.string().trim().min(1).optional(),
+  E2B_SANDBOX_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(5 * 60 * 1000),
 });
 
 export type ServerEnv = z.infer<typeof BaseEnvSchema>;

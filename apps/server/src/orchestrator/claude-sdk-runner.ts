@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ToolCallProjection } from '@bots/protocol';
 import {
+  EXECUTION_TARGET_ALLOWED_MCP_TOOLS,
+  EXECUTION_TARGET_MCP_SERVER_NAME,
+} from '../mcp/execution-target-mcp.js';
+import {
   SELF_CONFIG_ALLOWED_MCP_TOOLS,
   SELF_CONFIG_MCP_SERVER_NAME,
 } from '../mcp/self-config-mcp.js';
@@ -34,16 +38,26 @@ export const HOST_DISALLOWED_TOOLS = [
   ...WEB_SEARCH_TOOLS,
 ] as const;
 
-export function computeDisallowedTools(webSearchEnabled: boolean): string[] {
-  return webSearchEnabled
-    ? [...BASE_HOST_DISALLOWED_TOOLS]
-    : [...BASE_HOST_DISALLOWED_TOOLS, ...WEB_SEARCH_TOOLS];
+export function computeDisallowedTools(
+  webSearchEnabled: boolean,
+  executionEnabled: boolean = false,
+): string[] {
+  return [
+    ...BASE_HOST_DISALLOWED_TOOLS,
+    ...(webSearchEnabled ? [] : WEB_SEARCH_TOOLS),
+    ...(executionEnabled ? [] : EXECUTION_TARGET_ALLOWED_MCP_TOOLS),
+  ];
 }
 
-export function computeAllowedTools(webSearchEnabled: boolean): string[] {
-  return webSearchEnabled
-    ? [...SELF_CONFIG_ALLOWED_MCP_TOOLS, ...WEB_SEARCH_TOOLS]
-    : [...SELF_CONFIG_ALLOWED_MCP_TOOLS];
+export function computeAllowedTools(
+  webSearchEnabled: boolean,
+  executionEnabled: boolean = false,
+): string[] {
+  return [
+    ...SELF_CONFIG_ALLOWED_MCP_TOOLS,
+    ...(webSearchEnabled ? WEB_SEARCH_TOOLS : []),
+    ...(executionEnabled ? EXECUTION_TARGET_ALLOWED_MCP_TOOLS : []),
+  ];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -85,6 +99,9 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       allowedTools: [...request.allowedTools],
       mcpServers: {
         [SELF_CONFIG_MCP_SERVER_NAME]: request.selfConfigMcpServer,
+        ...(request.executionTargetMcpServer
+          ? { [EXECUTION_TARGET_MCP_SERVER_NAME]: request.executionTargetMcpServer }
+          : {}),
       },
       settingSources: [],
       permissionMode: 'dontAsk',

@@ -17,6 +17,7 @@ import {
   type WsResFrame,
 } from '@bots/protocol';
 import type { WsTicketStore } from '../auth/ws-ticket-store.js';
+import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import {
   ThreadNotFoundError,
   type ThreadOrchestrator,
@@ -155,9 +156,10 @@ async function handleReqFrame(
     repository: BotsRepository;
     registry: WsConnectionRegistry;
     orchestrator: ThreadOrchestrator;
+    cloudSandboxManager?: CloudSandboxManager;
   },
 ): Promise<void> {
-  const { repository, registry, orchestrator } = deps;
+  const { repository, registry, orchestrator, cloudSandboxManager } = deps;
   switch (req.method) {
     case 'system.ping': {
       const parsed = SystemPingParamsSchema.safeParse(req.params ?? {});
@@ -361,6 +363,23 @@ async function handleReqFrame(
       return;
     }
 
+    case 'execution.status.get': {
+      const status = cloudSandboxManager
+        ? await cloudSandboxManager.getExecutionTargetStatus(conn.userId)
+        : {
+            kind: 'cloud_sandbox' as const,
+            status: 'uninitialized' as const,
+            label: 'Personal Cloud Sandbox',
+          };
+      sendRes(conn.socket, {
+        type: 'res',
+        id: req.id,
+        ok: true,
+        data: { status },
+      });
+      return;
+    }
+
     default: {
       sendError(
         conn.socket,
@@ -379,6 +398,7 @@ export function registerWsGateway(
     wsTicketStore: WsTicketStore;
     registry: WsConnectionRegistry;
     orchestrator: ThreadOrchestrator;
+    cloudSandboxManager?: CloudSandboxManager;
   },
 ): void {
   app.get('/ws', { websocket: true }, async (socket, request) => {
@@ -417,6 +437,10 @@ export function registerWsGateway(
 
     deps.registry.register(conn);
 
+    const executionTargetStatus = deps.cloudSandboxManager
+      ? await deps.cloudSandboxManager.getExecutionTargetStatus(user.id)
+      : undefined;
+
     const readyEvent: WsEventFrame = {
       type: 'event',
       event: 'connection.ready',
@@ -428,6 +452,7 @@ export function registerWsGateway(
           createdAt: user.createdAt,
         },
         connectionId,
+        ...(executionTargetStatus ? { executionTargetStatus } : {}),
       },
     };
     socket.send(JSON.stringify(readyEvent));
@@ -448,6 +473,7 @@ export function registerWsGateway(
         repository: deps.repository,
         registry: deps.registry,
         orchestrator: deps.orchestrator,
+        cloudSandboxManager: deps.cloudSandboxManager,
       }).catch(() => {
         sendError(
           conn.socket,
