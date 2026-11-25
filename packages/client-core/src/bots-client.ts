@@ -54,6 +54,7 @@ export class BotsClient {
   private readonly unsubscribers: Array<() => void> = [];
   /** Threads whose messages are complete as of this connection. */
   private readonly currentThreadIds = new Set<string>();
+  private disposed = false;
 
   constructor(options: BotsClientOptions) {
     const bridge = options.bridge ?? createBrowserPlatformBridge();
@@ -115,6 +116,7 @@ export class BotsClient {
       this.listenRunEvent('chat.run.cancelled', runCancelled),
       this.listenRunEvent('chat.run.failed', runFailed),
       this.ws.onEvent('session.revoked', () => {
+        void this.auth.clearLocalSession().catch(() => undefined);
         this.clearSessionState();
       }),
     );
@@ -143,6 +145,7 @@ export class BotsClient {
       await this.enterAuthenticatedWorkspace(user);
     } catch (err) {
       if (err instanceof ClientApiError && err.status === 401) {
+        await this.auth.clearLocalSession().catch(() => undefined);
         this.updateState({
           authStatus: 'unauthenticated',
           user: null,
@@ -343,6 +346,10 @@ export class BotsClient {
   }
 
   dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
     for (const unsub of this.unsubscribers) {
       unsub();
     }
@@ -353,6 +360,9 @@ export class BotsClient {
   }
 
   private async enterAuthenticatedWorkspace(user: UserDto): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
     this.updateState({
       authStatus: 'authenticated',
       user,
@@ -363,9 +373,15 @@ export class BotsClient {
 
     try {
       await this.ws.connect();
+      if (this.disposed) {
+        this.ws.disconnect('Client disposed');
+        return;
+      }
       await this.refreshBots();
     } finally {
-      this.updateState({ isLoadingWorkspace: false });
+      if (!this.disposed) {
+        this.updateState({ isLoadingWorkspace: false });
+      }
     }
   }
 

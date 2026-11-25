@@ -30,11 +30,18 @@ export interface StorageLike {
   removeItem(key: string): void | Promise<void>;
 }
 
+export interface SessionTokenStore {
+  get(): string | null | Promise<string | null>;
+  set(token: string): void | Promise<void>;
+  clear(): void | Promise<void>;
+}
+
 export interface PlatformBridge {
   fetch: typeof globalThis.fetch;
   createWebSocket: (url: string) => WebSocketLike;
   storage: StorageLike;
   randomUUID: () => string;
+  sessionToken?: SessionTokenStore;
 }
 
 function createMemoryStorage(): StorageLike {

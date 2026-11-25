@@ -58,12 +58,27 @@ function setSessionCookie(
   });
 }
 
+function extractBearerToken(request: FastifyRequest): {
+  isBearerScheme: boolean;
+  token: string | null;
+} {
+  const header = request.headers.authorization;
+  if (typeof header !== 'string' || !/^Bearer(?:\s|$)/i.test(header.trim())) {
+    return { isBearerScheme: false, token: null };
+  }
+  const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
+  return { isBearerScheme: true, token: match?.[1] ?? null };
+}
+
 async function resolveSession(
   request: FastifyRequest,
   repository: BotsRepository,
   secret: string,
 ): Promise<{ session: AuthSessionRecord; user: UserRecord } | null> {
-  const rawToken = request.cookies?.[SESSION_COOKIE_NAME];
+  const bearer = extractBearerToken(request);
+  const rawToken = bearer.isBearerScheme
+    ? bearer.token
+    : (request.cookies?.[SESSION_COOKIE_NAME] ?? null);
   if (!rawToken) {
     return null;
   }
@@ -89,6 +104,13 @@ export function registerAuthRoutes(
   },
 ): void {
   const { env, repository, wsTicketStore, registry } = deps;
+
+  app.addHook('onSend', async (request, reply) => {
+    if (request.url.startsWith('/api/auth/')) {
+      reply.header('cache-control', 'no-store');
+      reply.header('pragma', 'no-cache');
+    }
+  });
 
   app.post('/api/auth/register', async (request, reply) => {
     const parsed = RegisterRequestSchema.safeParse(request.body);
@@ -123,7 +145,10 @@ export function registerAuthRoutes(
       });
 
       setSessionCookie(reply, rawToken, env);
-      return reply.code(201).send({ user: toUserDto(created.user) });
+      return reply.code(201).send({
+        user: toUserDto(created.user),
+        sessionToken: rawToken,
+      });
     } catch (err) {
       if (err instanceof EmailAlreadyExistsError) {
         return sendHttpError(
@@ -177,7 +202,10 @@ export function registerAuthRoutes(
     });
 
     setSessionCookie(reply, rawToken, env);
-    return reply.code(200).send({ user: toUserDto(user) });
+    return reply.code(200).send({
+      user: toUserDto(user),
+      sessionToken: rawToken,
+    });
   });
 
   app.post('/api/auth/dev-login', async (_request, reply) => {
@@ -211,7 +239,10 @@ export function registerAuthRoutes(
     });
 
     setSessionCookie(reply, rawToken, env);
-    return reply.code(200).send({ user: toUserDto(user) });
+    return reply.code(200).send({
+      user: toUserDto(user),
+      sessionToken: rawToken,
+    });
   });
 
   app.get('/api/auth/me', async (request, reply) => {
@@ -234,6 +265,7 @@ export function registerAuthRoutes(
     );
     if (resolved) {
       await repository.revokeSession(resolved.session.id);
+      wsTicketStore.revokeBySessionId(resolved.session.id);
       registry.revokeSessionConnections(
         resolved.session.id,
         'User logged out',
@@ -254,10 +286,37 @@ export function registerAuthRoutes(
       return sendHttpError(reply, 401, 'UNAUTHORIZED', 'Authentication required');
     }
 
-    const issued = wsTicketStore.issue(resolved.user.id, resolved.session.id);
+    const issued = wsTicketStore.issue(
+      resolved.user.id,
+      resolved.session.id,
+      'client',
+    );
     return reply.code(200).send({
       ticket: issued.ticket,
       expiresAt: issued.expiresAt.toISOString(),
+      purpose: issued.purpose,
+    });
+  });
+
+  app.post('/api/auth/machine-ticket', async (request, reply) => {
+    const resolved = await resolveSession(
+      request,
+      repository,
+      env.SESSION_SECRET,
+    );
+    if (!resolved) {
+      return sendHttpError(reply, 401, 'UNAUTHORIZED', 'Authentication required');
+    }
+
+    const issued = wsTicketStore.issue(
+      resolved.user.id,
+      resolved.session.id,
+      'machine',
+    );
+    return reply.code(200).send({
+      ticket: issued.ticket,
+      expiresAt: issued.expiresAt.toISOString(),
+      purpose: issued.purpose,
     });
   });
 }

@@ -12,6 +12,7 @@ export interface ActiveConnection {
   userId: string;
   sessionId: string;
   socket: WebSocket;
+  channel?: 'client' | 'machine';
 }
 
 function isOpen(socket: WebSocket): boolean {
@@ -103,7 +104,7 @@ export class WsConnectionRegistry {
     const serialized = JSON.stringify(frame);
     let sentCount = 0;
     for (const conn of userSet) {
-      if (isOpen(conn.socket)) {
+      if ((conn.channel ?? 'client') === 'client' && isOpen(conn.socket)) {
         conn.socket.send(serialized);
         sentCount += 1;
       }
@@ -129,7 +130,7 @@ export class WsConnectionRegistry {
     }
 
     for (const conn of [...sessionSet]) {
-      if (isOpen(conn.socket)) {
+      if ((conn.channel ?? 'client') === 'client' && isOpen(conn.socket)) {
         sendFrame(conn.socket, {
           type: 'event',
           event: 'session.revoked',
@@ -142,6 +143,16 @@ export class WsConnectionRegistry {
   }
 
   getConnectionCountForUser(userId: string): number {
-    return this.connectionsByUser.get(userId)?.size ?? 0;
+    const userSet = this.connectionsByUser.get(userId);
+    if (!userSet) {
+      return 0;
+    }
+    let count = 0;
+    for (const conn of userSet) {
+      if ((conn.channel ?? 'client') === 'client') {
+        count += 1;
+      }
+    }
+    return count;
   }
 }

@@ -1,0 +1,282 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DesktopLifecycleController,
+  type DesktopAppAdapter,
+  type DesktopTrayAdapter,
+  type DesktopTrayMenuItem,
+  type DesktopWindowAdapter,
+} from '../src/main/lifecycle-controller.js';
+
+class FakeWindow implements DesktopWindowAdapter {
+  visible = true;
+  minimized = false;
+  focused = true;
+  destroyed = false;
+  showCount = 0;
+  hideCount = 0;
+  focusCount = 0;
+  restoreCount = 0;
+
+  private closeHandler: ((event: { preventDefault: () => void }) => void) | null =
+    null;
+  private closedHandler: (() => void) | null = null;
+
+  isDestroyed(): boolean {
+    return this.destroyed;
+  }
+
+  isMinimized(): boolean {
+    return this.minimized;
+  }
+
+  isVisible(): boolean {
+    return this.visible;
+  }
+
+  show(): void {
+    this.visible = true;
+    this.showCount += 1;
+  }
+
+  hide(): void {
+    this.visible = false;
+    this.hideCount += 1;
+  }
+
+  restore(): void {
+    this.minimized = false;
+    this.restoreCount += 1;
+  }
+
+  focus(): void {
+    this.focused = true;
+    this.focusCount += 1;
+  }
+
+  onClose(handler: (event: { preventDefault: () => void }) => void): void {
+    this.closeHandler = handler;
+  }
+
+  onClosed(handler: () => void): void {
+    this.closedHandler = handler;
+  }
+
+  simulateUserCloseClick(): { prevented: boolean } {
+    let prevented = false;
+    this.closeHandler?.({
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    if (!prevented) {
+      this.destroyed = true;
+      this.visible = false;
+      this.closedHandler?.();
+    }
+    return { prevented };
+  }
+}
+
+class FakeTray implements DesktopTrayAdapter {
+  tooltip = '';
+  menuItems: readonly DesktopTrayMenuItem[] = [];
+  destroyed = false;
+  private clickHandler: (() => void) | null = null;
+
+  setToolTip(text: string): void {
+    this.tooltip = text;
+  }
+
+  setContextMenu(items: readonly DesktopTrayMenuItem[]): void {
+    this.menuItems = items;
+  }
+
+  onClick(handler: () => void): void {
+    this.clickHandler = handler;
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+  }
+
+  simulateClick(): void {
+    this.clickHandler?.();
+  }
+
+  clickMenuItem(id: string): void {
+    const item = this.menuItems.find((m) => m.id === id);
+    if (!item || !item.onSelect) {
+      throw new Error(`Tray menu item "${id}" not found`);
+    }
+    item.onSelect();
+  }
+}
+
+function createFakeDesktopEnv(singleInstanceGranted = true) {
+  let quitCount = 0;
+  let dockShowCount = 0;
+  const windows: FakeWindow[] = [];
+  const trays: FakeTray[] = [];
+
+  let readyHandler: (() => void | Promise<void>) | null = null;
+  let secondInstanceHandler: (() => void) | null = null;
+  let activateHandler: (() => void) | null = null;
+  let beforeQuitHandler: (() => void) | null = null;
+  let windowAllClosedHandler: (() => void) | null = null;
+
+  const app: DesktopAppAdapter = {
+    requestSingleInstanceLock: () => singleInstanceGranted,
+    quit: () => {
+      beforeQuitHandler?.();
+      quitCount += 1;
+    },
+    showDock: () => {
+      dockShowCount += 1;
+    },
+    onReady: (fn) => {
+      readyHandler = fn;
+    },
+    onSecondInstance: (fn) => {
+      secondInstanceHandler = fn;
+    },
+    onActivate: (fn) => {
+      activateHandler = fn;
+    },
+    onBeforeQuit: (fn) => {
+      beforeQuitHandler = fn;
+    },
+    onWindowAllClosed: (fn) => {
+      windowAllClosedHandler = fn;
+    },
+  };
+
+  const controller = new DesktopLifecycleController({
+    app,
+    createMainWindow: async () => {
+      const win = new FakeWindow();
+      windows.push(win);
+      return win;
+    },
+    createTray: () => {
+      const tray = new FakeTray();
+      trays.push(tray);
+      return tray;
+    },
+  });
+
+  return {
+    controller,
+    windows,
+    trays,
+    getQuitCount: () => quitCount,
+    getDockShowCount: () => dockShowCount,
+    triggerReady: async () => {
+      await readyHandler?.();
+    },
+    triggerSecondInstance: () => {
+      secondInstanceHandler?.();
+    },
+    triggerActivate: () => {
+      activateHandler?.();
+    },
+    triggerWindowAllClosed: () => {
+      windowAllClosedHandler?.();
+    },
+  };
+}
+
+describe('DesktopLifecycleController', () => {
+  it('quits immediately without creating window or tray when single-instance lock is denied', async () => {
+    const env = createFakeDesktopEnv(false);
+    const started = env.controller.start();
+
+    expect(started).toBe(false);
+    expect(env.getQuitCount()).toBe(1);
+    await env.triggerReady();
+    expect(env.windows).toHaveLength(0);
+    expect(env.trays).toHaveLength(0);
+  });
+
+  it('hides window to tray on close click, restores on second-instance / tray / activate, and quits only on explicit quit', async () => {
+    const env = createFakeDesktopEnv(true);
+    expect(env.controller.start()).toBe(true);
+    await env.triggerReady();
+
+    expect(env.windows).toHaveLength(1);
+    expect(env.trays).toHaveLength(1);
+    const win = env.windows[0]!;
+    const tray = env.trays[0]!;
+    expect(tray.tooltip).toContain('Bots');
+
+    // 1. Clicking window close button hides to tray instead of quitting
+    const closeAttempt = win.simulateUserCloseClick();
+    expect(closeAttempt.prevented).toBe(true);
+    expect(win.visible).toBe(false);
+    expect(win.hideCount).toBe(1);
+    expect(env.getQuitCount()).toBe(0);
+
+    // 2. window-all-closed does not quit background daemon
+    env.triggerWindowAllClosed();
+    expect(env.getQuitCount()).toBe(0);
+
+    // 3. Second launch focuses and restores existing hidden/minimized window
+    win.minimized = true;
+    win.focused = false;
+    env.triggerSecondInstance();
+    expect(win.restoreCount).toBe(1);
+    expect(win.visible).toBe(true);
+    expect(win.focused).toBe(true);
+    expect(env.getDockShowCount()).toBe(1);
+
+    // 4. Hide again, then re-open via Tray menu "show-window"
+    win.simulateUserCloseClick();
+    expect(win.visible).toBe(false);
+    tray.clickMenuItem('show-window');
+    expect(win.visible).toBe(true);
+
+    // 5. Hide again, then re-open via Tray icon click & macOS activate
+    win.simulateUserCloseClick();
+    tray.simulateClick();
+    expect(win.visible).toBe(true);
+
+    win.simulateUserCloseClick();
+    env.triggerActivate();
+    expect(win.visible).toBe(true);
+
+    // 6. Explicit quit from Tray menu marks quitting and lets window close cleanly
+    tray.clickMenuItem('quit-app');
+    expect(env.getQuitCount()).toBe(1);
+    const finalClose = win.simulateUserCloseClick();
+    expect(finalClose.prevented).toBe(false);
+    expect(win.destroyed).toBe(true);
+  });
+
+  it('quits cleanly instead of hanging headless if initial ready setup fails', async () => {
+    let quitCount = 0;
+    let readyFn: (() => void | Promise<void>) | null = null;
+    const controller = new DesktopLifecycleController({
+      app: {
+        requestSingleInstanceLock: () => true,
+        quit: () => {
+          quitCount += 1;
+        },
+        onReady: (fn) => {
+          readyFn = fn;
+        },
+        onSecondInstance: () => undefined,
+        onActivate: () => undefined,
+        onBeforeQuit: () => undefined,
+        onWindowAllClosed: () => undefined,
+      },
+      onReadySetup: async () => {
+        throw new Error('Disk unreadable');
+      },
+      createMainWindow: async () => new FakeWindow(),
+      createTray: () => new FakeTray(),
+    });
+
+    controller.start();
+    await readyFn!();
+    expect(quitCount).toBe(1);
+  });
+});

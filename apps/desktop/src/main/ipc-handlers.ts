@@ -1,0 +1,123 @@
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+import {
+  DESKTOP_IPC_CHANNELS,
+  type DesktopRuntimeInfo,
+} from '../shared/ipc.js';
+import type { DesktopCredentialStore } from './credential-store.js';
+import type { DesktopServerEndpoints } from './desktop-config.js';
+
+export interface DesktopIpcHandlerDeps {
+  readonly ipcMain: Pick<IpcMain, 'handle' | 'removeHandler'>;
+  readonly credentialStore: DesktopCredentialStore;
+  readonly endpoints: DesktopServerEndpoints;
+  readonly appVersion: string;
+  readonly trustedRendererFileUrl: string;
+  readonly platform?: string;
+  readonly arch?: string;
+  readonly allowedDevOrigin?: string | null;
+}
+
+export function isTrustedRendererUrl(
+  rawSenderUrl: string | undefined,
+  trustedRendererFileUrl: string,
+  allowedDevOrigin: string | null,
+): boolean {
+  if (!rawSenderUrl) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawSenderUrl);
+    if (parsed.protocol === 'file:') {
+      const normalizedSender = `${parsed.origin}${parsed.pathname}`;
+      const expected = new URL(trustedRendererFileUrl);
+      return normalizedSender === `${expected.origin}${expected.pathname}`;
+    }
+    if (allowedDevOrigin && parsed.origin === allowedDevOrigin) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function assertTrustedSender(
+  event: IpcMainInvokeEvent,
+  trustedRendererFileUrl: string,
+  allowedDevOrigin: string | null,
+): void {
+  if (
+    event.sender.mainFrame &&
+    event.senderFrame &&
+    event.senderFrame !== event.sender.mainFrame
+  ) {
+    throw new Error('Untrusted IPC sub-frame sender');
+  }
+  const senderUrl = event.senderFrame?.url ?? event.sender.getURL();
+  if (
+    !isTrustedRendererUrl(senderUrl, trustedRendererFileUrl, allowedDevOrigin)
+  ) {
+    throw new Error('Untrusted IPC sender');
+  }
+}
+
+export function registerDesktopIpcHandlers(
+  deps: DesktopIpcHandlerDeps,
+): () => void {
+  const platform = deps.platform ?? process.platform;
+  const arch = deps.arch ?? process.arch;
+  const allowedDevOrigin = deps.allowedDevOrigin ?? null;
+  const { trustedRendererFileUrl } = deps;
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.GET_RUNTIME_INFO,
+    async (event): Promise<DesktopRuntimeInfo> => {
+      assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
+      const machineId = await deps.credentialStore.getOrCreateMachineId();
+      return {
+        machineId,
+        platform,
+        arch,
+        appVersion: deps.appVersion,
+        serverBaseUrl: deps.endpoints.serverBaseUrl,
+        serverWsUrl: deps.endpoints.serverWsUrl,
+        credentialEncryptionAvailable:
+          deps.credentialStore.isEncryptionAvailable(),
+      };
+    },
+  );
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.GET_SESSION_TOKEN,
+    async (event): Promise<string | null> => {
+      assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
+      return deps.credentialStore.getSessionToken();
+    },
+  );
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.SET_SESSION_TOKEN,
+    async (event, rawToken: unknown): Promise<void> => {
+      assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
+      if (typeof rawToken !== 'string' || rawToken.trim().length === 0) {
+        throw new Error('Invalid session token payload');
+      }
+      await deps.credentialStore.setSessionToken(rawToken);
+    },
+  );
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.CLEAR_SESSION_TOKEN,
+    async (event): Promise<void> => {
+      assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
+      await deps.credentialStore.clearSessionToken();
+    },
+  );
+
+  return () => {
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.GET_RUNTIME_INFO);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.GET_SESSION_TOKEN);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.SET_SESSION_TOKEN);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.CLEAR_SESSION_TOKEN);
+  };
+}

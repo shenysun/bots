@@ -1,0 +1,29 @@
+{
+  "appId": "com.bots.desktop",
+  "productName": "Bots",
+  "executableName": "Bots",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "!dist/**/*.map",
+    "package.json"
+  ],
+  "asar": true,
+  "npmRebuild": false,
+  "buildDependenciesFromSource": false,
+  "electronVersion": "40.2.1",
+  "mac": {
+    "identity": null,
+    "target": ["dir"],
+    "category": "public.app-category.productivity"
+  },
+  "win": {
+    "target": ["dir"]
+  },
+  "linux": {
+    "target": ["dir"],
+    "category": "Utility"
+  }
+}

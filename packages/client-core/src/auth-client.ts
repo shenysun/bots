@@ -43,7 +43,9 @@ export class AuthClient {
       method: 'POST',
       body: JSON.stringify(input),
     });
-    return AuthSessionResponseSchema.parse(data);
+    const parsed = AuthSessionResponseSchema.parse(data);
+    await this.persistSessionToken(parsed.sessionToken);
+    return parsed;
   }
 
   async login(input: LoginRequest): Promise<AuthSessionResponse> {
@@ -51,7 +53,9 @@ export class AuthClient {
       method: 'POST',
       body: JSON.stringify(input),
     });
-    return AuthSessionResponseSchema.parse(data);
+    const parsed = AuthSessionResponseSchema.parse(data);
+    await this.persistSessionToken(parsed.sessionToken);
+    return parsed;
   }
 
   async devLogin(): Promise<AuthSessionResponse> {
@@ -59,7 +63,9 @@ export class AuthClient {
       method: 'POST',
       body: JSON.stringify({}),
     });
-    return AuthSessionResponseSchema.parse(data);
+    const parsed = AuthSessionResponseSchema.parse(data);
+    await this.persistSessionToken(parsed.sessionToken);
+    return parsed;
   }
 
   async me(): Promise<AuthSessionResponse> {
@@ -68,10 +74,20 @@ export class AuthClient {
   }
 
   async logout(): Promise<void> {
-    await this.requestJson('/api/auth/logout', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
+    try {
+      await this.requestJson('/api/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+    } finally {
+      await this.clearLocalSession();
+    }
+  }
+
+  async clearLocalSession(): Promise<void> {
+    if (this.bridge.sessionToken) {
+      await this.bridge.sessionToken.clear();
+    }
   }
 
   async issueWsTicket(): Promise<WsTicketResponse> {
@@ -82,14 +98,32 @@ export class AuthClient {
     return WsTicketResponseSchema.parse(data);
   }
 
+  async issueMachineTicket(): Promise<WsTicketResponse> {
+    const data = await this.requestJson('/api/auth/machine-ticket', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return WsTicketResponseSchema.parse(data);
+  }
+
+  private async persistSessionToken(token: string | undefined): Promise<void> {
+    if (token && this.bridge.sessionToken) {
+      await this.bridge.sessionToken.set(token);
+    }
+  }
+
   private async requestJson(path: string, init: RequestInit): Promise<unknown> {
+    const tokenStore = this.bridge.sessionToken;
+    const bearerToken = tokenStore ? await tokenStore.get() : null;
+
     const headers: Record<string, string> = {
       ...(init.body ? { 'content-type': 'application/json' } : {}),
+      ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
     };
 
     const response = await this.bridge.fetch(`${this.baseUrl}${path}`, {
       ...init,
-      credentials: 'include',
+      credentials: tokenStore ? 'omit' : 'include',
       headers: {
         ...headers,
         ...(init.headers as Record<string, string> | undefined),

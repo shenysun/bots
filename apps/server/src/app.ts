@@ -89,10 +89,18 @@ export async function buildServer(
 
   await app.register(fastifyCookie);
   await app.register(fastifyCors, {
-    origin: env.CORS_ORIGIN ?? true,
+    origin:
+      env.CORS_ORIGIN ??
+      ((origin, callback) => {
+        callback(null, origin !== 'null');
+      }),
     credentials: true,
   });
-  await app.register(fastifyWebsocket);
+  await app.register(fastifyWebsocket, {
+    options: {
+      maxPayload: 1024 * 1024,
+    },
+  });
 
   app.get('/healthz', async () => ({
     ok: true as const,

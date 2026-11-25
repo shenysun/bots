@@ -1,0 +1,35 @@
+{
+  "name": "@bots/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bots Desktop Host & Thin Shell",
+  "author": "Bots",
+  "type": "module",
+  "main": "./dist/main/index.mjs",
+  "scripts": {
+    "build": "vite build --config vite.main.config.ts && vite build --config vite.preload.config.ts && vite build --config vite.renderer.config.ts",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && vue-tsc -p tsconfig.renderer.json --noEmit",
+    "test": "vitest run",
+    "dev": "vite --config vite.renderer.config.ts",
+    "start": "pnpm build && electron .",
+    "pack:dir": "pnpm build && electron-builder --dir --config electron-builder.json --publish never"
+  },
+  "devDependencies": {
+    "@bots/client-core": "workspace:*",
+    "@bots/protocol": "workspace:*",
+    "@bots/ui": "workspace:*",
+    "@tailwindcss/vite": "^4.0.14",
+    "@types/node": "^22.14.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/test-utils": "^2.4.6",
+    "electron": "40.2.1",
+    "electron-builder": "^24.13.3",
+    "happy-dom": "^17.4.4",
+    "tailwindcss": "^4.0.14",
+    "typescript": "^5.8.3",
+    "vite": "^6.2.2",
+    "vitest": "^3.1.1",
+    "vue": "^3.5.13",
+    "vue-tsc": "^2.2.8"
+  }
+}

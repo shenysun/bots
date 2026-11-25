@@ -1,0 +1,101 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import {
+  createBotsClient,
+  createBrowserPlatformBridge,
+  type BotsClient,
+  type PlatformBridge,
+  type WebSocketLike,
+} from '@bots/client-core';
+import { BotsWorkspace } from '@bots/ui';
+import type { DesktopHostBridge } from '../shared/ipc.js';
+
+const props = defineProps<{
+  hostBridge?: DesktopHostBridge;
+  customFetch?: typeof globalThis.fetch;
+  customCreateWebSocket?: (url: string) => WebSocketLike;
+}>();
+
+const client = shallowRef<BotsClient | null>(null);
+const bootError = ref<string | null>(null);
+let unmounted = false;
+
+function buildDesktopPlatformBridge(
+  hostBridge: DesktopHostBridge,
+): PlatformBridge {
+  const baseBridge = createBrowserPlatformBridge();
+
+  return {
+    ...baseBridge,
+    fetch: props.customFetch ?? baseBridge.fetch,
+    createWebSocket: props.customCreateWebSocket ?? baseBridge.createWebSocket,
+    sessionToken: {
+      get: () => hostBridge.getSessionToken(),
+      set: (token: string) => hostBridge.setSessionToken(token),
+      clear: () => hostBridge.clearSessionToken(),
+    },
+  };
+}
+
+async function initializeDesktopWorkspace(): Promise<void> {
+  const hostBridge = props.hostBridge ?? window.botsDesktop;
+  if (!hostBridge) {
+    bootError.value = 'Desktop host bridge is unavailable.';
+    return;
+  }
+
+  try {
+    const runtimeInfo = await hostBridge.getRuntimeInfo();
+    if (unmounted) {
+      return;
+    }
+
+    const createdClient = createBotsClient({
+      baseUrl: runtimeInfo.serverBaseUrl,
+      wsUrl: runtimeInfo.serverWsUrl,
+      bridge: buildDesktopPlatformBridge(hostBridge),
+    });
+
+    client.value = createdClient;
+    await createdClient.initialize();
+    if (unmounted) {
+      createdClient.dispose();
+    }
+  } catch (error) {
+    if (!unmounted) {
+      bootError.value =
+        error instanceof Error
+          ? error.message
+          : 'Failed to initialize Bots Desktop workspace.';
+    }
+  }
+}
+
+onMounted(() => {
+  void initializeDesktopWorkspace();
+});
+
+onUnmounted(() => {
+  unmounted = true;
+  client.value?.dispose();
+  client.value = null;
+});
+</script>
+
+<template>
+  <div
+    v-if="bootError"
+    class="min-h-dvh w-full bg-zinc-950 text-rose-300 flex items-center justify-center px-6 text-center text-sm"
+  >
+    {{ bootError }}
+  </div>
+
+  <div
+    v-else-if="!client"
+    class="min-h-dvh w-full bg-zinc-950 text-zinc-400 flex items-center justify-center text-sm"
+  >
+    Loading workspace...
+  </div>
+
+  <BotsWorkspace v-else :client="client" />
+</template>

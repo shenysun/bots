@@ -1,0 +1,371 @@
+// @vitest-environment happy-dom
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  WS_READY_STATE,
+  type WebSocketCloseEventLike,
+  type WebSocketLike,
+  type WebSocketMessageEventLike,
+} from '@bots/client-core';
+import type { UserDto, WsFrame, WsReqFrame } from '@bots/protocol';
+import { DesktopCredentialStore } from '../src/main/credential-store.js';
+import App from '../src/renderer/App.vue';
+import type { DesktopHostBridge } from '../src/shared/ipc.js';
+
+const DEV_USER: UserDto = {
+  id: 'user-desktop-1',
+  email: 'dev@bots.local',
+  displayName: 'Desktop Explorer',
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+
+const DEFAULT_BOT = {
+  id: 'bot-prime',
+  userId: DEV_USER.id,
+  name: 'Prime',
+  description: 'Personal main Bot',
+  avatar: 'sparkles',
+  systemPrompt: 'Helpful',
+  memoryNotes: '',
+  executionEnabled: true,
+  webSearchEnabled: false,
+  targetPreference: 'auto' as const,
+  isDefault: true,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+const DEFAULT_THREAD = {
+  id: 'thread-welcome',
+  botId: DEFAULT_BOT.id,
+  userId: DEV_USER.id,
+  title: 'Welcome to Bots',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+class InMemoryDesktopWs implements WebSocketLike {
+  readyState: number = WS_READY_STATE.CONNECTING;
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: WebSocketMessageEventLike) => void) | null = null;
+  onclose: ((event: WebSocketCloseEventLike) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+
+  constructor(private readonly onReq: (socket: InMemoryDesktopWs, frame: WsReqFrame) => void) {
+    queueMicrotask(() => {
+      if (this.readyState === WS_READY_STATE.CLOSED) return;
+      this.readyState = WS_READY_STATE.OPEN;
+      this.onopen?.({});
+      this.deliver({
+        type: 'event',
+        event: 'connection.ready',
+        payload: { user: DEV_USER, connectionId: 'conn-desktop' },
+      });
+    });
+  }
+
+  deliver(frame: WsFrame): void {
+    if (this.readyState === WS_READY_STATE.OPEN) {
+      this.onmessage?.({ data: JSON.stringify(frame) });
+    }
+  }
+
+  send(data: string): void {
+    const req = JSON.parse(data) as WsReqFrame;
+    queueMicrotask(() => this.onReq(this, req));
+  }
+
+  close(code = 1000, reason = ''): void {
+    this.readyState = WS_READY_STATE.CLOSED;
+    this.onclose?.({ code, reason });
+  }
+}
+
+async function flushUi(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    for (const d of tempDirs) {
+      await rm(d, { recursive: true, force: true });
+    }
+    tempDirs.length = 0;
+  });
+
+  it('mounts @bots/ui BotsWorkspace, persists Bearer token via safeStorage on login, auto-restores across restart, and wipes token on logout', async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'bots-desktop-seam-'));
+    tempDirs.push(storageDir);
+
+    const credentialStore = new DesktopCredentialStore({
+      storageDir,
+      safeStorage: {
+        isEncryptionAvailable: () => true,
+        encryptString: (plain) =>
+          Buffer.from(`sealed:${Buffer.from(plain, 'utf8').toString('base64')}`),
+        decryptString: (buf) => {
+          const text = buf.toString('utf8');
+          return Buffer.from(text.replace(/^sealed:/, ''), 'base64').toString('utf8');
+        },
+      },
+    });
+
+    const machineId = await credentialStore.getOrCreateMachineId();
+
+    let activeServerToken: string | null = null;
+    const storedMessages: Array<{
+      id: string;
+      role: 'user' | 'assistant';
+      content: string;
+      toolCalls: [];
+      createdAt: string;
+    }> = [];
+
+    const fakeFetch: typeof globalThis.fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const headers = new Headers(init?.headers);
+      const auth = headers.get('authorization');
+      const isAuthed =
+        activeServerToken !== null && auth === `Bearer ${activeServerToken}`;
+
+      const json = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        });
+
+      switch (path) {
+        case '/healthz':
+          return json(200, {
+            ok: true,
+            service: 'bots-server',
+            devLoginEnabled: true,
+          });
+        case '/api/auth/dev-login':
+          activeServerToken = 'desktop-bearer-token-001';
+          return json(200, {
+            user: DEV_USER,
+            sessionToken: activeServerToken,
+          });
+        case '/api/auth/me':
+          return isAuthed
+            ? json(200, { user: DEV_USER })
+            : json(401, {
+                error: { code: 'UNAUTHORIZED', message: 'Not signed in' },
+              });
+        case '/api/auth/ws-ticket':
+          return isAuthed
+            ? json(200, {
+                ticket: 'ws-ticket-desktop',
+                expiresAt: '2026-01-01T00:01:00.000Z',
+                purpose: 'client',
+              })
+            : json(401, {
+                error: { code: 'UNAUTHORIZED', message: 'Not signed in' },
+              });
+        case '/api/auth/logout':
+          if (isAuthed) {
+            activeServerToken = null;
+          }
+          return json(200, { ok: true });
+        default:
+          return json(404, {
+            error: { code: 'NOT_FOUND', message: 'Not found' },
+          });
+      }
+    };
+
+    const createSocket = (): WebSocketLike =>
+      new InMemoryDesktopWs((socket, frame) => {
+        switch (frame.method) {
+          case 'bots.list':
+            socket.deliver({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              data: { bots: [DEFAULT_BOT] },
+            });
+            break;
+          case 'threads.list':
+            socket.deliver({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              data: { threads: [DEFAULT_THREAD] },
+            });
+            break;
+          case 'threads.messages.list':
+            socket.deliver({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              data: { messages: [...storedMessages] },
+            });
+            break;
+          case 'threads.subscribe': {
+            const subParams = frame.params as { threadId: string };
+            socket.deliver({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              data: {
+                mode: 'snapshot',
+                threadId: subParams.threadId,
+                runId: null,
+                status: null,
+              },
+            });
+            break;
+          }
+          case 'chat.send': {
+            const params = frame.params as {
+              threadId: string;
+              content: string;
+            };
+            const userMsg = {
+              id: 'm-user-1',
+              role: 'user' as const,
+              content: params.content,
+              toolCalls: [] as [],
+              createdAt: '2026-01-01T00:00:01.000Z',
+            };
+            const assistantMsg = {
+              id: 'm-assistant-1',
+              role: 'assistant' as const,
+              content: 'Hello from cloud brain into Desktop thin shell!',
+              toolCalls: [] as [],
+              createdAt: '2026-01-01T00:00:02.000Z',
+            };
+            socket.deliver({
+              type: 'event',
+              event: 'chat.run.started',
+              seq: 1,
+              payload: {
+                runId: 'run-1',
+                threadId: params.threadId,
+                botId: DEFAULT_BOT.id,
+                userMessage: userMsg,
+              },
+            });
+            socket.deliver({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              data: {
+                runId: 'run-1',
+                threadId: params.threadId,
+                deduplicated: false,
+              },
+            });
+            socket.deliver({
+              type: 'event',
+              event: 'chat.text.delta',
+              seq: 2,
+              payload: {
+                runId: 'run-1',
+                threadId: params.threadId,
+                delta: assistantMsg.content,
+              },
+            });
+            storedMessages.push(userMsg, assistantMsg);
+            socket.deliver({
+              type: 'event',
+              event: 'chat.run.completed',
+              seq: 3,
+              payload: {
+                runId: 'run-1',
+                threadId: params.threadId,
+                message: assistantMsg,
+              },
+            });
+            break;
+          }
+        }
+      });
+
+    const hostBridge: DesktopHostBridge = {
+      getRuntimeInfo: async () => ({
+        machineId: await credentialStore.getOrCreateMachineId(),
+        platform: 'darwin',
+        arch: 'arm64',
+        appVersion: '0.1.0',
+        serverBaseUrl: 'http://127.0.0.1:3000',
+        serverWsUrl: 'ws://127.0.0.1:3000/ws',
+        credentialEncryptionAvailable: credentialStore.isEncryptionAvailable(),
+      }),
+      getSessionToken: () => credentialStore.getSessionToken(),
+      setSessionToken: (token) => credentialStore.setSessionToken(token),
+      clearSessionToken: () => credentialStore.clearSessionToken(),
+    };
+
+    // 1. First launch: unauthenticated -> Dev Quick Login -> streams chat
+    const wrapper1 = mount(App, {
+      props: {
+        hostBridge,
+        customFetch: fakeFetch,
+        customCreateWebSocket: createSocket,
+      },
+    });
+    await flushUi();
+
+    const devBtn = wrapper1.find('[data-testid="dev-login-btn"]');
+    expect(devBtn.exists()).toBe(true);
+    await devBtn.trigger('click');
+    await flushUi();
+
+    expect(wrapper1.text()).toContain('Prime');
+    expect(wrapper1.text()).toContain('Welcome to Bots');
+    expect(await credentialStore.getSessionToken()).toBe(
+      'desktop-bearer-token-001',
+    );
+    const rawDisk = await readFile(
+      join(storageDir, 'desktop-auth-state.json'),
+      'utf8',
+    );
+    expect(rawDisk).not.toContain('desktop-bearer-token-001');
+
+    // Send a chat message inside Desktop renderer
+    const textarea = wrapper1.find('textarea');
+    await textarea.setValue('Ping desktop');
+    await textarea.trigger('keydown', { key: 'Enter', shiftKey: false });
+    await flushUi();
+    expect(wrapper1.text()).toContain(
+      'Hello from cloud brain into Desktop thin shell!',
+    );
+
+    wrapper1.unmount();
+
+    // 2. Restart desktop app: automatically restores workspace from encrypted token without AuthView!
+    const wrapper2 = mount(App, {
+      props: {
+        hostBridge,
+        customFetch: fakeFetch,
+        customCreateWebSocket: createSocket,
+      },
+    });
+    await flushUi();
+
+    expect(wrapper2.text()).toContain('Prime');
+    expect(wrapper2.text()).toContain(
+      'Hello from cloud brain into Desktop thin shell!',
+    );
+
+    // 3. Logout wipes token in main process store and revokes server session, preserving machineId
+    const signOutBtn = wrapper2.find('[data-testid="logout-btn"]');
+    expect(signOutBtn.exists()).toBe(true);
+    await signOutBtn.trigger('click');
+    await flushUi();
+
+    expect(activeServerToken).toBeNull();
+    expect(await credentialStore.getSessionToken()).toBeNull();
+    expect(await credentialStore.getOrCreateMachineId()).toBe(machineId);
+    wrapper2.unmount();
+  });
+});

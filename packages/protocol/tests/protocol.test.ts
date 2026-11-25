@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AuthSessionResponseSchema,
   RegisterRequestSchema,
+  TicketPurposeSchema,
   WsFrameSchema,
+  WsTicketResponseSchema,
   ThreadsListParamsSchema,
 } from '../src/index.js';
 
@@ -60,5 +63,35 @@ describe('@bots/protocol', () => {
     expect(
       ThreadsListParamsSchema.safeParse({ botId: 'bot-1' }).success,
     ).toBe(true);
+  });
+
+  it('validates AuthSessionResponse with optional sessionToken and TicketPurpose', () => {
+    const user = {
+      id: 'u-1',
+      email: 'alice@example.com',
+      displayName: 'Alice',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    expect(AuthSessionResponseSchema.parse({ user }).sessionToken).toBeUndefined();
+    expect(
+      AuthSessionResponseSchema.parse({ user, sessionToken: 'tok_123' })
+        .sessionToken,
+    ).toBe('tok_123');
+    expect(
+      AuthSessionResponseSchema.safeParse({ user, sessionToken: '' }).success,
+    ).toBe(false);
+
+    expect(TicketPurposeSchema.parse('client')).toBe('client');
+    expect(TicketPurposeSchema.parse('machine')).toBe('machine');
+    expect(TicketPurposeSchema.safeParse('other').success).toBe(false);
+
+    expect(
+      WsTicketResponseSchema.parse({
+        ticket: 't-1',
+        expiresAt: '2026-01-01T00:01:00.000Z',
+        purpose: 'machine',
+      }).purpose,
+    ).toBe('machine');
   });
 });

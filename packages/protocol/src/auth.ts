@@ -17,8 +17,13 @@ export const LoginRequestSchema = z.object({
 
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
+export const TicketPurposeSchema = z.enum(['client', 'machine']);
+
+export type TicketPurpose = z.infer<typeof TicketPurposeSchema>;
+
 export const AuthSessionResponseSchema = z.object({
   user: UserDtoSchema,
+  sessionToken: z.string().min(1).optional(),
 });
 
 export type AuthSessionResponse = z.infer<typeof AuthSessionResponseSchema>;
@@ -26,6 +31,7 @@ export type AuthSessionResponse = z.infer<typeof AuthSessionResponseSchema>;
 export const WsTicketResponseSchema = z.object({
   ticket: z.string().min(1),
   expiresAt: z.string(),
+  purpose: TicketPurposeSchema.optional(),
 });
 
 export type WsTicketResponse = z.infer<typeof WsTicketResponseSchema>;

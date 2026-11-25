@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import {
   WsFrameSchema,
   type ExecutionTargetStatus,
+  type TicketPurpose,
   type UserDto,
   type WsEventFrame,
   type WsFrame,
@@ -57,12 +58,70 @@ export function registerWsGateway(
       deps.registry.unregister(conn);
     });
   });
+
+  app.get('/ws/machine', { websocket: true }, async (socket, request) => {
+    const verified = await verifyScopedTicket(
+      socket,
+      request.query,
+      deps,
+      'machine',
+    );
+    if (!verified) {
+      return;
+    }
+
+    const machineConn: ActiveConnection = {
+      connectionId: randomUUID(),
+      userId: verified.user.id,
+      sessionId: verified.sessionId,
+      socket,
+      channel: 'machine',
+    };
+    deps.registry.register(machineConn);
+    socket.on('close', () => {
+      deps.registry.unregister(machineConn);
+    });
+  });
+}
+
+interface VerifiedTicketIdentity {
+  readonly user: UserDto;
+  readonly sessionId: string;
 }
 
 interface Admission {
   readonly conn: ActiveConnection;
   /** The first frame of the session, which tells the client who it is. */
   readonly ready: WsEventFrame;
+}
+
+async function verifyScopedTicket(
+  socket: WebSocket,
+  query: unknown,
+  deps: Pick<WsGatewayDeps, 'wsTicketStore' | 'repository'>,
+  expectedPurpose: TicketPurpose,
+): Promise<VerifiedTicketIdentity | null> {
+  const ticket = ticketOf(query);
+  if (!ticket) {
+    socket.close(4001, 'Missing WebSocket ticket');
+    return null;
+  }
+
+  const consumed = deps.wsTicketStore.consume(ticket, expectedPurpose);
+  if (!consumed.ok) {
+    socket.close(4001, 'Invalid or expired WebSocket ticket');
+    return null;
+  }
+
+  const user = await deps.repository.findUserById(consumed.payload.userId);
+  if (!user) {
+    socket.close(4001, 'User not found');
+    return null;
+  }
+  return {
+    user,
+    sessionId: consumed.payload.sessionId,
+  };
 }
 
 /**
@@ -74,34 +133,18 @@ async function admit(
   query: unknown,
   deps: WsGatewayDeps,
 ): Promise<Admission | null> {
-  const ticket = ticketOf(query);
-  if (!ticket) {
-    socket.close(4001, 'Missing WebSocket ticket');
+  const verified = await verifyScopedTicket(socket, query, deps, 'client');
+  if (!verified) {
     return null;
   }
-
-  const consumed = deps.wsTicketStore.consume(ticket);
-  if (!consumed.ok) {
-    const reason =
-      consumed.reason === 'expired'
-        ? 'WebSocket ticket expired'
-        : 'Invalid WebSocket ticket';
-    socket.close(4001, reason);
-    return null;
-  }
-
-  const user = await deps.repository.findUserById(consumed.payload.userId);
-  if (!user) {
-    socket.close(4001, 'User not found');
-    return null;
-  }
+  const { user, sessionId } = verified;
   const executionTargetStatus = deps.cloudSandboxManager
     ? await deps.cloudSandboxManager.getExecutionTargetStatus(user.id)
     : undefined;
   return toAdmission(
     socket,
     user,
-    consumed.payload.sessionId,
+    sessionId,
     executionTargetStatus,
   );
 }

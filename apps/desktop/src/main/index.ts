@@ -1,0 +1,235 @@
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  BrowserWindow,
+  Menu,
+  Tray,
+  app,
+  ipcMain,
+  nativeImage,
+  safeStorage,
+  session,
+  shell,
+  type MenuItemConstructorOptions,
+} from 'electron';
+import { DesktopCredentialStore } from './credential-store.js';
+import {
+  BROWSER_WINDOW_SECURITY_PREFERENCES,
+  resolveDesktopServerEndpoints,
+  resolveRendererDevUrl,
+} from './desktop-config.js';
+import {
+  isTrustedRendererUrl,
+  registerDesktopIpcHandlers,
+} from './ipc-handlers.js';
+import {
+  DesktopLifecycleController,
+  type DesktopAppAdapter,
+  type DesktopTrayAdapter,
+  type DesktopTrayMenuItem,
+  type DesktopWindowAdapter,
+} from './lifecycle-controller.js';
+import { createTrayIconPngBuffer } from './tray-icon.js';
+
+const MAIN_DIR = dirname(fileURLToPath(import.meta.url));
+const PRELOAD_PATH = join(MAIN_DIR, '../preload/index.cjs');
+const RENDERER_INDEX_PATH = join(MAIN_DIR, '../renderer/index.html');
+const TRUSTED_RENDERER_FILE_URL = pathToFileURL(RENDERER_INDEX_PATH).href;
+
+function createElectronAppAdapter(): DesktopAppAdapter {
+  return {
+    requestSingleInstanceLock: () => app.requestSingleInstanceLock(),
+    quit: () => app.quit(),
+    showDock: () => {
+      if (process.platform === 'darwin' && app.dock) {
+        void app.dock.show();
+      }
+    },
+    onReady: (handler) => {
+      void app
+        .whenReady()
+        .then(() => handler())
+        .catch((error) => {
+          console.error('Electron ready handler failed:', error);
+          app.quit();
+        });
+    },
+    onSecondInstance: (handler) => {
+      app.on('second-instance', () => handler());
+    },
+    onActivate: (handler) => {
+      app.on('activate', () => handler());
+    },
+    onBeforeQuit: (handler) => {
+      app.on('before-quit', () => handler());
+    },
+    onWindowAllClosed: (handler) => {
+      app.on('window-all-closed', () => handler());
+    },
+  };
+}
+
+function toElectronMenuTemplate(
+  items: readonly DesktopTrayMenuItem[],
+): MenuItemConstructorOptions[] {
+  return items.map((item) =>
+    item.type === 'separator'
+      ? { id: item.id, type: 'separator' }
+      : {
+          id: item.id,
+          label: item.label ?? item.id,
+          type: 'normal',
+          enabled: item.enabled ?? true,
+          click: item.onSelect ? () => item.onSelect?.() : undefined,
+        },
+  );
+}
+
+function createElectronTrayAdapter(): DesktopTrayAdapter {
+  const icon = nativeImage.createFromBuffer(createTrayIconPngBuffer(16));
+  const tray = new Tray(icon);
+
+  return {
+    setToolTip: (text) => tray.setToolTip(text),
+    setContextMenu: (items) => {
+      const menu = Menu.buildFromTemplate(toElectronMenuTemplate(items));
+      tray.setContextMenu(menu);
+    },
+    onClick: (handler) => {
+      tray.on('click', () => handler());
+    },
+    destroy: () => tray.destroy(),
+  };
+}
+
+function attachWindowSecurityGuards(
+  win: BrowserWindow,
+  allowedDevOrigin: string | null,
+): void {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // Ignore malformed external URLs.
+    }
+    return { action: 'deny' };
+  });
+
+  const guardNavigation = (
+    event: { preventDefault: () => void },
+    targetUrl: string,
+  ): void => {
+    if (
+      !isTrustedRendererUrl(
+        targetUrl,
+        TRUSTED_RENDERER_FILE_URL,
+        allowedDevOrigin,
+      )
+    ) {
+      event.preventDefault();
+    }
+  };
+
+  win.webContents.on('will-navigate', guardNavigation);
+  win.webContents.on('will-redirect', guardNavigation);
+}
+
+function toElectronWindowAdapter(win: BrowserWindow): DesktopWindowAdapter {
+  return {
+    isDestroyed: () => win.isDestroyed(),
+    isMinimized: () => win.isMinimized(),
+    isVisible: () => win.isVisible(),
+    show: () => win.show(),
+    hide: () => win.hide(),
+    restore: () => win.restore(),
+    focus: () => win.focus(),
+    onClose: (handler) => {
+      win.on('close', (event) => handler(event));
+    },
+    onClosed: (handler) => {
+      win.on('closed', () => handler());
+    },
+  };
+}
+
+async function createElectronMainWindow(
+  rendererDevUrl: string | null,
+  allowedDevOrigin: string | null,
+): Promise<DesktopWindowAdapter> {
+  const win = new BrowserWindow({
+    width: 1200,
+    height: 820,
+    minWidth: 860,
+    minHeight: 600,
+    title: 'Bots',
+    backgroundColor: '#09090b',
+    show: false,
+    webPreferences: {
+      ...BROWSER_WINDOW_SECURITY_PREFERENCES,
+      preload: PRELOAD_PATH,
+    },
+  });
+
+  attachWindowSecurityGuards(win, allowedDevOrigin);
+  win.once('ready-to-show', () => {
+    win.show();
+  });
+
+  if (rendererDevUrl) {
+    await win.loadURL(rendererDevUrl);
+  } else {
+    await win.loadFile(RENDERER_INDEX_PATH);
+  }
+
+  return toElectronWindowAdapter(win);
+}
+
+function bootstrapDesktopMain(): void {
+  const endpoints = resolveDesktopServerEndpoints(process.env);
+  const rendererDevUrl = resolveRendererDevUrl(process.env);
+  const allowedDevOrigin = rendererDevUrl
+    ? new URL(rendererDevUrl).origin
+    : null;
+
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-attach-webview', (event) => {
+      event.preventDefault();
+    });
+  });
+
+  const appAdapter = createElectronAppAdapter();
+  const lifecycle = new DesktopLifecycleController({
+    app: appAdapter,
+    onReadySetup: () => {
+      session.defaultSession.setPermissionRequestHandler(
+        (_webContents, _permission, callback) => {
+          callback(false);
+        },
+      );
+
+      const credentialStore = new DesktopCredentialStore({
+        storageDir: app.getPath('userData'),
+        safeStorage,
+      });
+
+      registerDesktopIpcHandlers({
+        ipcMain,
+        credentialStore,
+        endpoints,
+        appVersion: app.getVersion(),
+        trustedRendererFileUrl: TRUSTED_RENDERER_FILE_URL,
+        allowedDevOrigin,
+      });
+    },
+    createMainWindow: () =>
+      createElectronMainWindow(rendererDevUrl, allowedDevOrigin),
+    createTray: () => createElectronTrayAdapter(),
+  });
+
+  lifecycle.start();
+}
+
+bootstrapDesktopMain();
