@@ -32,6 +32,7 @@ import {
   type WsConnectionRegistry,
 } from './connection.js';
 import { broadcastMachinesUpdated } from './machine-gateway.js';
+import type { MachineCallCoordinator } from './machine-call-coordinator.js';
 import type { MachineRegistry } from './machine-registry.js';
 
 export interface RequestDeps {
@@ -40,6 +41,7 @@ export interface RequestDeps {
   readonly orchestrator: ThreadOrchestrator;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly machineRegistry?: MachineRegistry;
+  readonly machineCallCoordinator?: MachineCallCoordinator;
 }
 
 /** How the request being handled answers its caller. */
@@ -245,7 +247,14 @@ const handlers: Record<string, RequestHandler> = {
 
   async 'machines.toggleRemoteUse'(
     _,
-    { conn, repository, registry, machineRegistry, reply },
+    {
+      conn,
+      repository,
+      registry,
+      machineRegistry,
+      machineCallCoordinator,
+      reply,
+    },
   ) {
     const params = reply.params(
       MachinesToggleRemoteUseParamsSchema,
@@ -268,6 +277,12 @@ const handlers: Record<string, RequestHandler> = {
       machineId: params.machineId,
       remoteUseEnabled: updated.remoteUseEnabled,
     });
+    if (!updated.remoteUseEnabled) {
+      machineCallCoordinator?.abortMachineCalls(conn.userId, params.machineId, {
+        reason: 'Remote use disabled by client',
+        sendCancel: true,
+      });
+    }
     if (machineRegistry) {
       await broadcastMachinesUpdated(
         conn.userId,

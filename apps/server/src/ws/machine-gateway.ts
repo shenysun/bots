@@ -11,6 +11,7 @@ import {
   type MachineRegistry,
   type RegisteredMachineConnection,
 } from './machine-registry.js';
+import type { MachineCallCoordinator } from './machine-call-coordinator.js';
 
 export const DEFAULT_MACHINE_HELLO_TIMEOUT_MS = 10_000;
 export const DEFAULT_MACHINE_HEARTBEAT_INTERVAL_MS = 20_000;
@@ -28,6 +29,7 @@ export interface MachineConnectionDeps {
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
   readonly machineRegistry: MachineRegistry;
+  readonly machineCallCoordinator: MachineCallCoordinator;
   readonly config?: MachineGatewayConfig;
 }
 
@@ -122,6 +124,33 @@ function startHeartbeatLoop(state: MachineSocketState): void {
   }
 }
 
+function registerHelloConnection(
+  state: MachineSocketState,
+  frame: MachineHelloFrame,
+): RegisteredMachineConnection {
+  const { connection, superseded } = state.deps.machineRegistry.register({
+    userId: state.conn.userId,
+    machineId: frame.machineId,
+    sessionId: state.conn.sessionId,
+    connectionId: state.conn.connectionId,
+    socket: state.socket,
+  });
+  if (superseded) {
+    state.deps.machineCallCoordinator.abortMachineCalls(
+      state.conn.userId,
+      frame.machineId,
+      {
+        reason: 'Machine connection superseded by newer connection',
+        sendCancel: false,
+        generation: superseded.generation,
+      },
+    );
+  }
+  state.registered = connection;
+  state.lastTouchAt = state.now();
+  return connection;
+}
+
 async function handleHello(
   state: MachineSocketState,
   frame: MachineHelloFrame,
@@ -139,21 +168,11 @@ async function handleHello(
     arch: frame.arch,
     appVersion: frame.appVersion,
   });
-
   if (state.closed || state.socket.readyState !== state.socket.OPEN) {
     return;
   }
 
-  const { connection } = state.deps.machineRegistry.register({
-    userId: state.conn.userId,
-    machineId: frame.machineId,
-    sessionId: state.conn.sessionId,
-    connectionId: state.conn.connectionId,
-    socket: state.socket,
-  });
-  state.registered = connection;
-  state.lastTouchAt = state.now();
-
+  const connection = registerHelloConnection(state, frame);
   sendMachineFrame(state.socket, {
     type: 'machine.hello.ack',
     machine: state.deps.machineRegistry.toDto(record),
@@ -187,6 +206,17 @@ async function handleRemoteUseSet(
     machineId: active.machineId,
     remoteUseEnabled: updated.remoteUseEnabled,
   });
+  if (!updated.remoteUseEnabled) {
+    state.deps.machineCallCoordinator.abortMachineCalls(
+      active.userId,
+      active.machineId,
+      {
+        reason: 'Remote use disabled on desktop host',
+        sendCancel: true,
+        generation: active.generation,
+      },
+    );
+  }
   await broadcastMachinesUpdated(
     active.userId,
     state.deps.repository,
@@ -232,6 +262,8 @@ async function processFrame(
     maybeTouchLastSeen(state, state.registered);
   } else if (frame.type === 'machine.remoteUse.set') {
     await handleRemoteUseSet(state, state.registered, frame.enabled);
+  } else if (frame.type === 'machine.call.result') {
+    state.deps.machineCallCoordinator.handleCallResult(state.registered, frame);
   }
 }
 
@@ -268,6 +300,15 @@ function handleSocketClose(state: MachineSocketState): void {
     return;
   }
   const active = state.registered;
+  state.deps.machineCallCoordinator.abortMachineCalls(
+    active.userId,
+    active.machineId,
+    {
+      reason: 'Machine bridge disconnected',
+      sendCancel: false,
+      generation: active.generation,
+    },
+  );
   const removed = state.deps.machineRegistry.unregisterIfMatch(
     active.userId,
     active.machineId,

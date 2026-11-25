@@ -1,22 +1,29 @@
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import {
   MachineBridgeClient as CoreMachineBridgeClient,
   normalizeDesktopPlatform as normalizeCoreDesktopPlatform,
-  type MachineBridgeClientOptions,
+  type MachineBridgeClientOptions as CoreMachineBridgeClientOptions,
   type MachineBridgeSnapshot,
   type MachineBridgeStatus,
   type MachineCredentialSource,
+  type MachineToolCallHandler,
   type MachineWebSocketLike,
 } from '@bots/client-core';
 import type { DesktopPlatform } from '@bots/protocol';
+import { createDesktopToolCallHandler } from './executor/index.js';
 
 export type {
-  MachineBridgeClientOptions,
   MachineBridgeSnapshot,
   MachineBridgeStatus,
   MachineCredentialSource,
+  MachineToolCallHandler,
   MachineWebSocketLike,
 };
+
+export interface MachineBridgeClientOptions
+  extends CoreMachineBridgeClientOptions {
+  readonly defaultCwd?: string;
+}
 
 export function normalizeDesktopPlatform(
   raw: string = process.platform,
@@ -26,15 +33,19 @@ export function normalizeDesktopPlatform(
 
 /**
  * Thin Electron main-process wrapper over `@bots/client-core`'s
- * `MachineBridgeClient`, supplying Node host defaults (`hostname`, `platform`, `arch`).
+ * `MachineBridgeClient`, supplying Node host defaults (`hostname`, `platform`,
+ * `arch`, and the local seven-primitive executor).
  */
 export class MachineBridgeClient extends CoreMachineBridgeClient {
   constructor(options: MachineBridgeClientOptions) {
+    const defaultCwd = options.defaultCwd ?? homedir();
     super({
       ...options,
       label: options.label ?? (hostname().trim() || 'Desktop Host'),
       platform: options.platform ?? normalizeDesktopPlatform(),
       arch: options.arch ?? process.arch,
+      toolHandler:
+        options.toolHandler ?? createDesktopToolCallHandler({ defaultCwd }),
     });
   }
 }

@@ -1,7 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
-import fastifyWebsocket from '@fastify/websocket';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
 import type { ServerEnv } from './config/env.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
@@ -16,6 +15,7 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
 import { registerWsGateway } from './ws/gateway.js';
+import { MachineCallCoordinator } from './ws/machine-call-coordinator.js';
 import type { MachineGatewayConfig } from './ws/machine-gateway.js';
 import { MachineRegistry } from './ws/machine-registry.js';
 
@@ -37,6 +37,7 @@ export interface BotsServerContext {
   app: FastifyInstance;
   registry: WsConnectionRegistry;
   machineRegistry: MachineRegistry;
+  machineCallCoordinator: MachineCallCoordinator;
   wsTicketStore: WsTicketStore;
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
@@ -52,6 +53,10 @@ export async function buildServer(
     options.wsTicketStore ?? new WsTicketStore(env.WS_TICKET_TTL_MS);
   const registry = options.registry ?? new WsConnectionRegistry();
   const machineRegistry = options.machineRegistry ?? new MachineRegistry();
+  const machineCallCoordinator = new MachineCallCoordinator({
+    repository,
+    machineRegistry,
+  });
   const sessionStore =
     options.sessionStore ?? new BotsSessionStore(repository);
   const sandboxDriver =
@@ -102,11 +107,6 @@ export async function buildServer(
       }),
     credentials: true,
   });
-  await app.register(fastifyWebsocket, {
-    options: {
-      maxPayload: 1024 * 1024,
-    },
-  });
 
   app.get('/healthz', async () => ({
     ok: true as const,
@@ -126,12 +126,14 @@ export async function buildServer(
     wsTicketStore,
     registry,
     machineRegistry,
+    machineCallCoordinator,
     machineGatewayConfig: options.machineGatewayConfig,
     orchestrator,
     cloudSandboxManager,
   });
 
   app.addHook('onClose', async () => {
+    machineCallCoordinator.dispose();
     await cloudSandboxManager.dispose();
     await orchestrator.dispose();
     await repository.close();
@@ -141,6 +143,7 @@ export async function buildServer(
     app,
     registry,
     machineRegistry,
+    machineCallCoordinator,
     wsTicketStore,
     repository,
     sessionStore,

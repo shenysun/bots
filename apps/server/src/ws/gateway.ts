@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import {
+  CLIENT_WS_MAX_PAYLOAD_BYTES,
+  MACHINE_WS_MAX_PAYLOAD_BYTES,
   WsFrameSchema,
   type ExecutionTargetStatus,
   type TicketPurpose,
@@ -8,15 +12,15 @@ import {
   type WsEventFrame,
   type WsFrame,
 } from '@bots/protocol';
-import type { WebSocket } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 import type { WsTicketStore } from '../auth/ws-ticket-store.js';
-import type { BotsRepository } from '../repositories/types.js';
 import {
   sendError,
   sendFrame,
   WsConnectionRegistry,
   type ActiveConnection,
 } from './connection.js';
+import type { MachineCallCoordinator } from './machine-call-coordinator.js';
 import {
   attachMachineSocket,
   type MachineGatewayConfig,
@@ -29,6 +33,121 @@ export { MachineRegistry, WsConnectionRegistry };
 export interface WsGatewayDeps extends RequestDeps {
   wsTicketStore: WsTicketStore;
   machineGatewayConfig?: MachineGatewayConfig;
+  machineCallCoordinator: MachineCallCoordinator;
+}
+
+const WS_CLOSE_TERMINATE_GRACE_MS = 200;
+
+function closeWss(wss: WebSocketServer): Promise<void> {
+  for (const client of wss.clients) {
+    client.close();
+  }
+  const forceTimer = setTimeout(() => {
+    for (const client of wss.clients) {
+      if (client.readyState !== client.CLOSED) {
+        client.terminate();
+      }
+    }
+  }, WS_CLOSE_TERMINATE_GRACE_MS);
+  forceTimer.unref();
+
+  return new Promise((resolve) => {
+    wss.close(() => {
+      clearTimeout(forceTimer);
+      resolve();
+    });
+  });
+}
+
+function parseUpgradePath(req: IncomingMessage): {
+  pathname: string;
+  query: Record<string, string>;
+} {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const query: Record<string, string> = {};
+  for (const [k, v] of url.searchParams.entries()) {
+    query[k] = v;
+  }
+  return { pathname: url.pathname, query };
+}
+
+async function handleClientSocket(
+  socket: WebSocket,
+  query: Record<string, string>,
+  deps: WsGatewayDeps,
+  requestDeps: RequestDeps,
+): Promise<void> {
+  let earlyClosed = socket.readyState !== socket.OPEN;
+  const onEarlyClose = () => {
+    earlyClosed = true;
+  };
+  socket.once('close', onEarlyClose);
+
+  const admitted = await admit(socket, query, deps);
+  socket.off('close', onEarlyClose);
+  if (!admitted || earlyClosed || socket.readyState !== socket.OPEN) {
+    return;
+  }
+
+  const { conn, ready } = admitted;
+  deps.registry.register(conn);
+  sendFrame(socket, ready);
+
+  socket.on('message', (raw) => {
+    const frame = parseFrame(raw);
+    if (frame?.type !== 'req') return;
+    void handleReqFrame(frame, conn, requestDeps).catch(() => {
+      sendError(conn.socket, frame.id, 'INTERNAL_ERROR', 'Internal server error');
+    });
+  });
+
+  socket.on('close', () => {
+    deps.registry.unregister(conn);
+  });
+}
+
+async function handleMachineSocket(
+  socket: WebSocket,
+  query: Record<string, string>,
+  deps: WsGatewayDeps,
+  machineRegistry: MachineRegistry,
+): Promise<void> {
+  const earlyMessages: WebSocket.RawData[] = [];
+  let earlyClosed = false;
+  const onEarlyMessage = (raw: WebSocket.RawData) => {
+    if (earlyMessages.length < 16) earlyMessages.push(raw);
+  };
+  const onEarlyClose = () => {
+    earlyClosed = true;
+  };
+  socket.on('message', onEarlyMessage);
+  socket.once('close', onEarlyClose);
+
+  const verified = await verifyScopedTicket(socket, query, deps, 'machine');
+  socket.off('message', onEarlyMessage);
+  socket.off('close', onEarlyClose);
+  if (!verified || earlyClosed) return;
+
+  const machineConn: ActiveConnection = {
+    connectionId: randomUUID(),
+    userId: verified.user.id,
+    sessionId: verified.sessionId,
+    socket,
+    channel: 'machine',
+  };
+  deps.registry.register(machineConn);
+  attachMachineSocket(
+    socket,
+    machineConn,
+    {
+      repository: deps.repository,
+      registry: deps.registry,
+      machineRegistry,
+      machineCallCoordinator: deps.machineCallCoordinator,
+      config: deps.machineGatewayConfig,
+    },
+    earlyMessages,
+  );
 }
 
 export function registerWsGateway(
@@ -38,81 +157,42 @@ export function registerWsGateway(
   const machineRegistry = deps.machineRegistry ?? new MachineRegistry();
   const requestDeps: RequestDeps = { ...deps, machineRegistry };
 
-  app.get('/ws', { websocket: true }, async (socket, request) => {
-    const admitted = await admit(socket, request.query, deps);
-    if (!admitted) {
-      return;
-    }
-    const { conn, ready } = admitted;
-
-    deps.registry.register(conn);
-    sendFrame(socket, ready);
-
-    socket.on('message', (raw) => {
-      const frame = parseFrame(raw);
-      if (frame?.type !== 'req') {
-        return;
-      }
-      void handleReqFrame(frame, conn, requestDeps).catch(() => {
-        sendError(
-          conn.socket,
-          frame.id,
-          'INTERNAL_ERROR',
-          'Internal server error',
-        );
-      });
-    });
-
-    socket.on('close', () => {
-      deps.registry.unregister(conn);
-    });
+  const clientWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: CLIENT_WS_MAX_PAYLOAD_BYTES,
+  });
+  const machineWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MACHINE_WS_MAX_PAYLOAD_BYTES,
   });
 
-  app.get('/ws/machine', { websocket: true }, async (socket, request) => {
-    const earlyMessages: WebSocket.RawData[] = [];
-    let earlyClosed = false;
-    const onEarlyMessage = (raw: WebSocket.RawData) => {
-      if (earlyMessages.length < 16) {
-        earlyMessages.push(raw);
-      }
-    };
-    const onEarlyClose = () => {
-      earlyClosed = true;
-    };
-    socket.on('message', onEarlyMessage);
-    socket.once('close', onEarlyClose);
-
-    const verified = await verifyScopedTicket(
-      socket,
-      request.query,
-      deps,
-      'machine',
-    );
-    socket.off('message', onEarlyMessage);
-    socket.off('close', onEarlyClose);
-    if (!verified || earlyClosed) {
+  const onUpgrade = (
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+  ): void => {
+    const { pathname, query } = parseUpgradePath(req);
+    if (pathname === '/ws') {
+      clientWss.handleUpgrade(req, socket, head, (ws) => {
+        ws.on('error', () => undefined);
+        void handleClientSocket(ws, query, deps, requestDeps);
+      });
       return;
     }
+    if (pathname === '/ws/machine') {
+      machineWss.handleUpgrade(req, socket, head, (ws) => {
+        ws.on('error', () => undefined);
+        void handleMachineSocket(ws, query, deps, machineRegistry);
+      });
+      return;
+    }
+    socket.destroy();
+  };
 
-    const machineConn: ActiveConnection = {
-      connectionId: randomUUID(),
-      userId: verified.user.id,
-      sessionId: verified.sessionId,
-      socket,
-      channel: 'machine',
-    };
-    deps.registry.register(machineConn);
-    attachMachineSocket(
-      socket,
-      machineConn,
-      {
-        repository: deps.repository,
-        registry: deps.registry,
-        machineRegistry,
-        config: deps.machineGatewayConfig,
-      },
-      earlyMessages,
-    );
+  app.server.on('upgrade', onUpgrade);
+  app.addHook('onClose', async () => {
+    app.server.off('upgrade', onUpgrade);
+    await Promise.all([closeWss(clientWss), closeWss(machineWss)]);
   });
 }
 
@@ -129,11 +209,11 @@ interface Admission {
 
 async function verifyScopedTicket(
   socket: WebSocket,
-  query: unknown,
+  query: Record<string, string>,
   deps: Pick<WsGatewayDeps, 'wsTicketStore' | 'repository'>,
   expectedPurpose: TicketPurpose,
 ): Promise<VerifiedTicketIdentity | null> {
-  const ticket = ticketOf(query);
+  const ticket = query.ticket ?? '';
   if (!ticket) {
     socket.close(4001, 'Missing WebSocket ticket');
     return null;
@@ -162,7 +242,7 @@ async function verifyScopedTicket(
  */
 async function admit(
   socket: WebSocket,
-  query: unknown,
+  query: Record<string, string>,
   deps: WsGatewayDeps,
 ): Promise<Admission | null> {
   const verified = await verifyScopedTicket(socket, query, deps, 'client');
@@ -173,18 +253,7 @@ async function admit(
   const executionTargetStatus = deps.cloudSandboxManager
     ? await deps.cloudSandboxManager.getExecutionTargetStatus(user.id)
     : undefined;
-  return toAdmission(
-    socket,
-    user,
-    sessionId,
-    executionTargetStatus,
-  );
-}
-
-/** The one-time ticket of a connection's query, or `''` without one. */
-function ticketOf(query: unknown): string {
-  const { ticket } = query as Record<string, unknown>;
-  return typeof ticket === 'string' ? ticket : '';
+  return toAdmission(socket, user, sessionId, executionTargetStatus);
 }
 
 /** The connection as the registry is to know it, with its opening frame. */

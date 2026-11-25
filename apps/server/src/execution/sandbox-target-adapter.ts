@@ -1,3 +1,4 @@
+import { globToRegExp } from '@bots/protocol';
 import path from 'node:path';
 import {
   assertCommandLength,
@@ -44,16 +45,6 @@ export type SandboxOperationRunner = <T>(
     context: { recreated: boolean },
   ) => Promise<T>,
 ) => Promise<{ result: T; recreated: boolean }>;
-
-function globToRegExp(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*/g, '___GLOBSTAR___')
-    .replace(/\*/g, '[^/]*')
-    .replace(/___GLOBSTAR___/g, '.*')
-    .replace(/\?/g, '.');
-  return new RegExp(`^${escaped}$`);
-}
 
 export function createBotExecutionTarget(
   botId: string,
@@ -179,8 +170,8 @@ export function createBotExecutionTarget(
           }
 
           const updated = input.replaceAll
-            ? existing.split(input.oldText).join(input.newText)
-            : existing.replace(input.oldText, input.newText);
+            ? existing.replaceAll(input.oldText, () => input.newText)
+            : existing.replace(input.oldText, () => input.newText);
 
           assertWriteContentBudget(updated);
           await instance.writeFileText(targetPath, updated);

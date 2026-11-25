@@ -5,6 +5,10 @@ import {
   type MachineToServerFrame,
   type ServerToMachineFrame,
 } from '@bots/protocol';
+import {
+  MachineCallDispatcher,
+  type MachineToolCallHandler,
+} from './machine-call-dispatcher.js';
 
 const WS_OPEN = 1;
 const DEFAULT_BASE_RECONNECT_DELAY_MS = 1_000;
@@ -52,6 +56,9 @@ export interface MachineBridgeClientOptions {
   readonly baseReconnectDelayMs?: number;
   readonly maxReconnectDelayMs?: number;
   readonly random?: () => number;
+  readonly toolHandler?: MachineToolCallHandler;
+  readonly tombstoneMaxEntries?: number;
+  readonly tombstoneTtlMs?: number;
 }
 
 export function normalizeDesktopPlatform(raw: string): DesktopPlatform {
@@ -116,6 +123,7 @@ export class MachineBridgeClient {
   private readonly listeners = new Set<
     (snapshot: MachineBridgeSnapshot) => void
   >();
+  private readonly dispatcher: MachineCallDispatcher;
   private snapshot: MachineBridgeSnapshot = {
     status: 'stopped',
     remoteUseEnabled: false,
@@ -142,6 +150,16 @@ export class MachineBridgeClient {
     this.label = options.label?.trim() || 'Desktop Host';
     this.platform = options.platform ?? 'linux';
     this.arch = options.arch?.trim() || 'unknown';
+    this.dispatcher = new MachineCallDispatcher({
+      toolHandler: options.toolHandler,
+      tombstoneMaxEntries: options.tombstoneMaxEntries,
+      tombstoneTtlMs: options.tombstoneTtlMs,
+      sendResult: (frame) => {
+        if (this.socket && this.socket.readyState === WS_OPEN) {
+          this.sendFrame(this.socket, frame);
+        }
+      },
+    });
   }
 
   getSnapshot(): MachineBridgeSnapshot {
@@ -176,6 +194,9 @@ export class MachineBridgeClient {
   }
 
   setRemoteUseEnabled(enabled: boolean): boolean {
+    if (!enabled) {
+      this.dispatcher.setRemoteUseEnabled(false);
+    }
     if (!this.socket || this.socket.readyState !== WS_OPEN) {
       return false;
     }
@@ -215,6 +236,7 @@ export class MachineBridgeClient {
     this.connectGen += 1;
     this.reconnectAttempt = 0;
     this.clearReconnectTimer();
+    this.dispatcher.resetConnection();
     this.closeActiveSocket(1000, 'Bridge stopped');
     this.updateSnapshot({
       status: 'stopped',
@@ -224,6 +246,7 @@ export class MachineBridgeClient {
   }
 
   private closeActiveSocket(code: number, reason: string): void {
+    this.dispatcher.resetConnection();
     if (!this.socket) {
       return;
     }
@@ -363,6 +386,7 @@ export class MachineBridgeClient {
   ): void {
     if (this.socket === ws) {
       this.socket = null;
+      this.dispatcher.resetConnection();
     }
     if (this.disposed || gen !== this.connectGen) {
       return;
@@ -384,6 +408,8 @@ export class MachineBridgeClient {
   ): void {
     if (frame.type === 'machine.hello.ack') {
       this.reconnectAttempt = 0;
+      this.dispatcher.setGeneration(frame.generation);
+      this.dispatcher.setRemoteUseEnabled(frame.machine.remoteUseEnabled);
       this.updateSnapshot({
         status: 'connected',
         remoteUseEnabled: frame.machine.remoteUseEnabled,
@@ -392,6 +418,7 @@ export class MachineBridgeClient {
     } else if (frame.type === 'machine.ping') {
       this.sendFrame(ws, { type: 'machine.pong', ts: frame.ts });
     } else if (frame.type === 'machine.remoteUse.updated') {
+      this.dispatcher.setRemoteUseEnabled(frame.remoteUseEnabled);
       this.updateSnapshot({
         ...this.snapshot,
         remoteUseEnabled: frame.remoteUseEnabled,
@@ -402,6 +429,10 @@ export class MachineBridgeClient {
             }
           : null,
       });
+    } else if (frame.type === 'machine.call') {
+      this.dispatcher.handleCall(frame);
+    } else if (frame.type === 'machine.cancel') {
+      this.dispatcher.handleCancel(frame);
     }
   }
 

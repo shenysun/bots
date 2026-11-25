@@ -49,3 +49,15 @@ _Avoid_: 本地直连, 内网穿透
 **Execution Approval（执行审批）**:
 Bot 在已授权远程使用的 Desktop Host 上执行写文件、编辑文件或运行命令等副作用操作前，通过多端对话流向用户发起明确授权确认的受控关卡。
 _Avoid_: 系统原生模态弹窗, 权限设置表单, 静态目录白名单
+
+**callId**:
+服务端每次向 Desktop Host 下发单次工具执行请求时分配的全局唯一调用标识，贯穿派发、取消、结果回传与幂等去重全生命周期。
+_Avoid_: requestId, taskId
+
+**Tombstone（幂等墓碑）**:
+Desktop Host 在工具调用结算后按有限容量、字节预算与存活时间保留的已结算结果摘要，用于在短时重复下发同一 `callId` 时直接回放原结果而不重复执行副作用。
+_Avoid_: 持久化任务队列, 全局执行日志
+
+**Connection Generation（连接世代围栏）**:
+服务端在每次 `/ws/machine` 握手确认时为 `(userId, machineId)` 分配的单调递增世代编号，用于隔离过期或被顶替旧连接的延迟回包与在途调用。
+_Avoid_: sessionId, 心跳版本号

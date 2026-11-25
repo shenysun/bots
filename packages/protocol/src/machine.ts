@@ -1,5 +1,150 @@
 import { z } from 'zod';
 import { DesktopHostDtoSchema, DesktopPlatformSchema } from './domain.js';
+import {
+  EXECUTION_RESULT_MAX_BYTES,
+  EXECUTION_TOOL_ARGS_MAX_BYTES,
+  EXECUTION_WS_MAX_PAYLOAD_BYTES,
+  ExecutionErrorCodeSchema,
+  type ExecutionErrorCode,
+} from './execution.js';
+
+export const MACHINE_CALL_ARGS_MAX_BYTES = EXECUTION_TOOL_ARGS_MAX_BYTES;
+export const MACHINE_CALL_RESULT_MAX_BYTES = EXECUTION_RESULT_MAX_BYTES;
+export const MACHINE_WS_MAX_PAYLOAD_BYTES = EXECUTION_WS_MAX_PAYLOAD_BYTES;
+
+export const MachineToolNameSchema = z.enum([
+  'shell',
+  'read_file',
+  'write_file',
+  'edit_file',
+  'list_directory',
+  'find_files',
+  'search_content',
+]);
+
+export type MachineToolName = z.infer<typeof MachineToolNameSchema>;
+
+export const MachineToolErrorCodeSchema = ExecutionErrorCodeSchema;
+export type MachineToolErrorCode = ExecutionErrorCode;
+
+export const MachineShellArgsSchema = z.object({
+  command: z.string(),
+  cwd: z.string().optional(),
+  timeoutMs: z.number().optional(),
+});
+
+export const MachineReadFileArgsSchema = z.object({
+  path: z.string(),
+  offset: z.number().int().positive().optional(),
+  limit: z.number().int().positive().optional(),
+});
+
+export const MachineWriteFileArgsSchema = z.object({
+  path: z.string(),
+  content: z.string(),
+});
+
+export const MachineEditFileArgsSchema = z.object({
+  path: z.string(),
+  oldText: z.string(),
+  newText: z.string(),
+  replaceAll: z.boolean().optional(),
+});
+
+export const MachineListDirectoryArgsSchema = z.object({
+  path: z.string().optional(),
+});
+
+export const MachineFindFilesArgsSchema = z.object({
+  pattern: z.string(),
+  path: z.string().optional(),
+});
+
+export const MachineSearchContentArgsSchema = z.object({
+  query: z.string(),
+  path: z.string().optional(),
+  isRegex: z.boolean().optional(),
+  caseSensitive: z.boolean().optional(),
+});
+
+export const MachineToolArgsSchemas = {
+  shell: MachineShellArgsSchema,
+  read_file: MachineReadFileArgsSchema,
+  write_file: MachineWriteFileArgsSchema,
+  edit_file: MachineEditFileArgsSchema,
+  list_directory: MachineListDirectoryArgsSchema,
+  find_files: MachineFindFilesArgsSchema,
+  search_content: MachineSearchContentArgsSchema,
+} as const;
+
+export const MachineShellResultSchema = z.object({
+  exitCode: z.number().int(),
+  stdout: z.string(),
+  stderr: z.string(),
+  stdoutTruncated: z.boolean(),
+  stderrTruncated: z.boolean(),
+  cwd: z.string(),
+});
+
+export const MachineReadFileResultSchema = z.object({
+  path: z.string(),
+  content: z.string(),
+  totalLines: z.number().int().nonnegative(),
+  startLine: z.number().int().nonnegative(),
+  endLine: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+});
+
+export const MachineWriteFileResultSchema = z.object({
+  path: z.string(),
+  bytesWritten: z.number().int().nonnegative(),
+});
+
+export const MachineEditFileResultSchema = z.object({
+  path: z.string(),
+  replacements: z.number().int().nonnegative(),
+});
+
+export const MachineDirectoryEntrySchema = z.object({
+  name: z.string(),
+  path: z.string(),
+  type: z.enum(['file', 'dir']),
+  size: z.number().int().nonnegative().optional(),
+});
+
+export const MachineListDirectoryResultSchema = z.object({
+  path: z.string(),
+  entries: z.array(MachineDirectoryEntrySchema),
+  truncated: z.boolean(),
+});
+
+export const MachineFindFilesResultSchema = z.object({
+  basePath: z.string(),
+  files: z.array(z.string()),
+  truncated: z.boolean(),
+});
+
+export const MachineSearchMatchSchema = z.object({
+  path: z.string(),
+  line: z.number().int().positive(),
+  text: z.string(),
+});
+
+export const MachineSearchContentResultSchema = z.object({
+  basePath: z.string(),
+  matches: z.array(MachineSearchMatchSchema),
+  truncated: z.boolean(),
+});
+
+export const MachineToolResultSchemas = {
+  shell: MachineShellResultSchema,
+  read_file: MachineReadFileResultSchema,
+  write_file: MachineWriteFileResultSchema,
+  edit_file: MachineEditFileResultSchema,
+  list_directory: MachineListDirectoryResultSchema,
+  find_files: MachineFindFilesResultSchema,
+  search_content: MachineSearchContentResultSchema,
+} as const;
 
 export const MachineHelloFrameSchema = z.object({
   type: z.literal('machine.hello'),
@@ -35,10 +180,37 @@ export type MachineRemoteUseSetFrame = z.infer<
   typeof MachineRemoteUseSetFrameSchema
 >;
 
-export const MachineToServerFrameSchema = z.discriminatedUnion('type', [
+export const MachineCallErrorSchema = z.object({
+  code: MachineToolErrorCodeSchema,
+  message: z.string(),
+});
+
+export type MachineCallError = z.infer<typeof MachineCallErrorSchema>;
+
+export const MachineCallResultFrameSchema = z.discriminatedUnion('ok', [
+  z.object({
+    type: z.literal('machine.call.result'),
+    callId: z.string().min(1).max(128),
+    generation: z.number().int().positive(),
+    ok: z.literal(true),
+    result: z.unknown(),
+  }),
+  z.object({
+    type: z.literal('machine.call.result'),
+    callId: z.string().min(1).max(128),
+    generation: z.number().int().positive(),
+    ok: z.literal(false),
+    error: MachineCallErrorSchema,
+  }),
+]);
+
+export type MachineCallResultFrame = z.infer<typeof MachineCallResultFrameSchema>;
+
+export const MachineToServerFrameSchema = z.union([
   MachineHelloFrameSchema,
   MachinePongFrameSchema,
   MachineRemoteUseSetFrameSchema,
+  MachineCallResultFrameSchema,
 ]);
 
 export type MachineToServerFrame = z.infer<typeof MachineToServerFrameSchema>;
@@ -61,10 +233,32 @@ export type MachineRemoteUseUpdatedFrame = z.infer<
   typeof MachineRemoteUseUpdatedFrameSchema
 >;
 
+export const MachineCallFrameSchema = z.object({
+  type: z.literal('machine.call'),
+  callId: z.string().min(1).max(128),
+  generation: z.number().int().positive(),
+  tool: MachineToolNameSchema,
+  args: z.record(z.unknown()),
+  timeoutMs: z.number().int().positive().max(600_000).optional(),
+});
+
+export type MachineCallFrame = z.infer<typeof MachineCallFrameSchema>;
+
+export const MachineCancelFrameSchema = z.object({
+  type: z.literal('machine.cancel'),
+  callId: z.string().min(1).max(128),
+  generation: z.number().int().positive(),
+  reason: z.string().max(256).optional(),
+});
+
+export type MachineCancelFrame = z.infer<typeof MachineCancelFrameSchema>;
+
 export const ServerToMachineFrameSchema = z.discriminatedUnion('type', [
   MachineHelloAckFrameSchema,
   MachinePingFrameSchema,
   MachineRemoteUseUpdatedFrameSchema,
+  MachineCallFrameSchema,
+  MachineCancelFrameSchema,
 ]);
 
 export type ServerToMachineFrame = z.infer<typeof ServerToMachineFrameSchema>;
