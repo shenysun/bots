@@ -50,7 +50,9 @@ function createNodePlatformBridge(): PlatformBridge {
     createWebSocket: (url: string) => new WebSocket(url) as unknown as WebSocketLike,
     storage: {
       getItem: (k) => storageMap.get(k) ?? null,
-      setItem: (k, v) => storageMap.set(k, v),
+      setItem: (k, v) => {
+        storageMap.set(k, v);
+      },
       removeItem: (k) => {
         storageMap.delete(k);
       },
@@ -229,7 +231,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
   async function setupHarness() {
     const mysqlUrl = process.env.BOTS_TEST_MYSQL_URL;
     const repository = mysqlUrl
-      ? await MySqlBotsRepository.connect(mysqlUrl)
+      ? new MySqlBotsRepository(mysqlUrl)
       : new InMemoryBotsRepository();
     const runner = new LifecycleProgrammableRunner();
     const driver = new InMemoryCloudSandboxDriver();

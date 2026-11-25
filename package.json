@@ -7,9 +7,12 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "lint": "node scripts/check-guardrails.mjs",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "check": "pnpm lint && turbo run build typecheck test",
     "dev": "turbo run dev --parallel"
   },
   "devDependencies": {

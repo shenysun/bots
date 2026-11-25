@@ -1,0 +1,19 @@
+# Coding Standards
+
+Judgement-call invariants enforced during `/code-review` and acceptance review. Mechanical checks (`< 600` lines per source file, banned type escapes, `console.log`, secrets, Drizzle journal continuity, and `src` + `tests` typechecking) run automatically via `pnpm check` and `.githooks/pre-commit`.
+
+## 1. State-before-Broadcast
+
+Persist every database mutation, `SessionStore` flush, and run lease transition (`await`) **before** emitting any WebSocket event (`chat.run.*`, `bots.*`, `threads.*`, `execution.target.status`). A client reacting immediately upon receiving the frame must observe settled state and a released lock.
+
+## 2. Two-phase Async Teardown
+
+Track asynchronous teardown (`rm`, `kill`, `close`) in in-memory registries via an explicit `releasing: Promise<void>` entry until cleanup settles, deleting the map entry in `finally` only if the entry reference still matches. Concurrent acquirers `await` `releasing` before creating a replacement handle, and status queries treat `releasing` entries as inactive.
+
+## 3. Immutable State Transitions
+
+Return new objects and collections across state transitions (`client-core` stores, transcript projections, repository records) rather than mutating inputs or shared references in place.
+
+## 4. Protocol-First Seam Contracts
+
+Define every cross-process payload and error code in `@bots/protocol` Zod schemas first, and type both `@bots/server` handlers and `@bots/client-core` stores from those inferred types.

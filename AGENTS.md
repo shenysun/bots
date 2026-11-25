@@ -13,3 +13,9 @@ Triage uses the five default canonical labels: `needs-triage`, `needs-info`, `re
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` at the repo root and ADRs under `docs/adr/`). See `docs/agents/domain.md`.
+
+## Codebase pointers
+
+- **SDK session & transcript**: When working on Claude Agent SDK persistence, session resume, or message projection, read `apps/server/src/transcript/session-store.ts`, `apps/server/src/transcript/projection.ts`, and `apps/server/node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts` as the single source of truth.
+- **Workspace package builds**: `@bots/protocol`, `@bots/client-core`, and `@bots/ui` resolve via `dist/` exports; run `pnpm check` (or `pnpm turbo run typecheck test`) after changing shared packages so upstream `build` runs first.
+- **Review & concurrency standards**: When reviewing diffs or changing WebSocket events, run locks, or async resource lifecycles, apply `CODING_STANDARDS.md`.

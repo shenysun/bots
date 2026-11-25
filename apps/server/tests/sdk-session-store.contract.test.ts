@@ -2,9 +2,18 @@ import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ClaudeSdkInferenceRunner } from '../src/orchestrator/claude-sdk-runner.js';
+import {
+  createSelfConfigMcpServer,
+  createSelfConfigToolDispatcher,
+} from '../src/mcp/self-config-mcp.js';
+import {
+  ClaudeSdkInferenceRunner,
+  computeAllowedTools,
+  computeDisallowedTools,
+} from '../src/orchestrator/claude-sdk-runner.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { BotsSessionStore } from '../src/transcript/session-store.js';
+import { WsConnectionRegistry } from '../src/ws/gateway.js';
 
 const REAL_SDK_ENABLED =
   process.env.BOTS_TEST_REAL_SDK === '1' &&
@@ -15,6 +24,30 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
     'resumes conversation across distinct realpath-normalized temp CLAUDE_CONFIG_DIRs with zero JSONL artifacts',
     async () => {
       const repository = new InMemoryBotsRepository();
+      const { user, defaultBot, initialThread } =
+        await repository.createUserWithDefaultBotAndThread({
+          email: 'sdk-contract@example.com',
+          passwordHash: 'hash',
+          displayName: 'SDK Contract',
+        });
+      const registry = new WsConnectionRegistry();
+      const selfConfigCtx = {
+        userId: user.id,
+        currentBotId: defaultBot.id,
+        repository,
+        registry,
+      };
+      const selfConfigTools = createSelfConfigToolDispatcher(selfConfigCtx);
+      const selfConfigMcpServer = createSelfConfigMcpServer(selfConfigCtx);
+      const disallowedTools = computeDisallowedTools(
+        defaultBot.webSearchEnabled,
+        defaultBot.executionEnabled,
+      );
+      const allowedTools = computeAllowedTools(
+        defaultBot.webSearchEnabled,
+        defaultBot.executionEnabled,
+      );
+
       const sessionStore = new BotsSessionStore(repository);
       const runner = new ClaudeSdkInferenceRunner({
         anthropicApiKey:
@@ -32,12 +65,18 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
       try {
         // Turn 1 in dir1
         for await (const event of runner.runTurn({
-          threadId: 'contract-thread-1',
+          threadId: initialThread.id,
+          bot: defaultBot,
           model,
           systemPrompt: 'You are a concise assistant. Follow instructions exactly.',
           userMessage: 'Remember this exact secret token: ZEBRA-7492. Reply only ACK.',
+          resumeSessionId: null,
           claudeConfigDir: dir1,
           sessionStore,
+          disallowedTools,
+          allowedTools,
+          selfConfigMcpServer,
+          selfConfigTools,
         })) {
           if (event.type === 'session_id') {
             capturedSessionId = event.sessionId;
@@ -57,13 +96,18 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
 
         // Turn 2 in dir2 with resumeSessionId
         for await (const event of runner.runTurn({
-          threadId: 'contract-thread-1',
+          threadId: initialThread.id,
+          bot: defaultBot,
           model,
           systemPrompt: 'You are a concise assistant. Follow instructions exactly.',
           userMessage: 'What exact secret token did I ask you to remember?',
+          resumeSessionId: capturedSessionId ?? null,
           claudeConfigDir: dir2,
           sessionStore,
-          resumeSessionId: capturedSessionId,
+          disallowedTools,
+          allowedTools,
+          selfConfigMcpServer,
+          selfConfigTools,
         })) {
           if (event.type === 'completed') {
             turn2Reply = event.message.content;

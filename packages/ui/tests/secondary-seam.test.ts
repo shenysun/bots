@@ -11,8 +11,8 @@ import {
 } from '@bots/client-core';
 import type {
   BotDto,
-  ChatMessageProjection,
   ThreadDto,
+  ThreadMessageDto,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -22,7 +22,7 @@ function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
   let currentUser: UserDto | null = null;
   let bots: BotDto[] = [];
   let threadsByBot: Record<string, ThreadDto[]> = {};
-  let messagesByThread: Record<string, ChatMessageProjection[]> = {};
+  let messagesByThread: Record<string, ThreadMessageDto[]> = {};
   let activeSocket: InMemoryWs | null = null;
 
   class InMemoryWs implements WebSocketLike {
@@ -145,7 +145,7 @@ function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
         });
       } else if (req.method === 'chat.send') {
         const params = req.params as { threadId: string; content: string };
-        const userMessage: ChatMessageProjection = {
+        const userMessage: ThreadMessageDto = {
           id: `user-msg-${crypto.randomUUID().slice(0, 8)}`,
           role: 'user',
           content: params.content,
