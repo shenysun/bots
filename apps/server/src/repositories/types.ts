@@ -1,4 +1,10 @@
-import type { BotDto, ThreadDto, UserDto } from '@bots/protocol';
+import type {
+  BotDto,
+  DesktopHostDto,
+  DesktopPlatform,
+  ThreadDto,
+  UserDto,
+} from '@bots/protocol';
 import type {
   BotUpdatePatch,
   CreateDerivedBotInput,
@@ -56,6 +62,19 @@ export interface UpsertCloudSandboxInput {
   sandboxId: string;
   workspaceRoot: string;
   status: CloudSandboxStatus;
+}
+
+export type DesktopHostRecord = Omit<DesktopHostDto, 'online'> & {
+  userId: string;
+};
+
+export interface UpsertDesktopHostInput {
+  userId: string;
+  machineId: string;
+  label: string;
+  platform: DesktopPlatform;
+  arch: string;
+  appVersion: string;
 }
 
 export interface CreateUserWithDefaultBotInput {
@@ -167,6 +186,24 @@ export interface BotsRepository extends ChatRunStore {
   ): Promise<CloudSandboxRecord | null>;
   touchCloudSandboxActivity(userId: string): Promise<void>;
   deleteCloudSandboxByUserId(userId: string): Promise<void>;
+
+  listDesktopHostsByUserId(userId: string): Promise<DesktopHostRecord[]>;
+  findDesktopHost(
+    userId: string,
+    machineId: string,
+  ): Promise<DesktopHostRecord | null>;
+  upsertDesktopHost(input: UpsertDesktopHostInput): Promise<DesktopHostRecord>;
+  updateDesktopHostRemoteUse(
+    userId: string,
+    machineId: string,
+    enabled: boolean,
+  ): Promise<DesktopHostRecord | null>;
+  touchDesktopHostLastSeen(
+    userId: string,
+    machineId: string,
+    seenAt?: Date,
+  ): Promise<void>;
+  deleteDesktopHost(userId: string, machineId: string): Promise<boolean>;
 
   close(): Promise<void>;
 }

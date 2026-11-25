@@ -8,6 +8,7 @@ import {
   botsBots,
   botsChatRuns,
   botsCloudSandboxes,
+  botsDesktopHosts,
   botsThreads,
   botsTranscriptEntries,
   botsUsers,
@@ -23,6 +24,7 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsTranscriptEntries,
       botsCloudSandboxes,
       botsChatRuns,
+      botsDesktopHosts,
     ];
 
     for (const table of tables) {
@@ -51,6 +53,7 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       'bots_cloud_sandboxes',
     );
     expect(getTableConfig(botsChatRuns).name).toBe('bots_chat_runs');
+    expect(getTableConfig(botsDesktopHosts).name).toBe('bots_desktop_hosts');
   });
 
   it('validates generated SQL migration files only touch bots_* tables', () => {

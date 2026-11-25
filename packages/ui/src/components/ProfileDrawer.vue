@@ -2,18 +2,29 @@
 import { computed } from 'vue';
 import type {
   BotDto,
+  DesktopHostDto,
   ExecutionTargetStatus,
   TargetPreference,
 } from '@bots/protocol';
 
-const props = defineProps<{
-  bot: BotDto | null;
-  open: boolean;
-  executionTargetStatus: ExecutionTargetStatus;
-}>();
+const props = withDefaults(
+  defineProps<{
+    bot: BotDto | null;
+    open: boolean;
+    executionTargetStatus: ExecutionTargetStatus;
+    machines?: readonly DesktopHostDto[];
+    machineError?: string | null;
+  }>(),
+  {
+    machines: () => [],
+    machineError: null,
+  },
+);
 
 const emit = defineEmits<{
   close: [];
+  toggleMachineRemoteUse: [machineId: string, enabled: boolean];
+  removeMachine: [machineId: string];
 }>();
 
 const avatarGlyph = computed(() => {
@@ -240,6 +251,92 @@ const targetStatusLabel = computed(() => {
             />
             <span data-testid="profile-drawer-target-status">{{ targetStatusLabel }}</span>
           </span>
+        </div>
+      </section>
+
+      <!-- Desktop Machines -->
+      <section class="space-y-2" data-testid="profile-drawer-machines">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+          Desktop Machines
+        </div>
+        <div
+          v-if="props.machineError"
+          data-testid="profile-drawer-machines-error"
+          class="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+        >
+          {{ props.machineError }}
+        </div>
+        <div
+          v-if="props.machines.length === 0"
+          data-testid="profile-drawer-machines-empty"
+          class="rounded-xl border border-white/10 bg-zinc-950/60 p-3 text-xs text-zinc-500 italic"
+        >
+          No desktop machines registered.
+        </div>
+        <div v-else class="space-y-2">
+          <div
+            v-for="machine in props.machines"
+            :key="machine.machineId"
+            :data-testid="`machine-card-${machine.machineId}`"
+            class="rounded-xl border border-white/10 bg-zinc-950/60 p-3 space-y-2.5"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span
+                    class="w-2 h-2 rounded-full shrink-0"
+                    :class="machine.online ? 'bg-emerald-400' : 'bg-zinc-500'"
+                  />
+                  <span
+                    :data-testid="`machine-label-${machine.machineId}`"
+                    class="text-xs font-medium text-zinc-200 truncate"
+                  >
+                    {{ machine.label }}
+                  </span>
+                </div>
+                <div class="text-[11px] text-zinc-500 mt-0.5">
+                  {{ machine.platform }} · {{ machine.arch }} ·
+                  {{ machine.online ? 'Online' : 'Offline' }}
+                </div>
+              </div>
+              <button
+                type="button"
+                :disabled="machine.online"
+                :title="
+                  machine.online
+                    ? 'Quit or sign out on this desktop host before removing it'
+                    : 'Remove desktop machine'
+                "
+                :data-testid="`machine-remove-${machine.machineId}`"
+                class="rounded-md px-2 py-0.5 text-[11px] transition-colors"
+                :class="
+                  machine.online
+                    ? 'text-zinc-600 cursor-not-allowed opacity-50'
+                    : 'text-zinc-400 hover:bg-rose-500/10 hover:text-rose-300'
+                "
+                @click="emit('removeMachine', machine.machineId)"
+              >
+                Remove
+              </button>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
+              <span class="text-xs text-zinc-300">Allow Remote Use</span>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="machine.remoteUseEnabled"
+                :data-testid="`machine-remote-use-toggle-${machine.machineId}`"
+                class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-150"
+                :class="machine.remoteUseEnabled ? 'bg-emerald-500' : 'bg-zinc-700'"
+                @click="emit('toggleMachineRemoteUse', machine.machineId, !machine.remoteUseEnabled)"
+              >
+                <span
+                  class="pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition duration-150"
+                  :class="machine.remoteUseEnabled ? 'translate-x-4' : 'translate-x-0'"
+                />
+              </button>
+            </div>
+          </div>
         </div>
       </section>
     </div>

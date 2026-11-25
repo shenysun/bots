@@ -31,6 +31,7 @@ describe('Desktop Security, Config & Tray Icon Contracts', () => {
     expect(resolveDesktopServerEndpoints({})).toEqual({
       serverBaseUrl: 'http://127.0.0.1:3000',
       serverWsUrl: 'ws://127.0.0.1:3000/ws',
+      serverMachineWsUrl: 'ws://127.0.0.1:3000/ws/machine',
     });
 
     expect(
@@ -40,6 +41,7 @@ describe('Desktop Security, Config & Tray Icon Contracts', () => {
     ).toEqual({
       serverBaseUrl: 'https://bots.example.com',
       serverWsUrl: 'wss://bots.example.com/ws',
+      serverMachineWsUrl: 'wss://bots.example.com/ws/machine',
     });
   });
 
@@ -111,6 +113,7 @@ describe('Desktop Security, Config & Tray Icon Contracts', () => {
         endpoints: {
           serverBaseUrl: 'http://127.0.0.1:3000',
           serverWsUrl: 'ws://127.0.0.1:3000/ws',
+          serverMachineWsUrl: 'ws://127.0.0.1:3000/ws/machine',
         },
         appVersion: '0.1.0',
         trustedRendererFileUrl: trustedFileUrl,

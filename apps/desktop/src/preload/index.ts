@@ -14,6 +14,15 @@ const desktopHostBridge: DesktopHostBridge = Object.freeze({
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.SET_SESSION_TOKEN, token),
   clearSessionToken: (): Promise<void> =>
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.CLEAR_SESSION_TOKEN),
+  onSessionCleared: (listener: () => void): (() => void) => {
+    const wrapped = () => {
+      listener();
+    };
+    ipcRenderer.on(DESKTOP_IPC_CHANNELS.SESSION_CLEARED, wrapped);
+    return () => {
+      ipcRenderer.removeListener(DESKTOP_IPC_CHANNELS.SESSION_CLEARED, wrapped);
+    };
+  },
 });
 
 contextBridge.exposeInMainWorld('botsDesktop', desktopHostBridge);

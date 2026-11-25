@@ -90,6 +90,18 @@ async function flushUi(): Promise<void> {
   }
 }
 
+async function waitUntil(
+  predicate: () => boolean,
+  timeoutMs = 3000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error('Timed out waiting for desktop UI condition');
+}
+
 describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam', () => {
   const tempDirs: string[] = [];
 
@@ -303,6 +315,12 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
       getSessionToken: () => credentialStore.getSessionToken(),
       setSessionToken: (token) => credentialStore.setSessionToken(token),
       clearSessionToken: () => credentialStore.clearSessionToken(),
+      onSessionCleared: (listener) =>
+        credentialStore.onTokenChange((token) => {
+          if (token === null) {
+            listener();
+          }
+        }),
     };
 
     // 1. First launch: unauthenticated -> Dev Quick Login -> streams chat
@@ -313,15 +331,14 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
         customCreateWebSocket: createSocket,
       },
     });
-    await flushUi();
-
-    const devBtn = wrapper1.find('[data-testid="dev-login-btn"]');
-    expect(devBtn.exists()).toBe(true);
+    await waitUntil(() => wrapper1.find('[data-testid="dev-login-btn"]').exists());
+    const devBtn = wrapper1.get('[data-testid="dev-login-btn"]');
     await devBtn.trigger('click');
-    await flushUi();
-
-    expect(wrapper1.text()).toContain('Prime');
-    expect(wrapper1.text()).toContain('Welcome to Bots');
+    await waitUntil(
+      () =>
+        wrapper1.text().includes('Prime') &&
+        wrapper1.text().includes('Welcome to Bots'),
+    );
     expect(await credentialStore.getSessionToken()).toBe(
       'desktop-bearer-token-001',
     );
@@ -350,12 +367,20 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
         customCreateWebSocket: createSocket,
       },
     });
-    await flushUi();
-
-    expect(wrapper2.text()).toContain('Prime');
-    expect(wrapper2.text()).toContain(
-      'Hello from cloud brain into Desktop thin shell!',
+    await waitUntil(
+      () =>
+        wrapper2.text().includes('Prime') &&
+        wrapper2.text().includes('Hello from cloud brain into Desktop thin shell!'),
     );
+
+    // 2.5. External credential invalidation in main process drives renderer back to AuthView
+    await credentialStore.clearSessionToken();
+    await waitUntil(() => wrapper2.find('[data-testid="dev-login-btn"]').exists());
+    expect(wrapper2.text()).not.toContain('Welcome to Bots');
+
+    // Re-authenticate from AuthView and then sign out normally
+    await wrapper2.get('[data-testid="dev-login-btn"]').trigger('click');
+    await waitUntil(() => wrapper2.text().includes('Prime'));
 
     // 3. Logout wipes token in main process store and revokes server session, preserving machineId
     const signOutBtn = wrapper2.find('[data-testid="logout-btn"]');

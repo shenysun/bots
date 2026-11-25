@@ -19,6 +19,7 @@ const props = defineProps<{
 const client = shallowRef<BotsClient | null>(null);
 const bootError = ref<string | null>(null);
 let unmounted = false;
+let unsubscribeSessionCleared: (() => void) | null = null;
 
 function buildDesktopPlatformBridge(
   hostBridge: DesktopHostBridge,
@@ -57,8 +58,15 @@ async function initializeDesktopWorkspace(): Promise<void> {
     });
 
     client.value = createdClient;
+    unsubscribeSessionCleared = hostBridge.onSessionCleared(() => {
+      if (!unmounted) {
+        createdClient.resetSessionState('Desktop credential cleared');
+      }
+    });
     await createdClient.initialize();
     if (unmounted) {
+      unsubscribeSessionCleared?.();
+      unsubscribeSessionCleared = null;
       createdClient.dispose();
     }
   } catch (error) {
@@ -77,6 +85,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   unmounted = true;
+  unsubscribeSessionCleared?.();
+  unsubscribeSessionCleared = null;
   client.value?.dispose();
   client.value = null;
 });

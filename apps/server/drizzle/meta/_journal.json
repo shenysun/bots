@@ -36,6 +36,13 @@
       "when": 1795576028603,
       "tag": "0004_amazing_moonstone",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1795616468529,
+      "tag": "0005_secret_triathlon",
+      "breakpoints": true
     }
   ]
 }

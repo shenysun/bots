@@ -1,5 +1,6 @@
 import type {
   BotDto,
+  DesktopHostDto,
   ExecutionTargetStatus,
   ThreadDto,
   UserDto,
@@ -23,6 +24,7 @@ export interface ClientState extends RunSyncState {
   authError: string | null;
   devLoginEnabled: boolean;
   executionTargetStatus: ExecutionTargetStatus;
+  machines: DesktopHostDto[];
 }
 
 export interface BotsClientOptions {
@@ -56,6 +58,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   authError: null,
   devLoginEnabled: false,
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
+  machines: [],
 };
 
 export function reduceBotCreated(
@@ -148,5 +151,35 @@ export function nextThreadIdOf(
   return threads.some((t) => t.id === selectedThreadId)
     ? selectedThreadId
     : (threads[0]?.id ?? null);
+}
+
+export function reduceMachineUpserted(
+  machines: readonly DesktopHostDto[],
+  machine: DesktopHostDto,
+): DesktopHostDto[] {
+  const exists = machines.some((m) => m.machineId === machine.machineId);
+  return exists
+    ? machines.map((m) => (m.machineId === machine.machineId ? machine : m))
+    : [machine, ...machines];
+}
+
+export function createUnauthenticatedStatePatch(): Partial<ClientState> {
+  return {
+    authStatus: 'unauthenticated',
+    user: null,
+    wsStatus: 'disconnected',
+    bots: [],
+    selectedBotId: null,
+    threadsByBotId: {},
+    selectedThreadId: null,
+    messagesByThreadId: {},
+    activeRunByThreadId: {},
+    chatErrorByThreadId: {},
+    isLoadingAuth: false,
+    isLoadingWorkspace: false,
+    authError: null,
+    executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
+    machines: [],
+  };
 }
 

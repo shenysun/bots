@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   BotDtoSchema,
+  DesktopHostDtoSchema,
   ExecutionTargetStatusSchema,
   ThreadDtoSchema,
   ThreadMessageDtoSchema,
@@ -121,6 +122,30 @@ export const ExecutionStatusGetResultSchema = z.object({
   status: ExecutionTargetStatusSchema,
 });
 
+export const MachinesListParamsSchema = z.object({}).optional();
+
+export const MachinesListResultSchema = z.object({
+  machines: z.array(DesktopHostDtoSchema),
+});
+
+export const MachinesToggleRemoteUseParamsSchema = z.object({
+  machineId: z.string().trim().min(1).max(64),
+  enabled: z.boolean(),
+});
+
+export const MachinesToggleRemoteUseResultSchema = z.object({
+  machine: DesktopHostDtoSchema,
+});
+
+export const MachinesRemoveParamsSchema = z.object({
+  machineId: z.string().trim().min(1).max(64),
+});
+
+export const MachinesRemoveResultSchema = z.object({
+  removed: z.literal(true),
+  machineId: z.string().min(1).max(64),
+});
+
 /** Stops the active run of a Thread; `runId` pins the stop to one run. */
 export const ChatStopParamsSchema = z.object({
   threadId: z.string().min(1),
@@ -236,6 +261,10 @@ export const SessionRevokedPayloadSchema = z.object({
   reason: z.string(),
 });
 
+export const MachinesUpdatedPayloadSchema = z.object({
+  machines: z.array(DesktopHostDtoSchema),
+});
+
 export const ChatRunStartedPayloadSchema = z.object({
   threadId: z.string().min(1),
   runId: z.string().min(1),
@@ -329,6 +358,18 @@ export interface WsMethodMap {
     params: Record<string, never>;
     result: z.infer<typeof ExecutionStatusGetResultSchema>;
   };
+  'machines.list': {
+    params: Record<string, never>;
+    result: z.infer<typeof MachinesListResultSchema>;
+  };
+  'machines.toggleRemoteUse': {
+    params: z.infer<typeof MachinesToggleRemoteUseParamsSchema>;
+    result: z.infer<typeof MachinesToggleRemoteUseResultSchema>;
+  };
+  'machines.remove': {
+    params: z.infer<typeof MachinesRemoveParamsSchema>;
+    result: z.infer<typeof MachinesRemoveResultSchema>;
+  };
   'chat.stop': {
     params: z.infer<typeof ChatStopParamsSchema>;
     result: z.infer<typeof ChatStopResultSchema>;
@@ -348,6 +389,7 @@ export interface WsEventMap {
   'bots.updated': z.infer<typeof BotsUpdatedPayloadSchema>;
   'bots.deleted': z.infer<typeof BotsDeletedPayloadSchema>;
   'threads.updated': z.infer<typeof ThreadsUpdatedPayloadSchema>;
+  'machines.updated': z.infer<typeof MachinesUpdatedPayloadSchema>;
   'session.revoked': z.infer<typeof SessionRevokedPayloadSchema>;
   'chat.run.started': z.infer<typeof ChatRunStartedPayloadSchema>;
   'chat.thinking.delta': z.infer<typeof ChatThinkingDeltaPayloadSchema>;

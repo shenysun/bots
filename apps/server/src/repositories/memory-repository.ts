@@ -13,7 +13,9 @@ import {
   type FailStaleChatRunsInput,
   type FinishChatRunInput,
 } from './chat-runs-store.js';
+import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
+import { InMemoryTranscriptStore } from './memory-transcript.js';
 import {
   DefaultBotProtectedError,
   EmailAlreadyExistsError,
@@ -26,9 +28,11 @@ import {
   type CreateDerivedBotResult,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type DesktopHostRecord,
   type ThreadRecord,
   type TranscriptEntryInsert,
   type UpsertCloudSandboxInput,
+  type UpsertDesktopHostInput,
   type UserRecord,
 } from './types.js';
 
@@ -40,28 +44,16 @@ interface StoredThread extends ThreadRecord {
   deletedAt: Date | null;
 }
 
-interface StoredTranscriptRow {
-  id: number;
-  projectKey: string;
-  sessionId: string;
-  subpath: string;
-  entryType: string;
-  entryKey: string | null;
-  entryJson: string;
-  createdAtMs: number;
-}
-
 export class InMemoryBotsRepository implements BotsRepository {
   private readonly usersById = new Map<string, UserRecord>();
   private readonly userIdByEmail = new Map<string, string>();
   private readonly sessionsById = new Map<string, AuthSessionRecord>();
   private readonly sandboxes = new InMemorySandboxStore();
+  private readonly desktopHosts = new InMemoryDesktopHostStore();
+  private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
   private readonly threadsById = new Map<string, StoredThread>();
-  private readonly transcriptRows: StoredTranscriptRow[] = [];
-  private readonly transcriptIdentityKeys = new Set<string>();
-  private nextTranscriptId = 1;
   private readonly chatRuns: InMemoryChatRunStore;
 
   constructor() {
@@ -441,95 +433,31 @@ export class InMemoryBotsRepository implements BotsRepository {
     subpath: string;
     entries: TranscriptEntryInsert[];
   }): Promise<void> {
-    const nowMs = Date.now();
-    for (const entry of input.entries) {
-      if (entry.entryKey !== null) {
-        const identityKey = JSON.stringify([
-          input.sessionId,
-          input.subpath,
-          entry.entryKey,
-        ]);
-        if (this.transcriptIdentityKeys.has(identityKey)) {
-          continue;
-        }
-        this.transcriptIdentityKeys.add(identityKey);
-      }
-      this.transcriptRows.push({
-        id: this.nextTranscriptId++,
-        projectKey: input.projectKey,
-        sessionId: input.sessionId,
-        subpath: input.subpath,
-        entryType: entry.entryType,
-        entryKey: entry.entryKey,
-        entryJson: entry.entryJson,
-        createdAtMs: nowMs,
-      });
-    }
+    this.transcript.appendEntries(input);
   }
 
   async loadTranscriptEntries(input: {
     sessionId: string;
     subpath: string;
   }): Promise<string[] | null> {
-    const matched = this.transcriptRows
-      .filter(
-        (row) =>
-          row.sessionId === input.sessionId && row.subpath === input.subpath,
-      )
-      .sort((a, b) => a.id - b.id);
-    if (matched.length === 0) {
-      return null;
-    }
-    return matched.map((row) => row.entryJson);
+    return this.transcript.loadEntries(input);
   }
 
   async listTranscriptSubkeys(sessionId: string): Promise<string[]> {
-    const subkeys = new Set<string>();
-    for (const row of this.transcriptRows) {
-      if (row.sessionId === sessionId && row.subpath !== '') {
-        subkeys.add(row.subpath);
-      }
-    }
-    return [...subkeys].sort((a, b) => a.localeCompare(b));
+    return this.transcript.listSubkeys(sessionId);
   }
 
   async listTranscriptSessions(
     projectKey: string,
   ): Promise<Array<{ sessionId: string; mtime: number }>> {
-    const mtimeBySession = new Map<string, number>();
-    for (const row of this.transcriptRows) {
-      if (row.projectKey === projectKey && row.subpath === '') {
-        const prev = mtimeBySession.get(row.sessionId) ?? 0;
-        if (row.createdAtMs > prev) {
-          mtimeBySession.set(row.sessionId, row.createdAtMs);
-        }
-      }
-    }
-    return [...mtimeBySession.entries()].map(([sessionId, mtime]) => ({
-      sessionId,
-      mtime,
-    }));
+    return this.transcript.listSessions(projectKey);
   }
 
   async deleteTranscriptEntries(input: {
     sessionId: string;
     subpath: string;
   }): Promise<void> {
-    for (let i = this.transcriptRows.length - 1; i >= 0; i -= 1) {
-      const row = this.transcriptRows[i];
-      if (
-        row &&
-        row.sessionId === input.sessionId &&
-        row.subpath === input.subpath
-      ) {
-        if (row.entryKey !== null) {
-          this.transcriptIdentityKeys.delete(
-            JSON.stringify([row.sessionId, row.subpath, row.entryKey]),
-          );
-        }
-        this.transcriptRows.splice(i, 1);
-      }
-    }
+    this.transcript.deleteEntries(input);
   }
 
   async findCloudSandboxByUserId(
@@ -557,6 +485,43 @@ export class InMemoryBotsRepository implements BotsRepository {
 
   async deleteCloudSandboxByUserId(userId: string): Promise<void> {
     this.sandboxes.deleteByUserId(userId);
+  }
+
+  async listDesktopHostsByUserId(userId: string): Promise<DesktopHostRecord[]> {
+    return this.desktopHosts.listByUserId(userId);
+  }
+
+  async findDesktopHost(
+    userId: string,
+    machineId: string,
+  ): Promise<DesktopHostRecord | null> {
+    return this.desktopHosts.find(userId, machineId);
+  }
+
+  async upsertDesktopHost(
+    input: UpsertDesktopHostInput,
+  ): Promise<DesktopHostRecord> {
+    return this.desktopHosts.upsert(input);
+  }
+
+  async updateDesktopHostRemoteUse(
+    userId: string,
+    machineId: string,
+    enabled: boolean,
+  ): Promise<DesktopHostRecord | null> {
+    return this.desktopHosts.updateRemoteUse(userId, machineId, enabled);
+  }
+
+  async touchDesktopHostLastSeen(
+    userId: string,
+    machineId: string,
+    seenAt?: Date,
+  ): Promise<void> {
+    this.desktopHosts.touchLastSeen(userId, machineId, seenAt);
+  }
+
+  async deleteDesktopHost(userId: string, machineId: string): Promise<boolean> {
+    return this.desktopHosts.delete(userId, machineId);
   }
 
   async close(): Promise<void> {

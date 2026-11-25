@@ -16,12 +16,16 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
 import { registerWsGateway } from './ws/gateway.js';
+import type { MachineGatewayConfig } from './ws/machine-gateway.js';
+import { MachineRegistry } from './ws/machine-registry.js';
 
 export interface BuildServerOptions {
   env: ServerEnv;
   repository: BotsRepository;
   wsTicketStore?: WsTicketStore;
   registry?: WsConnectionRegistry;
+  machineRegistry?: MachineRegistry;
+  machineGatewayConfig?: MachineGatewayConfig;
   sessionStore?: BotsSessionStore;
   inferenceRunner?: InferenceRunner;
   sandboxDriver?: SandboxDriver;
@@ -32,6 +36,7 @@ export interface BuildServerOptions {
 export interface BotsServerContext {
   app: FastifyInstance;
   registry: WsConnectionRegistry;
+  machineRegistry: MachineRegistry;
   wsTicketStore: WsTicketStore;
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
@@ -46,6 +51,7 @@ export async function buildServer(
   const wsTicketStore =
     options.wsTicketStore ?? new WsTicketStore(env.WS_TICKET_TTL_MS);
   const registry = options.registry ?? new WsConnectionRegistry();
+  const machineRegistry = options.machineRegistry ?? new MachineRegistry();
   const sessionStore =
     options.sessionStore ?? new BotsSessionStore(repository);
   const sandboxDriver =
@@ -119,6 +125,8 @@ export async function buildServer(
     repository,
     wsTicketStore,
     registry,
+    machineRegistry,
+    machineGatewayConfig: options.machineGatewayConfig,
     orchestrator,
     cloudSandboxManager,
   });
@@ -132,6 +140,7 @@ export async function buildServer(
   return {
     app,
     registry,
+    machineRegistry,
     wsTicketStore,
     repository,
     sessionStore,

@@ -7,6 +7,7 @@ import SidebarContent from './SidebarContent.vue';
 
 const props = defineProps<{
   state: ClientState;
+  machineError?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -16,6 +17,8 @@ const emit = defineEmits<{
   deleteThread: [threadId: string];
   sendMessage: [threadId: string, content: string];
   stopRun: [threadId: string];
+  toggleMachineRemoteUse: [machineId: string, enabled: boolean];
+  removeMachine: [machineId: string];
   logout: [];
 }>();
 
@@ -204,7 +207,11 @@ function handleStopRun(): void {
       :bot="activeBot"
       :open="isProfileDrawerOpen"
       :execution-target-status="props.state.executionTargetStatus"
+      :machines="props.state.machines"
+      :machine-error="props.machineError"
       @close="isProfileDrawerOpen = false"
+      @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
+      @remove-machine="(id) => emit('removeMachine', id)"
     />
   </div>
 </template>

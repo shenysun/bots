@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   AuthSessionResponseSchema,
+  DesktopHostDtoSchema,
+  MachineToServerFrameSchema,
+  MachinesRemoveParamsSchema,
+  MachinesToggleRemoteUseParamsSchema,
   RegisterRequestSchema,
+  ServerToMachineFrameSchema,
   TicketPurposeSchema,
   WsFrameSchema,
   WsTicketResponseSchema,
@@ -93,5 +98,49 @@ describe('@bots/protocol', () => {
         purpose: 'machine',
       }).purpose,
     ).toBe('machine');
+  });
+
+  it('validates DesktopHostDto, machine bridge frames, and machine RPC params', () => {
+    const host = DesktopHostDtoSchema.parse({
+      id: 'host-1',
+      machineId: 'machine-1',
+      label: 'MacBook Pro',
+      platform: 'darwin',
+      arch: 'arm64',
+      appVersion: '0.1.0',
+      online: true,
+      remoteUseEnabled: true,
+      lastSeenAt: '2026-01-01T00:00:00.000Z',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    expect(host.platform).toBe('darwin');
+
+    const hello = MachineToServerFrameSchema.parse({
+      type: 'machine.hello',
+      machineId: 'machine-1',
+      label: 'MacBook Pro',
+      platform: 'darwin',
+      arch: 'arm64',
+      appVersion: '0.1.0',
+    });
+    expect(hello.type).toBe('machine.hello');
+
+    const ack = ServerToMachineFrameSchema.parse({
+      type: 'machine.hello.ack',
+      machine: host,
+      generation: 1,
+    });
+    expect(ack.type).toBe('machine.hello.ack');
+
+    expect(
+      MachinesToggleRemoteUseParamsSchema.safeParse({
+        machineId: 'machine-1',
+        enabled: false,
+      }).success,
+    ).toBe(true);
+    expect(
+      MachinesRemoveParamsSchema.safeParse({ machineId: '' }).success,
+    ).toBe(false);
   });
 });

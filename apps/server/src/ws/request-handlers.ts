@@ -1,7 +1,9 @@
-import type { ErrorCode, WsReqFrame } from '@bots/protocol';
+import type { DesktopHostDto, ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
   ChatSendParamsSchema,
   ChatStopParamsSchema,
+  MachinesRemoveParamsSchema,
+  MachinesToggleRemoteUseParamsSchema,
   SystemPingParamsSchema,
   ThreadsCreateParamsSchema,
   ThreadsDeleteParamsSchema,
@@ -19,19 +21,25 @@ import {
   ThreadBusyError,
   ThreadNotFoundError,
 } from '../orchestrator/thread-errors.js';
-import type { BotsRepository } from '../repositories/types.js';
+import type {
+  BotsRepository,
+  DesktopHostRecord,
+} from '../repositories/types.js';
 import {
   sendError,
   sendFrame,
   type ActiveConnection,
   type WsConnectionRegistry,
 } from './connection.js';
+import { broadcastMachinesUpdated } from './machine-gateway.js';
+import type { MachineRegistry } from './machine-registry.js';
 
 export interface RequestDeps {
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
   readonly orchestrator: ThreadOrchestrator;
   readonly cloudSandboxManager?: CloudSandboxManager;
+  readonly machineRegistry?: MachineRegistry;
 }
 
 /** How the request being handled answers its caller. */
@@ -226,6 +234,87 @@ const handlers: Record<string, RequestHandler> = {
         };
     reply.ok({ status });
   },
+
+  async 'machines.list'(_, { conn, repository, machineRegistry, reply }) {
+    const records = await repository.listDesktopHostsByUserId(conn.userId);
+    const machines = records.map((record) =>
+      toDesktopHostDto(record, machineRegistry),
+    );
+    reply.ok({ machines });
+  },
+
+  async 'machines.toggleRemoteUse'(
+    _,
+    { conn, repository, registry, machineRegistry, reply },
+  ) {
+    const params = reply.params(
+      MachinesToggleRemoteUseParamsSchema,
+      'Invalid machines.toggleRemoteUse params',
+    );
+    if (!params) {
+      return;
+    }
+    const updated = await repository.updateDesktopHostRemoteUse(
+      conn.userId,
+      params.machineId,
+      params.enabled,
+    );
+    if (!updated) {
+      reply.error('NOT_FOUND', 'Machine not found');
+      return;
+    }
+    machineRegistry?.sendToMachine(conn.userId, params.machineId, {
+      type: 'machine.remoteUse.updated',
+      machineId: params.machineId,
+      remoteUseEnabled: updated.remoteUseEnabled,
+    });
+    if (machineRegistry) {
+      await broadcastMachinesUpdated(
+        conn.userId,
+        repository,
+        machineRegistry,
+        registry,
+      );
+    }
+    reply.ok({ machine: toDesktopHostDto(updated, machineRegistry) });
+  },
+
+  async 'machines.remove'(
+    _,
+    { conn, repository, registry, machineRegistry, reply },
+  ) {
+    const params = reply.params(
+      MachinesRemoveParamsSchema,
+      'Invalid machines.remove params',
+    );
+    if (!params) {
+      return;
+    }
+    if (machineRegistry?.isOnline(conn.userId, params.machineId)) {
+      reply.error(
+        'CONFLICT',
+        'Machine is currently online. Quit or sign out on that desktop host before removing it.',
+      );
+      return;
+    }
+    const deleted = await repository.deleteDesktopHost(
+      conn.userId,
+      params.machineId,
+    );
+    if (!deleted) {
+      reply.error('NOT_FOUND', 'Machine not found');
+      return;
+    }
+    if (machineRegistry) {
+      await broadcastMachinesUpdated(
+        conn.userId,
+        repository,
+        machineRegistry,
+        registry,
+      );
+    }
+    reply.ok({ removed: true as const, machineId: params.machineId });
+  },
 };
 
 /**
@@ -265,6 +354,17 @@ async function rejectUnknownMethod(
   { reply }: Pick<RequestContext, 'reply'>,
 ): Promise<void> {
   reply.error('NOT_FOUND', `Unknown method: ${req.method}`);
+}
+
+function toDesktopHostDto(
+  record: DesktopHostRecord,
+  machineRegistry?: MachineRegistry,
+): DesktopHostDto {
+  if (machineRegistry) {
+    return machineRegistry.toDto(record);
+  }
+  const { userId: _userId, ...rest } = record;
+  return { ...rest, online: false };
 }
 
 function createReply(socket: WebSocket, req: WsReqFrame): Reply {

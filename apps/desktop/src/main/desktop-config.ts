@@ -12,6 +12,7 @@ export const BROWSER_WINDOW_SECURITY_PREFERENCES = Object.freeze({
 export interface DesktopServerEndpoints {
   readonly serverBaseUrl: string;
   readonly serverWsUrl: string;
+  readonly serverMachineWsUrl: string;
 }
 
 export function resolveDesktopServerEndpoints(
@@ -35,10 +36,12 @@ export function resolveDesktopServerEndpoints(
   const serverBaseUrl = `${parsed.origin}${basePath}`;
   const wsProtocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
   const serverWsUrl = `${wsProtocol}//${parsed.host}${basePath}/ws`;
+  const serverMachineWsUrl = `${wsProtocol}//${parsed.host}${basePath}/ws/machine`;
 
   return {
     serverBaseUrl,
     serverWsUrl,
+    serverMachineWsUrl,
   };
 }
 

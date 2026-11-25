@@ -1,0 +1,336 @@
+import {
+  MachineToServerFrameSchema,
+  type MachineHelloFrame,
+  type MachineToServerFrame,
+} from '@bots/protocol';
+import type { WebSocket } from 'ws';
+import type { BotsRepository } from '../repositories/types.js';
+import type { ActiveConnection, WsConnectionRegistry } from './connection.js';
+import {
+  sendMachineFrame,
+  type MachineRegistry,
+  type RegisteredMachineConnection,
+} from './machine-registry.js';
+
+export const DEFAULT_MACHINE_HELLO_TIMEOUT_MS = 10_000;
+export const DEFAULT_MACHINE_HEARTBEAT_INTERVAL_MS = 20_000;
+export const DEFAULT_MACHINE_READ_TIMEOUT_MS = 45_000;
+export const TOUCH_LAST_SEEN_THROTTLE_MS = 60_000;
+
+export interface MachineGatewayConfig {
+  readonly clock?: () => number;
+  readonly helloTimeoutMs?: number;
+  readonly heartbeatIntervalMs?: number;
+  readonly readTimeoutMs?: number;
+}
+
+export interface MachineConnectionDeps {
+  readonly repository: BotsRepository;
+  readonly registry: WsConnectionRegistry;
+  readonly machineRegistry: MachineRegistry;
+  readonly config?: MachineGatewayConfig;
+}
+
+interface MachineSocketState {
+  readonly socket: WebSocket;
+  readonly conn: ActiveConnection;
+  readonly deps: MachineConnectionDeps;
+  readonly now: () => number;
+  readonly heartbeatIntervalMs: number;
+  readonly readTimeoutMs: number;
+  registered: RegisteredMachineConnection | null;
+  lastActivityAt: number;
+  lastTouchAt: number;
+  closed: boolean;
+  helloTimer: ReturnType<typeof setTimeout> | null;
+  heartbeatTimer: ReturnType<typeof setInterval> | null;
+  readCheckTimer: ReturnType<typeof setInterval> | null;
+  messageChain: Promise<void>;
+}
+
+export async function broadcastMachinesUpdated(
+  userId: string,
+  repository: BotsRepository,
+  machineRegistry: MachineRegistry,
+  registry: WsConnectionRegistry,
+): Promise<void> {
+  const records = await repository.listDesktopHostsByUserId(userId);
+  const machines = machineRegistry.listDtos(records);
+  registry.broadcastToUser(userId, 'machines.updated', { machines });
+}
+
+function parseMachineFrame(raw: WebSocket.RawData): MachineToServerFrame | null {
+  const text = typeof raw === 'string' ? raw : raw.toString('utf8');
+  try {
+    const parsed = MachineToServerFrameSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeCloseSocket(
+  socket: WebSocket,
+  code: number,
+  reason: string,
+): void {
+  try {
+    socket.close(code, reason);
+  } catch {
+    // Ignore close errors
+  }
+}
+
+function cleanupTimers(state: MachineSocketState): void {
+  if (state.helloTimer !== null) {
+    clearTimeout(state.helloTimer);
+    state.helloTimer = null;
+  }
+  if (state.heartbeatTimer !== null) {
+    clearInterval(state.heartbeatTimer);
+    state.heartbeatTimer = null;
+  }
+  if (state.readCheckTimer !== null) {
+    clearInterval(state.readCheckTimer);
+    state.readCheckTimer = null;
+  }
+}
+
+function startHeartbeatLoop(state: MachineSocketState): void {
+  if (state.heartbeatIntervalMs > 0) {
+    state.heartbeatTimer = setInterval(() => {
+      if (!state.closed && state.socket.readyState === state.socket.OPEN) {
+        sendMachineFrame(state.socket, {
+          type: 'machine.ping',
+          ts: state.now(),
+        });
+      }
+    }, state.heartbeatIntervalMs);
+  }
+
+  if (state.readTimeoutMs > 0) {
+    const checkIntervalMs = Math.max(
+      10,
+      Math.min(5_000, Math.floor(state.readTimeoutMs / 3)),
+    );
+    state.readCheckTimer = setInterval(() => {
+      if (!state.closed && state.now() - state.lastActivityAt >= state.readTimeoutMs) {
+        cleanupTimers(state);
+        safeCloseSocket(state.socket, 4000, 'Machine heartbeat timeout');
+      }
+    }, checkIntervalMs);
+  }
+}
+
+async function handleHello(
+  state: MachineSocketState,
+  frame: MachineHelloFrame,
+): Promise<void> {
+  if (state.helloTimer !== null) {
+    clearTimeout(state.helloTimer);
+    state.helloTimer = null;
+  }
+
+  const record = await state.deps.repository.upsertDesktopHost({
+    userId: state.conn.userId,
+    machineId: frame.machineId,
+    label: frame.label,
+    platform: frame.platform,
+    arch: frame.arch,
+    appVersion: frame.appVersion,
+  });
+
+  if (state.closed || state.socket.readyState !== state.socket.OPEN) {
+    return;
+  }
+
+  const { connection } = state.deps.machineRegistry.register({
+    userId: state.conn.userId,
+    machineId: frame.machineId,
+    sessionId: state.conn.sessionId,
+    connectionId: state.conn.connectionId,
+    socket: state.socket,
+  });
+  state.registered = connection;
+  state.lastTouchAt = state.now();
+
+  sendMachineFrame(state.socket, {
+    type: 'machine.hello.ack',
+    machine: state.deps.machineRegistry.toDto(record),
+    generation: connection.generation,
+  });
+
+  await broadcastMachinesUpdated(
+    state.conn.userId,
+    state.deps.repository,
+    state.deps.machineRegistry,
+    state.deps.registry,
+  );
+  startHeartbeatLoop(state);
+}
+
+async function handleRemoteUseSet(
+  state: MachineSocketState,
+  active: RegisteredMachineConnection,
+  enabled: boolean,
+): Promise<void> {
+  const updated = await state.deps.repository.updateDesktopHostRemoteUse(
+    active.userId,
+    active.machineId,
+    enabled,
+  );
+  if (!updated) {
+    return;
+  }
+  sendMachineFrame(state.socket, {
+    type: 'machine.remoteUse.updated',
+    machineId: active.machineId,
+    remoteUseEnabled: updated.remoteUseEnabled,
+  });
+  await broadcastMachinesUpdated(
+    active.userId,
+    state.deps.repository,
+    state.deps.machineRegistry,
+    state.deps.registry,
+  );
+}
+
+function maybeTouchLastSeen(
+  state: MachineSocketState,
+  active: RegisteredMachineConnection,
+): void {
+  const currentNow = state.now();
+  if (currentNow - state.lastTouchAt < TOUCH_LAST_SEEN_THROTTLE_MS) {
+    return;
+  }
+  state.lastTouchAt = currentNow;
+  void state.deps.repository
+    .touchDesktopHostLastSeen(active.userId, active.machineId)
+    .catch((err) => {
+      console.error('Failed to touch desktop host lastSeenAt:', err);
+    });
+}
+
+async function processFrame(
+  state: MachineSocketState,
+  frame: MachineToServerFrame,
+): Promise<void> {
+  if (state.closed) {
+    return;
+  }
+  if (!state.registered) {
+    if (frame.type !== 'machine.hello') {
+      cleanupTimers(state);
+      safeCloseSocket(state.socket, 4002, 'Expected machine.hello as first frame');
+      return;
+    }
+    await handleHello(state, frame);
+    return;
+  }
+
+  if (frame.type === 'machine.pong') {
+    maybeTouchLastSeen(state, state.registered);
+  } else if (frame.type === 'machine.remoteUse.set') {
+    await handleRemoteUseSet(state, state.registered, frame.enabled);
+  }
+}
+
+function handleInboundRaw(
+  state: MachineSocketState,
+  raw: WebSocket.RawData,
+): void {
+  const frame = parseMachineFrame(raw);
+  if (!frame) {
+    if (!state.registered) {
+      cleanupTimers(state);
+      safeCloseSocket(state.socket, 4002, 'Invalid machine hello frame');
+    }
+    return;
+  }
+
+  state.lastActivityAt = state.now();
+  state.messageChain = state.messageChain
+    .then(() => processFrame(state, frame))
+    .catch((err) => {
+      console.error('Machine bridge inbound processing failed:', err);
+      if (!state.closed) {
+        cleanupTimers(state);
+        safeCloseSocket(state.socket, 1011, 'Internal machine bridge error');
+      }
+    });
+}
+
+function handleSocketClose(state: MachineSocketState): void {
+  state.closed = true;
+  cleanupTimers(state);
+  state.deps.registry.unregister(state.conn);
+  if (!state.registered) {
+    return;
+  }
+  const active = state.registered;
+  const removed = state.deps.machineRegistry.unregisterIfMatch(
+    active.userId,
+    active.machineId,
+    state.socket,
+    active.generation,
+  );
+  if (!removed) {
+    return;
+  }
+  void state.deps.repository
+    .touchDesktopHostLastSeen(active.userId, active.machineId)
+    .then(() =>
+      broadcastMachinesUpdated(
+        active.userId,
+        state.deps.repository,
+        state.deps.machineRegistry,
+        state.deps.registry,
+      ),
+    )
+    .catch((err) => {
+      console.error('Failed to broadcast machine disconnect:', err);
+    });
+}
+
+export function attachMachineSocket(
+  socket: WebSocket,
+  conn: ActiveConnection,
+  deps: MachineConnectionDeps,
+  earlyMessages: readonly WebSocket.RawData[] = [],
+): void {
+  const now = deps.config?.clock ?? Date.now;
+  const helloTimeoutMs =
+    deps.config?.helloTimeoutMs ?? DEFAULT_MACHINE_HELLO_TIMEOUT_MS;
+  const state: MachineSocketState = {
+    socket,
+    conn,
+    deps,
+    now,
+    heartbeatIntervalMs:
+      deps.config?.heartbeatIntervalMs ?? DEFAULT_MACHINE_HEARTBEAT_INTERVAL_MS,
+    readTimeoutMs:
+      deps.config?.readTimeoutMs ?? DEFAULT_MACHINE_READ_TIMEOUT_MS,
+    registered: null,
+    lastActivityAt: now(),
+    lastTouchAt: 0,
+    closed: false,
+    helloTimer: null,
+    heartbeatTimer: null,
+    readCheckTimer: null,
+    messageChain: Promise.resolve(),
+  };
+
+  if (helloTimeoutMs > 0) {
+    state.helloTimer = setTimeout(() => {
+      if (!state.registered && !state.closed) {
+        safeCloseSocket(socket, 4002, 'Machine hello timeout');
+      }
+    }, helloTimeoutMs);
+  }
+
+  socket.on('message', (raw) => handleInboundRaw(state, raw));
+  for (const raw of earlyMessages) {
+    handleInboundRaw(state, raw);
+  }
+  socket.on('close', () => handleSocketClose(state));
+}

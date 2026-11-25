@@ -1,6 +1,7 @@
 import type {
   BotDto,
   ChatRunEventName,
+  DesktopHostDto,
   LoginRequest,
   RegisterRequest,
   ThreadDto,
@@ -10,12 +11,13 @@ import type {
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import {
-  DEFAULT_EXECUTION_TARGET_STATUS,
   INITIAL_CLIENT_STATE,
+  createUnauthenticatedStatePatch,
   nextThreadIdOf,
   reduceBotCreated,
   reduceBotDeleted,
   reduceBotsList,
+  reduceMachineUpserted,
   type AuthStatus,
   type BotsClientOptions,
   type ClientState,
@@ -93,6 +95,11 @@ export class BotsClient {
       this.ws.onEvent('execution.target.updated', (payload) => {
         this.updateState({
           executionTargetStatus: payload.status,
+        });
+      }),
+      this.ws.onEvent('machines.updated', (payload) => {
+        this.updateState({
+          machines: payload.machines,
         });
       }),
       this.ws.onEvent('bots.created', (payload) => {
@@ -212,6 +219,12 @@ export class BotsClient {
     }
   }
 
+  /** Resets local session state on external credential invalidation without `/api/auth/logout`. */
+  resetSessionState(reason = 'Session cleared'): void {
+    this.ws.disconnect(reason);
+    this.clearSessionState();
+  }
+
   async refreshBots(): Promise<void> {
     const { bots } = await this.ws.call('bots.list', {});
     this.applyBotsList(bots);
@@ -220,6 +233,33 @@ export class BotsClient {
     if (activeBotId) {
       await this.loadThreadsForBot(activeBotId);
     }
+  }
+
+  async refreshMachines(): Promise<DesktopHostDto[]> {
+    const { machines } = await this.ws.call('machines.list', {});
+    this.updateState({ machines });
+    return machines;
+  }
+
+  async toggleMachineRemoteUse(
+    machineId: string,
+    enabled: boolean,
+  ): Promise<DesktopHostDto> {
+    const { machine } = await this.ws.call('machines.toggleRemoteUse', {
+      machineId,
+      enabled,
+    });
+    this.updateState({
+      machines: reduceMachineUpserted(this.state.machines, machine),
+    });
+    return machine;
+  }
+
+  async removeMachine(machineId: string): Promise<void> {
+    await this.ws.call('machines.remove', { machineId });
+    this.updateState({
+      machines: this.state.machines.filter((m) => m.machineId !== machineId),
+    });
   }
 
   async selectBot(botId: string): Promise<void> {
@@ -378,6 +418,7 @@ export class BotsClient {
         return;
       }
       await this.refreshBots();
+      await this.refreshMachines().catch(() => []);
     } finally {
       if (!this.disposed) {
         this.updateState({ isLoadingWorkspace: false });
@@ -424,6 +465,7 @@ export class BotsClient {
     this.currentThreadIds.clear();
     await this.sync.reconnected();
     await this.refreshBots().catch(() => undefined);
+    await this.refreshMachines().catch(() => undefined);
   }
 
   private applyThreadsUpdate(payload: WsEventMap['threads.updated']): void {
@@ -537,22 +579,7 @@ export class BotsClient {
   private clearSessionState(): void {
     this.sync.reset();
     this.currentThreadIds.clear();
-    this.updateState({
-      authStatus: 'unauthenticated',
-      user: null,
-      wsStatus: 'disconnected',
-      bots: [],
-      selectedBotId: null,
-      threadsByBotId: {},
-      selectedThreadId: null,
-      messagesByThreadId: {},
-      activeRunByThreadId: {},
-      chatErrorByThreadId: {},
-      isLoadingAuth: false,
-      isLoadingWorkspace: false,
-      authError: null,
-      executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
-    });
+    this.updateState(createUnauthenticatedStatePatch());
   }
 
   private updateState(patch: Partial<ClientState>): void {

@@ -12,6 +12,7 @@ import {
   shell,
   type MenuItemConstructorOptions,
 } from 'electron';
+import { DESKTOP_IPC_CHANNELS } from '../shared/ipc.js';
 import { DesktopCredentialStore } from './credential-store.js';
 import {
   BROWSER_WINDOW_SECURITY_PREFERENCES,
@@ -29,6 +30,7 @@ import {
   type DesktopTrayMenuItem,
   type DesktopWindowAdapter,
 } from './lifecycle-controller.js';
+import { MachineBridgeClient } from './machine-bridge-client.js';
 import { createTrayIconPngBuffer } from './tray-icon.js';
 
 const MAIN_DIR = dirname(fileURLToPath(import.meta.url));
@@ -78,7 +80,10 @@ function toElectronMenuTemplate(
       : {
           id: item.id,
           label: item.label ?? item.id,
-          type: 'normal',
+          type: item.type ?? 'normal',
+          ...(item.type === 'checkbox'
+            ? { checked: item.checked ?? false }
+            : {}),
           enabled: item.enabled ?? true,
           click: item.onSelect ? () => item.onSelect?.() : undefined,
         },
@@ -152,6 +157,11 @@ function toElectronWindowAdapter(win: BrowserWindow): DesktopWindowAdapter {
     onClosed: (handler) => {
       win.on('closed', () => handler());
     },
+    sendSessionCleared: () => {
+      if (!win.isDestroyed()) {
+        win.webContents.send(DESKTOP_IPC_CHANNELS.SESSION_CLEARED);
+      }
+    },
   };
 }
 
@@ -200,20 +210,28 @@ function bootstrapDesktopMain(): void {
     });
   });
 
+  const credentialStore = new DesktopCredentialStore({
+    storageDir: app.getPath('userData'),
+    safeStorage,
+  });
+
+  const machineBridge = new MachineBridgeClient({
+    serverBaseUrl: endpoints.serverBaseUrl,
+    serverMachineWsUrl: endpoints.serverMachineWsUrl,
+    credentialStore,
+    appVersion: app.getVersion(),
+  });
+
   const appAdapter = createElectronAppAdapter();
   const lifecycle = new DesktopLifecycleController({
     app: appAdapter,
+    machineBridge,
     onReadySetup: () => {
       session.defaultSession.setPermissionRequestHandler(
         (_webContents, _permission, callback) => {
           callback(false);
         },
       );
-
-      const credentialStore = new DesktopCredentialStore({
-        storageDir: app.getPath('userData'),
-        safeStorage,
-      });
 
       registerDesktopIpcHandlers({
         ipcMain,
@@ -222,6 +240,13 @@ function bootstrapDesktopMain(): void {
         appVersion: app.getVersion(),
         trustedRendererFileUrl: TRUSTED_RENDERER_FILE_URL,
         allowedDevOrigin,
+      });
+
+      machineBridge.start();
+      credentialStore.onTokenChange((token) => {
+        if (token === null) {
+          lifecycle.notifySessionCleared();
+        }
       });
     },
     createMainWindow: () =>

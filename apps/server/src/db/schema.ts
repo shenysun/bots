@@ -174,3 +174,27 @@ export const botsChatRuns = botsTable(
     index('idx_bots_chat_runs_user_id').on(table.userId),
   ],
 );
+
+export const botsDesktopHosts = botsTable(
+  'desktop_hosts',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    machineId: varchar('machine_id', { length: 64 }).notNull(),
+    label: varchar('label', { length: 120 }).notNull(),
+    platform: varchar('platform', { length: 16 }).notNull(),
+    arch: varchar('arch', { length: 32 }).notNull(),
+    appVersion: varchar('app_version', { length: 64 }).notNull(),
+    remoteUseEnabled: boolean('remote_use_enabled').notNull().default(true),
+    lastSeenAt: timestamp('last_seen_at', { fsp: 3 }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_desktop_hosts_user_machine').on(
+      table.userId,
+      table.machineId,
+    ),
+    index('idx_bots_desktop_hosts_user_id').on(table.userId),
+  ],
+);

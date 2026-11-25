@@ -96,6 +96,15 @@ function createSelfConfigChannel() {
             data: { bots },
           }),
         });
+      } else if (req.method === 'machines.list') {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { machines: [] },
+          }),
+        });
       } else if (req.method === 'threads.list') {
         const botId = (req.params as { botId: string }).botId;
         this.onmessage?.({

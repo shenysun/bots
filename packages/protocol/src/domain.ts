@@ -24,6 +24,26 @@ export const ExecutionTargetKindSchema = z.enum([
 
 export type ExecutionTargetKind = z.infer<typeof ExecutionTargetKindSchema>;
 
+export const DesktopPlatformSchema = z.enum(['darwin', 'win32', 'linux']);
+
+export type DesktopPlatform = z.infer<typeof DesktopPlatformSchema>;
+
+export const DesktopHostDtoSchema = z.object({
+  id: z.string().min(1),
+  machineId: z.string().min(1).max(64),
+  label: z.string().min(1).max(120),
+  platform: DesktopPlatformSchema,
+  arch: z.string().min(1).max(32),
+  appVersion: z.string().min(1).max(64),
+  online: z.boolean(),
+  remoteUseEnabled: z.boolean(),
+  lastSeenAt: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export type DesktopHostDto = z.infer<typeof DesktopHostDtoSchema>;
+
 export const ExecutionTargetStatusCodeSchema = z.enum([
   'uninitialized',
   'sleeping',

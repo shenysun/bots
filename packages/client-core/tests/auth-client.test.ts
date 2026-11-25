@@ -74,6 +74,15 @@ class AutoReadySocket implements WebSocketLike {
             data: { bots: [] },
           }),
         });
+      } else if (req.method === 'machines.list') {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { machines: [] },
+          }),
+        });
       }
     });
   }

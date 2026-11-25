@@ -17,18 +17,27 @@ import {
   WsConnectionRegistry,
   type ActiveConnection,
 } from './connection.js';
+import {
+  attachMachineSocket,
+  type MachineGatewayConfig,
+} from './machine-gateway.js';
+import { MachineRegistry } from './machine-registry.js';
 import { handleReqFrame, type RequestDeps } from './request-handlers.js';
 
-export { WsConnectionRegistry };
+export { MachineRegistry, WsConnectionRegistry };
 
 export interface WsGatewayDeps extends RequestDeps {
   wsTicketStore: WsTicketStore;
+  machineGatewayConfig?: MachineGatewayConfig;
 }
 
 export function registerWsGateway(
   app: FastifyInstance,
   deps: WsGatewayDeps,
 ): void {
+  const machineRegistry = deps.machineRegistry ?? new MachineRegistry();
+  const requestDeps: RequestDeps = { ...deps, machineRegistry };
+
   app.get('/ws', { websocket: true }, async (socket, request) => {
     const admitted = await admit(socket, request.query, deps);
     if (!admitted) {
@@ -44,7 +53,7 @@ export function registerWsGateway(
       if (frame?.type !== 'req') {
         return;
       }
-      void handleReqFrame(frame, conn, deps).catch(() => {
+      void handleReqFrame(frame, conn, requestDeps).catch(() => {
         sendError(
           conn.socket,
           frame.id,
@@ -60,13 +69,28 @@ export function registerWsGateway(
   });
 
   app.get('/ws/machine', { websocket: true }, async (socket, request) => {
+    const earlyMessages: WebSocket.RawData[] = [];
+    let earlyClosed = false;
+    const onEarlyMessage = (raw: WebSocket.RawData) => {
+      if (earlyMessages.length < 16) {
+        earlyMessages.push(raw);
+      }
+    };
+    const onEarlyClose = () => {
+      earlyClosed = true;
+    };
+    socket.on('message', onEarlyMessage);
+    socket.once('close', onEarlyClose);
+
     const verified = await verifyScopedTicket(
       socket,
       request.query,
       deps,
       'machine',
     );
-    if (!verified) {
+    socket.off('message', onEarlyMessage);
+    socket.off('close', onEarlyClose);
+    if (!verified || earlyClosed) {
       return;
     }
 
@@ -78,9 +102,17 @@ export function registerWsGateway(
       channel: 'machine',
     };
     deps.registry.register(machineConn);
-    socket.on('close', () => {
-      deps.registry.unregister(machineConn);
-    });
+    attachMachineSocket(
+      socket,
+      machineConn,
+      {
+        repository: deps.repository,
+        registry: deps.registry,
+        machineRegistry,
+        config: deps.machineGatewayConfig,
+      },
+      earlyMessages,
+    );
   });
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import type { BotsClient } from '@bots/client-core';
 import { useBotsClient } from '../composables/useBotsClient.js';
 import AppShell from './AppShell.vue';
@@ -9,6 +10,7 @@ const props = defineProps<{
 }>();
 
 const state = useBotsClient(props.client);
+const machineError = ref<string | null>(null);
 
 async function handleLogin(payload: { email: string; password: string }): Promise<void> {
   await props.client.login(payload).catch(() => undefined);
@@ -45,6 +47,31 @@ async function handleSendMessage(threadId: string, content: string): Promise<voi
 async function handleStopRun(threadId: string): Promise<void> {
   await props.client.stopRun(threadId).catch(() => undefined);
 }
+
+async function handleToggleMachineRemoteUse(
+  machineId: string,
+  enabled: boolean,
+): Promise<void> {
+  machineError.value = null;
+  try {
+    await props.client.toggleMachineRemoteUse(machineId, enabled);
+  } catch (err) {
+    machineError.value =
+      err instanceof Error
+        ? err.message
+        : 'Failed to update remote use setting.';
+  }
+}
+
+async function handleRemoveMachine(machineId: string): Promise<void> {
+  machineError.value = null;
+  try {
+    await props.client.removeMachine(machineId);
+  } catch (err) {
+    machineError.value =
+      err instanceof Error ? err.message : 'Failed to remove desktop machine.';
+  }
+}
 </script>
 
 <template>
@@ -69,12 +96,15 @@ async function handleStopRun(threadId: string): Promise<void> {
   <AppShell
     v-else
     :state="state"
+    :machine-error="machineError"
     @select-bot="(id) => void props.client.selectBot(id)"
     @select-thread="(id) => void props.client.selectThread(id)"
     @create-thread="handleCreateThread"
     @delete-thread="handleDeleteThread"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"
+    @toggle-machine-remote-use="handleToggleMachineRemoteUse"
+    @remove-machine="handleRemoveMachine"
     @logout="handleLogout"
   />
 </template>

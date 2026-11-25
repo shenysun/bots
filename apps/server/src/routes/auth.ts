@@ -2,9 +2,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   LoginRequestSchema,
   RegisterRequestSchema,
+  TicketPurposeSchema,
   type ErrorCode,
   type UserDto,
 } from '@bots/protocol';
+import { z } from 'zod';
 import { hashPassword, verifyPassword } from '../auth/password.js';
 import { generateSessionToken, hashSessionToken } from '../auth/session-token.js';
 import type { WsTicketStore } from '../auth/ws-ticket-store.js';
@@ -276,6 +278,10 @@ export function registerAuthRoutes(
     return reply.code(200).send({ ok: true });
   });
 
+  const wsTicketBodySchema = z.object({
+    purpose: TicketPurposeSchema.default('client'),
+  });
+
   app.post('/api/auth/ws-ticket', async (request, reply) => {
     const resolved = await resolveSession(
       request,
@@ -286,10 +292,20 @@ export function registerAuthRoutes(
       return sendHttpError(reply, 401, 'UNAUTHORIZED', 'Authentication required');
     }
 
+    const parsedBody = wsTicketBodySchema.safeParse(request.body ?? {});
+    if (!parsedBody.success) {
+      return sendHttpError(
+        reply,
+        400,
+        'VALIDATION_ERROR',
+        'Invalid ws-ticket request payload',
+      );
+    }
+
     const issued = wsTicketStore.issue(
       resolved.user.id,
       resolved.session.id,
-      'client',
+      parsedBody.data.purpose,
     );
     return reply.code(200).send({
       ticket: issued.ticket,

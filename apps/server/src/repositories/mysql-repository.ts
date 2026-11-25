@@ -27,6 +27,7 @@ import {
   toThreadDto,
   toUserRecord,
 } from './mappers.js';
+import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
 import { MySqlThreadHelpers } from './mysql-threads.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
@@ -42,9 +43,11 @@ import {
   type CreateDerivedBotResult,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type DesktopHostRecord,
   type ThreadRecord,
   type TranscriptEntryInsert,
   type UpsertCloudSandboxInput,
+  type UpsertDesktopHostInput,
   type UserRecord,
 } from './types.js';
 
@@ -53,6 +56,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly db: MySql2Database;
   private readonly transcript: MySqlTranscriptHelpers;
   private readonly sandboxes: MySqlSandboxHelpers;
+  private readonly desktopHosts: MySqlDesktopHostHelpers;
   private readonly threads: MySqlThreadHelpers;
   private readonly chatRuns: MySqlChatRunStore;
 
@@ -61,6 +65,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.db = drizzle(this.pool);
     this.transcript = new MySqlTranscriptHelpers(this.db);
     this.sandboxes = new MySqlSandboxHelpers(this.db);
+    this.desktopHosts = new MySqlDesktopHostHelpers(this.db);
     this.threads = new MySqlThreadHelpers(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
@@ -500,6 +505,41 @@ export class MySqlBotsRepository implements BotsRepository {
 
   async deleteCloudSandboxByUserId(userId: string): Promise<void> {
     return this.sandboxes.deleteByUserId(userId);
+  }
+
+  listDesktopHostsByUserId(userId: string): Promise<DesktopHostRecord[]> {
+    return this.desktopHosts.listByUserId(userId);
+  }
+
+  findDesktopHost(
+    userId: string,
+    machineId: string,
+  ): Promise<DesktopHostRecord | null> {
+    return this.desktopHosts.find(userId, machineId);
+  }
+
+  upsertDesktopHost(input: UpsertDesktopHostInput): Promise<DesktopHostRecord> {
+    return this.desktopHosts.upsert(input);
+  }
+
+  updateDesktopHostRemoteUse(
+    userId: string,
+    machineId: string,
+    enabled: boolean,
+  ): Promise<DesktopHostRecord | null> {
+    return this.desktopHosts.updateRemoteUse(userId, machineId, enabled);
+  }
+
+  touchDesktopHostLastSeen(
+    userId: string,
+    machineId: string,
+    seenAt?: Date,
+  ): Promise<void> {
+    return this.desktopHosts.touchLastSeen(userId, machineId, seenAt);
+  }
+
+  deleteDesktopHost(userId: string, machineId: string): Promise<boolean> {
+    return this.desktopHosts.delete(userId, machineId);
   }
 
   async close(): Promise<void> {
