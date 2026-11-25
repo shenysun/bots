@@ -116,10 +116,13 @@ export const ChatSendResultSchema = z.object({
   deduplicated: z.boolean().optional(),
 });
 
-export const ExecutionStatusGetParamsSchema = z.object({}).optional();
+export const ExecutionStatusGetParamsSchema = z.object({
+  botId: z.string().trim().min(1).max(64).optional(),
+});
 
 export const ExecutionStatusGetResultSchema = z.object({
   status: ExecutionTargetStatusSchema,
+  cloudSandboxStatus: ExecutionTargetStatusSchema.optional(),
 });
 
 export const MachinesListParamsSchema = z.object({}).optional();
@@ -233,10 +236,12 @@ export const ConnectionReadyPayloadSchema = z.object({
   user: UserDtoSchema,
   connectionId: z.string().min(1),
   executionTargetStatus: ExecutionTargetStatusSchema.optional(),
+  cloudSandboxStatus: ExecutionTargetStatusSchema.optional(),
 });
 
 export const ExecutionTargetUpdatedPayloadSchema = z.object({
   status: ExecutionTargetStatusSchema,
+  cloudSandboxStatus: ExecutionTargetStatusSchema.optional(),
 });
 
 export const BotsCreatedPayloadSchema = z.object({
@@ -355,7 +360,7 @@ export interface WsMethodMap {
     result: z.infer<typeof ChatSendResultSchema>;
   };
   'execution.status.get': {
-    params: Record<string, never>;
+    params: z.infer<typeof ExecutionStatusGetParamsSchema>;
     result: z.infer<typeof ExecutionStatusGetResultSchema>;
   };
   'machines.list': {

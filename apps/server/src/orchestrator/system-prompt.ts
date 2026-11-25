@@ -1,10 +1,14 @@
 import type { BotDto } from '@bots/protocol';
+import type { ExecutionWorkspacePromptContext } from '../execution/execution-target-router.js';
 import {
   getBotWorkspaceDir,
   getSharedWorkspaceDir,
 } from '../execution/workspace-paths.js';
 
-export function computeBotConfigFingerprint(bot: BotDto): string {
+export function computeBotConfigFingerprint(
+  bot: BotDto,
+  resolvedTargetKey?: string,
+): string {
   return JSON.stringify({
     name: bot.name,
     description: bot.description,
@@ -14,11 +18,61 @@ export function computeBotConfigFingerprint(bot: BotDto): string {
     executionEnabled: bot.executionEnabled,
     webSearchEnabled: bot.webSearchEnabled,
     targetPreference: bot.targetPreference,
+    resolvedTargetKey: resolvedTargetKey ?? null,
     updatedAt: bot.updatedAt,
   });
 }
 
-export function buildBotSystemPrompt(bot: BotDto): string {
+function sanitizeInlineMeta(raw: string): string {
+  return raw.replace(/[\x00-\x1f\x7f`]/g, ' ').trim();
+}
+
+function buildExecutionWorkspaceSection(
+  botId: string,
+  context?: ExecutionWorkspacePromptContext,
+): string {
+  if (!context || context.kind === 'cloud_sandbox') {
+    const botDir = getBotWorkspaceDir(botId);
+    const sharedDir = getSharedWorkspaceDir();
+    return [
+      '# Execution Workspace (Personal Cloud Sandbox)',
+      `- Your dedicated default working directory is \`${botDir}\`. All relative paths and \`shell\` commands start here by default.`,
+      `- Your cross-Bot shared collaboration directory is \`${sharedDir}\`. Use this directory when sharing files or handing off artifacts with other Bots under the same user account.`,
+      '- You cannot access other Bots’ private directories (`../<otherBotId>`) or paths outside `/home/user/workspace`.',
+      '- Available execution tools: `shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`.',
+    ].join('\n');
+  }
+
+  if (context.available) {
+    const label = sanitizeInlineMeta(context.label);
+    const arch = sanitizeInlineMeta(context.arch);
+    const defaultCwd = sanitizeInlineMeta(context.defaultCwd);
+    return [
+      '# Execution Workspace (Desktop Host)',
+      `- Active computer: ${JSON.stringify(label)} (${context.platform}, ${arch}).`,
+      `- Default working directory: \`${defaultCwd}\`. Relative paths resolve against this directory by default.`,
+      '- You are executing directly on the user’s paired desktop computer via the remote machine bridge.',
+      '- Available execution tools: `shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`.',
+    ].join('\n');
+  }
+
+  const disabledLabel = sanitizeInlineMeta(context.label ?? 'Desktop Host');
+  const reasonLine =
+    context.reason === 'remote_use_disabled'
+      ? `- Reason: Computer ${JSON.stringify(disabledLabel)} is online, but "Allow Remote Use" is currently disabled.`
+      : '- Reason: No paired Desktop Host is currently online for this account.';
+  return [
+    '# Execution Workspace (Desktop Host — Unavailable)',
+    '- Target preference is set to `prefer_desktop`, so execution will NOT fall back to Personal Cloud Sandbox.',
+    reasonLine,
+    '- Execution tools (`shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`) remain declared, but calling them now will fail until a Desktop Host is online with "Allow Remote Use" enabled.',
+  ].join('\n');
+}
+
+export function buildBotSystemPrompt(
+  bot: BotDto,
+  workspaceContext?: ExecutionWorkspacePromptContext,
+): string {
   const identityLines = [
     '# Identity',
     `You are "${bot.name}" (avatar: ${bot.avatar}, role: ${bot.isDefault ? 'Default Main Bot' : 'Specialist Bot'}).`,
@@ -51,17 +105,7 @@ export function buildBotSystemPrompt(bot: BotDto): string {
   ];
 
   if (bot.executionEnabled) {
-    const botDir = getBotWorkspaceDir(bot.id);
-    const sharedDir = getSharedWorkspaceDir();
-    sections.push(
-      [
-        '# Execution Workspace (Personal Cloud Sandbox)',
-        `- Your dedicated default working directory is \`${botDir}\`. All relative paths and \`shell\` commands start here by default.`,
-        `- Your cross-Bot shared collaboration directory is \`${sharedDir}\`. Use this directory when sharing files or handing off artifacts with other Bots under the same user account.`,
-        '- You cannot access other Bots’ private directories (`../<otherBotId>`) or paths outside `/home/user/workspace`.',
-        '- Available execution tools: `shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`.',
-      ].join('\n'),
-    );
+    sections.push(buildExecutionWorkspaceSection(bot.id, workspaceContext));
   }
 
   const trimmedNotes = bot.memoryNotes.trim();

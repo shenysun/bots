@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { ThreadMessageDto } from '@bots/protocol';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
+import type {
+  ExecutionTargetRouter,
+  ResolvedExecutionTarget,
+} from '../execution/execution-target-router.js';
 import {
   createExecutionTargetMcpServer,
   createExecutionTargetToolDispatcher,
@@ -21,7 +25,10 @@ import {
   type StreamOutcome,
 } from './run-state.js';
 import type { InterruptedTurnDeps } from './run-transcript.js';
-import { computeBotConfigFingerprint } from './system-prompt.js';
+import {
+  buildBotSystemPrompt,
+  computeBotConfigFingerprint,
+} from './system-prompt.js';
 import type { InferenceRunner, InferenceStreamEvent } from './types.js';
 
 /** What running a turn needs, and what writing its transcript needs. */
@@ -30,6 +37,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly registry: WsConnectionRegistry;
   readonly model: string;
   readonly cloudSandboxManager?: CloudSandboxManager;
+  readonly executionTargetRouter?: ExecutionTargetRouter;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -76,25 +84,58 @@ export async function streamRunTurn(
   }
 }
 
+async function resolveTurnExecutionTarget(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+): Promise<ResolvedExecutionTarget | null> {
+  if (deps.executionTargetRouter) {
+    return deps.executionTargetRouter.resolveForTurn({
+      userId: run.userId,
+      bot: run.bot,
+      signal: run.controller.signal,
+    });
+  }
+  if (
+    run.bot.executionEnabled &&
+    run.bot.targetPreference !== 'prefer_desktop' &&
+    deps.cloudSandboxManager
+  ) {
+    return {
+      kind: 'cloud_sandbox',
+      targetKey: 'cloud_sandbox',
+      available: true,
+      target: deps.cloudSandboxManager.getTargetForBot(run.userId, run.bot.id),
+      promptContext: { kind: 'cloud_sandbox', botId: run.bot.id },
+    };
+  }
+  return null;
+}
+
 /**
  * Takes the Thread's lease and notes where the turn's own transcript entries
  * start.
  */
 async function openRun(run: ActiveRun, deps: RunTurnDeps): Promise<OpenedRun> {
+  const resolvedExecutionTarget = await resolveTurnExecutionTarget(run, deps);
   const lease = await deps.leases.acquire(
     run.threadId,
     run.sdkSessionId,
     run.bot.id,
-    computeBotConfigFingerprint(run.bot),
+    computeBotConfigFingerprint(run.bot, resolvedExecutionTarget?.targetKey),
   );
   const transcript = lease.sdkSessionId
     ? await deps.sessionStore.loadMainTranscript(lease.sdkSessionId)
     : null;
+  const systemPrompt = resolvedExecutionTarget
+    ? buildBotSystemPrompt(run.bot, resolvedExecutionTarget.promptContext)
+    : run.systemPrompt;
   return {
     ...run,
+    systemPrompt,
     sdkSessionId: lease.sdkSessionId,
     claudeConfigDir: lease.claudeConfigDir,
     baselineEntryCount: transcript?.length ?? 0,
+    resolvedExecutionTarget,
   };
 }
 
@@ -113,18 +154,15 @@ async function pumpTurn(
     registry: deps.registry,
     onBotMutated: (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
+      void deps.executionTargetRouter?.broadcastStatus(run.userId);
     },
   };
-  const executionTargetCtx =
-    run.bot.executionEnabled && deps.cloudSandboxManager
-      ? {
-          executionEnabled: true,
-          target: deps.cloudSandboxManager.getTargetForBot(
-            run.userId,
-            run.bot.id,
-          ),
-        }
-      : null;
+  const executionTargetCtx = run.resolvedExecutionTarget
+    ? {
+        executionEnabled: true,
+        target: run.resolvedExecutionTarget.target,
+      }
+    : null;
 
   try {
     const stream = deps.runner.runTurn({

@@ -29,6 +29,7 @@ export interface CloudSandboxManagerOptions {
   sandboxTimeoutMs?: number;
   clock?: SandboxClock;
   idleTimeoutMs?: number;
+  onStatusChange?: (userId: string, status: ExecutionTargetStatus) => void;
 }
 
 interface EnsureSandboxResult {
@@ -141,8 +142,13 @@ export class CloudSandboxManager {
     userId: string,
     status: ExecutionTargetStatusCode,
   ): void {
+    const dto = mapStatusToDto(status);
+    if (this.deps.onStatusChange) {
+      this.deps.onStatusChange(userId, dto);
+      return;
+    }
     this.deps.registry.broadcastToUser(userId, 'execution.target.updated', {
-      status: mapStatusToDto(status),
+      status: dto,
     });
   }
 

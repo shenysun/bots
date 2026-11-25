@@ -21,6 +21,7 @@ export interface MachineCallInput {
   readonly machineId: string;
   readonly tool: MachineToolName;
   readonly args: Record<string, unknown>;
+  readonly expectedGeneration?: number;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }
@@ -183,6 +184,15 @@ export class MachineCallCoordinator {
       throw new ExecutionTargetError(
         'SANDBOX_UNAVAILABLE',
         `Desktop host "${input.machineId}" is offline.`,
+      );
+    }
+    if (
+      input.expectedGeneration !== undefined &&
+      initialConn.generation !== input.expectedGeneration
+    ) {
+      throw new ExecutionTargetError(
+        'SANDBOX_UNAVAILABLE',
+        `Desktop host "${input.machineId}" connection changed during turn; locked target invalidated.`,
       );
     }
     const record = await this.repository.findDesktopHost(

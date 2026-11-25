@@ -144,6 +144,7 @@ async function handleMachineSocket(
       registry: deps.registry,
       machineRegistry,
       machineCallCoordinator: deps.machineCallCoordinator,
+      executionTargetRouter: deps.executionTargetRouter,
       config: deps.machineGatewayConfig,
     },
     earlyMessages,
@@ -250,10 +251,21 @@ async function admit(
     return null;
   }
   const { user, sessionId } = verified;
+  if (deps.executionTargetRouter) {
+    const { status, cloudSandboxStatus } =
+      await deps.executionTargetRouter.getStatusForUser(user.id);
+    return toAdmission(socket, user, sessionId, status, cloudSandboxStatus);
+  }
   const executionTargetStatus = deps.cloudSandboxManager
     ? await deps.cloudSandboxManager.getExecutionTargetStatus(user.id)
     : undefined;
-  return toAdmission(socket, user, sessionId, executionTargetStatus);
+  return toAdmission(
+    socket,
+    user,
+    sessionId,
+    executionTargetStatus,
+    executionTargetStatus,
+  );
 }
 
 /** The connection as the registry is to know it, with its opening frame. */
@@ -262,6 +274,7 @@ function toAdmission(
   user: UserDto,
   sessionId: string,
   executionTargetStatus?: ExecutionTargetStatus,
+  cloudSandboxStatus?: ExecutionTargetStatus,
 ): Admission {
   const connectionId = randomUUID();
   return {
@@ -283,6 +296,7 @@ function toAdmission(
         },
         connectionId,
         ...(executionTargetStatus ? { executionTargetStatus } : {}),
+        ...(cloudSandboxStatus ? { cloudSandboxStatus } : {}),
       },
     },
   };

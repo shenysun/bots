@@ -1,4 +1,5 @@
 import type { BotDto, ThreadMessageDto, ToolCallProjection } from '@bots/protocol';
+import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import type { InferenceStreamEvent } from './types.js';
 
@@ -30,6 +31,7 @@ export interface OpenedRun extends ActiveRun {
   readonly claudeConfigDir: string;
   /** Transcript length when the run opened: the turn's entries follow. */
   readonly baselineEntryCount: number;
+  readonly resolvedExecutionTarget?: ResolvedExecutionTarget | null;
 }
 
 /** Whether a run has opened its lease, from when its own entries start. */

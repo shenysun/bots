@@ -9,6 +9,8 @@ export interface RegisteredMachineConnection {
   readonly sessionId: string;
   readonly connectionId: string;
   readonly generation: number;
+  readonly defaultCwd: string;
+  readonly lastActivityAt: number;
   readonly socket: WebSocket;
 }
 
@@ -48,6 +50,8 @@ export class MachineRegistry {
     sessionId: string;
     connectionId: string;
     socket: WebSocket;
+    defaultCwd?: string;
+    now?: number;
   }): {
     connection: RegisteredMachineConnection;
     superseded: RegisteredMachineConnection | null;
@@ -63,6 +67,8 @@ export class MachineRegistry {
       sessionId: input.sessionId,
       connectionId: input.connectionId,
       generation,
+      defaultCwd: input.defaultCwd ?? '~',
+      lastActivityAt: input.now ?? Date.now(),
       socket: input.socket,
     };
 
@@ -122,11 +128,31 @@ export class MachineRegistry {
     return true;
   }
 
+  touchActivity(userId: string, machineId: string, now = Date.now()): void {
+    const key = keyOf(userId, machineId);
+    const current = this.connectionsByKey.get(key);
+    if (!current || now <= current.lastActivityAt) {
+      return;
+    }
+    this.connectionsByKey.set(key, {
+      ...current,
+      lastActivityAt: now,
+    });
+  }
+
   toDto(record: DesktopHostRecord): DesktopHostDto {
     const { userId: _userId, ...rest } = record;
+    const conn = this.connectionsByKey.get(keyOf(record.userId, record.machineId));
+    const online = conn !== undefined && isOpen(conn.socket);
+    const lastSeenMs = Math.max(
+      Date.parse(record.lastSeenAt) || 0,
+      online ? conn.lastActivityAt : 0,
+    );
     return {
       ...rest,
-      online: this.isOnline(record.userId, record.machineId),
+      online,
+      lastSeenAt:
+        lastSeenMs > 0 ? new Date(lastSeenMs).toISOString() : record.lastSeenAt,
     };
   }
 

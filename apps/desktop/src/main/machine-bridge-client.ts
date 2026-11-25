@@ -44,6 +44,7 @@ export class MachineBridgeClient extends CoreMachineBridgeClient {
       label: options.label ?? (hostname().trim() || 'Desktop Host'),
       platform: options.platform ?? normalizeDesktopPlatform(),
       arch: options.arch ?? process.arch,
+      defaultCwd,
       toolHandler:
         options.toolHandler ?? createDesktopToolCallHandler({ defaultCwd }),
     });

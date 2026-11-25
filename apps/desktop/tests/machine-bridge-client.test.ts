@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import {
   MachineBridgeClient,
@@ -137,6 +138,7 @@ describe('MachineBridgeClient', () => {
       platform: 'darwin',
       arch: 'arm64',
       appVersion: '0.1.0',
+      defaultCwd: homedir(),
     });
 
     ws.receive({

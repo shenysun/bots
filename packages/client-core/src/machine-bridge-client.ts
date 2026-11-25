@@ -51,6 +51,7 @@ export interface MachineBridgeClientOptions {
   readonly label?: string;
   readonly platform?: DesktopPlatform;
   readonly arch?: string;
+  readonly defaultCwd?: string;
   readonly fetchFn?: typeof fetch;
   readonly createWebSocket?: (url: string) => MachineWebSocketLike;
   readonly baseReconnectDelayMs?: number;
@@ -357,6 +358,7 @@ export class MachineBridgeClient {
         platform: this.platform,
         arch: this.arch,
         appVersion: this.options.appVersion,
+        ...(this.options.defaultCwd ? { defaultCwd: this.options.defaultCwd } : {}),
       });
     };
 

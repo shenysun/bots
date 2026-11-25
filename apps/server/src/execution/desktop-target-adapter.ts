@@ -33,6 +33,7 @@ import {
 export interface DesktopHostExecutionTargetOptions {
   readonly userId: string;
   readonly machineId: string;
+  readonly expectedGeneration?: number;
   readonly coordinator: MachineCallCoordinator;
   readonly signal?: AbortSignal;
 }
@@ -57,6 +58,7 @@ async function invokeMachineTool<T>(
   const rawResult = await options.coordinator.call({
     userId: options.userId,
     machineId: options.machineId,
+    expectedGeneration: options.expectedGeneration,
     tool,
     args,
     timeoutMs: opts?.timeoutMs,

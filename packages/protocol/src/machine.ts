@@ -146,13 +146,25 @@ export const MachineToolResultSchemas = {
   search_content: MachineSearchContentResultSchema,
 } as const;
 
+const NO_CONTROL_CHARS_REGEX = /^[^\x00-\x1f\x7f]+$/;
+
+function singleLineMeta(maxLen: number) {
+  return z
+    .string()
+    .trim()
+    .min(1)
+    .max(maxLen)
+    .regex(NO_CONTROL_CHARS_REGEX, 'Control characters are not allowed');
+}
+
 export const MachineHelloFrameSchema = z.object({
   type: z.literal('machine.hello'),
-  machineId: z.string().trim().min(1).max(64),
-  label: z.string().trim().min(1).max(120),
+  machineId: singleLineMeta(64),
+  label: singleLineMeta(120),
   platform: DesktopPlatformSchema,
-  arch: z.string().trim().min(1).max(32),
-  appVersion: z.string().trim().min(1).max(64),
+  arch: singleLineMeta(32),
+  appVersion: singleLineMeta(64),
+  defaultCwd: singleLineMeta(1024).optional(),
 });
 
 export type MachineHelloFrame = z.infer<typeof MachineHelloFrameSchema>;

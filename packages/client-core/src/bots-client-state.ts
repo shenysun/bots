@@ -1,9 +1,10 @@
-import type {
-  BotDto,
-  DesktopHostDto,
-  ExecutionTargetStatus,
-  ThreadDto,
-  UserDto,
+import {
+  resolveExecutionTargetStatus,
+  type BotDto,
+  type DesktopHostDto,
+  type ExecutionTargetStatus,
+  type ThreadDto,
+  type UserDto,
 } from '@bots/protocol';
 import type { PlatformBridge } from './platform-bridge.js';
 import type { RunSyncState } from './run-events.js';
@@ -23,6 +24,7 @@ export interface ClientState extends RunSyncState {
   isLoadingWorkspace: boolean;
   authError: string | null;
   devLoginEnabled: boolean;
+  cloudSandboxStatus: ExecutionTargetStatus;
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
 }
@@ -57,6 +59,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   isLoadingWorkspace: false,
   authError: null,
   devLoginEnabled: false,
+  cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
 };
@@ -163,6 +166,100 @@ export function reduceMachineUpserted(
     : [machine, ...machines];
 }
 
+export function resolveClientExecutionTargetStatus(
+  state: Pick<
+    ClientState,
+    'bots' | 'selectedBotId' | 'machines' | 'cloudSandboxStatus' | 'executionTargetStatus'
+  >,
+  machinesLoaded: boolean,
+): ExecutionTargetStatus {
+  const selectedBot =
+    state.bots.find((b) => b.id === state.selectedBotId) ??
+    state.bots.find((b) => b.isDefault) ??
+    state.bots[0] ??
+    null;
+  if (!selectedBot) {
+    return state.executionTargetStatus;
+  }
+  if (
+    !machinesLoaded &&
+    state.machines.length === 0 &&
+    state.executionTargetStatus.kind === 'desktop_host' &&
+    selectedBot.targetPreference !== 'cloud_only'
+  ) {
+    return state.executionTargetStatus;
+  }
+  return resolveExecutionTargetStatus({
+    targetPreference: selectedBot.targetPreference,
+    cloudSandboxStatus: state.cloudSandboxStatus,
+    machines: state.machines,
+  });
+}
+
+export function reduceConnectionReadyExecution(
+  state: ClientState,
+  payload: {
+    executionTargetStatus?: ExecutionTargetStatus;
+    cloudSandboxStatus?: ExecutionTargetStatus;
+  },
+): Partial<ClientState> | null {
+  if (!payload.executionTargetStatus && !payload.cloudSandboxStatus) {
+    return null;
+  }
+  const cloudSandboxStatus =
+    payload.cloudSandboxStatus ??
+    (payload.executionTargetStatus?.kind === 'cloud_sandbox'
+      ? payload.executionTargetStatus
+      : state.cloudSandboxStatus);
+  return {
+    cloudSandboxStatus,
+    executionTargetStatus:
+      payload.executionTargetStatus ?? state.executionTargetStatus,
+  };
+}
+
+export function reduceExecutionTargetUpdated(
+  state: ClientState,
+  payload: {
+    status: ExecutionTargetStatus;
+    cloudSandboxStatus?: ExecutionTargetStatus;
+  },
+): Partial<ClientState> {
+  const cloudSandboxStatus =
+    payload.cloudSandboxStatus ??
+    (payload.status.kind === 'cloud_sandbox'
+      ? payload.status
+      : state.cloudSandboxStatus);
+  return {
+    cloudSandboxStatus,
+    executionTargetStatus: payload.status,
+  };
+}
+
+export function applyClientStatePatch(
+  state: ClientState,
+  patch: Partial<ClientState>,
+  machinesLoaded: boolean,
+): ClientState {
+  const merged: ClientState = {
+    ...state,
+    ...patch,
+  };
+  const shouldResolveTarget =
+    'bots' in patch ||
+    'selectedBotId' in patch ||
+    'machines' in patch ||
+    'cloudSandboxStatus' in patch ||
+    'executionTargetStatus' in patch;
+  if (!shouldResolveTarget) {
+    return merged;
+  }
+  const nextStatus = resolveClientExecutionTargetStatus(merged, machinesLoaded);
+  return nextStatus === merged.executionTargetStatus
+    ? merged
+    : { ...merged, executionTargetStatus: nextStatus };
+}
+
 export function createUnauthenticatedStatePatch(): Partial<ClientState> {
   return {
     authStatus: 'unauthenticated',
@@ -178,6 +275,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     isLoadingAuth: false,
     isLoadingWorkspace: false,
     authError: null,
+    cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],
   };

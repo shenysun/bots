@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   AuthSessionResponseSchema,
+  ConnectionReadyPayloadSchema,
   DesktopHostDtoSchema,
+  ExecutionStatusGetParamsSchema,
+  ExecutionStatusGetResultSchema,
+  ExecutionTargetUpdatedPayloadSchema,
   MachineToServerFrameSchema,
   MachinesRemoveParamsSchema,
   MachinesToggleRemoteUseParamsSchema,
@@ -142,5 +146,91 @@ describe('@bots/protocol', () => {
     expect(
       MachinesRemoveParamsSchema.safeParse({ machineId: '' }).success,
     ).toBe(false);
+  });
+
+  it('validates optional defaultCwd on machine.hello and cloudSandboxStatus on execution status payloads', () => {
+    const helloWithCwd = MachineToServerFrameSchema.parse({
+      type: 'machine.hello',
+      machineId: 'machine-1',
+      label: 'MacBook Pro',
+      platform: 'darwin',
+      arch: 'arm64',
+      appVersion: '0.1.0',
+      defaultCwd: '/Users/alice',
+    });
+    expect(helloWithCwd.type).toBe('machine.hello');
+    if (helloWithCwd.type === 'machine.hello') {
+      expect(helloWithCwd.defaultCwd).toBe('/Users/alice');
+    }
+
+    expect(
+      MachineToServerFrameSchema.safeParse({
+        type: 'machine.hello',
+        machineId: 'machine-1',
+        label: 'MacBook\n# Injected Heading',
+        platform: 'darwin',
+        arch: 'arm64',
+        appVersion: '0.1.0',
+      }).success,
+    ).toBe(false);
+    expect(
+      MachineToServerFrameSchema.safeParse({
+        type: 'machine.hello',
+        machineId: 'machine-1',
+        label: 'MacBook Pro',
+        platform: 'darwin',
+        arch: 'arm64',
+        appVersion: '0.1.0',
+        defaultCwd: '/Users/alice\0/evil',
+      }).success,
+    ).toBe(false);
+
+    expect(ExecutionStatusGetParamsSchema.parse({})).toEqual({});
+    expect(ExecutionStatusGetParamsSchema.parse({ botId: 'bot-1' })).toEqual({
+      botId: 'bot-1',
+    });
+    expect(
+      ExecutionStatusGetParamsSchema.safeParse({ botId: 'x'.repeat(65) })
+        .success,
+    ).toBe(false);
+
+    const cloudStatus = {
+      kind: 'cloud_sandbox' as const,
+      status: 'ready' as const,
+      label: 'Personal Cloud Sandbox',
+    };
+    const desktopStatus = {
+      kind: 'desktop_host' as const,
+      status: 'connected' as const,
+      label: `Desktop Host (${'M'.repeat(120)})`,
+    };
+
+    expect(
+      ExecutionStatusGetResultSchema.parse({
+        status: desktopStatus,
+        cloudSandboxStatus: cloudStatus,
+      }).cloudSandboxStatus,
+    ).toEqual(cloudStatus);
+
+    expect(
+      ExecutionTargetUpdatedPayloadSchema.parse({
+        status: desktopStatus,
+        cloudSandboxStatus: cloudStatus,
+      }).cloudSandboxStatus,
+    ).toEqual(cloudStatus);
+
+    expect(
+      ConnectionReadyPayloadSchema.parse({
+        user: {
+          id: 'u-1',
+          email: 'a@b.com',
+          displayName: 'Alice',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+        connectionId: 'conn-1',
+        executionTargetStatus: desktopStatus,
+        cloudSandboxStatus: cloudStatus,
+      }).cloudSandboxStatus,
+    ).toEqual(cloudStatus);
   });
 });

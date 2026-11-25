@@ -12,11 +12,14 @@ import type {
 import { AuthClient, ClientApiError } from './auth-client.js';
 import {
   INITIAL_CLIENT_STATE,
+  applyClientStatePatch,
   createUnauthenticatedStatePatch,
   nextThreadIdOf,
   reduceBotCreated,
   reduceBotDeleted,
   reduceBotsList,
+  reduceConnectionReadyExecution,
+  reduceExecutionTargetUpdated,
   reduceMachineUpserted,
   type AuthStatus,
   type BotsClientOptions,
@@ -56,6 +59,7 @@ export class BotsClient {
   private readonly unsubscribers: Array<() => void> = [];
   /** Threads whose messages are complete as of this connection. */
   private readonly currentThreadIds = new Set<string>();
+  private machinesLoaded = false;
   private disposed = false;
 
   constructor(options: BotsClientOptions) {
@@ -86,18 +90,16 @@ export class BotsClient {
     this.unsubscribers.push(
       this.ws.onStatusChange((wsStatus) => this.applyWsStatus(wsStatus)),
       this.ws.onEvent('connection.ready', (payload) => {
-        if (payload.executionTargetStatus) {
-          this.updateState({
-            executionTargetStatus: payload.executionTargetStatus,
-          });
+        const patch = reduceConnectionReadyExecution(this.state, payload);
+        if (patch) {
+          this.updateState(patch);
         }
       }),
       this.ws.onEvent('execution.target.updated', (payload) => {
-        this.updateState({
-          executionTargetStatus: payload.status,
-        });
+        this.updateState(reduceExecutionTargetUpdated(this.state, payload));
       }),
       this.ws.onEvent('machines.updated', (payload) => {
+        this.machinesLoaded = true;
         this.updateState({
           machines: payload.machines,
         });
@@ -105,8 +107,8 @@ export class BotsClient {
       this.ws.onEvent('bots.created', (payload) => {
         this.updateState(reduceBotCreated(this.state, payload));
       }),
-      this.ws.onEvent('bots.updated', (payload) => {
-        this.applyBotsList(payload.bots);
+      this.ws.onEvent('bots.updated', ({ bots }) => {
+        this.updateState(reduceBotsList(this.state, bots));
       }),
       this.ws.onEvent('bots.deleted', (payload) => {
         this.applyBotDeleted(payload.botId);
@@ -227,7 +229,7 @@ export class BotsClient {
 
   async refreshBots(): Promise<void> {
     const { bots } = await this.ws.call('bots.list', {});
-    this.applyBotsList(bots);
+    this.updateState(reduceBotsList(this.state, bots));
 
     const activeBotId = this.state.selectedBotId;
     if (activeBotId) {
@@ -237,6 +239,7 @@ export class BotsClient {
 
   async refreshMachines(): Promise<DesktopHostDto[]> {
     const { machines } = await this.ws.call('machines.list', {});
+    this.machinesLoaded = true;
     this.updateState({ machines });
     return machines;
   }
@@ -249,6 +252,7 @@ export class BotsClient {
       machineId,
       enabled,
     });
+    this.machinesLoaded = true;
     this.updateState({
       machines: reduceMachineUpserted(this.state.machines, machine),
     });
@@ -257,6 +261,7 @@ export class BotsClient {
 
   async removeMachine(machineId: string): Promise<void> {
     await this.ws.call('machines.remove', { machineId });
+    this.machinesLoaded = true;
     this.updateState({
       machines: this.state.machines.filter((m) => m.machineId !== machineId),
     });
@@ -572,21 +577,15 @@ export class BotsClient {
     }
   }
 
-  private applyBotsList(bots: BotDto[]): void {
-    this.updateState(reduceBotsList(this.state, bots));
-  }
-
   private clearSessionState(): void {
     this.sync.reset();
     this.currentThreadIds.clear();
+    this.machinesLoaded = false;
     this.updateState(createUnauthenticatedStatePatch());
   }
 
   private updateState(patch: Partial<ClientState>): void {
-    this.state = {
-      ...this.state,
-      ...patch,
-    };
+    this.state = applyClientStatePatch(this.state, patch, this.machinesLoaded);
     for (const listener of this.listeners) {
       listener(this.state);
     }

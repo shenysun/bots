@@ -1,3 +1,4 @@
+import type { ExecutionTargetStatus } from '@bots/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
@@ -5,6 +6,7 @@ import { WsTicketStore } from './auth/ws-ticket-store.js';
 import type { ServerEnv } from './config/env.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
+import { ExecutionTargetRouter } from './execution/execution-target-router.js';
 import type { SandboxClock } from './execution/sandbox-idle-scheduler.js';
 import type { SandboxDriver } from './execution/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
@@ -43,6 +45,7 @@ export interface BotsServerContext {
   sessionStore: BotsSessionStore;
   orchestrator: ThreadOrchestrator;
   cloudSandboxManager: CloudSandboxManager;
+  executionTargetRouter: ExecutionTargetRouter;
 }
 
 export async function buildServer(
@@ -66,6 +69,7 @@ export async function buildServer(
       template: env.E2B_TEMPLATE,
       defaultTimeoutMs: env.E2B_SANDBOX_TIMEOUT_MS,
     });
+  let executionTargetRouter: ExecutionTargetRouter | undefined;
   const cloudSandboxManager = new CloudSandboxManager({
     repository,
     driver: sandboxDriver,
@@ -75,6 +79,16 @@ export async function buildServer(
     clock: options.sandboxClock,
     idleTimeoutMs:
       options.sandboxIdleTimeoutMs ?? env.BOTS_SANDBOX_IDLE_TIMEOUT_MS,
+    onStatusChange: (userId: string, status: ExecutionTargetStatus) => {
+      void executionTargetRouter?.broadcastStatus(userId, status);
+    },
+  });
+  executionTargetRouter = new ExecutionTargetRouter({
+    repository,
+    cloudSandboxManager,
+    machineRegistry,
+    machineCallCoordinator,
+    registry,
   });
 
   const app = Fastify({
@@ -93,6 +107,7 @@ export async function buildServer(
     sweepIntervalMs: env.BOTS_RUN_SWEEP_INTERVAL_MS,
     bufferRetentionMs: env.BOTS_RUN_BUFFER_RETENTION_MS,
     cloudSandboxManager,
+    executionTargetRouter,
   });
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Threads locked.
@@ -130,6 +145,7 @@ export async function buildServer(
     machineGatewayConfig: options.machineGatewayConfig,
     orchestrator,
     cloudSandboxManager,
+    executionTargetRouter,
   });
 
   app.addHook('onClose', async () => {
@@ -149,6 +165,7 @@ export async function buildServer(
     sessionStore,
     orchestrator,
     cloudSandboxManager,
+    executionTargetRouter,
   };
 }
 

@@ -4,6 +4,7 @@ import {
   type MachineToServerFrame,
 } from '@bots/protocol';
 import type { WebSocket } from 'ws';
+import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type { BotsRepository } from '../repositories/types.js';
 import type { ActiveConnection, WsConnectionRegistry } from './connection.js';
 import {
@@ -30,6 +31,7 @@ export interface MachineConnectionDeps {
   readonly registry: WsConnectionRegistry;
   readonly machineRegistry: MachineRegistry;
   readonly machineCallCoordinator: MachineCallCoordinator;
+  readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly config?: MachineGatewayConfig;
 }
 
@@ -134,6 +136,8 @@ function registerHelloConnection(
     sessionId: state.conn.sessionId,
     connectionId: state.conn.connectionId,
     socket: state.socket,
+    defaultCwd: frame.defaultCwd,
+    now: state.now(),
   });
   if (superseded) {
     state.deps.machineCallCoordinator.abortMachineCalls(
@@ -185,6 +189,7 @@ async function handleHello(
     state.deps.machineRegistry,
     state.deps.registry,
   );
+  await state.deps.executionTargetRouter?.broadcastStatus(state.conn.userId);
   startHeartbeatLoop(state);
 }
 
@@ -223,6 +228,7 @@ async function handleRemoteUseSet(
     state.deps.machineRegistry,
     state.deps.registry,
   );
+  await state.deps.executionTargetRouter?.broadcastStatus(active.userId);
 }
 
 function maybeTouchLastSeen(
@@ -257,6 +263,12 @@ async function processFrame(
     await handleHello(state, frame);
     return;
   }
+
+  state.deps.machineRegistry.touchActivity(
+    state.registered.userId,
+    state.registered.machineId,
+    state.now(),
+  );
 
   if (frame.type === 'machine.pong') {
     maybeTouchLastSeen(state, state.registered);
@@ -320,14 +332,15 @@ function handleSocketClose(state: MachineSocketState): void {
   }
   void state.deps.repository
     .touchDesktopHostLastSeen(active.userId, active.machineId)
-    .then(() =>
-      broadcastMachinesUpdated(
+    .then(async () => {
+      await broadcastMachinesUpdated(
         active.userId,
         state.deps.repository,
         state.deps.machineRegistry,
         state.deps.registry,
-      ),
-    )
+      );
+      await state.deps.executionTargetRouter?.broadcastStatus(active.userId);
+    })
     .catch((err) => {
       console.error('Failed to broadcast machine disconnect:', err);
     });

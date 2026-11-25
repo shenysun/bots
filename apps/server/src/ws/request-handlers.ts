@@ -2,6 +2,7 @@ import type { DesktopHostDto, ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
   ChatSendParamsSchema,
   ChatStopParamsSchema,
+  ExecutionStatusGetParamsSchema,
   MachinesRemoveParamsSchema,
   MachinesToggleRemoteUseParamsSchema,
   SystemPingParamsSchema,
@@ -14,6 +15,7 @@ import {
 import type { ZodTypeAny } from 'zod';
 import type { WebSocket } from 'ws';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
+import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type {
   ThreadOrchestrator,
 } from '../orchestrator/thread-orchestrator.js';
@@ -40,6 +42,7 @@ export interface RequestDeps {
   readonly registry: WsConnectionRegistry;
   readonly orchestrator: ThreadOrchestrator;
   readonly cloudSandboxManager?: CloudSandboxManager;
+  readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly machineRegistry?: MachineRegistry;
   readonly machineCallCoordinator?: MachineCallCoordinator;
 }
@@ -226,7 +229,25 @@ const handlers: Record<string, RequestHandler> = {
     );
   },
 
-  async 'execution.status.get'(_, { conn, cloudSandboxManager, reply }) {
+  async 'execution.status.get'(
+    _,
+    { conn, cloudSandboxManager, executionTargetRouter, reply },
+  ) {
+    const params = reply.params(
+      ExecutionStatusGetParamsSchema,
+      'Invalid execution.status.get params',
+    );
+    if (!params) {
+      return;
+    }
+    if (executionTargetRouter) {
+      const result = await executionTargetRouter.getStatusForUser(
+        conn.userId,
+        params.botId,
+      );
+      reply.ok(result);
+      return;
+    }
     const status = cloudSandboxManager
       ? await cloudSandboxManager.getExecutionTargetStatus(conn.userId)
       : {
@@ -234,7 +255,7 @@ const handlers: Record<string, RequestHandler> = {
           status: 'uninitialized' as const,
           label: 'Personal Cloud Sandbox',
         };
-    reply.ok({ status });
+    reply.ok({ status, cloudSandboxStatus: status });
   },
 
   async 'machines.list'(_, { conn, repository, machineRegistry, reply }) {
@@ -253,6 +274,7 @@ const handlers: Record<string, RequestHandler> = {
       registry,
       machineRegistry,
       machineCallCoordinator,
+      executionTargetRouter,
       reply,
     },
   ) {
@@ -291,12 +313,20 @@ const handlers: Record<string, RequestHandler> = {
         registry,
       );
     }
+    await executionTargetRouter?.broadcastStatus(conn.userId);
     reply.ok({ machine: toDesktopHostDto(updated, machineRegistry) });
   },
 
   async 'machines.remove'(
     _,
-    { conn, repository, registry, machineRegistry, reply },
+    {
+      conn,
+      repository,
+      registry,
+      machineRegistry,
+      executionTargetRouter,
+      reply,
+    },
   ) {
     const params = reply.params(
       MachinesRemoveParamsSchema,
@@ -328,6 +358,7 @@ const handlers: Record<string, RequestHandler> = {
         registry,
       );
     }
+    await executionTargetRouter?.broadcastStatus(conn.userId);
     reply.ok({ removed: true as const, machineId: params.machineId });
   },
 };

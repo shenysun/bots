@@ -7,6 +7,7 @@ import type {
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import type { FastifyBaseLogger } from 'fastify';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
+import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import type { BotsRepository, ThreadRecord } from '../repositories/types.js';
 import { projectTranscriptToMessages } from '../transcript/projection.js';
@@ -85,6 +86,7 @@ export interface ThreadOrchestratorOptions {
   sweepIntervalMs: number;
   bufferRetentionMs: number;
   cloudSandboxManager?: CloudSandboxManager;
+  executionTargetRouter?: ExecutionTargetRouter;
 }
 
 /**
@@ -113,6 +115,7 @@ export class ThreadOrchestrator {
       model: options.model,
       leases: this.leases,
       cloudSandboxManager: options.cloudSandboxManager,
+      executionTargetRouter: options.executionTargetRouter,
     };
     this.runSource = {
       repository: options.repository,

@@ -62,7 +62,7 @@ export type ExecutionTargetStatusCode = z.infer<
 export const ExecutionTargetStatusSchema = z.object({
   kind: ExecutionTargetKindSchema,
   status: ExecutionTargetStatusCodeSchema,
-  label: z.string().min(1).max(120),
+  label: z.string().min(1).max(160),
 });
 
 export type ExecutionTargetStatus = z.infer<typeof ExecutionTargetStatusSchema>;
