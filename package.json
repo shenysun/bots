@@ -13,7 +13,8 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "check": "pnpm lint && turbo run build typecheck test",
-    "dev": "turbo run dev --parallel"
+    "dev": "turbo run dev --parallel",
+    "dev:memory": "turbo run dev:memory --parallel"
   },
   "devDependencies": {
     "turbo": "^2.5.4",
