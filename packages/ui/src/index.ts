@@ -1,6 +1,10 @@
 export { default as BotsWorkspace } from './components/BotsWorkspace.vue';
 export { default as AuthView } from './components/AuthView.vue';
 export { default as AppShell } from './components/AppShell.vue';
+export { default as BotAvatar } from './components/BotAvatar.vue';
 export { default as SidebarContent } from './components/SidebarContent.vue';
 export { default as ProfileDrawer } from './components/ProfileDrawer.vue';
 export { useBotsClient } from './composables/useBotsClient.js';
+export { useTheme } from './composables/useTheme.js';
+export type { ThemeMode, ResolvedTheme, GlassVariant } from './composables/useTheme.js';
+export type { BotVisualState, BotAppearance, BotShape } from './utils/botVisualState.js';

@@ -11,3 +11,5 @@ config/bots.*.yaml
 coverage/
 *.tsbuildinfo
 .DS_Store
+.impeccable/
+.playwright-mcp/

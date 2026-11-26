@@ -223,7 +223,7 @@ describe('Cloud Sandbox Lifecycle Secondary Seam (Profile Drawer Live Updates)',
       wrapper.get('[data-testid="profile-drawer-target-dot"]');
 
     expect(statusEl().text()).toBe('Uninitialized');
-    expect(dotEl().classes()).toContain('bg-zinc-500');
+    expect(dotEl().classes()).toContain('bg-ink-muted');
 
     const transitions: Array<{
       code: ExecutionTargetStatusCode;
@@ -234,43 +234,43 @@ describe('Cloud Sandbox Lifecycle Secondary Seam (Profile Drawer Live Updates)',
       {
         code: 'ready',
         expectedLabel: 'Ready',
-        expectedDotClass: 'bg-emerald-400',
+        expectedDotClass: 'bg-ok',
         expectPulse: false,
       },
       {
         code: 'sleeping',
         expectedLabel: 'Sleeping',
-        expectedDotClass: 'bg-indigo-400',
+        expectedDotClass: 'bg-accent',
         expectPulse: false,
       },
       {
         code: 'waking',
         expectedLabel: 'Waking…',
-        expectedDotClass: 'bg-amber-400',
+        expectedDotClass: 'bg-warn',
         expectPulse: true,
       },
       {
         code: 'ready',
         expectedLabel: 'Ready',
-        expectedDotClass: 'bg-emerald-400',
+        expectedDotClass: 'bg-ok',
         expectPulse: false,
       },
       {
         code: 'recreating',
         expectedLabel: 'Recreating…',
-        expectedDotClass: 'bg-sky-400',
+        expectedDotClass: 'bg-accent',
         expectPulse: true,
       },
       {
         code: 'ready',
         expectedLabel: 'Ready',
-        expectedDotClass: 'bg-emerald-400',
+        expectedDotClass: 'bg-ok',
         expectPulse: false,
       },
       {
         code: 'unavailable',
         expectedLabel: 'Unavailable',
-        expectedDotClass: 'bg-rose-400',
+        expectedDotClass: 'bg-danger',
         expectPulse: false,
       },
     ];

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import { useTheme } from '../composables/useTheme.js';
 
 const props = defineProps<{
   isLoading: boolean;
@@ -13,6 +14,8 @@ const emit = defineEmits<{
   devLogin: [];
   clearError: [];
 }>();
+
+useTheme();
 
 const mode = ref<'login' | 'register'>('login');
 const email = ref('');
@@ -59,38 +62,45 @@ function handleSubmit(): void {
 
 <template>
   <div
-    class="min-h-dvh w-full bg-zinc-950 text-zinc-100 flex items-center justify-center px-4 py-8 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]"
+    class="relative min-h-dvh w-full overflow-hidden bg-canvas text-ink flex items-center justify-center px-4 py-8 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]"
   >
-    <div class="w-full max-w-sm space-y-8">
-      <!-- Brand Header -->
-      <div class="text-center space-y-2">
+    <!-- Ambient Warm Jade Orbs -->
+    <div class="ambient-backdrop" aria-hidden="true">
+      <div class="ambient-orb ambient-orb-1" />
+      <div class="ambient-orb ambient-orb-2" />
+      <div class="ambient-orb ambient-orb-3" />
+    </div>
+
+    <div class="relative z-10 w-full max-w-[400px] space-y-7">
+      <!-- Editorial Brand Header -->
+      <div class="text-center space-y-2.5">
         <div
-          class="mx-auto w-11 h-11 rounded-2xl bg-zinc-900 border border-white/10 flex items-center justify-center shadow-lg shadow-black/40"
+          class="liquid-glass-strong mx-auto w-12 h-12 rounded-card flex items-center justify-center"
         >
-          <span class="text-lg font-semibold tracking-tight text-white">B</span>
+          <span class="text-lg font-semibold tracking-tight text-accent">B</span>
         </div>
-        <h1 class="text-2xl font-semibold tracking-tight text-white">Bots</h1>
-        <p class="text-sm text-zinc-400">
+        <h1 class="font-editorial text-[32px] leading-tight tracking-tight text-ink">
+          Bots
+        </h1>
+        <p class="text-sm text-ink-secondary">
           Your personal cloud Bots &amp; persistent workspace
         </p>
       </div>
 
-      <!-- Card -->
-      <div
-        class="rounded-2xl bg-zinc-900/70 border border-white/10 p-6 shadow-2xl shadow-black/50 backdrop-blur-sm space-y-5"
-      >
+      <!-- Liquid Glass Auth Card -->
+      <div class="liquid-glass-strong rounded-modal p-6 space-y-5">
         <!-- Mode Switcher -->
         <div
-          class="grid grid-cols-2 rounded-xl bg-zinc-950/80 p-1 border border-white/5"
+          class="grid grid-cols-2 rounded-control bg-ink/[0.045] p-1 ring-1 ring-inset ring-hairline"
         >
           <button
             type="button"
             data-testid="mode-login-btn"
-            class="rounded-lg py-1.5 text-sm font-medium transition-colors"
+            class="rounded-lg py-1.5 text-sm font-medium transition-all duration-200 ease-liquid"
             :class="
               mode === 'login'
-                ? 'bg-zinc-800 text-white shadow-sm'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm'
+                : 'text-ink-secondary hover:text-ink'
             "
             @click="switchMode('login')"
           >
@@ -99,11 +109,11 @@ function handleSubmit(): void {
           <button
             type="button"
             data-testid="mode-register-btn"
-            class="rounded-lg py-1.5 text-sm font-medium transition-colors"
+            class="rounded-lg py-1.5 text-sm font-medium transition-all duration-200 ease-liquid"
             :class="
               mode === 'register'
-                ? 'bg-zinc-800 text-white shadow-sm'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm'
+                : 'text-ink-secondary hover:text-ink'
             "
             @click="switchMode('register')"
           >
@@ -116,7 +126,7 @@ function handleSubmit(): void {
           v-if="localError || props.error"
           data-testid="auth-error"
           role="alert"
-          class="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300"
+          class="rounded-control bg-danger-soft px-3.5 py-2.5 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
         >
           {{ localError || props.error }}
         </div>
@@ -126,7 +136,7 @@ function handleSubmit(): void {
           <div v-if="mode === 'register'" class="space-y-1.5">
             <label
               for="auth-display-name"
-              class="block text-xs font-medium text-zinc-400"
+              class="block text-xs font-medium text-ink-secondary"
             >
               Display Name (optional)
             </label>
@@ -137,14 +147,14 @@ function handleSubmit(): void {
               type="text"
               autocomplete="name"
               placeholder="Alice"
-              class="w-full rounded-xl bg-zinc-950/80 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
+              class="w-full rounded-control bg-ink/[0.04] ring-1 ring-inset ring-hairline px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-[image:var(--glass-item-active)] focus:ring-accent/50 transition-all duration-200 ease-liquid"
             />
           </div>
 
           <div class="space-y-1.5">
             <label
               for="auth-email"
-              class="block text-xs font-medium text-zinc-400"
+              class="block text-xs font-medium text-ink-secondary"
             >
               Email
             </label>
@@ -156,14 +166,14 @@ function handleSubmit(): void {
               autocomplete="email"
               required
               placeholder="you@example.com"
-              class="w-full rounded-xl bg-zinc-950/80 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
+              class="w-full rounded-control bg-ink/[0.04] ring-1 ring-inset ring-hairline px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-[image:var(--glass-item-active)] focus:ring-accent/50 transition-all duration-200 ease-liquid"
             />
           </div>
 
           <div class="space-y-1.5">
             <label
               for="auth-password"
-              class="block text-xs font-medium text-zinc-400"
+              class="block text-xs font-medium text-ink-secondary"
             >
               Password
             </label>
@@ -175,7 +185,7 @@ function handleSubmit(): void {
               :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
               required
               placeholder="••••••••"
-              class="w-full rounded-xl bg-zinc-950/80 border border-white/10 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-zinc-400 transition-colors"
+              class="w-full rounded-control bg-ink/[0.04] ring-1 ring-inset ring-hairline px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-[image:var(--glass-item-active)] focus:ring-accent/50 transition-all duration-200 ease-liquid"
             />
           </div>
 
@@ -183,7 +193,7 @@ function handleSubmit(): void {
             type="submit"
             data-testid="auth-submit-btn"
             :disabled="props.isLoading"
-            class="w-full rounded-xl bg-white text-zinc-950 font-medium text-sm py-2.5 hover:bg-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            class="w-full rounded-pill bg-accent text-accent-foreground font-medium text-sm py-2.5 shadow-glass-sm hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 ease-liquid active:scale-[0.985]"
           >
             {{
               props.isLoading
@@ -196,12 +206,12 @@ function handleSubmit(): void {
         </form>
 
         <!-- Dev Quick Login -->
-        <div v-if="props.devLoginEnabled" class="pt-2 border-t border-white/10">
+        <div v-if="props.devLoginEnabled" class="pt-3 border-t border-hairline">
           <button
             type="button"
             data-testid="dev-login-btn"
             :disabled="props.isLoading"
-            class="w-full rounded-xl border border-white/10 bg-zinc-950/60 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800/80 hover:text-white disabled:opacity-50 transition-colors"
+            class="w-full rounded-pill border border-hairline bg-ink/[0.035] py-2 text-xs font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink disabled:opacity-50 transition-colors duration-200 ease-liquid"
             @click="emit('devLogin')"
           >
             Quick Dev Login (dev@bots.local)

@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import type { BotsClient } from '@bots/client-core';
 import type { ExecutionApprovalDecision } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
+import { useTheme } from '../composables/useTheme.js';
 import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
 
@@ -10,6 +11,7 @@ const props = defineProps<{
   client: BotsClient;
 }>();
 
+useTheme();
 const state = useBotsClient(props.client);
 const machineError = ref<string | null>(null);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -103,7 +105,7 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
 <template>
   <div
     v-if="state.authStatus === 'unknown'"
-    class="min-h-dvh w-full bg-zinc-950 text-zinc-400 flex items-center justify-center text-sm"
+    class="min-h-dvh w-full bg-canvas text-ink-secondary flex items-center justify-center text-sm"
   >
     Loading workspace...
   </div>

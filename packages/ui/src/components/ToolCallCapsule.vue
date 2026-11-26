@@ -61,18 +61,18 @@ const capsuleLabel = computed(() => {
 });
 
 const STATUS_TONE: Record<ToolCallStatus, string> = {
-  running: 'bg-amber-500/15 text-amber-300',
-  awaiting_approval: 'bg-amber-500/20 text-amber-200',
-  completed: 'bg-emerald-500/15 text-emerald-300',
-  error: 'bg-rose-500/15 text-rose-300',
-  cancelled: 'bg-zinc-500/15 text-zinc-300',
+  running: 'bg-warn-soft text-warn-foreground',
+  awaiting_approval: 'bg-warn-soft text-warn-foreground',
+  completed: 'bg-ok-soft text-ok-foreground',
+  error: 'bg-danger-soft text-danger-foreground',
+  cancelled: 'bg-ink/[0.06] text-ink-secondary',
 };
 
 const dotClass = computed(() => {
-  if (isRunning.value) return 'bg-amber-400 animate-pulse';
-  if (hasError.value) return 'bg-rose-400';
-  if (hasCancelled.value) return 'bg-zinc-400';
-  return 'bg-emerald-400';
+  if (isRunning.value) return 'bg-warn animate-pulse';
+  if (hasError.value) return 'bg-danger';
+  if (hasCancelled.value) return 'bg-ink-muted';
+  return 'bg-ok';
 });
 
 function formatPayload(value: unknown): string {
@@ -107,16 +107,16 @@ function submitDecision(
       type="button"
       data-testid="tool-capsule-toggle"
       :aria-expanded="isExpanded ? 'true' : 'false'"
-      class="inline-flex max-w-full items-center gap-2 rounded-full border border-white/10 bg-zinc-900/80 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800/80 hover:text-white transition-colors"
+      class="liquid-glass-pill liquid-interactive inline-flex max-w-full items-center gap-2 rounded-pill px-3.5 py-1.5 text-xs font-medium text-ink-secondary hover:text-ink transition-all duration-200 ease-liquid active:scale-[0.985]"
       @click="isExpanded = !isExpanded"
     >
       <span
-        class="w-1.5 h-1.5 rounded-full shrink-0"
+        class="w-1.5 h-1.5 rounded-pill shrink-0"
         :class="dotClass"
       />
       <span class="truncate">{{ capsuleLabel }}</span>
       <svg
-        class="w-3.5 h-3.5 shrink-0 text-zinc-500 transition-transform duration-150"
+        class="w-3.5 h-3.5 shrink-0 text-ink-muted transition-transform duration-200 ease-liquid"
         :class="isExpanded ? 'rotate-180' : ''"
         viewBox="0 0 24 24"
         fill="none"
@@ -127,31 +127,35 @@ function submitDecision(
       </svg>
     </button>
 
+    <!-- In-Band Execution Approval Card -->
     <div
       v-for="tool in awaitingApprovalTools"
       :key="`approval-${tool.approval!.approvalId}`"
       data-testid="execution-approval-card"
-      class="mt-2 rounded-xl border border-amber-500/30 bg-amber-950/25 p-3 space-y-2.5 text-xs"
+      class="liquid-glass-strong mt-2.5 rounded-card p-4 space-y-3 text-xs ring-1 ring-inset ring-warn/30"
     >
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 shrink-0">
+          <span class="w-2 h-2 rounded-pill bg-warn animate-pulse shrink-0" />
+          <span class="rounded-pill bg-warn-soft px-2 py-0.5 text-[10px] font-semibold text-warn-foreground shrink-0">
             {{ tool.approval!.category === 'shell' ? 'Shell' : 'File write' }}
           </span>
-          <span class="font-medium text-zinc-100 truncate">
+          <span class="font-semibold text-ink truncate">
             {{ tool.approval!.machineLabel }}
           </span>
         </div>
-        <span class="text-[11px] text-amber-300 shrink-0">Approval required</span>
+        <span class="rounded-pill bg-warn-soft px-2 py-0.5 text-[10px] font-medium text-warn-foreground shrink-0">
+          Approval required
+        </span>
       </div>
 
-      <div class="font-mono text-[11px] text-zinc-200 break-all">
+      <div class="font-mono text-[12px] text-ink break-all">
         {{ tool.approval!.summary }}
       </div>
 
       <pre
         v-if="tool.input !== undefined"
-        class="max-h-32 overflow-auto rounded-lg bg-zinc-950/80 p-2 text-[11px] text-zinc-300 font-mono"
+        class="max-h-36 overflow-auto rounded-control border border-code-border bg-code p-2.5 text-[11.5px] leading-relaxed text-ink-secondary font-mono"
       >{{ formatPayload(tool.input) }}</pre>
 
       <div class="flex flex-wrap items-center gap-2 pt-0.5">
@@ -159,7 +163,7 @@ function submitDecision(
           type="button"
           data-testid="approval-allow-once"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"
-          class="rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition-colors"
+          class="rounded-pill bg-accent px-3.5 py-1.5 text-[11.5px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'allow_once')"
         >
           Allow once
@@ -168,7 +172,7 @@ function submitDecision(
           type="button"
           data-testid="approval-allow-thread"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"
-          class="rounded-lg border border-amber-400/30 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 transition-colors"
+          class="rounded-pill bg-warn-soft px-3.5 py-1.5 text-[11.5px] font-medium text-warn-foreground hover:opacity-85 disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'allow_for_thread')"
         >
           Allow for this thread
@@ -177,7 +181,7 @@ function submitDecision(
           type="button"
           data-testid="approval-deny"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"
-          class="rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-rose-950/60 hover:text-rose-200 disabled:opacity-50 transition-colors"
+          class="rounded-pill border border-hairline bg-ink/[0.04] px-3.5 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'deny')"
         >
           Deny
@@ -185,37 +189,38 @@ function submitDecision(
       </div>
     </div>
 
+    <!-- Expanded Tool Details -->
     <div
       v-if="isExpanded"
       data-testid="tool-capsule-details"
-      class="mt-2 rounded-xl border border-white/10 bg-zinc-900/60 p-3 space-y-2.5 text-xs"
+      class="liquid-glass mt-2.5 rounded-card p-3.5 space-y-3 text-xs"
     >
       <div
         v-for="tool in props.toolCalls"
         :key="tool.id"
-        class="space-y-1.5 border-b border-white/5 pb-2 last:border-b-0 last:pb-0"
+        class="space-y-2 border-b border-hairline pb-3 last:border-b-0 last:pb-0"
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="font-medium text-zinc-200 truncate">{{ tool.summary }}</span>
+          <span class="font-medium text-ink truncate">{{ tool.summary }}</span>
           <span
-            class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium uppercase"
+            class="shrink-0 rounded-pill px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
             :class="STATUS_TONE[tool.status]"
           >
             {{ tool.status }}
           </span>
         </div>
 
-        <div v-if="tool.input !== undefined" class="space-y-0.5">
-          <div class="text-[10px] uppercase tracking-wider text-zinc-500">Input</div>
+        <div v-if="tool.input !== undefined" class="space-y-1">
+          <div class="text-[10px] font-medium uppercase tracking-wider text-ink-muted">Input</div>
           <pre
-            class="overflow-x-auto rounded-lg bg-zinc-950/80 p-2 text-[11px] text-zinc-300 font-mono"
+            class="overflow-x-auto rounded-control border border-code-border bg-code p-2.5 text-[11.5px] leading-relaxed text-ink-secondary font-mono"
           >{{ formatPayload(tool.input) }}</pre>
         </div>
 
-        <div v-if="tool.output !== undefined" class="space-y-0.5">
-          <div class="text-[10px] uppercase tracking-wider text-zinc-500">Output</div>
+        <div v-if="tool.output !== undefined" class="space-y-1">
+          <div class="text-[10px] font-medium uppercase tracking-wider text-ink-muted">Output</div>
           <pre
-            class="overflow-x-auto rounded-lg bg-zinc-950/80 p-2 text-[11px] text-zinc-300 font-mono"
+            class="overflow-x-auto rounded-control border border-code-border bg-code p-2.5 text-[11.5px] leading-relaxed text-ink-secondary font-mono"
           >{{ formatPayload(tool.output) }}</pre>
         </div>
       </div>

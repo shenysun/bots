@@ -7,8 +7,10 @@ import {
   type PlatformBridge,
   type WebSocketLike,
 } from '@bots/client-core';
-import { BotsWorkspace } from '@bots/ui';
+import { BotsWorkspace, useTheme } from '@bots/ui';
 import type { DesktopHostBridge } from '../shared/ipc.js';
+
+useTheme();
 
 const props = defineProps<{
   hostBridge?: DesktopHostBridge;
@@ -95,14 +97,14 @@ onUnmounted(() => {
 <template>
   <div
     v-if="bootError"
-    class="min-h-dvh w-full bg-zinc-950 text-rose-300 flex items-center justify-center px-6 text-center text-sm"
+    class="min-h-dvh w-full bg-canvas text-danger-foreground flex items-center justify-center px-6 text-center text-sm"
   >
     {{ bootError }}
   </div>
 
   <div
     v-else-if="!client"
-    class="min-h-dvh w-full bg-zinc-950 text-zinc-400 flex items-center justify-center text-sm"
+    class="min-h-dvh w-full bg-canvas text-ink-secondary flex items-center justify-center text-sm"
   >
     Loading workspace...
   </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { ActiveThreadRun, WsConnectionStatus } from '@bots/client-core';
 import type {
   BotDto,
@@ -7,6 +7,8 @@ import type {
   ThreadDto,
   ThreadMessageDto,
 } from '@bots/protocol';
+import { resolveRunVisualState } from '../utils/botVisualState.js';
+import BotAvatar from './BotAvatar.vue';
 import ToolCallCapsule from './ToolCallCapsule.vue';
 
 const props = defineProps<{
@@ -34,6 +36,10 @@ const emit = defineEmits<{
 
 const draft = ref('');
 const scrollContainer = ref<HTMLElement | null>(null);
+
+const botState = computed(() =>
+  resolveRunVisualState(props.activeRun, props.chatError),
+);
 
 function scrollToBottom(): void {
   const el = scrollContainer.value;
@@ -75,23 +81,34 @@ function handleKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div class="flex-1 min-h-0 flex flex-col">
-    <!-- Empty No-Thread State -->
+  <div class="flex-1 min-h-0 flex flex-col relative">
+    <!-- Empty No-Thread State (Muse Gallery Welcome) -->
     <div
       v-if="!props.thread"
-      class="flex-1 flex flex-col items-center justify-center px-4 py-8 text-center"
+      class="flex-1 flex flex-col items-center justify-center px-4 py-10 text-center"
     >
-      <div class="max-w-md space-y-4">
+      <div class="max-w-md space-y-5 flex flex-col items-center">
+        <BotAvatar
+          v-if="props.bot"
+          :bot-id="props.bot.id"
+          :name="props.bot.name"
+          :state="botState"
+          size="xl"
+        />
         <div
-          class="mx-auto w-11 h-11 rounded-2xl bg-zinc-900 border border-white/10 flex items-center justify-center text-base text-zinc-200"
+          v-else
+          class="w-[68px] h-[68px] rounded-pill liquid-glass flex items-center justify-center text-xl text-accent"
         >
           ✦
         </div>
-        <div class="space-y-1">
-          <h3 data-testid="stage-bot-name" class="text-lg font-semibold text-white">
+        <div class="space-y-2">
+          <h3
+            data-testid="stage-bot-name"
+            class="font-editorial text-[28px] leading-tight tracking-tight text-ink"
+          >
             {{ props.bot?.name ?? 'Bots' }}
           </h3>
-          <p class="text-sm text-zinc-400">
+          <p class="text-sm text-ink-secondary leading-relaxed max-w-sm">
             {{ props.bot?.description ?? 'Start a new thread to begin.' }}
           </p>
         </div>
@@ -99,7 +116,7 @@ function handleKeydown(event: KeyboardEvent): void {
           v-if="props.bot"
           type="button"
           data-testid="empty-new-thread-btn"
-          class="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-medium text-zinc-950 hover:bg-zinc-200 transition-colors"
+          class="inline-flex items-center gap-2 rounded-pill bg-accent px-5 py-2.5 text-xs font-medium text-accent-foreground shadow-glass-sm hover:opacity-90 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="emit('createThread')"
         >
           <span>New Thread</span>
@@ -107,28 +124,39 @@ function handleKeydown(event: KeyboardEvent): void {
       </div>
     </div>
 
-    <!-- Active Thread Stream + Composer -->
+    <!-- Active Thread Stream + Floating Composer -->
     <template v-else>
       <div
         ref="scrollContainer"
         data-testid="chat-scroll-area"
-        class="flex-1 overflow-y-auto px-4 md:px-8 py-6"
+        class="flex-1 overflow-y-auto px-4 md:px-8 pt-4 pb-8 scroll-smooth"
       >
-        <div class="mx-auto max-w-3xl space-y-6">
+        <div class="mx-auto max-w-[660px] space-y-6">
           <!-- Intro when thread has no messages yet -->
           <div
             v-if="props.messages.length === 0 && !props.activeRun"
-            class="py-12 text-center space-y-2"
+            class="py-14 text-center flex flex-col items-center space-y-3"
           >
+            <BotAvatar
+              v-if="props.bot"
+              :bot-id="props.bot.id"
+              :name="props.bot.name"
+              :state="botState"
+              size="xl"
+            />
             <div
-              class="mx-auto w-10 h-10 rounded-2xl bg-zinc-900 border border-white/10 flex items-center justify-center text-sm text-zinc-300"
+              v-else
+              class="w-14 h-14 rounded-pill liquid-glass flex items-center justify-center text-base text-accent"
             >
               ✦
             </div>
-            <h3 data-testid="stage-bot-name" class="text-base font-semibold text-white">
+            <h3
+              data-testid="stage-bot-name"
+              class="font-editorial text-[26px] leading-tight tracking-tight text-ink"
+            >
               {{ props.bot?.name ?? 'Ready' }}
             </h3>
-            <p class="text-xs text-zinc-400 max-w-sm mx-auto">
+            <p class="text-sm text-ink-secondary leading-relaxed max-w-sm">
               {{ props.bot?.description ?? 'Ask anything to start this thread.' }}
             </p>
           </div>
@@ -143,12 +171,12 @@ function handleKeydown(event: KeyboardEvent): void {
           >
             <div
               v-if="msg.role === 'user'"
-              class="max-w-[85%] rounded-2xl bg-zinc-800/90 px-4 py-2.5 text-sm text-zinc-100 whitespace-pre-wrap leading-relaxed"
+              class="max-w-[78%] rounded-[22px_22px_6px_22px] bg-[image:var(--user-bubble-bg)] text-[var(--user-bubble-text)] shadow-glass-sm backdrop-blur-md px-4 py-3 text-[14.5px] whitespace-pre-wrap leading-[1.64] ring-1 ring-inset ring-white/45 dark:ring-white/10"
             >
               {{ msg.content }}
             </div>
 
-            <div v-else class="w-full space-y-2">
+            <div v-else class="w-full space-y-3">
               <ToolCallCapsule
                 v-if="msg.toolCalls && msg.toolCalls.length > 0"
                 :tool-calls="msg.toolCalls"
@@ -156,7 +184,7 @@ function handleKeydown(event: KeyboardEvent): void {
               <div
                 v-if="msg.content"
                 data-testid="assistant-message-text"
-                class="text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap"
+                class="text-[15.5px] text-ink leading-[1.8] tracking-[-0.006em] whitespace-pre-wrap"
               >
                 {{ msg.content }}
               </div>
@@ -164,13 +192,13 @@ function handleKeydown(event: KeyboardEvent): void {
           </div>
 
           <!-- Active Streaming Turn -->
-          <div v-if="props.activeRun" data-testid="streaming-turn" class="space-y-2">
+          <div v-if="props.activeRun" data-testid="streaming-turn" class="space-y-3">
             <div
               v-if="props.activeRun.status === 'thinking' || props.activeRun.thinking"
               data-testid="streaming-thinking"
-              class="flex items-center gap-2 text-xs text-zinc-400"
+              class="flex items-center gap-2 text-xs text-ink-secondary"
             >
-              <span class="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-pulse shrink-0" />
+              <span class="w-1.5 h-1.5 rounded-pill bg-accent animate-pulse shrink-0" />
               <span class="truncate">
                 {{
                   props.activeRun.thinking
@@ -197,10 +225,10 @@ function handleKeydown(event: KeyboardEvent): void {
             <div
               v-if="props.activeRun.content"
               data-testid="streaming-text"
-              class="text-sm text-zinc-200 leading-relaxed whitespace-pre-wrap"
+              class="text-[15.5px] text-ink leading-[1.8] tracking-[-0.006em] whitespace-pre-wrap"
             >
               {{ props.activeRun.content }}<span
-                class="inline-block w-1.5 h-4 bg-zinc-400 animate-pulse align-middle ml-0.5"
+                class="inline-block w-1.5 h-4 rounded-xs bg-accent/80 animate-pulse align-middle ml-0.5"
               />
             </div>
           </div>
@@ -210,21 +238,21 @@ function handleKeydown(event: KeyboardEvent): void {
       <!-- Error Notice -->
       <div
         v-if="props.chatError"
-        class="mx-auto w-full max-w-3xl px-4 md:px-8 pb-2"
+        class="mx-auto w-full max-w-[660px] px-4 md:px-0 pb-2"
       >
         <div
-          class="rounded-xl border border-rose-500/30 bg-rose-950/40 px-3 py-2 text-xs text-rose-200"
+          class="liquid-glass rounded-item px-3.5 py-2.5 text-xs text-danger-foreground bg-danger-soft ring-1 ring-inset ring-danger/25"
         >
           {{ props.chatError }}
         </div>
       </div>
 
-      <!-- Bottom Composer -->
+      <!-- Floating Liquid Glass Composer -->
       <div
-        class="shrink-0 border-t border-white/10 bg-zinc-950/95 px-4 md:px-8 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        class="shrink-0 px-4 md:px-8 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]"
       >
         <form
-          class="mx-auto max-w-3xl rounded-2xl border border-white/10 bg-zinc-900/80 flex items-end gap-2 px-3 py-2 focus-within:border-white/25 transition-colors"
+          class="liquid-glass-strong mx-auto max-w-[660px] rounded-modal flex items-end gap-2.5 pl-4 pr-2.5 py-2 transition-shadow duration-200 ease-liquid focus-within:ring-1 focus-within:ring-accent/40"
           @submit.prevent="submitDraft"
         >
           <textarea
@@ -232,7 +260,7 @@ function handleKeydown(event: KeyboardEvent): void {
             data-testid="chat-input"
             rows="1"
             placeholder="Message…"
-            class="flex-1 resize-none bg-transparent py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none max-h-36"
+            class="flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-snug text-ink placeholder:text-ink-muted focus:outline-none max-h-36"
             @keydown="handleKeydown"
           />
           <button
@@ -240,7 +268,7 @@ function handleKeydown(event: KeyboardEvent): void {
             type="button"
             data-testid="chat-stop-btn"
             :disabled="props.wsStatus !== 'connected'"
-            class="shrink-0 rounded-xl bg-zinc-100 px-3.5 py-1.5 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            class="shrink-0 rounded-pill bg-ink text-canvas px-4 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all duration-200 ease-liquid active:scale-95"
             @click="emit('stopRun')"
           >
             Stop
@@ -250,7 +278,7 @@ function handleKeydown(event: KeyboardEvent): void {
             type="submit"
             data-testid="chat-send-btn"
             :disabled="!draft.trim() || props.wsStatus !== 'connected'"
-            class="shrink-0 rounded-xl bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            class="shrink-0 rounded-pill bg-accent text-accent-foreground px-4 py-2 text-xs font-medium shadow-glass-sm hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all duration-200 ease-liquid active:scale-95"
           >
             Send
           </button>
