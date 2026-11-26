@@ -4,7 +4,9 @@ Judgement-call invariants enforced during `/code-review` and acceptance review. 
 
 ## 1. State-before-Broadcast
 
-Persist every database mutation, `SessionStore` flush, and run lease transition (`await`) **before** emitting any WebSocket event (`chat.run.*`, `bots.*`, `threads.*`, `execution.target.status`). A client reacting immediately upon receiving the frame must observe settled state and a released lock.
+Persist every database mutation, `SessionStore` flush, and run lease transition (`await`) **before** emitting any WebSocket event (`chat.run.*`, `bots.*`, `threads.*`, `execution.target.updated`). A client reacting immediately upon receiving the frame must observe settled state and a released lock.
+
+Async status broadcasts for a single user must be **ordered and monotonic in generation**: emit `execution.target.updated` frames in a settled, non-decreasing sequence (never fire-and-forget two updates that can interleave), and `await` the final broadcast before emitting the terminal completion event of the run (`chat.run.completed`). Otherwise a client can observe a stale target status arriving after the run already finished, or a completed run whose status frame is still in flight.
 
 ## 2. Two-phase Async Teardown
 
