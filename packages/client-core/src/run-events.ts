@@ -300,6 +300,78 @@ function settledToolCall(
   };
 }
 
+export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> = (
+  state,
+  payload,
+  seq,
+) =>
+  streamed(state, payload, seq, (run) => {
+    const approval = {
+      approvalId: payload.approvalId,
+      category: payload.category,
+      machineId: payload.machineId,
+      machineLabel: payload.machineLabel,
+      toolName: payload.toolName,
+      summary: payload.summary,
+      expiresAt: payload.expiresAt,
+    };
+    const exists = run.toolCalls.some((tool) => tool.id === payload.toolCallId);
+    const toolCalls = exists
+      ? run.toolCalls.map((tool) =>
+          tool.id === payload.toolCallId
+            ? {
+                ...tool,
+                status: 'awaiting_approval' as const,
+                summary: payload.summary,
+                approval,
+                ...(payload.input !== undefined ? { input: payload.input } : {}),
+              }
+            : tool,
+        )
+      : [
+          ...run.toolCalls,
+          {
+            id: payload.toolCallId,
+            name: payload.toolName,
+            status: 'awaiting_approval' as const,
+            summary: payload.summary,
+            approval,
+            ...(payload.input !== undefined ? { input: payload.input } : {}),
+          },
+        ];
+    return { ...run, toolCalls };
+  });
+
+function statusForApprovalOutcome(
+  outcome: WsEventMap['chat.tool.approval.resolved']['outcome'],
+): ToolCallProjection['status'] {
+  if (outcome === 'allow_once' || outcome === 'allow_for_thread') {
+    return 'running';
+  }
+  return outcome === 'cancelled' ? 'cancelled' : 'error';
+}
+
+export const toolApprovalResolved: RunReducer<'chat.tool.approval.resolved'> = (
+  state,
+  payload,
+  seq,
+) =>
+  streamed(state, payload, seq, (run) => ({
+    ...run,
+    toolCalls: run.toolCalls.map((tool) =>
+      tool.id === payload.toolCallId ||
+      tool.approval?.approvalId === payload.approvalId
+        ? {
+            ...tool,
+            status: statusForApprovalOutcome(payload.outcome),
+            ...(tool.approval
+              ? { approval: { ...tool.approval, outcome: payload.outcome } }
+              : {}),
+          }
+        : tool,
+    ),
+  }));
+
 /**
  * Closes the run with the whole message its last event carries. Unlike a delta
  * that message needs nothing that came before it, so it lands even while

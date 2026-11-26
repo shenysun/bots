@@ -9,6 +9,7 @@ export const MAX_PATH_LENGTH = 1024;
 export const MAX_COMMAND_LENGTH = 16_384;
 export const DEFAULT_SHELL_TIMEOUT_MS = 30_000;
 export const MAX_SHELL_TIMEOUT_MS = 120_000;
+export const EXECUTION_APPROVAL_TIMEOUT_MS = 300_000;
 export const MAX_SHELL_OUTPUT_BYTES = 64 * 1024;
 export const MAX_READ_FILE_BYTES = 256 * 1024;
 export const MAX_WRITE_FILE_BYTES = 256 * 1024;
@@ -39,6 +40,8 @@ export const ExecutionErrorCodeSchema = z.enum([
   'EDIT_CONFLICT',
   'SANDBOX_EXPIRED',
   'SANDBOX_UNAVAILABLE',
+  'APPROVAL_DENIED',
+  'APPROVAL_TIMEOUT',
   'EXECUTION_ERROR',
 ]);
 

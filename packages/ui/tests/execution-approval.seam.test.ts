@@ -1,0 +1,372 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  createBotsClient,
+  WS_READY_STATE,
+  type BotsClient,
+  type PlatformBridge,
+  type WebSocketCloseEventLike,
+  type WebSocketLike,
+  type WebSocketMessageEventLike,
+} from '@bots/client-core';
+import type {
+  BotDto,
+  ExecutionApprovalDecision,
+  ThreadDto,
+  ThreadMessageDto,
+  UserDto,
+  WsReqFrame,
+} from '@bots/protocol';
+import { BotsWorkspace } from '../src/index.js';
+
+function createApprovalUiChannel() {
+  const now = new Date().toISOString();
+  const user: UserDto = {
+    id: 'user-1',
+    email: 'approval@bots.local',
+    displayName: 'Approval Tester',
+    createdAt: now,
+  };
+  const bots: BotDto[] = [
+    {
+      id: 'bot-prime',
+      userId: user.id,
+      name: 'Prime',
+      description: 'Default personal Bot',
+      avatar: 'sparkles',
+      systemPrompt: 'You are Prime.',
+      memoryNotes: '',
+      executionEnabled: true,
+      webSearchEnabled: true,
+      targetPreference: 'auto',
+      isDefault: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  const threads: ThreadDto[] = [
+    {
+      id: 'thread-1',
+      botId: 'bot-prime',
+      userId: user.id,
+      title: 'Welcome',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  const resolvedCalls: Array<{
+    threadId: string;
+    runId: string;
+    approvalId: string;
+    decision: ExecutionApprovalDecision;
+  }> = [];
+  let activeSocket: InMemoryWs | null = null;
+  let failNextResolve = false;
+
+  class InMemoryWs implements WebSocketLike {
+    readyState: number = WS_READY_STATE.CONNECTING;
+    onopen: ((event: unknown) => void) | null = null;
+    onmessage: ((event: WebSocketMessageEventLike) => void) | null = null;
+    onclose: ((event: WebSocketCloseEventLike) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+
+    constructor() {
+      queueMicrotask(() => {
+        this.readyState = WS_READY_STATE.OPEN;
+        this.onopen?.({});
+        this.emitEvent('connection.ready', {
+          user,
+          connectionId: 'conn-1',
+        });
+      });
+    }
+
+    private nextSeq = 1;
+
+    emitEvent(event: string, payload: unknown, withSeq = false): void {
+      this.onmessage?.({
+        data: JSON.stringify({
+          type: 'event',
+          event,
+          payload,
+          ...(withSeq ? { seq: this.nextSeq++ } : {}),
+        }),
+      });
+    }
+
+    send(data: string): void {
+      const req = JSON.parse(data) as WsReqFrame;
+      if (req.method === 'bots.list') {
+        this.reply(req.id, { bots });
+      } else if (req.method === 'machines.list') {
+        this.reply(req.id, { machines: [] });
+      } else if (req.method === 'threads.list') {
+        this.reply(req.id, { threads });
+      } else if (req.method === 'threads.messages.list') {
+        this.reply(req.id, {
+          threadId: (req.params as { threadId: string }).threadId,
+          messages: [] satisfies ThreadMessageDto[],
+        });
+      } else if (req.method === 'threads.subscribe') {
+        this.reply(req.id, {
+          threadId: (req.params as { threadId: string }).threadId,
+          activeRun: null,
+          events: [],
+        });
+      } else if (req.method === 'chat.approval.resolve') {
+        const params = req.params as {
+          threadId: string;
+          runId: string;
+          approvalId: string;
+          decision: ExecutionApprovalDecision;
+        };
+        if (failNextResolve) {
+          failNextResolve = false;
+          this.onmessage?.({
+            data: JSON.stringify({
+              type: 'res',
+              id: req.id,
+              ok: false,
+              error: { code: 'INTERNAL_ERROR', message: 'Temporary failure' },
+            }),
+          });
+          return;
+        }
+        resolvedCalls.push(params);
+        this.reply(req.id, {
+          resolved: true,
+          approvalId: params.approvalId,
+          outcome: params.decision,
+        });
+        this.emitEvent(
+          'chat.tool.approval.resolved',
+          {
+            threadId: params.threadId,
+            runId: params.runId,
+            toolCallId: params.approvalId.replace('approval-', 'tc-'),
+            approvalId: params.approvalId,
+            outcome: params.decision,
+          },
+          true,
+        );
+      }
+    }
+
+    private reply(id: string, data: unknown): void {
+      this.onmessage?.({
+        data: JSON.stringify({ type: 'res', id, ok: true, data }),
+      });
+    }
+
+    close(): void {
+      this.readyState = WS_READY_STATE.CLOSED;
+    }
+  }
+
+  const bridge: PlatformBridge = {
+    sessionToken: {
+      get: () => null,
+      set: () => undefined,
+      clear: () => undefined,
+    },
+    fetch: async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/healthz')) {
+        return new Response(
+          JSON.stringify({ ok: true, service: 'bots-server', devLoginEnabled: false }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/api/auth/me')) {
+        return new Response(JSON.stringify({ user }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/auth/ws-ticket')) {
+        return new Response(
+          JSON.stringify({
+            ticket: 'ticket-1',
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    },
+    createWebSocket: () => {
+      activeSocket = new InMemoryWs();
+      return activeSocket;
+    },
+    storage: {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    },
+    randomUUID: () => 'uuid-1',
+  };
+
+  return {
+    bridge,
+    resolvedCalls,
+    failNextResolveOnce: () => {
+      failNextResolve = true;
+    },
+    emitEvent: (event: string, payload: unknown) => {
+      activeSocket?.emitEvent(event, payload, event.startsWith('chat.'));
+    },
+  };
+}
+
+describe('Execution Approval UI Seam', () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+  });
+
+  async function mountReadyWorkspace(): Promise<{
+    wrapper: ReturnType<typeof mount>;
+    client: BotsClient;
+    channel: ReturnType<typeof createApprovalUiChannel>;
+  }> {
+    const channel = createApprovalUiChannel();
+    const client = createBotsClient({
+      baseUrl: 'http://localhost:3100',
+      wsUrl: 'ws://localhost:3100/ws',
+      bridge: channel.bridge,
+    });
+    const wrapper = mount(BotsWorkspace, { props: { client } });
+    cleanups.push(() => {
+      wrapper.unmount();
+      client.dispose();
+    });
+
+    await client.initialize();
+    await flushPromises();
+    return { wrapper, client, channel };
+  }
+
+  function emitPendingShellApproval(
+    channel: ReturnType<typeof createApprovalUiChannel>,
+    approvalId: string,
+    toolCallId: string,
+    startRun: boolean,
+  ): void {
+    if (startRun) {
+      channel.emitEvent('chat.run.started', {
+        threadId: 'thread-1',
+        runId: 'run-1',
+        userMessage: {
+          id: 'msg-user-1',
+          threadId: 'thread-1',
+          role: 'user',
+          content: 'run pwd',
+          createdAt: new Date().toISOString(),
+          seq: 1,
+        },
+      });
+    }
+    channel.emitEvent('chat.tool.started', {
+      threadId: 'thread-1',
+      runId: 'run-1',
+      toolCallId,
+      toolName: 'mcp__execution_target__shell',
+      summary: 'shell: pwd',
+      input: { command: 'pwd' },
+    });
+    channel.emitEvent('chat.tool.approval.requested', {
+      threadId: 'thread-1',
+      runId: 'run-1',
+      toolCallId,
+      approvalId,
+      category: 'shell',
+      machineId: 'mac-1',
+      machineLabel: 'Alice MacBook',
+      toolName: 'shell',
+      summary: 'pwd',
+      input: { command: 'pwd' },
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+  }
+
+  it('renders inline approval card, sends allow_once / allow_for_thread / deny, transitions status, and allows retry after RPC failure', async () => {
+    const { wrapper, client, channel } = await mountReadyWorkspace();
+
+    emitPendingShellApproval(channel, 'approval-once', 'tc-once', true);
+    await flushPromises();
+
+    const card = wrapper.get('[data-testid="execution-approval-card"]');
+    expect(card.text()).toContain('Shell');
+    expect(card.text()).toContain('Alice MacBook');
+    expect(card.text()).toContain('pwd');
+
+    // Simulate a transient RPC failure: button should re-enable and allow retry.
+    channel.failNextResolveOnce();
+    await wrapper.get('[data-testid="approval-allow-once"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="execution-approval-card"]').exists()).toBe(true);
+    expect(
+      (wrapper.get('[data-testid="approval-allow-once"]').element as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    await wrapper.get('[data-testid="approval-allow-once"]').trigger('click');
+    await flushPromises();
+
+    expect(channel.resolvedCalls).toEqual([
+      {
+        threadId: 'thread-1',
+        runId: 'run-1',
+        approvalId: 'approval-once',
+        decision: 'allow_once',
+      },
+    ]);
+    expect(wrapper.find('[data-testid="execution-approval-card"]').exists()).toBe(false);
+    expect(
+      client.getState().activeRunByThreadId['thread-1']?.toolCalls.find(
+        (tc) => tc.id === 'tc-once',
+      )?.status,
+    ).toBe('running');
+
+    // Second approval: allow_for_thread
+    emitPendingShellApproval(channel, 'approval-thread', 'tc-thread', false);
+    await flushPromises();
+    await wrapper.get('[data-testid="approval-allow-thread"]').trigger('click');
+    await flushPromises();
+
+    expect(channel.resolvedCalls[1]).toEqual({
+      threadId: 'thread-1',
+      runId: 'run-1',
+      approvalId: 'approval-thread',
+      decision: 'allow_for_thread',
+    });
+    expect(wrapper.find('[data-testid="execution-approval-card"]').exists()).toBe(false);
+    expect(
+      client.getState().activeRunByThreadId['thread-1']?.toolCalls.find(
+        (tc) => tc.id === 'tc-thread',
+      )?.status,
+    ).toBe('running');
+
+    // Third approval: deny
+    emitPendingShellApproval(channel, 'approval-deny', 'tc-deny', false);
+    await flushPromises();
+    await wrapper.get('[data-testid="approval-deny"]').trigger('click');
+    await flushPromises();
+
+    expect(channel.resolvedCalls[2]).toEqual({
+      threadId: 'thread-1',
+      runId: 'run-1',
+      approvalId: 'approval-deny',
+      decision: 'deny',
+    });
+    expect(wrapper.find('[data-testid="execution-approval-card"]').exists()).toBe(false);
+    expect(
+      client.getState().activeRunByThreadId['thread-1']?.toolCalls.find(
+        (tc) => tc.id === 'tc-deny',
+      )?.status,
+    ).toBe('error');
+  });
+});

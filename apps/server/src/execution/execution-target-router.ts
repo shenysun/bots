@@ -16,7 +16,10 @@ import type {
   RegisteredMachineConnection,
 } from '../ws/machine-registry.js';
 import type { CloudSandboxManager } from './cloud-sandbox-manager.js';
-import { createDesktopHostExecutionTarget } from './desktop-target-adapter.js';
+import {
+  createDesktopHostExecutionTarget,
+  type DesktopHostExecutionTargetOptions,
+} from './desktop-target-adapter.js';
 import { ExecutionTargetError, type ExecutionTarget } from './types.js';
 
 export type ExecutionWorkspacePromptContext =
@@ -45,6 +48,8 @@ export interface ResolvedExecutionTarget {
   readonly available: boolean;
   readonly target: ExecutionTarget;
   readonly promptContext: ExecutionWorkspacePromptContext;
+  readonly machineId?: string;
+  readonly machineLabel?: string;
 }
 
 export interface ExecutionTargetRouterDeps {
@@ -97,14 +102,17 @@ function isSocketOpen(conn: RegisteredMachineConnection | null): conn is Registe
  * Desktop Host availability.
  */
 export class ExecutionTargetRouter {
+  private readonly broadcastQueueByUser = new Map<string, Promise<void>>();
+
   constructor(private readonly deps: ExecutionTargetRouterDeps) {}
 
   async resolveForTurn(input: {
     readonly userId: string;
     readonly bot: BotDto;
     readonly signal?: AbortSignal;
+    readonly approvalGate?: DesktopHostExecutionTargetOptions['approvalGate'];
   }): Promise<ResolvedExecutionTarget | null> {
-    const { userId, bot, signal } = input;
+    const { userId, bot, signal, approvalGate } = input;
     if (!bot.executionEnabled) {
       return null;
     }
@@ -115,7 +123,7 @@ export class ExecutionTargetRouter {
     const candidates = await this.listOnlineCandidates(userId);
     const activeDesktop = candidates.find((c) => c.record.remoteUseEnabled);
     if (activeDesktop) {
-      return this.buildDesktopTarget(userId, activeDesktop, signal);
+      return this.buildDesktopTarget(userId, activeDesktop, signal, approvalGate);
     }
 
     if (bot.targetPreference === 'auto') {
@@ -150,19 +158,31 @@ export class ExecutionTargetRouter {
     return { status, cloudSandboxStatus };
   }
 
-  async broadcastStatus(
+  broadcastStatus(
     userId: string,
     precomputedCloudStatus?: ExecutionTargetStatus,
   ): Promise<void> {
-    const { status, cloudSandboxStatus } = await this.getStatusForUser(
-      userId,
-      undefined,
-      precomputedCloudStatus,
-    );
-    this.deps.registry.broadcastToUser(userId, 'execution.target.updated', {
-      status,
-      cloudSandboxStatus,
-    });
+    const previous = this.broadcastQueueByUser.get(userId) ?? Promise.resolve();
+    const current = previous
+      .catch(() => undefined)
+      .then(async () => {
+        const { status, cloudSandboxStatus } = await this.getStatusForUser(
+          userId,
+          undefined,
+          precomputedCloudStatus,
+        );
+        this.deps.registry.broadcastToUser(userId, 'execution.target.updated', {
+          status,
+          cloudSandboxStatus,
+        });
+      })
+      .finally(() => {
+        if (this.broadcastQueueByUser.get(userId) === current) {
+          this.broadcastQueueByUser.delete(userId);
+        }
+      });
+    this.broadcastQueueByUser.set(userId, current);
+    return current;
   }
 
   private async resolveBotForStatus(
@@ -216,6 +236,7 @@ export class ExecutionTargetRouter {
     userId: string,
     candidate: ConnectedDesktopCandidate,
     signal?: AbortSignal,
+    approvalGate?: DesktopHostExecutionTargetOptions['approvalGate'],
   ): ResolvedExecutionTarget {
     const { record, conn } = candidate;
     return {
@@ -227,12 +248,15 @@ export class ExecutionTargetRouter {
         conn.defaultCwd,
       ]),
       available: true,
+      machineId: record.machineId,
+      machineLabel: record.label,
       target: createDesktopHostExecutionTarget({
         userId,
         machineId: record.machineId,
         expectedGeneration: conn.generation,
         coordinator: this.deps.machineCallCoordinator,
         signal,
+        approvalGate,
       }),
       promptContext: {
         kind: 'desktop_host',

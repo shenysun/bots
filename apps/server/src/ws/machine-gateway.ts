@@ -4,6 +4,7 @@ import {
   type MachineToServerFrame,
 } from '@bots/protocol';
 import type { WebSocket } from 'ws';
+import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type { BotsRepository } from '../repositories/types.js';
 import type { ActiveConnection, WsConnectionRegistry } from './connection.js';
@@ -31,6 +32,7 @@ export interface MachineConnectionDeps {
   readonly registry: WsConnectionRegistry;
   readonly machineRegistry: MachineRegistry;
   readonly machineCallCoordinator: MachineCallCoordinator;
+  readonly approvalCoordinator?: ApprovalCoordinator;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly config?: MachineGatewayConfig;
 }
@@ -149,6 +151,11 @@ function registerHelloConnection(
         generation: superseded.generation,
       },
     );
+    state.deps.approvalCoordinator?.invalidateMachine(
+      state.conn.userId,
+      frame.machineId,
+      'Machine connection superseded by newer connection',
+    );
   }
   state.registered = connection;
   state.lastTouchAt = state.now();
@@ -220,6 +227,11 @@ async function handleRemoteUseSet(
         sendCancel: true,
         generation: active.generation,
       },
+    );
+    state.deps.approvalCoordinator?.invalidateMachine(
+      active.userId,
+      active.machineId,
+      'Remote use disabled on desktop host',
     );
   }
   await broadcastMachinesUpdated(
@@ -330,6 +342,11 @@ function handleSocketClose(state: MachineSocketState): void {
   if (!removed) {
     return;
   }
+  state.deps.approvalCoordinator?.invalidateMachine(
+    active.userId,
+    active.machineId,
+    'Machine bridge disconnected',
+  );
   void state.deps.repository
     .touchDesktopHostLastSeen(active.userId, active.machineId)
     .then(async () => {

@@ -1,5 +1,10 @@
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
-import type { BotDto, ThreadMessageDto } from '@bots/protocol';
+import type {
+  BotDto,
+  ExecutionApprovalCategory,
+  ExecutionApprovalOutcome,
+  ThreadMessageDto,
+} from '@bots/protocol';
 import type { ExecutionTargetToolDispatcher } from '../mcp/execution-target-mcp.js';
 import type { SelfConfigToolDispatcher } from '../mcp/self-config-mcp.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
@@ -14,6 +19,24 @@ export type InferenceStreamEvent =
       name: string;
       summary: string;
       input?: unknown;
+    }
+  | {
+      type: 'tool_approval_requested';
+      toolCallId: string;
+      approvalId: string;
+      category: ExecutionApprovalCategory;
+      machineId: string;
+      machineLabel: string;
+      toolName: string;
+      summary: string;
+      input?: unknown;
+      expiresAt: string;
+    }
+  | {
+      type: 'tool_approval_resolved';
+      toolCallId: string;
+      approvalId: string;
+      outcome: ExecutionApprovalOutcome;
     }
   | {
       type: 'tool_completed';

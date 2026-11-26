@@ -1,5 +1,6 @@
 import type { DesktopHostDto, ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
+  ChatApprovalResolveParamsSchema,
   ChatSendParamsSchema,
   ChatStopParamsSchema,
   ExecutionStatusGetParamsSchema,
@@ -14,6 +15,7 @@ import {
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
 import type { WebSocket } from 'ws';
+import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type {
@@ -43,6 +45,7 @@ export interface RequestDeps {
   readonly orchestrator: ThreadOrchestrator;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
+  readonly approvalCoordinator?: ApprovalCoordinator;
   readonly machineRegistry?: MachineRegistry;
   readonly machineCallCoordinator?: MachineCallCoordinator;
 }
@@ -131,7 +134,7 @@ const handlers: Record<string, RequestHandler> = {
 
   async 'threads.delete'(
     _,
-    { conn, repository, registry, orchestrator, reply },
+    { conn, repository, registry, orchestrator, approvalCoordinator, reply },
   ) {
     const params = reply.params(
       ThreadsDeleteParamsSchema,
@@ -148,6 +151,11 @@ const handlers: Record<string, RequestHandler> = {
       reply.error('NOT_FOUND', 'Thread not found');
       return;
     }
+    approvalCoordinator?.invalidateThread(
+      conn.userId,
+      deleted.threadId,
+      'Thread deleted',
+    );
     await orchestrator.releaseLease(deleted.threadId);
     const threads = await repository.listThreadsByBotId(
       deleted.botId,
@@ -205,6 +213,40 @@ const handlers: Record<string, RequestHandler> = {
     }
     reply.ok(
       await orchestrator.stopChatRun({ userId: conn.userId, ...params }),
+    );
+  },
+
+  async 'chat.approval.resolve'(
+    _,
+    { conn, repository, approvalCoordinator, reply },
+  ) {
+    const params = reply.params(
+      ChatApprovalResolveParamsSchema,
+      'Invalid chat.approval.resolve params',
+    );
+    if (!params) {
+      return;
+    }
+    const thread = await repository.findThreadByIdForUser(
+      params.threadId,
+      conn.userId,
+    );
+    if (!thread) {
+      reply.error('NOT_FOUND', 'Thread not found');
+      return;
+    }
+    if (!approvalCoordinator) {
+      reply.ok({ resolved: false, approvalId: params.approvalId });
+      return;
+    }
+    reply.ok(
+      approvalCoordinator.resolveApproval({
+        userId: conn.userId,
+        threadId: params.threadId,
+        runId: params.runId,
+        approvalId: params.approvalId,
+        decision: params.decision,
+      }),
     );
   },
 
@@ -266,18 +308,15 @@ const handlers: Record<string, RequestHandler> = {
     reply.ok({ machines });
   },
 
-  async 'machines.toggleRemoteUse'(
-    _,
-    {
+  async 'machines.toggleRemoteUse'(_, ctx) {
+    const {
       conn,
       repository,
-      registry,
       machineRegistry,
       machineCallCoordinator,
-      executionTargetRouter,
+      approvalCoordinator,
       reply,
-    },
-  ) {
+    } = ctx;
     const params = reply.params(
       MachinesToggleRemoteUseParamsSchema,
       'Invalid machines.toggleRemoteUse params',
@@ -304,16 +343,13 @@ const handlers: Record<string, RequestHandler> = {
         reason: 'Remote use disabled by client',
         sendCancel: true,
       });
-    }
-    if (machineRegistry) {
-      await broadcastMachinesUpdated(
+      approvalCoordinator?.invalidateMachine(
         conn.userId,
-        repository,
-        machineRegistry,
-        registry,
+        params.machineId,
+        'Remote use disabled by client',
       );
     }
-    await executionTargetRouter?.broadcastStatus(conn.userId);
+    await notifyMachineStateChanged(ctx);
     reply.ok({ machine: toDesktopHostDto(updated, machineRegistry) });
   },
 
@@ -324,6 +360,7 @@ const handlers: Record<string, RequestHandler> = {
       repository,
       registry,
       machineRegistry,
+      approvalCoordinator,
       executionTargetRouter,
       reply,
     },
@@ -350,6 +387,11 @@ const handlers: Record<string, RequestHandler> = {
       reply.error('NOT_FOUND', 'Machine not found');
       return;
     }
+    approvalCoordinator?.invalidateMachine(
+      conn.userId,
+      params.machineId,
+      'Machine removed',
+    );
     if (machineRegistry) {
       await broadcastMachinesUpdated(
         conn.userId,
@@ -400,6 +442,18 @@ async function rejectUnknownMethod(
   { reply }: Pick<RequestContext, 'reply'>,
 ): Promise<void> {
   reply.error('NOT_FOUND', `Unknown method: ${req.method}`);
+}
+
+async function notifyMachineStateChanged(ctx: RequestContext): Promise<void> {
+  if (ctx.machineRegistry) {
+    await broadcastMachinesUpdated(
+      ctx.conn.userId,
+      ctx.repository,
+      ctx.machineRegistry,
+      ctx.registry,
+    );
+  }
+  await ctx.executionTargetRouter?.broadcastStatus(ctx.conn.userId);
 }
 
 function toDesktopHostDto(

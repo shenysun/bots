@@ -81,6 +81,7 @@ describe('target-routing pure functions', () => {
       lastSeenAt: '2026-01-01T00:02:00.000Z',
     });
     expect(selectActiveDesktopHost([tieA, tieB])?.machineId).toBe('m-a');
+    expect(selectActiveDesktopHost([tieB, tieA])?.machineId).toBe('m-a');
   });
 
   it('resolveExecutionTargetStatus handles cloud_only by always returning cloudSandboxStatus', () => {

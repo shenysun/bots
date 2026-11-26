@@ -1,0 +1,394 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ApprovalCoordinator,
+  classifyToolApprovalCategory,
+  summarizeApprovalToolCall,
+} from '../src/execution/approval-coordinator.js';
+import { ExecutionTargetError } from '../src/execution/types.js';
+
+describe('ApprovalCoordinator', () => {
+  it('classifies Desktop Host tools into risk categories and exempts read-only tools', () => {
+    expect(classifyToolApprovalCategory('read_file')).toBeNull();
+    expect(classifyToolApprovalCategory('list_directory')).toBeNull();
+    expect(classifyToolApprovalCategory('find_files')).toBeNull();
+    expect(classifyToolApprovalCategory('search_content')).toBeNull();
+    expect(classifyToolApprovalCategory('write_file')).toBe('file_write');
+    expect(classifyToolApprovalCategory('edit_file')).toBe('file_write');
+    expect(classifyToolApprovalCategory('shell')).toBe('shell');
+  });
+
+  it('summarizes approval tool calls cleanly', () => {
+    expect(summarizeApprovalToolCall('shell', { command: 'rm -rf ./tmp' })).toContain('rm -rf ./tmp');
+    expect(summarizeApprovalToolCall('write_file', { path: 'src/index.ts', content: 'hi' })).toContain('src/index.ts');
+    expect(summarizeApprovalToolCall('edit_file', { path: 'README.md', oldText: 'a', newText: 'b' })).toContain('README.md');
+  });
+
+  it('suspends on risky tools and handles allow_once without granting thread exemption', async () => {
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    const events: Array<{ type: string; approvalId: string; outcome?: string }> = [];
+
+    const firstPromise = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'ls -la' },
+      onRequested: (ev) => events.push({ type: 'requested', approvalId: ev.approvalId }),
+      onResolved: (ev) => events.push({ type: 'resolved', approvalId: ev.approvalId, outcome: ev.outcome }),
+    });
+
+    expect(coordinator.pendingCount).toBe(1);
+    const firstId = events[0]!.approvalId;
+
+    const resolved = coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId: firstId,
+      decision: 'allow_once',
+    });
+    expect(resolved).toEqual({ resolved: true, approvalId: firstId, outcome: 'allow_once' });
+    await expect(firstPromise).resolves.toBeUndefined();
+    expect(coordinator.pendingCount).toBe(0);
+    expect(events[1]).toEqual({ type: 'resolved', approvalId: firstId, outcome: 'allow_once' });
+
+    // Second shell call still requires approval
+    const secondPromise = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'pwd' },
+      onRequested: (ev) => events.push({ type: 'requested', approvalId: ev.approvalId }),
+      onResolved: (ev) => events.push({ type: 'resolved', approvalId: ev.approvalId, outcome: ev.outcome }),
+    });
+    expect(coordinator.pendingCount).toBe(1);
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId: events[2]!.approvalId,
+      decision: 'allow_once',
+    });
+    await expect(secondPromise).resolves.toBeUndefined();
+    coordinator.dispose();
+  });
+
+  it('grants scoped thread-level category exemption for allow_for_thread', async () => {
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    const requestedIds: string[] = [];
+
+    const first = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'write_file',
+      args: { path: 'a.txt', content: '1' },
+      onRequested: (ev) => requestedIds.push(ev.approvalId),
+    });
+
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId: requestedIds[0]!,
+      decision: 'allow_for_thread',
+    });
+    await expect(first).resolves.toBeUndefined();
+
+    // Same thread, same machine, same category (edit_file -> file_write): auto-approved
+    await expect(
+      coordinator.requestApproval({
+        userId: 'u-1',
+        threadId: 't-1',
+        runId: 'r-1',
+        machineId: 'm-1',
+        machineLabel: 'MacBook Pro',
+        tool: 'edit_file',
+        args: { path: 'a.txt', oldText: '1', newText: '2' },
+        onRequested: (ev) => requestedIds.push(ev.approvalId),
+      }),
+    ).resolves.toBeUndefined();
+    expect(requestedIds).toHaveLength(1);
+
+    // Different category (shell) still prompts
+    const shellReq = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'echo hi' },
+      onRequested: (ev) => requestedIds.push(ev.approvalId),
+    });
+    expect(requestedIds).toHaveLength(2);
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId: requestedIds[1]!,
+      decision: 'allow_once',
+    });
+    await expect(shellReq).resolves.toBeUndefined();
+    coordinator.dispose();
+  });
+
+  it('rejects with APPROVAL_DENIED on deny and enforces ownership + idempotency', async () => {
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    let capturedId = '';
+
+    const pending = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'rm -rf /tmp/test' },
+      onRequested: (ev) => {
+        capturedId = ev.approvalId;
+      },
+    });
+
+    // Wrong user cannot resolve
+    const wrongUser = coordinator.resolveApproval({
+      userId: 'u-other',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId: capturedId,
+      decision: 'allow_once',
+    });
+    expect(wrongUser).toEqual({ resolved: false, approvalId: capturedId });
+    expect(coordinator.pendingCount).toBe(1);
+
+    // Owner denies
+    const firstDeny = coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId: capturedId,
+      decision: 'deny',
+    });
+    expect(firstDeny).toEqual({ resolved: true, approvalId: capturedId, outcome: 'deny' });
+
+    await expect(pending).rejects.toMatchObject({
+      name: 'ExecutionTargetError',
+      code: 'APPROVAL_DENIED',
+    } satisfies Partial<ExecutionTargetError>);
+
+    // Second resolve is idempotent
+    const secondResolve = coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId: capturedId,
+      decision: 'allow_once',
+    });
+    expect(secondResolve).toEqual({ resolved: false, approvalId: capturedId, outcome: 'deny' });
+    coordinator.dispose();
+  });
+
+  it('rejects with APPROVAL_TIMEOUT when approval expires', async () => {
+    const coordinator = new ApprovalCoordinator({
+      approvalTimeoutMs: 30,
+      now: () => 1_700_000_000_000,
+    });
+    const outcomes: string[] = [];
+
+    const pending = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'sleep 1' },
+      onResolved: (ev) => outcomes.push(ev.outcome),
+    });
+
+    await expect(pending).rejects.toMatchObject({
+      name: 'ExecutionTargetError',
+      code: 'APPROVAL_TIMEOUT',
+    });
+    expect(outcomes).toEqual(['timed_out']);
+    expect(coordinator.pendingCount).toBe(0);
+    coordinator.dispose();
+  });
+
+  it('cancels pending approvals on AbortSignal and invalidates exemptions on machine/thread invalidation', async () => {
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    const controller = new AbortController();
+    const outcomes: string[] = [];
+    let approvalId = '';
+
+    const abortedPending = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'echo 1' },
+      signal: controller.signal,
+      onResolved: (ev) => outcomes.push(ev.outcome),
+    });
+    controller.abort();
+    await expect(abortedPending).rejects.toMatchObject({
+      name: 'ExecutionTargetError',
+      code: 'EXECUTION_ERROR',
+    });
+    expect(outcomes).toEqual(['cancelled']);
+
+    // Grant exemption then invalidate machine
+    const grantReq = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'write_file',
+      args: { path: 'a.txt', content: 'x' },
+      onRequested: (ev) => {
+        approvalId = ev.approvalId;
+      },
+    });
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId,
+      decision: 'allow_for_thread',
+    });
+    await grantReq;
+    expect(coordinator.hasThreadExemption('u-1', 't-1', 'm-1', 'file_write')).toBe(true);
+
+    const pendingBeforeDisconnect = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'ls' },
+    });
+    coordinator.invalidateMachine('u-1', 'm-1', 'Machine disconnected');
+    await expect(pendingBeforeDisconnect).rejects.toMatchObject({
+      name: 'ExecutionTargetError',
+      code: 'SANDBOX_UNAVAILABLE',
+    });
+    expect(coordinator.hasThreadExemption('u-1', 't-1', 'm-1', 'file_write')).toBe(false);
+
+    // Grant on t-2 and invalidateThread
+    const t2Req = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-2',
+      runId: 'r-2',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'ls' },
+      onRequested: (ev) => {
+        approvalId = ev.approvalId;
+      },
+    });
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-2',
+      runId: 'r-2',
+      approvalId,
+      decision: 'allow_for_thread',
+    });
+    await t2Req;
+    expect(coordinator.hasThreadExemption('u-1', 't-2', 'm-1', 'shell')).toBe(true);
+    coordinator.invalidateThread('u-1', 't-2', 'Thread deleted');
+    expect(coordinator.hasThreadExemption('u-1', 't-2', 'm-1', 'shell')).toBe(false);
+
+    coordinator.dispose();
+  });
+
+  it('enforces ownership on settledOutcomes, truncates huge input previews, strips control/BiDi chars, and cleans up if onRequested throws', async () => {
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    let capturedId = '';
+    let capturedSummary = '';
+    let capturedInput: Record<string, unknown> = {};
+
+    const pending = coordinator.requestApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'write_file',
+      args: {
+        path: 'src/‮secret\nfile.txt',
+        content: 'A'.repeat(20_000),
+      },
+      onRequested: (ev) => {
+        capturedId = ev.approvalId;
+        capturedSummary = ev.summary;
+        capturedInput = ev.input;
+      },
+    });
+
+    expect(capturedSummary).toBe('write_file src/ secret file.txt');
+    expect(JSON.stringify(capturedInput).length).toBeLessThanOrEqual(4_096);
+    expect(String(capturedInput.content)).toContain('[truncated');
+
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      threadId: 't-1',
+      runId: 'r-1',
+      approvalId: capturedId,
+      decision: 'allow_once',
+    });
+    await pending;
+
+    // Another user must NOT learn the settled outcome of u-1's approvalId.
+    expect(
+      coordinator.resolveApproval({
+        userId: 'u-2',
+        threadId: 't-1',
+        runId: 'r-1',
+        approvalId: capturedId,
+        decision: 'deny',
+      }),
+    ).toEqual({ resolved: false, approvalId: capturedId });
+
+    // Same owner gets idempotent settled outcome.
+    expect(
+      coordinator.resolveApproval({
+        userId: 'u-1',
+        threadId: 't-1',
+        runId: 'r-1',
+        approvalId: capturedId,
+        decision: 'deny',
+      }),
+    ).toEqual({ resolved: false, approvalId: capturedId, outcome: 'allow_once' });
+
+    // Synchronous throw in onRequested must not leak pending entries or timers.
+    await expect(
+      coordinator.requestApproval({
+        userId: 'u-1',
+        threadId: 't-1',
+        runId: 'r-1',
+        machineId: 'm-1',
+        machineLabel: 'MacBook Pro',
+        tool: 'shell',
+        args: { command: 'echo boom' },
+        onRequested: () => {
+          throw new Error('sink exploded');
+        },
+      }),
+    ).rejects.toThrow('sink exploded');
+    expect(coordinator.pendingCount).toBe(0);
+
+    coordinator.dispose();
+  });
+});

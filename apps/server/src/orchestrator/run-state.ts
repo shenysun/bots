@@ -75,6 +75,18 @@ export function applyRunEvent(
         ...projection,
         toolCalls: [...projection.toolCalls, toRunningToolCall(event)],
       };
+    case 'tool_approval_requested':
+      return {
+        ...projection,
+        toolCalls: applyApprovalRequested(projection.toolCalls, event),
+      };
+    case 'tool_approval_resolved':
+      return {
+        ...projection,
+        toolCalls: projection.toolCalls.map((toolCall) =>
+          applyApprovalResolved(toolCall, event),
+        ),
+      };
     case 'tool_completed':
       return {
         ...projection,
@@ -123,6 +135,34 @@ export function toRunEnvelope(
           ...(event.input !== undefined ? { input: event.input } : {}),
         },
       };
+    case 'tool_approval_requested':
+      return {
+        event: 'chat.tool.approval.requested',
+        payload: {
+          threadId,
+          runId,
+          toolCallId: event.toolCallId,
+          approvalId: event.approvalId,
+          category: event.category,
+          machineId: event.machineId,
+          machineLabel: event.machineLabel,
+          toolName: event.toolName,
+          summary: event.summary,
+          ...(event.input !== undefined ? { input: event.input } : {}),
+          expiresAt: event.expiresAt,
+        },
+      };
+    case 'tool_approval_resolved':
+      return {
+        event: 'chat.tool.approval.resolved',
+        payload: {
+          threadId,
+          runId,
+          toolCallId: event.toolCallId,
+          approvalId: event.approvalId,
+          outcome: event.outcome,
+        },
+      };
     case 'tool_completed':
       return {
         event: 'chat.tool.completed',
@@ -139,15 +179,22 @@ export function toRunEnvelope(
   }
 }
 
-/** Marks the tool calls that were still running when their run was stopped. */
+/** Marks the tool calls that were still running or awaiting approval when stopped. */
 export function stopRunningToolCalls(
   toolCalls: readonly ToolCallProjection[],
 ): ToolCallProjection[] {
-  return toolCalls.map((toolCall) =>
-    toolCall.status === 'running'
-      ? { ...toolCall, status: 'cancelled' }
-      : toolCall,
-  );
+  return toolCalls.map((toolCall) => {
+    if (toolCall.status !== 'running' && toolCall.status !== 'awaiting_approval') {
+      return toolCall;
+    }
+    return {
+      ...toolCall,
+      status: 'cancelled',
+      ...(toolCall.approval && !toolCall.approval.outcome
+        ? { approval: { ...toolCall.approval, outcome: 'cancelled' } }
+        : {}),
+    };
+  });
 }
 
 export function toAssistantMessage(
@@ -173,6 +220,78 @@ type ToolCompletedEvent = Extract<
   InferenceStreamEvent,
   { type: 'tool_completed' }
 >;
+
+type ToolApprovalRequestedEvent = Extract<
+  InferenceStreamEvent,
+  { type: 'tool_approval_requested' }
+>;
+type ToolApprovalResolvedEvent = Extract<
+  InferenceStreamEvent,
+  { type: 'tool_approval_resolved' }
+>;
+
+function applyApprovalRequested(
+  toolCalls: readonly ToolCallProjection[],
+  event: ToolApprovalRequestedEvent,
+): ToolCallProjection[] {
+  const approval = {
+    approvalId: event.approvalId,
+    category: event.category,
+    machineId: event.machineId,
+    machineLabel: event.machineLabel,
+    toolName: event.toolName,
+    summary: event.summary,
+    expiresAt: event.expiresAt,
+  };
+  const found = toolCalls.some((tc) => tc.id === event.toolCallId);
+  if (found) {
+    return toolCalls.map((tc) =>
+      tc.id === event.toolCallId
+        ? { ...tc, status: 'awaiting_approval', approval }
+        : tc,
+    );
+  }
+  return [
+    ...toolCalls,
+    {
+      id: event.toolCallId,
+      name: event.toolName,
+      status: 'awaiting_approval',
+      summary: event.summary,
+      ...(event.input !== undefined ? { input: event.input } : {}),
+      approval,
+    },
+  ];
+}
+
+function statusForApprovalOutcome(
+  outcome: ToolApprovalResolvedEvent['outcome'],
+): ToolCallProjection['status'] {
+  if (outcome === 'allow_once' || outcome === 'allow_for_thread') {
+    return 'running';
+  }
+  return outcome === 'cancelled' ? 'cancelled' : 'error';
+}
+
+function applyApprovalResolved(
+  toolCall: ToolCallProjection,
+  event: ToolApprovalResolvedEvent,
+): ToolCallProjection {
+  if (toolCall.id !== event.toolCallId || !toolCall.approval) {
+    return toolCall;
+  }
+  return {
+    ...toolCall,
+    status:
+      toolCall.status === 'awaiting_approval'
+        ? statusForApprovalOutcome(event.outcome)
+        : toolCall.status,
+    approval: {
+      ...toolCall.approval,
+      outcome: event.outcome,
+    },
+  };
+}
 
 function toRunningToolCall(event: ToolStartedEvent): ToolCallProjection {
   return {

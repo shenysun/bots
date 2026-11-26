@@ -96,12 +96,53 @@ export const ThreadDtoSchema = z.object({
 
 export type ThreadDto = z.infer<typeof ThreadDtoSchema>;
 
+export const ExecutionApprovalCategorySchema = z.enum([
+  'file_write',
+  'shell',
+]);
+export type ExecutionApprovalCategory = z.infer<
+  typeof ExecutionApprovalCategorySchema
+>;
+
+export const ExecutionApprovalDecisionSchema = z.enum([
+  'allow_once',
+  'allow_for_thread',
+  'deny',
+]);
+export type ExecutionApprovalDecision = z.infer<
+  typeof ExecutionApprovalDecisionSchema
+>;
+
+export const ExecutionApprovalOutcomeSchema = z.enum([
+  'allow_once',
+  'allow_for_thread',
+  'deny',
+  'timed_out',
+  'cancelled',
+]);
+export type ExecutionApprovalOutcome = z.infer<
+  typeof ExecutionApprovalOutcomeSchema
+>;
+
+export const ToolApprovalMetadataSchema = z.object({
+  approvalId: z.string().min(1),
+  category: ExecutionApprovalCategorySchema,
+  machineId: z.string().min(1),
+  machineLabel: z.string().min(1),
+  toolName: z.string().min(1),
+  summary: z.string(),
+  expiresAt: z.string(),
+  outcome: ExecutionApprovalOutcomeSchema.optional(),
+});
+export type ToolApprovalMetadata = z.infer<typeof ToolApprovalMetadataSchema>;
+
 /**
  * `cancelled` marks a tool call that was still running when its chat run was
  * stopped.
  */
 export const ToolCallStatusSchema = z.enum([
   'running',
+  'awaiting_approval',
   'completed',
   'error',
   'cancelled',
@@ -116,6 +157,7 @@ export const ToolCallProjectionSchema = z.object({
   input: z.unknown().optional(),
   output: z.unknown().optional(),
   isError: z.boolean().optional(),
+  approval: ToolApprovalMetadataSchema.optional(),
 });
 
 export type ToolCallProjection = z.infer<typeof ToolCallProjectionSchema>;

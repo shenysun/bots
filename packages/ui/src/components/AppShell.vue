@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { ClientState } from '@bots/client-core';
+import type { ExecutionApprovalDecision } from '@bots/protocol';
 import ChatStage from './ChatStage.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
 import SidebarContent from './SidebarContent.vue';
@@ -8,6 +9,7 @@ import SidebarContent from './SidebarContent.vue';
 const props = defineProps<{
   state: ClientState;
   machineError?: string | null;
+  pendingApprovalIds?: Readonly<Record<string, boolean>>;
 }>();
 
 const emit = defineEmits<{
@@ -17,6 +19,14 @@ const emit = defineEmits<{
   deleteThread: [threadId: string];
   sendMessage: [threadId: string, content: string];
   stopRun: [threadId: string];
+  resolveApproval: [
+    payload: {
+      threadId: string;
+      runId: string;
+      approvalId: string;
+      decision: ExecutionApprovalDecision;
+    },
+  ];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
   logout: [];
@@ -76,6 +86,18 @@ function handleSendMessage(content: string): void {
 function handleStopRun(): void {
   if (!props.state.selectedThreadId) return;
   emit('stopRun', props.state.selectedThreadId);
+}
+
+function handleResolveApproval(payload: {
+  runId: string;
+  approvalId: string;
+  decision: ExecutionApprovalDecision;
+}): void {
+  if (!props.state.selectedThreadId) return;
+  emit('resolveApproval', {
+    threadId: props.state.selectedThreadId,
+    ...payload,
+  });
 }
 </script>
 
@@ -196,9 +218,11 @@ function handleStopRun(): void {
         :active-run="activeRun"
         :chat-error="activeChatError"
         :ws-status="props.state.wsStatus"
+        :pending-approval-ids="props.pendingApprovalIds"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
         @create-thread="handleCreateThread"
+        @resolve-approval="handleResolveApproval"
       />
     </main>
 

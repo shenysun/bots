@@ -1,3 +1,4 @@
+import type { MachineApprovalRequestedFrame } from '@bots/protocol';
 import type {
   MachineBridgeSnapshot,
   MachineBridgeStatus,
@@ -7,6 +8,7 @@ export interface DesktopWindowAdapter {
   isDestroyed(): boolean;
   isMinimized(): boolean;
   isVisible(): boolean;
+  isFocused?(): boolean;
   show(): void;
   hide(): void;
   restore(): void;
@@ -50,12 +52,38 @@ export interface MachineBridgeControllerLike {
   dispose(): void;
 }
 
+export interface DesktopNotificationAdapter {
+  show(options: {
+    readonly title: string;
+    readonly body: string;
+    readonly onClick?: () => void;
+  }): void;
+}
+
 export interface DesktopLifecycleControllerOptions {
   readonly app: DesktopAppAdapter;
   readonly onReadySetup?: () => void | Promise<void>;
   readonly createMainWindow: () => Promise<DesktopWindowAdapter>;
   readonly createTray: () => DesktopTrayAdapter;
   readonly machineBridge?: MachineBridgeControllerLike;
+  readonly notification?: DesktopNotificationAdapter;
+}
+
+const MAX_NOTIFICATION_BODY_CHARS = 120;
+const MAX_SEEN_APPROVAL_IDS = 200;
+const NOTIFICATION_CONTROL_AND_BIDI_RE =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001F\u007F‎‏‪-‮⁦-⁩]/g;
+
+function sanitizeNotificationBody(raw: string): string {
+  const cleaned = raw
+    .replace(NOTIFICATION_CONTROL_AND_BIDI_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= MAX_NOTIFICATION_BODY_CHARS) {
+    return cleaned;
+  }
+  return `${cleaned.slice(0, MAX_NOTIFICATION_BODY_CHARS - 3)}...`;
 }
 
 function formatBridgeStatusLabel(status: MachineBridgeStatus): string {
@@ -77,11 +105,13 @@ export class DesktopLifecycleController {
   private readonly createMainWindow: () => Promise<DesktopWindowAdapter>;
   private readonly createTray: () => DesktopTrayAdapter;
   private readonly machineBridge?: MachineBridgeControllerLike;
+  private readonly notification?: DesktopNotificationAdapter;
   private mainWindow: DesktopWindowAdapter | null = null;
   private windowCreationPromise: Promise<DesktopWindowAdapter> | null = null;
   private tray: DesktopTrayAdapter | null = null;
   private unsubscribeBridge: (() => void) | null = null;
   private isQuitting = false;
+  private readonly notifiedApprovalIds = new Set<string>();
 
   constructor(options: DesktopLifecycleControllerOptions) {
     this.app = options.app;
@@ -89,6 +119,7 @@ export class DesktopLifecycleController {
     this.createMainWindow = options.createMainWindow;
     this.createTray = options.createTray;
     this.machineBridge = options.machineBridge;
+    this.notification = options.notification;
   }
 
   start(): boolean {
@@ -145,6 +176,56 @@ export class DesktopLifecycleController {
   notifySessionCleared(): void {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.sendSessionCleared?.();
+    }
+  }
+
+  notifyApprovalRequested(
+    frame: Pick<
+      MachineApprovalRequestedFrame,
+      'approvalId' | 'toolName' | 'category' | 'summary'
+    >,
+  ): void {
+    if (!this.notification || this.isMainWindowForeground()) {
+      return;
+    }
+    if (this.notifiedApprovalIds.has(frame.approvalId)) {
+      return;
+    }
+    this.rememberNotifiedApprovalId(frame.approvalId);
+
+    const title =
+      frame.category === 'shell'
+        ? 'Approval required: Shell command'
+        : 'Approval required: File write';
+    this.notification.show({
+      title,
+      body: sanitizeNotificationBody(frame.summary),
+      onClick: () => {
+        void this.showOrCreateMainWindow().catch((error) => {
+          console.error(
+            'Failed to open main window from approval notification:',
+            error,
+          );
+        });
+      },
+    });
+  }
+
+  private isMainWindowForeground(): boolean {
+    const win = this.mainWindow;
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) {
+      return false;
+    }
+    return win.isFocused?.() ?? true;
+  }
+
+  private rememberNotifiedApprovalId(approvalId: string): void {
+    this.notifiedApprovalIds.add(approvalId);
+    if (this.notifiedApprovalIds.size > MAX_SEEN_APPROVAL_IDS) {
+      const oldest = this.notifiedApprovalIds.values().next().value;
+      if (oldest !== undefined) {
+        this.notifiedApprovalIds.delete(oldest);
+      }
     }
   }
 

@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { ThreadMessageDto } from '@bots/protocol';
+import type { ThreadMessageDto, ToolCallProjection } from '@bots/protocol';
+import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
+import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
 import type {
   ExecutionTargetRouter,
   ResolvedExecutionTarget,
 } from '../execution/execution-target-router.js';
+import type { MachineRegistry } from '../ws/machine-registry.js';
 import {
   createExecutionTargetMcpServer,
   createExecutionTargetToolDispatcher,
@@ -38,6 +41,8 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly model: string;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
+  readonly approvalCoordinator?: ApprovalCoordinator;
+  readonly machineRegistry?: MachineRegistry;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -53,6 +58,95 @@ export type TurnResult =
   | WithRun<Extract<StreamOutcome, { kind: 'completed' }>, OpenedRun>
   | WithRun<Extract<StreamOutcome, { kind: 'cancelled' }>, OpenedRun>
   | WithRun<Extract<StreamOutcome, { kind: 'failed' }>, ActiveRun>;
+
+interface LiveApprovalSink {
+  getToolCalls(): readonly ToolCallProjection[];
+  emit(event: InferenceStreamEvent): void;
+}
+
+function findMatchingToolCallId(
+  toolCalls: readonly ToolCallProjection[],
+  toolName: string,
+  fallbackId: string,
+): string {
+  const mcpName = `mcp__execution_target__${toolName}`;
+  for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
+    const tc = toolCalls[i]!;
+    if (tc.status === 'running' && (tc.name === mcpName || tc.name === toolName)) {
+      return tc.id;
+    }
+  }
+  return fallbackId;
+}
+
+function buildApprovalGate(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+  getTargetMeta: () => { machineId?: string; machineLabel?: string },
+): DesktopHostExecutionTargetOptions['approvalGate'] | undefined {
+  const coordinator = deps.approvalCoordinator;
+  if (!coordinator) {
+    return undefined;
+  }
+  const toolCallIdByApprovalId = new Map<string, string>();
+  return async ({ tool, args, signal }) => {
+    const meta = getTargetMeta();
+    const label = meta.machineLabel ?? 'Desktop Host';
+    const machineId = meta.machineId ?? 'unknown';
+    await coordinator.requestApproval({
+      userId: run.userId,
+      threadId: run.threadId,
+      runId: run.runId,
+      machineId,
+      machineLabel: label,
+      tool,
+      args,
+      signal,
+      onRequested: (notice) => {
+        const toolCallId = findMatchingToolCallId(
+          sink.getToolCalls(),
+          notice.tool,
+          notice.approvalId,
+        );
+        toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
+        sink.emit({
+          type: 'tool_approval_requested',
+          toolCallId,
+          approvalId: notice.approvalId,
+          category: notice.category,
+          machineId: notice.machineId,
+          machineLabel: notice.machineLabel,
+          toolName: notice.tool,
+          summary: notice.summary,
+          input: notice.input,
+          expiresAt: notice.expiresAt,
+        });
+        deps.machineRegistry?.sendToMachine(notice.userId, notice.machineId, {
+          type: 'machine.approval.requested',
+          approvalId: notice.approvalId,
+          threadId: notice.threadId,
+          runId: notice.runId,
+          toolName: notice.tool,
+          category: notice.category,
+          summary: notice.summary,
+          expiresAt: notice.expiresAt,
+        });
+      },
+      onResolved: (notice) => {
+        const toolCallId =
+          toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
+        toolCallIdByApprovalId.delete(notice.approvalId);
+        sink.emit({
+          type: 'tool_approval_resolved',
+          toolCallId,
+          approvalId: notice.approvalId,
+          outcome: notice.outcome,
+        });
+      },
+    });
+  };
+}
 
 /** What a turn reports to its orchestrator as it goes. */
 export interface RunTurnSinks {
@@ -75,10 +169,38 @@ export async function streamRunTurn(
   sinks: RunTurnSinks,
 ): Promise<TurnResult> {
   const mutatedBotIds = new Set<string>();
+  let latestRun: OpenedRun | null = null;
+  const liveSink: LiveApprovalSink = {
+    getToolCalls: () => latestRun?.projection.toolCalls ?? [],
+    emit: (event) => {
+      if (latestRun) {
+        latestRun = sinks.onEvent(latestRun, event);
+      }
+    },
+  };
   try {
-    const opened = await openRun(run, deps);
+    const opened = await openRun(run, deps, liveSink);
+    latestRun = opened;
     sinks.onOpen(opened);
-    return await pumpTurn(opened, deps, sinks.onEvent, mutatedBotIds);
+    return await pumpTurn(
+      opened,
+      deps,
+      (current, event) => {
+        const next = sinks.onEvent(current, event);
+        latestRun = next;
+        return next;
+      },
+      (sdkSessionId) => {
+        const current = latestRun ?? opened;
+        latestRun =
+          current.sdkSessionId === sdkSessionId
+            ? current
+            : { ...current, sdkSessionId };
+        return latestRun;
+      },
+      mutatedBotIds,
+      () => latestRun ?? opened,
+    );
   } catch (error) {
     return { kind: 'failed', run, error, mutatedBotIds };
   }
@@ -87,13 +209,23 @@ export async function streamRunTurn(
 async function resolveTurnExecutionTarget(
   run: ActiveRun,
   deps: RunTurnDeps,
+  sink: LiveApprovalSink,
 ): Promise<ResolvedExecutionTarget | null> {
   if (deps.executionTargetRouter) {
-    return deps.executionTargetRouter.resolveForTurn({
+    let resolvedMeta: { machineId?: string; machineLabel?: string } = {};
+    const target = await deps.executionTargetRouter.resolveForTurn({
       userId: run.userId,
       bot: run.bot,
       signal: run.controller.signal,
+      approvalGate: buildApprovalGate(run, deps, sink, () => resolvedMeta),
     });
+    if (target) {
+      resolvedMeta = {
+        machineId: target.machineId,
+        machineLabel: target.machineLabel,
+      };
+    }
+    return target;
   }
   if (
     run.bot.executionEnabled &&
@@ -115,8 +247,16 @@ async function resolveTurnExecutionTarget(
  * Takes the Thread's lease and notes where the turn's own transcript entries
  * start.
  */
-async function openRun(run: ActiveRun, deps: RunTurnDeps): Promise<OpenedRun> {
-  const resolvedExecutionTarget = await resolveTurnExecutionTarget(run, deps);
+async function openRun(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): Promise<OpenedRun> {
+  const resolvedExecutionTarget = await resolveTurnExecutionTarget(
+    run,
+    deps,
+    sink,
+  );
   const lease = await deps.leases.acquire(
     run.threadId,
     run.sdkSessionId,
@@ -139,22 +279,19 @@ async function openRun(run: ActiveRun, deps: RunTurnDeps): Promise<OpenedRun> {
   };
 }
 
-async function pumpTurn(
-  initial: OpenedRun,
+function buildTurnRunnerInput(
+  run: OpenedRun,
   deps: RunTurnDeps,
-  onEvent: RunTurnSinks['onEvent'],
   mutatedBotIds: Set<string>,
-): Promise<TurnResult> {
-  let run = initial;
-  let completedMessage: ThreadMessageDto | null = null;
+) {
   const selfConfigCtx = {
     userId: run.userId,
     currentBotId: run.bot.id,
     repository: deps.repository,
     registry: deps.registry,
-    onBotMutated: (mutatedBotId: string) => {
+    onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
-      void deps.executionTargetRouter?.broadcastStatus(run.userId);
+      await deps.executionTargetRouter?.broadcastStatus(run.userId);
     },
   };
   const executionTargetCtx = run.resolvedExecutionTarget
@@ -163,53 +300,72 @@ async function pumpTurn(
         target: run.resolvedExecutionTarget.target,
       }
     : null;
+  return {
+    threadId: run.threadId,
+    bot: run.bot,
+    userMessage: run.prompt,
+    systemPrompt: run.systemPrompt,
+    model: deps.model,
+    resumeSessionId: run.sdkSessionId,
+    claudeConfigDir: run.claudeConfigDir,
+    sessionStore: deps.sessionStore,
+    signal: run.controller.signal,
+    disallowedTools: computeDisallowedTools(
+      run.bot.webSearchEnabled,
+      Boolean(executionTargetCtx),
+    ),
+    allowedTools: computeAllowedTools(
+      run.bot.webSearchEnabled,
+      Boolean(executionTargetCtx),
+    ),
+    selfConfigMcpServer: createSelfConfigMcpServer(selfConfigCtx),
+    selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),
+    ...(executionTargetCtx
+      ? {
+          executionTargetMcpServer:
+            createExecutionTargetMcpServer(executionTargetCtx),
+          executionTargetTools:
+            createExecutionTargetToolDispatcher(executionTargetCtx),
+        }
+      : {}),
+  };
+}
+
+async function pumpTurn(
+  initial: OpenedRun,
+  deps: RunTurnDeps,
+  onEvent: RunTurnSinks['onEvent'],
+  onSessionBound: (sdkSessionId: string) => OpenedRun,
+  mutatedBotIds: Set<string>,
+  getLatestRun: () => OpenedRun,
+): Promise<TurnResult> {
+  let run = initial;
+  let completedMessage: ThreadMessageDto | null = null;
 
   try {
-    const stream = deps.runner.runTurn({
-      threadId: run.threadId,
-      bot: run.bot,
-      userMessage: run.prompt,
-      systemPrompt: run.systemPrompt,
-      model: deps.model,
-      resumeSessionId: run.sdkSessionId,
-      claudeConfigDir: run.claudeConfigDir,
-      sessionStore: deps.sessionStore,
-      signal: run.controller.signal,
-      disallowedTools: computeDisallowedTools(
-        run.bot.webSearchEnabled,
-        Boolean(executionTargetCtx),
-      ),
-      allowedTools: computeAllowedTools(
-        run.bot.webSearchEnabled,
-        Boolean(executionTargetCtx),
-      ),
-      selfConfigMcpServer: createSelfConfigMcpServer(selfConfigCtx),
-      selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),
-      ...(executionTargetCtx
-        ? {
-            executionTargetMcpServer:
-              createExecutionTargetMcpServer(executionTargetCtx),
-            executionTargetTools:
-              createExecutionTargetToolDispatcher(executionTargetCtx),
-          }
-        : {}),
-    });
+    const stream = deps.runner.runTurn(
+      buildTurnRunnerInput(run, deps, mutatedBotIds),
+    );
     for await (const event of stream) {
+      run = getLatestRun();
       if (event.type === 'completed') {
         completedMessage = event.message;
       } else if (event.type === 'session_id') {
-        run = await bindSession(run, event.sessionId, deps);
+        await bindSession(run, event.sessionId, deps);
+        run = onSessionBound(event.sessionId);
       } else {
         run = onEvent(run, event);
       }
     }
   } catch (error) {
+    run = getLatestRun();
     // A stop aborts the stream, which surfaces as an error: it is a cancel.
     return run.controller.signal.aborted
       ? { kind: 'cancelled', run, mutatedBotIds }
       : { kind: 'failed', run, error, mutatedBotIds };
   }
 
+  run = getLatestRun();
   if (run.controller.signal.aborted) {
     return { kind: 'cancelled', run, mutatedBotIds };
   }

@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue';
 import type { ActiveThreadRun, WsConnectionStatus } from '@bots/client-core';
-import type { BotDto, ThreadDto, ThreadMessageDto } from '@bots/protocol';
+import type {
+  BotDto,
+  ExecutionApprovalDecision,
+  ThreadDto,
+  ThreadMessageDto,
+} from '@bots/protocol';
 import ToolCallCapsule from './ToolCallCapsule.vue';
 
 const props = defineProps<{
@@ -11,12 +16,20 @@ const props = defineProps<{
   activeRun?: ActiveThreadRun;
   chatError?: string | null;
   wsStatus: WsConnectionStatus;
+  pendingApprovalIds?: Readonly<Record<string, boolean>>;
 }>();
 
 const emit = defineEmits<{
   sendMessage: [content: string];
   stopRun: [];
   createThread: [];
+  resolveApproval: [
+    payload: {
+      runId: string;
+      approvalId: string;
+      decision: ExecutionApprovalDecision;
+    },
+  ];
 }>();
 
 const draft = ref('');
@@ -170,6 +183,15 @@ function handleKeydown(event: KeyboardEvent): void {
             <ToolCallCapsule
               v-if="props.activeRun.toolCalls.length > 0"
               :tool-calls="props.activeRun.toolCalls"
+              :pending-approval-ids="props.pendingApprovalIds"
+              @resolve-approval="
+                (payload) =>
+                  props.activeRun &&
+                  emit('resolveApproval', {
+                    runId: props.activeRun.runId,
+                    ...payload,
+                  })
+              "
             />
 
             <div

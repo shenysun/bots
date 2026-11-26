@@ -1,13 +1,6 @@
-export type ExecutionErrorCode =
-  | 'VALIDATION_ERROR'
-  | 'PATH_ESCAPE'
-  | 'PAYLOAD_TOO_LARGE'
-  | 'TIMEOUT'
-  | 'NOT_FOUND'
-  | 'EDIT_CONFLICT'
-  | 'SANDBOX_EXPIRED'
-  | 'SANDBOX_UNAVAILABLE'
-  | 'EXECUTION_ERROR';
+import type { ExecutionErrorCode } from '@bots/protocol';
+
+export type { ExecutionErrorCode };
 
 export class ExecutionTargetError extends Error {
   constructor(

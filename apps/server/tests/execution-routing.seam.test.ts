@@ -225,8 +225,8 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
     const desktopToolCalls: string[] = [];
     const { server, baseUrl, driver, turns } = await bootTestServer(
       async (input) => {
-        const result = await input.executionTargetTools?.invoke('shell', {
-          command: 'pwd',
+        const result = await input.executionTargetTools?.invoke('read_file', {
+          path: 'README.md',
         });
         return result
           ? `${result.ok ? 'ok' : result.code}:${result.message}`
@@ -291,8 +291,15 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
       defaultCwd: '/Users/alice/projects',
       token: getToken(),
       toolHandler: async (tool, args) => {
-        desktopToolCalls.push(`${tool}:${String(args.command ?? '')}`);
-        return { stdout: '/Users/alice/projects\n', stderr: '', exitCode: 0 };
+        desktopToolCalls.push(`${tool}:${String(args.path ?? '')}`);
+        return {
+          path: String(args.path ?? 'README.md'),
+          content: '/Users/alice/projects\n',
+          totalLines: 1,
+          startLine: 1,
+          endLine: 1,
+          truncated: false,
+        };
       },
     });
     cleanups.push(async () => {
@@ -312,7 +319,7 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
     // 4. Next turn on defaultThread (same thread, auto) hot-swaps lease & preserves sdkSessionId
     await client.sendMessage(defaultThreadId, 'run on desktop');
     await waitFor(() => turns.length === 3);
-    expect(desktopToolCalls).toEqual(['shell:pwd']);
+    expect(desktopToolCalls).toEqual(['read_file:README.md']);
     expect(turns[2]!.input.systemPrompt).toContain(
       '# Execution Workspace (Desktop Host)',
     );
@@ -354,13 +361,13 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
     let secondCallError = '';
 
     const { baseUrl } = await bootTestServer(async (input) => {
-      const first = await input.executionTargetTools?.invoke('shell', {
-        command: 'first',
+      const first = await input.executionTargetTools?.invoke('read_file', {
+        path: 'first.txt',
       });
       releaseSecondToolCall();
       await new Promise((resolve) => setTimeout(resolve, 120));
-      const second = await input.executionTargetTools?.invoke('shell', {
-        command: 'second',
+      const second = await input.executionTargetTools?.invoke('read_file', {
+        path: 'second.txt',
       });
       secondCallError =
         second && !second.ok ? `${second.code}:${second.message}` : '';
@@ -382,7 +389,14 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
       token,
       toolHandler: async () => {
         step += 1;
-        return { stdout: `ok-${step}`, stderr: '', exitCode: 0 };
+        return {
+          path: 'first.txt',
+          content: `ok-${step}`,
+          totalLines: 1,
+          startLine: 1,
+          endLine: 1,
+          truncated: false,
+        };
       },
     });
     cleanups.push(async () => {
@@ -412,7 +426,14 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
       label: 'Fence Mac',
       defaultCwd: '/Users/fence',
       token,
-      toolHandler: async () => ({ stdout: 'new-gen', stderr: '', exitCode: 0 }),
+      toolHandler: async () => ({
+        path: 'second.txt',
+        content: 'new-gen',
+        totalLines: 1,
+        startLine: 1,
+        endLine: 1,
+        truncated: false,
+      }),
     });
     cleanups.push(async () => {
       activeBridge.dispose();

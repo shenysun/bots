@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { DesktopHostDtoSchema, DesktopPlatformSchema } from './domain.js';
+import {
+  DesktopHostDtoSchema,
+  DesktopPlatformSchema,
+  ExecutionApprovalCategorySchema,
+} from './domain.js';
 import {
   EXECUTION_RESULT_MAX_BYTES,
   EXECUTION_TOOL_ARGS_MAX_BYTES,
@@ -265,12 +269,28 @@ export const MachineCancelFrameSchema = z.object({
 
 export type MachineCancelFrame = z.infer<typeof MachineCancelFrameSchema>;
 
+export const MachineApprovalRequestedFrameSchema = z.object({
+  type: z.literal('machine.approval.requested'),
+  approvalId: z.string().min(1).max(128),
+  threadId: z.string().min(1).max(128),
+  runId: z.string().min(1).max(128),
+  toolName: z.string().min(1).max(64),
+  category: ExecutionApprovalCategorySchema,
+  summary: z.string().max(256),
+  expiresAt: z.string().max(64),
+});
+
+export type MachineApprovalRequestedFrame = z.infer<
+  typeof MachineApprovalRequestedFrameSchema
+>;
+
 export const ServerToMachineFrameSchema = z.discriminatedUnion('type', [
   MachineHelloAckFrameSchema,
   MachinePingFrameSchema,
   MachineRemoteUseUpdatedFrameSchema,
   MachineCallFrameSchema,
   MachineCancelFrameSchema,
+  MachineApprovalRequestedFrameSchema,
 ]);
 
 export type ServerToMachineFrame = z.infer<typeof ServerToMachineFrameSchema>;

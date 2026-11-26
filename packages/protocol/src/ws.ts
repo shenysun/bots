@@ -2,6 +2,9 @@ import { z } from 'zod';
 import {
   BotDtoSchema,
   DesktopHostDtoSchema,
+  ExecutionApprovalCategorySchema,
+  ExecutionApprovalDecisionSchema,
+  ExecutionApprovalOutcomeSchema,
   ExecutionTargetStatusSchema,
   ThreadDtoSchema,
   ThreadMessageDtoSchema,
@@ -165,6 +168,19 @@ export const ChatStopResultSchema = z.object({
   stopped: z.boolean(),
 });
 
+export const ChatApprovalResolveParamsSchema = z.object({
+  threadId: z.string().trim().min(1).max(128),
+  runId: z.string().trim().min(1).max(128),
+  approvalId: z.string().trim().min(1).max(128),
+  decision: ExecutionApprovalDecisionSchema,
+});
+
+export const ChatApprovalResolveResultSchema = z.object({
+  resolved: z.boolean(),
+  approvalId: z.string().min(1),
+  outcome: ExecutionApprovalOutcomeSchema.optional(),
+});
+
 /**
  * Attaches a connection to a Thread's run stream. The cursor (`runId` +
  * `afterSeq`) names the last event the caller has already applied. Run-scoped
@@ -308,6 +324,28 @@ export const ChatToolCompletedPayloadSchema = z.object({
   isError: z.boolean().optional(),
 });
 
+export const ChatToolApprovalRequestedPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  toolCallId: z.string().min(1),
+  approvalId: z.string().min(1),
+  category: ExecutionApprovalCategorySchema,
+  machineId: z.string().min(1),
+  machineLabel: z.string().min(1),
+  toolName: z.string().min(1),
+  summary: z.string(),
+  input: z.unknown().optional(),
+  expiresAt: z.string(),
+});
+
+export const ChatToolApprovalResolvedPayloadSchema = z.object({
+  threadId: z.string().min(1),
+  runId: z.string().min(1),
+  toolCallId: z.string().min(1),
+  approvalId: z.string().min(1),
+  outcome: ExecutionApprovalOutcomeSchema,
+});
+
 export const ChatRunCompletedPayloadSchema = z.object({
   threadId: z.string().min(1),
   runId: z.string().min(1),
@@ -379,6 +417,10 @@ export interface WsMethodMap {
     params: z.infer<typeof ChatStopParamsSchema>;
     result: z.infer<typeof ChatStopResultSchema>;
   };
+  'chat.approval.resolve': {
+    params: z.infer<typeof ChatApprovalResolveParamsSchema>;
+    result: z.infer<typeof ChatApprovalResolveResultSchema>;
+  };
   'threads.subscribe': {
     params: z.infer<typeof ThreadsSubscribeParamsSchema>;
     result: z.infer<typeof ThreadsSubscribeResultSchema>;
@@ -400,6 +442,8 @@ export interface WsEventMap {
   'chat.thinking.delta': z.infer<typeof ChatThinkingDeltaPayloadSchema>;
   'chat.text.delta': z.infer<typeof ChatTextDeltaPayloadSchema>;
   'chat.tool.started': z.infer<typeof ChatToolStartedPayloadSchema>;
+  'chat.tool.approval.requested': z.infer<typeof ChatToolApprovalRequestedPayloadSchema>;
+  'chat.tool.approval.resolved': z.infer<typeof ChatToolApprovalResolvedPayloadSchema>;
   'chat.tool.completed': z.infer<typeof ChatToolCompletedPayloadSchema>;
   'chat.run.completed': z.infer<typeof ChatRunCompletedPayloadSchema>;
   'chat.run.cancelled': z.infer<typeof ChatRunCancelledPayloadSchema>;
@@ -414,6 +458,8 @@ export const CHAT_RUN_EVENT_NAMES = [
   'chat.thinking.delta',
   'chat.text.delta',
   'chat.tool.started',
+  'chat.tool.approval.requested',
+  'chat.tool.approval.resolved',
   'chat.tool.completed',
   'chat.run.completed',
   'chat.run.cancelled',

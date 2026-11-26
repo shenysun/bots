@@ -6,8 +6,10 @@ import type {
 } from '@bots/protocol';
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import type { FastifyBaseLogger } from 'fastify';
+import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
+import type { MachineRegistry } from '../ws/machine-registry.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import type { BotsRepository, ThreadRecord } from '../repositories/types.js';
 import { projectTranscriptToMessages } from '../transcript/projection.js';
@@ -87,6 +89,8 @@ export interface ThreadOrchestratorOptions {
   bufferRetentionMs: number;
   cloudSandboxManager?: CloudSandboxManager;
   executionTargetRouter?: ExecutionTargetRouter;
+  approvalCoordinator?: ApprovalCoordinator;
+  machineRegistry?: MachineRegistry;
 }
 
 /**
@@ -116,6 +120,8 @@ export class ThreadOrchestrator {
       leases: this.leases,
       cloudSandboxManager: options.cloudSandboxManager,
       executionTargetRouter: options.executionTargetRouter,
+      approvalCoordinator: options.approvalCoordinator,
+      machineRegistry: options.machineRegistry,
     };
     this.runSource = {
       repository: options.repository,

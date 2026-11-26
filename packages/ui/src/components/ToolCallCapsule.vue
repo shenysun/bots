@@ -1,18 +1,37 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { ToolCallProjection, ToolCallStatus } from '@bots/protocol';
+import type {
+  ExecutionApprovalDecision,
+  ToolCallProjection,
+  ToolCallStatus,
+} from '@bots/protocol';
 
 const props = defineProps<{
   toolCalls: ToolCallProjection[];
+  pendingApprovalIds?: Readonly<Record<string, boolean>>;
+}>();
+
+const emit = defineEmits<{
+  resolveApproval: [
+    payload: { approvalId: string; decision: ExecutionApprovalDecision },
+  ];
 }>();
 
 const isExpanded = ref(false);
+
+const awaitingApprovalTools = computed(() =>
+  props.toolCalls.filter(
+    (tc) => tc.status === 'awaiting_approval' && tc.approval !== undefined,
+  ),
+);
 
 const runningTool = computed(
   () => props.toolCalls.find((tc) => tc.status === 'running') ?? null,
 );
 
-const isRunning = computed(() => runningTool.value !== null);
+const isRunning = computed(
+  () => runningTool.value !== null || awaitingApprovalTools.value.length > 0,
+);
 
 const hasError = computed(() =>
   props.toolCalls.some((tc) => tc.status === 'error'),
@@ -23,6 +42,10 @@ const hasCancelled = computed(() =>
 );
 
 const capsuleLabel = computed(() => {
+  const pending = awaitingApprovalTools.value[0];
+  if (pending) {
+    return `Awaiting approval: ${pending.summary}`;
+  }
   if (runningTool.value) {
     return runningTool.value.summary;
   }
@@ -39,6 +62,7 @@ const capsuleLabel = computed(() => {
 
 const STATUS_TONE: Record<ToolCallStatus, string> = {
   running: 'bg-amber-500/15 text-amber-300',
+  awaiting_approval: 'bg-amber-500/20 text-amber-200',
   completed: 'bg-emerald-500/15 text-emerald-300',
   error: 'bg-rose-500/15 text-rose-300',
   cancelled: 'bg-zinc-500/15 text-zinc-300',
@@ -60,6 +84,20 @@ function formatPayload(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+function isSubmittingApproval(approvalId: string): boolean {
+  return Boolean(props.pendingApprovalIds?.[approvalId]);
+}
+
+function submitDecision(
+  approvalId: string,
+  decision: ExecutionApprovalDecision,
+): void {
+  if (isSubmittingApproval(approvalId)) {
+    return;
+  }
+  emit('resolveApproval', { approvalId, decision });
 }
 </script>
 
@@ -88,6 +126,64 @@ function formatPayload(value: unknown): string {
         <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
       </svg>
     </button>
+
+    <div
+      v-for="tool in awaitingApprovalTools"
+      :key="`approval-${tool.approval!.approvalId}`"
+      data-testid="execution-approval-card"
+      class="mt-2 rounded-xl border border-amber-500/30 bg-amber-950/25 p-3 space-y-2.5 text-xs"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200 shrink-0">
+            {{ tool.approval!.category === 'shell' ? 'Shell' : 'File write' }}
+          </span>
+          <span class="font-medium text-zinc-100 truncate">
+            {{ tool.approval!.machineLabel }}
+          </span>
+        </div>
+        <span class="text-[11px] text-amber-300 shrink-0">Approval required</span>
+      </div>
+
+      <div class="font-mono text-[11px] text-zinc-200 break-all">
+        {{ tool.approval!.summary }}
+      </div>
+
+      <pre
+        v-if="tool.input !== undefined"
+        class="max-h-32 overflow-auto rounded-lg bg-zinc-950/80 p-2 text-[11px] text-zinc-300 font-mono"
+      >{{ formatPayload(tool.input) }}</pre>
+
+      <div class="flex flex-wrap items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          data-testid="approval-allow-once"
+          :disabled="isSubmittingApproval(tool.approval!.approvalId)"
+          class="rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition-colors"
+          @click="submitDecision(tool.approval!.approvalId, 'allow_once')"
+        >
+          Allow once
+        </button>
+        <button
+          type="button"
+          data-testid="approval-allow-thread"
+          :disabled="isSubmittingApproval(tool.approval!.approvalId)"
+          class="rounded-lg border border-amber-400/30 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 transition-colors"
+          @click="submitDecision(tool.approval!.approvalId, 'allow_for_thread')"
+        >
+          Allow for this thread
+        </button>
+        <button
+          type="button"
+          data-testid="approval-deny"
+          :disabled="isSubmittingApproval(tool.approval!.approvalId)"
+          class="rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-rose-950/60 hover:text-rose-200 disabled:opacity-50 transition-colors"
+          @click="submitDecision(tool.approval!.approvalId, 'deny')"
+        >
+          Deny
+        </button>
+      </div>
+    </div>
 
     <div
       v-if="isExpanded"

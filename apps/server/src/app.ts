@@ -4,6 +4,7 @@ import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
 import type { ServerEnv } from './config/env.js';
+import { ApprovalCoordinator } from './execution/approval-coordinator.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
 import { ExecutionTargetRouter } from './execution/execution-target-router.js';
@@ -33,6 +34,7 @@ export interface BuildServerOptions {
   sandboxDriver?: SandboxDriver;
   sandboxClock?: SandboxClock;
   sandboxIdleTimeoutMs?: number;
+  approvalCoordinator?: ApprovalCoordinator;
 }
 
 export interface BotsServerContext {
@@ -40,6 +42,7 @@ export interface BotsServerContext {
   registry: WsConnectionRegistry;
   machineRegistry: MachineRegistry;
   machineCallCoordinator: MachineCallCoordinator;
+  approvalCoordinator: ApprovalCoordinator;
   wsTicketStore: WsTicketStore;
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
@@ -48,20 +51,14 @@ export interface BotsServerContext {
   executionTargetRouter: ExecutionTargetRouter;
 }
 
-export async function buildServer(
+function createExecutionInfra(
   options: BuildServerOptions,
-): Promise<BotsServerContext> {
+  app: FastifyInstance,
+  registry: WsConnectionRegistry,
+  machineRegistry: MachineRegistry,
+  machineCallCoordinator: MachineCallCoordinator,
+) {
   const { env, repository } = options;
-  const wsTicketStore =
-    options.wsTicketStore ?? new WsTicketStore(env.WS_TICKET_TTL_MS);
-  const registry = options.registry ?? new WsConnectionRegistry();
-  const machineRegistry = options.machineRegistry ?? new MachineRegistry();
-  const machineCallCoordinator = new MachineCallCoordinator({
-    repository,
-    machineRegistry,
-  });
-  const sessionStore =
-    options.sessionStore ?? new BotsSessionStore(repository);
   const sandboxDriver =
     options.sandboxDriver ??
     new E2bSandboxDriver({
@@ -80,7 +77,11 @@ export async function buildServer(
     idleTimeoutMs:
       options.sandboxIdleTimeoutMs ?? env.BOTS_SANDBOX_IDLE_TIMEOUT_MS,
     onStatusChange: (userId: string, status: ExecutionTargetStatus) => {
-      void executionTargetRouter?.broadcastStatus(userId, status);
+      void executionTargetRouter
+        ?.broadcastStatus(userId, status)
+        .catch((err: unknown) => {
+          app.log.warn({ err, userId }, 'Failed to broadcast execution target status');
+        });
     },
   });
   executionTargetRouter = new ExecutionTargetRouter({
@@ -90,29 +91,15 @@ export async function buildServer(
     machineCallCoordinator,
     registry,
   });
+  return { cloudSandboxManager, executionTargetRouter };
+}
 
-  const app = Fastify({
-    logger: env.NODE_ENV === 'development',
-  });
-  const orchestrator = new ThreadOrchestrator({
-    repository,
-    sessionStore,
-    runner: inferenceRunnerOf(options),
-    registry,
-    model: env.BOTS_LLM_MODEL,
-    logger: app.log,
-    leaseTtlMs: env.BOTS_THREAD_LEASE_TTL_MS,
-    heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,
-    staleThresholdMs: env.BOTS_RUN_STALE_THRESHOLD_MS,
-    sweepIntervalMs: env.BOTS_RUN_SWEEP_INTERVAL_MS,
-    bufferRetentionMs: env.BOTS_RUN_BUFFER_RETENTION_MS,
-    cloudSandboxManager,
-    executionTargetRouter,
-  });
-  // Before serving traffic, so the runs left `running` by a previous process
-  // cannot keep their Threads locked.
-  await orchestrator.start();
-
+async function registerPluginsAndRoutes(
+  app: FastifyInstance,
+  ctx: Omit<BotsServerContext, 'app'>,
+  options: BuildServerOptions,
+): Promise<void> {
+  const { env, repository } = options;
   await app.register(fastifyCookie);
   await app.register(fastifyCors, {
     origin:
@@ -122,51 +109,126 @@ export async function buildServer(
       }),
     credentials: true,
   });
-
   app.get('/healthz', async () => ({
     ok: true as const,
     service: 'bots-server',
     devLoginEnabled: env.ENABLE_DEV_LOGIN && env.NODE_ENV !== 'production',
   }));
-
   registerAuthRoutes(app, {
     env,
     repository,
-    wsTicketStore,
-    registry,
+    wsTicketStore: ctx.wsTicketStore,
+    registry: ctx.registry,
   });
-
   registerWsGateway(app, {
     repository,
+    wsTicketStore: ctx.wsTicketStore,
+    registry: ctx.registry,
+    machineRegistry: ctx.machineRegistry,
+    machineCallCoordinator: ctx.machineCallCoordinator,
+    approvalCoordinator: ctx.approvalCoordinator,
+    machineGatewayConfig: options.machineGatewayConfig,
+    orchestrator: ctx.orchestrator,
+    cloudSandboxManager: ctx.cloudSandboxManager,
+    executionTargetRouter: ctx.executionTargetRouter,
+  });
+}
+
+function createServerOrchestrator(
+  options: BuildServerOptions,
+  infra: {
+    app: FastifyInstance;
+    sessionStore: BotsSessionStore;
+    registry: WsConnectionRegistry;
+    cloudSandboxManager: CloudSandboxManager;
+    executionTargetRouter: ExecutionTargetRouter;
+    approvalCoordinator: ApprovalCoordinator;
+    machineRegistry: MachineRegistry;
+  },
+): ThreadOrchestrator {
+  const { env, repository } = options;
+  return new ThreadOrchestrator({
+    repository,
+    sessionStore: infra.sessionStore,
+    runner: inferenceRunnerOf(options),
+    registry: infra.registry,
+    model: env.BOTS_LLM_MODEL,
+    logger: infra.app.log,
+    leaseTtlMs: env.BOTS_THREAD_LEASE_TTL_MS,
+    heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,
+    staleThresholdMs: env.BOTS_RUN_STALE_THRESHOLD_MS,
+    sweepIntervalMs: env.BOTS_RUN_SWEEP_INTERVAL_MS,
+    bufferRetentionMs: env.BOTS_RUN_BUFFER_RETENTION_MS,
+    cloudSandboxManager: infra.cloudSandboxManager,
+    executionTargetRouter: infra.executionTargetRouter,
+    approvalCoordinator: infra.approvalCoordinator,
+    machineRegistry: infra.machineRegistry,
+  });
+}
+
+function createServerCoreInfra(options: BuildServerOptions) {
+  const { env, repository } = options;
+  const wsTicketStore =
+    options.wsTicketStore ?? new WsTicketStore(env.WS_TICKET_TTL_MS);
+  const registry = options.registry ?? new WsConnectionRegistry();
+  const machineRegistry = options.machineRegistry ?? new MachineRegistry();
+  const machineCallCoordinator = new MachineCallCoordinator({
+    repository,
+    machineRegistry,
+  });
+  const approvalCoordinator =
+    options.approvalCoordinator ?? new ApprovalCoordinator();
+  const sessionStore =
+    options.sessionStore ?? new BotsSessionStore(repository);
+  const app = Fastify({ logger: env.NODE_ENV === 'development' });
+  return {
+    app,
     wsTicketStore,
     registry,
     machineRegistry,
     machineCallCoordinator,
-    machineGatewayConfig: options.machineGatewayConfig,
-    orchestrator,
+    approvalCoordinator,
+    sessionStore,
+  };
+}
+
+export async function buildServer(
+  options: BuildServerOptions,
+): Promise<BotsServerContext> {
+  const core = createServerCoreInfra(options);
+  const { cloudSandboxManager, executionTargetRouter } = createExecutionInfra(
+    options,
+    core.app,
+    core.registry,
+    core.machineRegistry,
+    core.machineCallCoordinator,
+  );
+  const orchestrator = createServerOrchestrator(options, {
+    ...core,
     cloudSandboxManager,
     executionTargetRouter,
   });
+  // Before serving traffic, so the runs left `running` by a previous process
+  // cannot keep their Threads locked.
+  await orchestrator.start();
 
-  app.addHook('onClose', async () => {
-    machineCallCoordinator.dispose();
-    await cloudSandboxManager.dispose();
-    await orchestrator.dispose();
-    await repository.close();
-  });
-
-  return {
-    app,
-    registry,
-    machineRegistry,
-    machineCallCoordinator,
-    wsTicketStore,
-    repository,
-    sessionStore,
+  const context: BotsServerContext = {
+    ...core,
+    repository: options.repository,
     orchestrator,
     cloudSandboxManager,
     executionTargetRouter,
   };
+  await registerPluginsAndRoutes(core.app, context, options);
+
+  core.app.addHook('onClose', async () => {
+    core.approvalCoordinator.dispose();
+    core.machineCallCoordinator.dispose();
+    await cloudSandboxManager.dispose();
+    await orchestrator.dispose();
+    await options.repository.close();
+  });
+  return context;
 }
 
 function inferenceRunnerOf(options: BuildServerOptions): InferenceRunner {

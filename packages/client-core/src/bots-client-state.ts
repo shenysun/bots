@@ -181,13 +181,19 @@ export function resolveClientExecutionTargetStatus(
   if (!selectedBot) {
     return state.executionTargetStatus;
   }
-  if (
-    !machinesLoaded &&
-    state.machines.length === 0 &&
-    state.executionTargetStatus.kind === 'desktop_host' &&
-    selectedBot.targetPreference !== 'cloud_only'
-  ) {
-    return state.executionTargetStatus;
+  if (!machinesLoaded) {
+    if (selectedBot.targetPreference === 'cloud_only') {
+      return state.cloudSandboxStatus;
+    }
+    if (selectedBot.targetPreference === 'auto') {
+      return state.executionTargetStatus.kind === 'desktop_host' &&
+        state.executionTargetStatus.status === 'connected'
+        ? state.executionTargetStatus
+        : state.cloudSandboxStatus;
+    }
+    if (state.executionTargetStatus.kind === 'desktop_host') {
+      return state.executionTargetStatus;
+    }
   }
   return resolveExecutionTargetStatus({
     targetPreference: selectedBot.targetPreference,

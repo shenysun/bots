@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   BrowserWindow,
   Menu,
+  Notification,
   Tray,
   app,
   ipcMain,
@@ -26,6 +27,7 @@ import {
 import {
   DesktopLifecycleController,
   type DesktopAppAdapter,
+  type DesktopNotificationAdapter,
   type DesktopTrayAdapter,
   type DesktopTrayMenuItem,
   type DesktopWindowAdapter,
@@ -147,6 +149,7 @@ function toElectronWindowAdapter(win: BrowserWindow): DesktopWindowAdapter {
     isDestroyed: () => win.isDestroyed(),
     isMinimized: () => win.isMinimized(),
     isVisible: () => win.isVisible(),
+    isFocused: () => win.isFocused(),
     show: () => win.show(),
     hide: () => win.hide(),
     restore: () => win.restore(),
@@ -197,6 +200,21 @@ async function createElectronMainWindow(
   return toElectronWindowAdapter(win);
 }
 
+function createElectronNotificationAdapter(): DesktopNotificationAdapter {
+  return {
+    show: ({ title, body, onClick }) => {
+      if (!Notification.isSupported()) {
+        return;
+      }
+      const notification = new Notification({ title, body });
+      if (onClick) {
+        notification.on('click', () => onClick());
+      }
+      notification.show();
+    },
+  };
+}
+
 function bootstrapDesktopMain(): void {
   const endpoints = resolveDesktopServerEndpoints(process.env);
   const rendererDevUrl = resolveRendererDevUrl(process.env);
@@ -215,24 +233,25 @@ function bootstrapDesktopMain(): void {
     safeStorage,
   });
 
+  let lifecycle: DesktopLifecycleController | null = null;
   const machineBridge = new MachineBridgeClient({
     serverBaseUrl: endpoints.serverBaseUrl,
     serverMachineWsUrl: endpoints.serverMachineWsUrl,
     credentialStore,
     appVersion: app.getVersion(),
+    onApprovalRequested: (frame) => {
+      lifecycle?.notifyApprovalRequested(frame);
+    },
   });
 
-  const appAdapter = createElectronAppAdapter();
-  const lifecycle = new DesktopLifecycleController({
-    app: appAdapter,
+  lifecycle = new DesktopLifecycleController({
+    app: createElectronAppAdapter(),
     machineBridge,
+    notification: createElectronNotificationAdapter(),
     onReadySetup: () => {
       session.defaultSession.setPermissionRequestHandler(
-        (_webContents, _permission, callback) => {
-          callback(false);
-        },
+        (_webContents, _permission, callback) => callback(false),
       );
-
       registerDesktopIpcHandlers({
         ipcMain,
         credentialStore,
@@ -241,11 +260,10 @@ function bootstrapDesktopMain(): void {
         trustedRendererFileUrl: TRUSTED_RENDERER_FILE_URL,
         allowedDevOrigin,
       });
-
       machineBridge.start();
       credentialStore.onTokenChange((token) => {
         if (token === null) {
-          lifecycle.notifySessionCleared();
+          lifecycle?.notifySessionCleared();
         }
       });
     },

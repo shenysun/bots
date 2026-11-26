@@ -170,31 +170,36 @@ export class MachineCallCoordinator {
     }
   }
 
-  private async verifyCallableConnection(
+  private assertOpenConnection(
     input: MachineCallInput,
-  ): Promise<RegisteredMachineConnection> {
+    expectedGeneration?: number,
+  ): RegisteredMachineConnection {
     if (input.signal?.aborted) {
       throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
     }
-    const initialConn = this.machineRegistry.getConnection(
+    const conn = this.machineRegistry.getConnection(
       input.userId,
       input.machineId,
     );
-    if (!initialConn || initialConn.socket.readyState !== initialConn.socket.OPEN) {
+    if (!conn || conn.socket.readyState !== conn.socket.OPEN) {
       throw new ExecutionTargetError(
         'SANDBOX_UNAVAILABLE',
         `Desktop host "${input.machineId}" is offline.`,
       );
     }
-    if (
-      input.expectedGeneration !== undefined &&
-      initialConn.generation !== input.expectedGeneration
-    ) {
+    if (expectedGeneration !== undefined && conn.generation !== expectedGeneration) {
       throw new ExecutionTargetError(
         'SANDBOX_UNAVAILABLE',
         `Desktop host "${input.machineId}" connection changed during turn; locked target invalidated.`,
       );
     }
+    return conn;
+  }
+
+  private async verifyCallableConnection(
+    input: MachineCallInput,
+  ): Promise<RegisteredMachineConnection> {
+    const initialConn = this.assertOpenConnection(input, input.expectedGeneration);
     const record = await this.repository.findDesktopHost(
       input.userId,
       input.machineId,
@@ -205,24 +210,7 @@ export class MachineCallCoordinator {
         `Remote use is disabled for desktop host "${input.machineId}".`,
       );
     }
-    if (input.signal?.aborted) {
-      throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
-    }
-    const conn = this.machineRegistry.getConnection(
-      input.userId,
-      input.machineId,
-    );
-    if (
-      !conn ||
-      conn.generation !== initialConn.generation ||
-      conn.socket.readyState !== conn.socket.OPEN
-    ) {
-      throw new ExecutionTargetError(
-        'SANDBOX_UNAVAILABLE',
-        `Desktop host "${input.machineId}" connection changed during dispatch.`,
-      );
-    }
-    return conn;
+    return this.assertOpenConnection(input, initialConn.generation);
   }
 
   private failPendingCall(

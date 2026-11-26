@@ -82,7 +82,7 @@ export interface SelfConfigToolContext {
   currentBotId: string;
   repository: BotsRepository;
   registry: WsConnectionRegistry;
-  onBotMutated?: (botId: string) => void;
+  onBotMutated?: (botId: string) => Promise<void> | void;
 }
 
 export interface SelfConfigToolResult {
@@ -130,7 +130,7 @@ async function handleUpdateSelfBot(
       message: `Bot not found: ${ctx.currentBotId}`,
     };
   }
-  ctx.onBotMutated?.(updated.id);
+  await ctx.onBotMutated?.(updated.id);
   const bots = await ctx.repository.listBotsByUserId(ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
   return {
@@ -192,7 +192,7 @@ async function handleResetSelfBot(
       message: `Bot not found: ${ctx.currentBotId}`,
     };
   }
-  ctx.onBotMutated?.(reset.id);
+  await ctx.onBotMutated?.(reset.id);
   const bots = await ctx.repository.listBotsByUserId(ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
   return {
@@ -258,7 +258,7 @@ async function handleDeleteBot(
     throw err;
   }
 
-  ctx.onBotMutated?.(target.id);
+  await ctx.onBotMutated?.(target.id);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.deleted', {
     botId: target.id,
   });

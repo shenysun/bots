@@ -144,6 +144,7 @@ async function handleMachineSocket(
       registry: deps.registry,
       machineRegistry,
       machineCallCoordinator: deps.machineCallCoordinator,
+      approvalCoordinator: deps.approvalCoordinator,
       executionTargetRouter: deps.executionTargetRouter,
       config: deps.machineGatewayConfig,
     },

@@ -33,6 +33,10 @@ class FakeWindow implements DesktopWindowAdapter {
     return this.visible;
   }
 
+  isFocused(): boolean {
+    return this.focused;
+  }
+
   show(): void {
     this.visible = true;
     this.showCount += 1;
@@ -117,6 +121,11 @@ function createFakeDesktopEnv(singleInstanceGranted = true) {
   let dockShowCount = 0;
   const windows: FakeWindow[] = [];
   const trays: FakeTray[] = [];
+  const notifications: Array<{
+    title: string;
+    body: string;
+    onClick?: () => void;
+  }> = [];
 
   let readyHandler: (() => void | Promise<void>) | null = null;
   let secondInstanceHandler: (() => void) | null = null;
@@ -152,6 +161,11 @@ function createFakeDesktopEnv(singleInstanceGranted = true) {
 
   const controller = new DesktopLifecycleController({
     app,
+    notification: {
+      show: (options) => {
+        notifications.push(options);
+      },
+    },
     createMainWindow: async () => {
       const win = new FakeWindow();
       windows.push(win);
@@ -168,6 +182,7 @@ function createFakeDesktopEnv(singleInstanceGranted = true) {
     controller,
     windows,
     trays,
+    notifications,
     getQuitCount: () => quitCount,
     getDockShowCount: () => dockShowCount,
     triggerReady: async () => {
@@ -278,5 +293,58 @@ describe('DesktopLifecycleController', () => {
     controller.start();
     await readyFn!();
     expect(quitCount).toBe(1);
+  });
+
+  it('shows sanitized background notification on approval request, suppresses foreground/duplicates, and restores window on click', async () => {
+    const env = createFakeDesktopEnv(true);
+    expect(env.controller.start()).toBe(true);
+    await env.triggerReady();
+
+    const win = env.windows[0]!;
+    expect(win.visible).toBe(true);
+    expect(win.focused).toBe(true);
+
+    // Foreground visible & focused window should NOT trigger duplicate OS notification.
+    env.controller.notifyApprovalRequested({
+      approvalId: 'approval-foreground',
+      toolName: 'shell',
+      category: 'shell',
+      summary: 'echo foreground',
+    });
+    expect(env.notifications).toHaveLength(0);
+
+    win.simulateUserCloseClick();
+    expect(win.visible).toBe(false);
+
+    env.controller.notifyApprovalRequested({
+      approvalId: 'approval-1',
+      toolName: 'shell',
+      category: 'shell',
+      summary: 'rm -rf\n‮./dist',
+    });
+    // Duplicate approvalId should be deduplicated.
+    env.controller.notifyApprovalRequested({
+      approvalId: 'approval-1',
+      toolName: 'shell',
+      category: 'shell',
+      summary: 'rm -rf ./dist',
+    });
+    env.controller.notifyApprovalRequested({
+      approvalId: 'approval-2',
+      toolName: 'write_file',
+      category: 'file_write',
+      summary: 'write_file /tmp/out.txt',
+    });
+
+    expect(env.notifications).toHaveLength(2);
+    expect(env.notifications[0]!.title).toBe('Approval required: Shell command');
+    expect(env.notifications[0]!.body).toBe('rm -rf ./dist');
+    expect(env.notifications[1]!.title).toBe('Approval required: File write');
+    expect(env.notifications[1]!.body).toBe('write_file /tmp/out.txt');
+
+    env.notifications[0]!.onClick?.();
+    await Promise.resolve();
+    expect(win.visible).toBe(true);
+    expect(win.focused).toBe(true);
   });
 });

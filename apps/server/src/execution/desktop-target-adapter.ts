@@ -36,6 +36,11 @@ export interface DesktopHostExecutionTargetOptions {
   readonly expectedGeneration?: number;
   readonly coordinator: MachineCallCoordinator;
   readonly signal?: AbortSignal;
+  readonly approvalGate?: (input: {
+    readonly tool: MachineToolName;
+    readonly args: Record<string, unknown>;
+    readonly signal?: AbortSignal;
+  }) => Promise<void>;
 }
 
 function combineSignals(
@@ -55,6 +60,8 @@ async function invokeMachineTool<T>(
   opts?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<T> {
   assertToolArgsBudget(args);
+  const combinedSignal = combineSignals(options.signal, opts?.signal);
+  await options.approvalGate?.({ tool, args, signal: combinedSignal });
   const rawResult = await options.coordinator.call({
     userId: options.userId,
     machineId: options.machineId,
@@ -62,7 +69,7 @@ async function invokeMachineTool<T>(
     tool,
     args,
     timeoutMs: opts?.timeoutMs,
-    signal: combineSignals(options.signal, opts?.signal),
+    signal: combinedSignal,
   });
 
   const parsed = resultSchema.safeParse(rawResult);

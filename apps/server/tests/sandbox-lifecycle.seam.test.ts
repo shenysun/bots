@@ -569,7 +569,9 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
     await h.clock.advanceBy(12 * 60 * 1000);
     await h.server.cloudSandboxManager.waitForIdleTasks();
     expect(h.driver.pauseCount).toBe(0);
-    expect(h.clientA.getState().executionTargetStatus.status).toBe('ready');
+    await waitFor(
+      () => h.clientA.getState().executionTargetStatus.status === 'ready',
+    );
 
     // Release command and wait for turn completion
     releaseCommand();
