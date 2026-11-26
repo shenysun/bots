@@ -2,4 +2,7 @@
 set -eu
 
 pnpm lint
-pnpm typecheck
+# Rebuild shared package dist/ before typechecking, so `@bots/protocol`,
+# `@bots/client-core`, and `@bots/ui` resolve from fresh output instead of a
+# stale dist/ that hides breakage in consumers.
+pnpm turbo run build typecheck
