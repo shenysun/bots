@@ -13,9 +13,11 @@ import { parseServerEnv } from '../src/config/env.js';
 import { MAX_SHELL_OUTPUT_BYTES } from '../src/execution/guards.js';
 import { InMemoryCloudSandboxDriver } from '../src/execution/memory-sandbox-driver.js';
 import {
-  EXECUTION_TARGET_ALLOWED_MCP_TOOLS,
-  type ExecutionTargetToolName,
-} from '../src/mcp/execution-target-mcp.js';
+  COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS,
+  COMPUTER_MCP_SERVER_NAME,
+  COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
+  type ComputerExecutionToolName,
+} from '../src/mcp/computer-mcp.js';
 import type {
   InferenceRunRequest,
   InferenceRunner,
@@ -76,7 +78,7 @@ function createNodePlatformBridge(): PlatformBridge {
 }
 
 interface PlannedToolCall {
-  name: ExecutionTargetToolName;
+  name: ComputerExecutionToolName;
   args: unknown;
 }
 
@@ -146,11 +148,11 @@ class ExecutionProgrammableRunner implements InferenceRunner {
       is_error: boolean;
     }> = [];
 
-    if (planned.length > 0 && request.executionTargetTools) {
+    if (planned.length > 0) {
       const invokeCall = async (call: PlannedToolCall) => {
         const toolCallId = `tool-${randomUUID().slice(0, 8)}`;
-        const mcpName = `mcp__execution_target__${call.name}`;
-        const res = await request.executionTargetTools!.invoke(
+        const mcpName = `mcp__${COMPUTER_MCP_SERVER_NAME}__${call.name}`;
+        const res = await request.computerTools.invoke(
           call.name,
           call.args,
         );
@@ -592,7 +594,7 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
     );
   });
 
-  it('does not mount execution_target MCP or allow execution tools when bot.executionEnabled is false', async () => {
+  it('allows read-only list_machines while blocking execution tools when bot.executionEnabled is false', async () => {
     const { client, driver, runner, repository } = await setupTestHarness();
 
     await client.register({
@@ -612,12 +614,22 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
     await sendAndWaitForReply(client, threadId, 'Try running shell');
 
     const req = runner.requests[runner.requests.length - 1]!;
-    expect(req.executionTargetMcpServer).toBeUndefined();
-    expect(req.executionTargetTools).toBeUndefined();
-    for (const toolName of EXECUTION_TARGET_ALLOWED_MCP_TOOLS) {
+    expect(req.computerMcpServer).toBeDefined();
+    for (const toolName of COMPUTER_READONLY_ALLOWED_MCP_TOOLS) {
+      expect(req.allowedTools).toContain(toolName);
+      expect(req.disallowedTools).not.toContain(toolName);
+    }
+    for (const toolName of COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS) {
       expect(req.allowedTools).not.toContain(toolName);
       expect(req.disallowedTools).toContain(toolName);
     }
+    const listRes = await req.computerTools.invoke('list_machines', {});
+    expect(listRes.ok).toBe(true);
+    expect(listRes.code).toBe('MACHINES_LISTED');
+
+    const shellRes = await req.computerTools.invoke('shell', { command: 'pwd' });
+    expect(shellRes.ok).toBe(false);
+    expect(shellRes.code).toBe('EXECUTION_DISABLED');
     expect(driver.createdCount).toBe(0);
   });
 

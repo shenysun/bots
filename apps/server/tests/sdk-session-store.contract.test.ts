@@ -3,6 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  createComputerMcpServer,
+  createComputerToolDispatcher,
+} from '../src/mcp/computer-mcp.js';
+import {
   createSelfConfigMcpServer,
   createSelfConfigToolDispatcher,
 } from '../src/mcp/self-config-mcp.js';
@@ -62,6 +66,10 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
       let capturedSessionId: string | undefined;
       let turn2Reply = '';
 
+      const computerCtx = { executionEnabled: false };
+      const computerMcpServer = createComputerMcpServer(computerCtx);
+      const computerTools = createComputerToolDispatcher(computerCtx);
+
       try {
         // Turn 1 in dir1
         for await (const event of runner.runTurn({
@@ -77,6 +85,8 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
           allowedTools,
           selfConfigMcpServer,
           selfConfigTools,
+          computerMcpServer,
+          computerTools,
         })) {
           if (event.type === 'session_id') {
             capturedSessionId = event.sessionId;
@@ -108,6 +118,8 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
           allowedTools,
           selfConfigMcpServer,
           selfConfigTools,
+          computerMcpServer,
+          computerTools,
         })) {
           if (event.type === 'completed') {
             turn2Reply = event.message.content;

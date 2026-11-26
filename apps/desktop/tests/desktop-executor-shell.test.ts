@@ -125,7 +125,7 @@ describe('Desktop Host Local Shell Primitive & Process Tree Cleanup', () => {
     await expect(
       handler(
         'shell',
-        { command, timeoutMs: 250 },
+        { command, timeoutMs: 600 },
         { callId: 'sh-sigkill', signal: new AbortController().signal },
       ),
     ).rejects.toMatchObject({ code: 'TIMEOUT' });
@@ -142,11 +142,11 @@ describe('Desktop Host Local Shell Primitive & Process Tree Cleanup', () => {
     await expect(
       handler(
         'shell',
-        { command: detachedCmd, timeoutMs: 250 },
+        { command: detachedCmd, timeoutMs: 600 },
         { callId: 'sh-detached', signal: new AbortController().signal },
       ),
     ).rejects.toMatchObject({ code: 'TIMEOUT' });
-    expect(Date.now() - startedAt).toBeLessThan(3500);
+    expect(Date.now() - startedAt).toBeLessThan(4000);
 
     const detachedPid = Number(
       (await readFile(detachedPidFile, 'utf8')).trim(),

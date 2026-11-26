@@ -266,7 +266,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       threadId: 'thread-1',
       runId: 'run-ui-1',
       toolCallId: 'tc-1',
-      name: 'mcp__execution_target__write_file',
+      name: 'mcp__computer__write_file',
       summary: 'write_file: hello.txt',
       input: { path: 'hello.txt', content: 'hi' },
     });
@@ -274,7 +274,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       threadId: 'thread-1',
       runId: 'run-ui-1',
       toolCallId: 'tc-1',
-      name: 'mcp__execution_target__write_file',
+      name: 'mcp__computer__write_file',
       summary: 'write_file: FILE_WRITTEN',
       output: { ok: true, code: 'FILE_WRITTEN' },
       isError: false,
@@ -283,7 +283,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       threadId: 'thread-1',
       runId: 'run-ui-1',
       toolCallId: 'tc-2',
-      name: 'mcp__execution_target__shell',
+      name: 'mcp__computer__shell',
       summary: 'shell: pwd',
       input: { command: 'pwd' },
     });
@@ -291,7 +291,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       threadId: 'thread-1',
       runId: 'run-ui-1',
       toolCallId: 'tc-2',
-      name: 'mcp__execution_target__shell',
+      name: 'mcp__computer__shell',
       summary: 'shell: SHELL_OK',
       output: { ok: true, code: 'SHELL_OK', data: { stdout: '/home/user/workspace/bots/bot-prime\n' } },
       isError: false,
@@ -306,7 +306,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
         toolCalls: [
           {
             id: 'tc-1',
-            name: 'mcp__execution_target__write_file',
+            name: 'mcp__computer__write_file',
             status: 'completed',
             summary: 'write_file: FILE_WRITTEN',
             input: { path: 'hello.txt', content: 'hi' },
@@ -314,7 +314,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
           },
           {
             id: 'tc-2',
-            name: 'mcp__execution_target__shell',
+            name: 'mcp__computer__shell',
             status: 'completed',
             summary: 'shell: SHELL_OK',
             input: { command: 'pwd' },

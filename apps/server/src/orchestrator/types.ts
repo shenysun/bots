@@ -5,7 +5,7 @@ import type {
   ExecutionApprovalOutcome,
   ThreadMessageDto,
 } from '@bots/protocol';
-import type { ExecutionTargetToolDispatcher } from '../mcp/execution-target-mcp.js';
+import type { ComputerToolDispatcher } from '../mcp/computer-mcp.js';
 import type { SelfConfigToolDispatcher } from '../mcp/self-config-mcp.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
 
@@ -61,8 +61,8 @@ export interface InferenceRunRequest {
   allowedTools: readonly string[];
   selfConfigMcpServer: McpSdkServerConfigWithInstance;
   selfConfigTools: SelfConfigToolDispatcher;
-  executionTargetMcpServer?: McpSdkServerConfigWithInstance;
-  executionTargetTools?: ExecutionTargetToolDispatcher;
+  computerMcpServer: McpSdkServerConfigWithInstance;
+  computerTools: ComputerToolDispatcher;
   signal?: AbortSignal;
 }
 

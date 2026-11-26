@@ -273,7 +273,7 @@ describe('Execution Approval UI Seam', () => {
       threadId: 'thread-1',
       runId: 'run-1',
       toolCallId,
-      toolName: 'mcp__execution_target__shell',
+      toolName: 'mcp__computer__shell',
       summary: 'shell: pwd',
       input: { command: 'pwd' },
     });

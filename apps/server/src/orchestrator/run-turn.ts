@@ -9,9 +9,12 @@ import type {
 } from '../execution/execution-target-router.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
 import {
-  createExecutionTargetMcpServer,
-  createExecutionTargetToolDispatcher,
-} from '../mcp/execution-target-mcp.js';
+  COMPUTER_MCP_SERVER_NAME,
+  createComputerMcpServer,
+  createComputerToolDispatcher,
+  type ActiveComputerTargetSummary,
+  type ComputerMachinesSnapshot,
+} from '../mcp/computer-mcp.js';
 import {
   createSelfConfigMcpServer,
   createSelfConfigToolDispatcher,
@@ -69,7 +72,7 @@ function findMatchingToolCallId(
   toolName: string,
   fallbackId: string,
 ): string {
-  const mcpName = `mcp__execution_target__${toolName}`;
+  const mcpName = `mcp__${COMPUTER_MCP_SERVER_NAME}__${toolName}`;
   for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
     const tc = toolCalls[i]!;
     if (tc.status === 'running' && (tc.name === mcpName || tc.name === toolName)) {
@@ -279,6 +282,52 @@ async function openRun(
   };
 }
 
+function summarizeActiveComputerTarget(
+  resolved: ResolvedExecutionTarget | null | undefined,
+): ActiveComputerTargetSummary {
+  if (!resolved) {
+    return {
+      kind: 'none',
+      available: false,
+      reason: 'execution_disabled',
+    };
+  }
+  if (resolved.kind === 'cloud_sandbox') {
+    return { kind: 'cloud_sandbox', available: true };
+  }
+  const promptCtx = resolved.promptContext;
+  return {
+    kind: 'desktop_host',
+    available: resolved.available,
+    ...(resolved.machineId ? { machineId: resolved.machineId } : {}),
+    ...(resolved.machineLabel ? { label: resolved.machineLabel } : {}),
+    ...(promptCtx.kind === 'desktop_host' && !promptCtx.available
+      ? { reason: promptCtx.reason }
+      : {}),
+  };
+}
+
+function buildListMachinesQuery(
+  run: OpenedRun,
+  deps: RunTurnDeps,
+): () => Promise<ComputerMachinesSnapshot> {
+  return async () => {
+    const records = await deps.repository.listDesktopHostsByUserId(run.userId);
+    const machines = deps.machineRegistry
+      ? deps.machineRegistry.listDtos(records)
+      : records.map(({ userId: _userId, ...rest }) => ({
+          ...rest,
+          online: false,
+        }));
+    return {
+      executionEnabled: run.bot.executionEnabled,
+      targetPreference: run.bot.targetPreference,
+      activeTarget: summarizeActiveComputerTarget(run.resolvedExecutionTarget),
+      machines,
+    };
+  };
+}
+
 function buildTurnRunnerInput(
   run: OpenedRun,
   deps: RunTurnDeps,
@@ -294,12 +343,12 @@ function buildTurnRunnerInput(
       await deps.executionTargetRouter?.broadcastStatus(run.userId);
     },
   };
-  const executionTargetCtx = run.resolvedExecutionTarget
-    ? {
-        executionEnabled: true,
-        target: run.resolvedExecutionTarget.target,
-      }
-    : null;
+  const executionEnabled = Boolean(run.resolvedExecutionTarget);
+  const computerCtx = {
+    executionEnabled,
+    target: run.resolvedExecutionTarget?.target,
+    listMachines: buildListMachinesQuery(run, deps),
+  };
   return {
     threadId: run.threadId,
     bot: run.bot,
@@ -312,22 +361,16 @@ function buildTurnRunnerInput(
     signal: run.controller.signal,
     disallowedTools: computeDisallowedTools(
       run.bot.webSearchEnabled,
-      Boolean(executionTargetCtx),
+      executionEnabled,
     ),
     allowedTools: computeAllowedTools(
       run.bot.webSearchEnabled,
-      Boolean(executionTargetCtx),
+      executionEnabled,
     ),
     selfConfigMcpServer: createSelfConfigMcpServer(selfConfigCtx),
     selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),
-    ...(executionTargetCtx
-      ? {
-          executionTargetMcpServer:
-            createExecutionTargetMcpServer(executionTargetCtx),
-          executionTargetTools:
-            createExecutionTargetToolDispatcher(executionTargetCtx),
-        }
-      : {}),
+    computerMcpServer: createComputerMcpServer(computerCtx),
+    computerTools: createComputerToolDispatcher(computerCtx),
   };
 }
 

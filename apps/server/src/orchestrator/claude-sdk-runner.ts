@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ToolCallProjection } from '@bots/protocol';
 import {
-  EXECUTION_TARGET_ALLOWED_MCP_TOOLS,
-  EXECUTION_TARGET_MCP_SERVER_NAME,
-} from '../mcp/execution-target-mcp.js';
+  COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS,
+  COMPUTER_MCP_SERVER_NAME,
+  COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
+} from '../mcp/computer-mcp.js';
 import {
   SELF_CONFIG_ALLOWED_MCP_TOOLS,
   SELF_CONFIG_MCP_SERVER_NAME,
@@ -45,7 +46,7 @@ export function computeDisallowedTools(
   return [
     ...BASE_HOST_DISALLOWED_TOOLS,
     ...(webSearchEnabled ? [] : WEB_SEARCH_TOOLS),
-    ...(executionEnabled ? [] : EXECUTION_TARGET_ALLOWED_MCP_TOOLS),
+    ...(executionEnabled ? [] : COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS),
   ];
 }
 
@@ -55,8 +56,9 @@ export function computeAllowedTools(
 ): string[] {
   return [
     ...SELF_CONFIG_ALLOWED_MCP_TOOLS,
+    ...COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
     ...(webSearchEnabled ? WEB_SEARCH_TOOLS : []),
-    ...(executionEnabled ? EXECUTION_TARGET_ALLOWED_MCP_TOOLS : []),
+    ...(executionEnabled ? COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS : []),
   ];
 }
 
@@ -68,6 +70,7 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
   constructor(
     private readonly sdkEnv: {
       anthropicApiKey?: string;
+      anthropicAuthToken?: string;
       anthropicBaseUrl?: string;
     } = {},
   ) {}
@@ -86,6 +89,9 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       ...(this.sdkEnv.anthropicApiKey
         ? { ANTHROPIC_API_KEY: this.sdkEnv.anthropicApiKey }
         : {}),
+      ...(this.sdkEnv.anthropicAuthToken
+        ? { ANTHROPIC_AUTH_TOKEN: this.sdkEnv.anthropicAuthToken }
+        : {}),
       ...(this.sdkEnv.anthropicBaseUrl
         ? { ANTHROPIC_BASE_URL: this.sdkEnv.anthropicBaseUrl }
         : {}),
@@ -99,9 +105,7 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       allowedTools: [...request.allowedTools],
       mcpServers: {
         [SELF_CONFIG_MCP_SERVER_NAME]: request.selfConfigMcpServer,
-        ...(request.executionTargetMcpServer
-          ? { [EXECUTION_TARGET_MCP_SERVER_NAME]: request.executionTargetMcpServer }
-          : {}),
+        [COMPUTER_MCP_SERVER_NAME]: request.computerMcpServer,
       },
       settingSources: [],
       permissionMode: 'dontAsk',

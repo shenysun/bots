@@ -14,8 +14,9 @@ import { parseServerEnv } from '../src/config/env.js';
 import { InMemoryCloudSandboxDriver } from '../src/execution/memory-sandbox-driver.js';
 import { FakeSandboxClock } from '../src/execution/sandbox-idle-scheduler.js';
 import {
-  type ExecutionTargetToolName,
-} from '../src/mcp/execution-target-mcp.js';
+  COMPUTER_MCP_SERVER_NAME,
+  type ComputerExecutionToolName,
+} from '../src/mcp/computer-mcp.js';
 import type {
   InferenceRunRequest,
   InferenceRunner,
@@ -62,7 +63,7 @@ function createNodePlatformBridge(): PlatformBridge {
 }
 
 interface PlannedToolCall {
-  name: ExecutionTargetToolName;
+  name: ComputerExecutionToolName;
   args: unknown;
 }
 
@@ -110,11 +111,11 @@ class LifecycleProgrammableRunner implements InferenceRunner {
     );
 
     const toolCallsProjection = [];
-    if (plan.calls.length > 0 && request.executionTargetTools) {
+    if (plan.calls.length > 0) {
       const execOne = async (call: PlannedToolCall) => {
         const toolCallId = `tool-${randomUUID().slice(0, 8)}`;
-        const mcpName = `mcp__execution_target__${call.name}`;
-        const res = await request.executionTargetTools!.invoke(
+        const mcpName = `mcp__${COMPUTER_MCP_SERVER_NAME}__${call.name}`;
+        const res = await request.computerTools.invoke(
           call.name,
           call.args,
         );

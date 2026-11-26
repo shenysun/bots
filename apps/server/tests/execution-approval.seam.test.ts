@@ -260,19 +260,19 @@ describe('Execution Approval Seam', () => {
     const { baseUrl, turns } = await bootServer(async (input) => {
       const prompt = input.userMessage;
       if (prompt === 'read') {
-        const res = await input.executionTargetTools?.invoke('read_file', {
+        const res = await input.computerTools.invoke('read_file', {
           path: 'README.md',
         });
         return res?.ok ? 'read-ok' : `read-err:${res?.code}`;
       }
       if (prompt === 'shell-1' || prompt === 'shell-2' || prompt === 'shell-3') {
-        const res = await input.executionTargetTools?.invoke('shell', {
+        const res = await input.computerTools.invoke('shell', {
           command: `echo ${prompt}`,
         });
         return res?.ok ? `shell-ok:${prompt}` : `shell-err:${res?.code}`;
       }
       if (prompt === 'write-1') {
-        const res = await input.executionTargetTools?.invoke('write_file', {
+        const res = await input.computerTools.invoke('write_file', {
           path: 'a.txt',
           content: 'hello',
         });
@@ -374,7 +374,7 @@ describe('Execution Approval Seam', () => {
 
   it('syncs approval across multiple clients of the same user and blocks other users', async () => {
     const { baseUrl, turns } = await bootServer(async (input) => {
-      const res = await input.executionTargetTools?.invoke('shell', {
+      const res = await input.computerTools.invoke('shell', {
         command: 'uname',
       });
       return res?.ok ? 'synced-ok' : `err:${res?.code}`;
@@ -434,7 +434,7 @@ describe('Execution Approval Seam', () => {
 
   it('rejects tool call with APPROVAL_TIMEOUT when approval expires', async () => {
     const { baseUrl, turns } = await bootServer(async (input) => {
-      const res = await input.executionTargetTools?.invoke('shell', {
+      const res = await input.computerTools.invoke('shell', {
         command: 'sleep 1',
       });
       return res?.ok ? 'unexpected-ok' : `timeout:${res?.code}`;
@@ -455,7 +455,7 @@ describe('Execution Approval Seam', () => {
 
   it('restores pending approval via threads.subscribe snapshot, isolates exemptions across threads, and revokes on stopRun / remote-use disable', async () => {
     const { baseUrl, turns } = await bootServer(async (input) => {
-      const res = await input.executionTargetTools?.invoke('shell', {
+      const res = await input.computerTools.invoke('shell', {
         command: input.userMessage,
       });
       return res?.ok ? `ok:${input.userMessage}` : `err:${res?.code}`;
@@ -562,7 +562,7 @@ describe('Execution Approval Seam', () => {
 
   it('starts tool execution timeout only after approval is granted', async () => {
     const { baseUrl, turns } = await bootServer(async (input) => {
-      const res = await input.executionTargetTools?.invoke('shell', {
+      const res = await input.computerTools.invoke('shell', {
         command: 'echo fast-after-wait',
         timeoutMs: 120,
       });

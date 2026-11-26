@@ -86,6 +86,7 @@ export function buildBotSystemPrompt(
     `- Remote Execution (executionEnabled): ${bot.executionEnabled ? 'enabled' : 'disabled'}`,
     `- Web Search & Fetch (webSearchEnabled): ${bot.webSearchEnabled ? 'enabled' : 'disabled'}`,
     `- Execution Target Preference (targetPreference): ${bot.targetPreference}`,
+    '- Machine Discovery: You can call the read-only `list_machines` tool anytime to inspect the user’s registered Desktop Host machines (online status, remote-use authorization) and your active computer target.',
     '- Execution Boundary: You are running as a cloud reasoning brain. Local host filesystem and shell tools are disabled.',
   ];
 
