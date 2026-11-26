@@ -236,6 +236,7 @@ function inferenceRunnerOf(options: BuildServerOptions): InferenceRunner {
     options.inferenceRunner ??
     new ClaudeSdkInferenceRunner({
       anthropicApiKey: options.env.ANTHROPIC_API_KEY,
+      anthropicAuthToken: options.env.ANTHROPIC_AUTH_TOKEN,
       anthropicBaseUrl: options.env.ANTHROPIC_BASE_URL,
     })
   );

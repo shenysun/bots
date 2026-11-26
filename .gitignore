@@ -5,6 +5,9 @@ release/
 .worktrees/
 .env
 .env.local
+.env.*.local
+config/bots.*.yaml
+!config/bots.example.yaml
 coverage/
 *.tsbuildinfo
 .DS_Store

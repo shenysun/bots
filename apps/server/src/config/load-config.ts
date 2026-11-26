@@ -1,0 +1,259 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
+import { z } from 'zod';
+import {
+  parseServerEnv,
+  type ParseServerEnvOptions,
+  type ServerEnv,
+} from './env.js';
+
+const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+// Works identically from apps/server/src/config and apps/server/dist/config.
+const DEFAULT_WORKSPACE_ROOT = resolve(MODULE_DIR, '../../../..');
+
+const OptionalNonEmptyStringSchema = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().min(1).optional(),
+);
+
+const BotsYamlConfigSchema = z
+  .object({
+    server: z
+      .object({
+        host: OptionalNonEmptyStringSchema,
+        port: z.number().int().min(0).max(65535).optional(),
+        corsOrigin: OptionalNonEmptyStringSchema,
+      })
+      .strict()
+      .optional(),
+    auth: z
+      .object({
+        sessionSecret: OptionalNonEmptyStringSchema,
+        enableDevLogin: z.boolean().optional(),
+        sessionTtlMs: z.number().int().positive().optional(),
+        wsTicketTtlMs: z.number().int().positive().optional(),
+      })
+      .strict()
+      .optional(),
+    database: z
+      .object({
+        mysqlUrl: OptionalNonEmptyStringSchema,
+      })
+      .strict()
+      .optional(),
+    llm: z
+      .object({
+        model: OptionalNonEmptyStringSchema,
+        anthropic: z
+          .object({
+            baseUrl: OptionalNonEmptyStringSchema,
+            apiKey: OptionalNonEmptyStringSchema,
+            authToken: OptionalNonEmptyStringSchema,
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
+    sandbox: z
+      .object({
+        idleTimeoutMs: z.number().int().positive().optional(),
+        e2b: z
+          .object({
+            apiKey: OptionalNonEmptyStringSchema,
+            template: OptionalNonEmptyStringSchema,
+            timeoutMs: z.number().int().positive().optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
+    orchestrator: z
+      .object({
+        leaseTtlMs: z.number().int().positive().optional(),
+        heartbeatIntervalMs: z.number().int().positive().optional(),
+        staleThresholdMs: z.number().int().positive().optional(),
+        sweepIntervalMs: z.number().int().positive().optional(),
+        bufferRetentionMs: z.number().int().positive().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export type BotsYamlConfig = z.infer<typeof BotsYamlConfigSchema>;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function deepMergeObjects(
+  base: Record<string, unknown>,
+  override: Record<string, unknown>,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    const existing = result[key];
+    if (isPlainObject(existing) && isPlainObject(value)) {
+      result[key] = deepMergeObjects(existing, value);
+    } else if (value !== undefined) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+function readYamlObject(filePath: string): Record<string, unknown> {
+  const raw = readFileSync(filePath, 'utf8');
+  const parsed: unknown = parseYaml(raw);
+  if (parsed === null || parsed === undefined) {
+    return {};
+  }
+  if (!isPlainObject(parsed)) {
+    throw new Error(`Invalid YAML config at "${filePath}": root must be a mapping`);
+  }
+  return parsed;
+}
+
+function resolveCandidateFiles(
+  rootDir: string,
+  baseEnv: Readonly<Record<string, string | undefined>>,
+): readonly string[] {
+  const explicitPath = baseEnv['CONFIG_PATH']?.trim();
+  if (explicitPath) {
+    const resolved = isAbsolute(explicitPath)
+      ? explicitPath
+      : resolve(rootDir, explicitPath);
+    if (!existsSync(resolved)) {
+      throw new Error(`CONFIG_PATH file does not exist: "${resolved}"`);
+    }
+    return [resolved];
+  }
+
+  const nodeEnv = baseEnv['NODE_ENV']?.trim() || 'development';
+  const configDir = resolve(rootDir, 'config');
+  const candidates = [
+    resolve(configDir, `bots.${nodeEnv}.yaml`),
+    resolve(configDir, 'bots.local.yaml'),
+  ];
+  return candidates.filter((filePath) => existsSync(filePath));
+}
+
+function yamlConfigToEnvMap(
+  config: BotsYamlConfig,
+): Record<string, string | undefined> {
+  return {
+    HOST: config.server?.host,
+    PORT: config.server?.port !== undefined ? String(config.server.port) : undefined,
+    CORS_ORIGIN: config.server?.corsOrigin,
+    SESSION_SECRET: config.auth?.sessionSecret,
+    ENABLE_DEV_LOGIN:
+      config.auth?.enableDevLogin !== undefined
+        ? String(config.auth.enableDevLogin)
+        : undefined,
+    SESSION_TTL_MS:
+      config.auth?.sessionTtlMs !== undefined
+        ? String(config.auth.sessionTtlMs)
+        : undefined,
+    WS_TICKET_TTL_MS:
+      config.auth?.wsTicketTtlMs !== undefined
+        ? String(config.auth.wsTicketTtlMs)
+        : undefined,
+    MYSQL_URL: config.database?.mysqlUrl,
+    BOTS_LLM_MODEL: config.llm?.model,
+    ANTHROPIC_BASE_URL: config.llm?.anthropic?.baseUrl,
+    ANTHROPIC_API_KEY: config.llm?.anthropic?.apiKey,
+    ANTHROPIC_AUTH_TOKEN: config.llm?.anthropic?.authToken,
+    E2B_API_KEY: config.sandbox?.e2b?.apiKey,
+    E2B_TEMPLATE: config.sandbox?.e2b?.template,
+    E2B_SANDBOX_TIMEOUT_MS:
+      config.sandbox?.e2b?.timeoutMs !== undefined
+        ? String(config.sandbox.e2b.timeoutMs)
+        : undefined,
+    BOTS_SANDBOX_IDLE_TIMEOUT_MS:
+      config.sandbox?.idleTimeoutMs !== undefined
+        ? String(config.sandbox.idleTimeoutMs)
+        : undefined,
+    BOTS_THREAD_LEASE_TTL_MS:
+      config.orchestrator?.leaseTtlMs !== undefined
+        ? String(config.orchestrator.leaseTtlMs)
+        : undefined,
+    BOTS_RUN_HEARTBEAT_INTERVAL_MS:
+      config.orchestrator?.heartbeatIntervalMs !== undefined
+        ? String(config.orchestrator.heartbeatIntervalMs)
+        : undefined,
+    BOTS_RUN_STALE_THRESHOLD_MS:
+      config.orchestrator?.staleThresholdMs !== undefined
+        ? String(config.orchestrator.staleThresholdMs)
+        : undefined,
+    BOTS_RUN_SWEEP_INTERVAL_MS:
+      config.orchestrator?.sweepIntervalMs !== undefined
+        ? String(config.orchestrator.sweepIntervalMs)
+        : undefined,
+    BOTS_RUN_BUFFER_RETENTION_MS:
+      config.orchestrator?.bufferRetentionMs !== undefined
+        ? String(config.orchestrator.bufferRetentionMs)
+        : undefined,
+  };
+}
+
+function omitUndefinedEntries(
+  source: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(source).filter(
+      (entry): entry is [string, string] =>
+        typeof entry[1] === 'string' && entry[1].length > 0,
+    ),
+  );
+}
+
+export interface LoadServerConfigOptions extends ParseServerEnvOptions {
+  readonly rootDir?: string;
+  readonly baseEnv?: Readonly<Record<string, string | undefined>>;
+  readonly defaults?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface LoadedServerConfig {
+  readonly env: ServerEnv;
+  readonly loadedFiles: readonly string[];
+}
+
+export function loadServerConfig(
+  options: LoadServerConfigOptions = {},
+): LoadedServerConfig {
+  const rootDir = options.rootDir ?? DEFAULT_WORKSPACE_ROOT;
+  const baseEnv = options.baseEnv ?? process.env;
+  const loadedFiles = resolveCandidateFiles(rootDir, baseEnv);
+
+  const mergedYamlRaw = loadedFiles.reduce<Record<string, unknown>>(
+    (acc, filePath) => deepMergeObjects(acc, readYamlObject(filePath)),
+    {},
+  );
+
+  const parsedYaml = BotsYamlConfigSchema.safeParse(mergedYamlRaw);
+  if (!parsedYaml.success) {
+    const formatted = parsedYaml.error.issues
+      .map((issue) => `${issue.path.join('.') || 'config'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Invalid YAML configuration: ${formatted}`);
+  }
+
+  const mergedEnv: Record<string, string | undefined> = {
+    ...omitUndefinedEntries(options.defaults ?? {}),
+    ...omitUndefinedEntries(yamlConfigToEnvMap(parsedYaml.data)),
+    ...omitUndefinedEntries(baseEnv),
+  };
+
+  const env = parseServerEnv(mergedEnv, {
+    requireMysql: options.requireMysql,
+  });
+
+  return {
+    env,
+    loadedFiles,
+  };
+}

@@ -1,9 +1,9 @@
 import { buildServer } from './app.js';
-import { parseServerEnv } from './config/env.js';
+import { loadServerConfig } from './config/load-config.js';
 import { MySqlBotsRepository } from './repositories/mysql-repository.js';
 
 async function main(): Promise<void> {
-  const env = parseServerEnv(process.env, { requireMysql: true });
+  const { env } = loadServerConfig({ requireMysql: true });
   if (!env.MYSQL_URL) {
     throw new Error('MYSQL_URL is required');
   }

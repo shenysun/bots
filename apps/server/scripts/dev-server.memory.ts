@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { buildServer } from '../src/app.js';
-import { parseServerEnv } from '../src/config/env.js';
+import { loadServerConfig } from '../src/config/load-config.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 
 /**
@@ -8,15 +8,15 @@ import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js
  * against the in-memory repository, so no MySQL instance is needed.
  * State is lost on restart; use `src/index.ts` for real persistence.
  */
-const env = parseServerEnv({
-  ...process.env,
-  NODE_ENV: 'development',
-  HOST: process.env['HOST'] ?? '127.0.0.1',
-  PORT: process.env['PORT'] ?? '3000',
-  SESSION_SECRET:
-    process.env['SESSION_SECRET'] ?? randomBytes(32).toString('hex'),
-  ENABLE_DEV_LOGIN: 'true',
-  BOTS_LLM_MODEL: process.env['BOTS_LLM_MODEL'] ?? 'claude-sonnet-4-6',
+const { env, loadedFiles } = loadServerConfig({
+  defaults: {
+    NODE_ENV: 'development',
+    HOST: '127.0.0.1',
+    PORT: '3000',
+    SESSION_SECRET: randomBytes(32).toString('hex'),
+    ENABLE_DEV_LOGIN: 'true',
+    BOTS_LLM_MODEL: 'claude-sonnet-4-6',
+  },
 });
 
 const context = await buildServer({
@@ -25,8 +25,17 @@ const context = await buildServer({
 });
 await context.app.listen({ port: env.PORT, host: env.HOST });
 
+const hasCredentials = Boolean(
+  env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN,
+);
+const configSummary =
+  loadedFiles.length > 0 ? loadedFiles.join(', ') : 'none (defaults + env)';
 process.stdout.write(
   `[dev] bots-server (in-memory) on http://${env.HOST}:${env.PORT}\n` +
+    `[dev] config: ${configSummary}\n` +
+    `[dev] model: ${env.BOTS_LLM_MODEL}` +
+    (env.ANTHROPIC_BASE_URL ? ` via ${env.ANTHROPIC_BASE_URL}` : '') +
+    ` (credentials: ${hasCredentials ? 'configured' : 'missing'})\n` +
     '[dev] quick login: dev@bots.local (ENABLE_DEV_LOGIN=true)\n' +
     '[dev] state is not persisted — restart resets every account\n',
 );

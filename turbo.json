@@ -13,11 +13,36 @@
     },
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": [
+        "CONFIG_PATH",
+        "NODE_ENV",
+        "ANTHROPIC_*",
+        "BOTS_*",
+        "E2B_*",
+        "MYSQL_URL",
+        "SESSION_SECRET",
+        "HOST",
+        "PORT",
+        "CORS_ORIGIN",
+        "ENABLE_DEV_LOGIN"
+      ]
     },
     "dev:memory": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": [
+        "CONFIG_PATH",
+        "NODE_ENV",
+        "ANTHROPIC_*",
+        "BOTS_*",
+        "E2B_*",
+        "SESSION_SECRET",
+        "HOST",
+        "PORT",
+        "CORS_ORIGIN",
+        "ENABLE_DEV_LOGIN"
+      ]
     }
   }
 }

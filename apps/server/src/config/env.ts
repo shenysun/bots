@@ -30,6 +30,7 @@ const BaseEnvSchema = z.object({
   BOTS_RUN_SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(15_000),
   BOTS_RUN_BUFFER_RETENTION_MS: z.coerce.number().int().positive().default(60_000),
   ANTHROPIC_API_KEY: z.string().trim().min(1).optional(),
+  ANTHROPIC_AUTH_TOKEN: z.string().trim().min(1).optional(),
   ANTHROPIC_BASE_URL: z.string().trim().min(1).optional(),
   E2B_API_KEY: z.string().trim().min(1).optional(),
   E2B_TEMPLATE: z.string().trim().min(1).optional(),

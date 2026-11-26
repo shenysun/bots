@@ -1,0 +1,46 @@
+# 复制为 config/bots.local.yaml（或 config/bots.development.yaml / config/bots.production.yaml）
+# 所有 config/bots.*.yaml（除本模板外）均已加入 .gitignore，含密钥文件不会被 git 提交。
+# 加载优先级：环境变量 > config/bots.local.yaml > config/bots.<NODE_ENV>.yaml
+# 如需指定任意配置文件路径，可设置环境变量 CONFIG_PATH=/path/to/config.yaml
+
+# HTTP 服务监听与跨域
+server:
+  host: 127.0.0.1
+  port: 3000
+  # corsOrigin: http://localhost:5173
+
+# 会话认证与开发登录
+auth:
+  # 正式环境必填（至少 16 位随机字符串）；pnpm dev:memory 未填时会自动生成临时密钥
+  # sessionSecret: replace-with-at-least-16-char-random-secret
+  enableDevLogin: true
+  # sessionTtlMs: 604800000
+  # wsTicketTtlMs: 60000
+
+# 数据库持久化（pnpm dev 必填；pnpm dev:memory 内存模式无需填写）
+database:
+  # mysqlUrl: mysql://user:password@127.0.0.1:3306/bots
+
+# 模型推理配置
+llm:
+  model: agy-cli/claude-sonnet-5-5
+  anthropic:
+    # baseUrl: http://127.0.0.1:3425
+    # apiKey: ""
+    # authToken: ""
+
+# 云端沙箱配置（可选；仅 Cloud Sandbox 需要）
+sandbox:
+  # idleTimeoutMs: 600000
+  e2b:
+    # apiKey: ""
+    # template: ""
+    # timeoutMs: 300000
+
+# 编排与运行租约调优（可选，默认即可）
+# orchestrator:
+#   leaseTtlMs: 300000
+#   heartbeatIntervalMs: 5000
+#   staleThresholdMs: 30000
+#   sweepIntervalMs: 15000
+#   bufferRetentionMs: 60000
