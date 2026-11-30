@@ -9,7 +9,8 @@ import {
   botsChatRuns,
   botsCloudSandboxes,
   botsDesktopHosts,
-  botsThreads,
+  botsGroupMembers,
+  botsGroups,
   botsTranscriptEntries,
   botsUsers,
 } from '../src/db/schema.js';
@@ -20,7 +21,8 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsUsers,
       botsAuthSessions,
       botsBots,
-      botsThreads,
+      botsGroups,
+      botsGroupMembers,
       botsTranscriptEntries,
       botsCloudSandboxes,
       botsChatRuns,
@@ -45,7 +47,6 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(getTableConfig(botsUsers).name).toBe('bots_users');
     expect(getTableConfig(botsAuthSessions).name).toBe('bots_auth_sessions');
     expect(getTableConfig(botsBots).name).toBe('bots_bots');
-    expect(getTableConfig(botsThreads).name).toBe('bots_threads');
     expect(getTableConfig(botsTranscriptEntries).name).toBe(
       'bots_transcript_entries',
     );

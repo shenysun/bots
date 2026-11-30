@@ -26,7 +26,7 @@ export interface ApprovalCoordinatorOptions {
 export interface ApprovalRequestedNotice {
   readonly approvalId: string;
   readonly userId: string;
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly runId: string;
   readonly machineId: string;
   readonly machineLabel: string;
@@ -40,7 +40,7 @@ export interface ApprovalRequestedNotice {
 export interface ApprovalResolvedNotice {
   readonly approvalId: string;
   readonly userId: string;
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly runId: string;
   readonly machineId: string;
   readonly category: ExecutionApprovalCategory;
@@ -49,7 +49,7 @@ export interface ApprovalResolvedNotice {
 
 export interface RequestApprovalInput {
   readonly userId: string;
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly runId: string;
   readonly machineId: string;
   readonly machineLabel: string;
@@ -62,7 +62,7 @@ export interface RequestApprovalInput {
 
 export interface ResolveApprovalInput {
   readonly userId: string;
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly runId: string;
   readonly approvalId: string;
   readonly decision: ExecutionApprovalDecision;
@@ -77,7 +77,7 @@ export interface ResolveApprovalResult {
 interface PendingApproval {
   readonly approvalId: string;
   readonly userId: string;
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly runId: string;
   readonly machineId: string;
   readonly category: ExecutionApprovalCategory;
@@ -90,14 +90,14 @@ interface PendingApproval {
 
 interface ExemptionRecord {
   readonly userId: string;
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly machineId: string;
   readonly category: ExecutionApprovalCategory;
 }
 
 interface SettledApprovalRecord {
   readonly userId: string;
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly runId: string;
   readonly outcome: ExecutionApprovalOutcome;
 }
@@ -212,14 +212,14 @@ export function sanitizeApprovalInputPreview(
 function exemptionKey(record: ExemptionRecord): string {
   return JSON.stringify([
     record.userId,
-    record.threadId,
+    record.sessionId,
     record.machineId,
     record.category,
   ]);
 }
 
 /**
- * Coordinates interactive cross-device execution approvals and thread-scoped
+ * Coordinates interactive cross-device execution approvals and session-scoped
  * category exemptions for Desktop Host tools.
  */
 export class ApprovalCoordinator {
@@ -239,14 +239,14 @@ export class ApprovalCoordinator {
     return this.pending.size;
   }
 
-  hasThreadExemption(
+  hasSessionExemption(
     userId: string,
-    threadId: string,
+    sessionId: string,
     machineId: string,
     category: ExecutionApprovalCategory,
   ): boolean {
     return this.exemptions.has(
-      exemptionKey({ userId, threadId, machineId, category }),
+      exemptionKey({ userId, sessionId, machineId, category }),
     );
   }
 
@@ -259,9 +259,9 @@ export class ApprovalCoordinator {
       return;
     }
     if (
-      this.hasThreadExemption(
+      this.hasSessionExemption(
         input.userId,
-        input.threadId,
+        input.sessionId,
         input.machineId,
         category,
       )
@@ -278,7 +278,7 @@ export class ApprovalCoordinator {
       if (
         settled &&
         settled.userId === input.userId &&
-        settled.threadId === input.threadId &&
+        settled.sessionId === input.sessionId &&
         settled.runId === input.runId
       ) {
         return {
@@ -291,17 +291,17 @@ export class ApprovalCoordinator {
     }
     if (
       entry.userId !== input.userId ||
-      entry.threadId !== input.threadId ||
+      entry.sessionId !== input.sessionId ||
       entry.runId !== input.runId
     ) {
       return { resolved: false, approvalId: input.approvalId };
     }
 
     const outcome: ExecutionApprovalOutcome = input.decision;
-    if (input.decision === 'allow_for_thread') {
+    if (input.decision === 'allow_for_session') {
       this.recordExemption({
         userId: entry.userId,
-        threadId: entry.threadId,
+        sessionId: entry.sessionId,
         machineId: entry.machineId,
         category: entry.category,
       });
@@ -327,10 +327,10 @@ export class ApprovalCoordinator {
     }
   }
 
-  invalidateThread(userId: string, threadId: string, reason: string): void {
-    this.clearExemptions(userId, { threadId });
+  invalidateSession(userId: string, sessionId: string, reason: string): void {
+    this.clearExemptions(userId, { sessionId });
     for (const entry of [...this.pending.values()]) {
-      if (entry.userId === userId && entry.threadId === threadId) {
+      if (entry.userId === userId && entry.sessionId === sessionId) {
         this.settlePending(
           entry.approvalId,
           'cancelled',
@@ -388,7 +388,7 @@ export class ApprovalCoordinator {
       this.pending.set(approvalId, {
         approvalId,
         userId: input.userId,
-        threadId: input.threadId,
+        sessionId: input.sessionId,
         runId: input.runId,
         machineId: input.machineId,
         category,
@@ -403,7 +403,7 @@ export class ApprovalCoordinator {
         input.onRequested?.({
           approvalId,
           userId: input.userId,
-          threadId: input.threadId,
+          sessionId: input.sessionId,
           runId: input.runId,
           machineId: input.machineId,
           machineLabel: input.machineLabel,
@@ -434,14 +434,14 @@ export class ApprovalCoordinator {
     entry.cleanupSignal();
     this.recordOutcome(approvalId, {
       userId: entry.userId,
-      threadId: entry.threadId,
+      sessionId: entry.sessionId,
       runId: entry.runId,
       outcome,
     });
     entry.onResolved?.({
       approvalId,
       userId: entry.userId,
-      threadId: entry.threadId,
+      sessionId: entry.sessionId,
       runId: entry.runId,
       machineId: entry.machineId,
       category: entry.category,
@@ -480,11 +480,11 @@ export class ApprovalCoordinator {
 
   private clearExemptions(
     userId: string,
-    match: { readonly threadId?: string; readonly machineId?: string },
+    match: { readonly sessionId?: string; readonly machineId?: string },
   ): void {
     for (const [key, record] of [...this.exemptions.entries()]) {
       if (record.userId !== userId) continue;
-      if (match.threadId !== undefined && record.threadId !== match.threadId) {
+      if (match.sessionId !== undefined && record.sessionId !== match.sessionId) {
         continue;
       }
       if (

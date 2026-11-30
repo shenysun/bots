@@ -71,8 +71,8 @@ export interface RunLogEntry {
   readonly finishedAt: number | null;
 }
 
-/** The two runs a Thread's subscribers can still catch up with from memory. */
-export interface ThreadRunLog {
+/** The two runs a Session's subscribers can still catch up with from memory. */
+export interface SessionRunLog {
   readonly previous: RunLogEntry | null;
   readonly latest: RunLogEntry | null;
 }
@@ -80,19 +80,19 @@ export interface ThreadRunLog {
 type TerminalRunStatus = Exclude<ChatRunStatus, 'running'>;
 
 /**
- * Per-Thread memory of recent run events, kept so a reconnecting subscriber can
+ * Per-Session memory of recent run events, kept so a reconnecting subscriber can
  * be answered from memory instead of from the transcript.
  */
 export class RunEventLog {
-  private readonly logsByThread = new Map<string, ThreadRunLog>();
+  private readonly logsBySession = new Map<string, SessionRunLog>();
 
   constructor(private readonly bufferCapacity: number) {}
 
   /** Opens a starting run's log, whose predecessor becomes `previous`. */
-  begin(threadId: string, runId: string): RunBuffer {
+  begin(sessionId: string, runId: string): RunBuffer {
     const buffer = new RunBuffer(this.bufferCapacity);
-    const current = this.logsByThread.get(threadId);
-    this.logsByThread.set(threadId, {
+    const current = this.logsBySession.get(sessionId);
+    this.logsBySession.set(sessionId, {
       previous: current?.latest ?? null,
       latest: { runId, buffer, status: 'running', finishedAt: null },
     });
@@ -100,32 +100,32 @@ export class RunEventLog {
   }
 
   finish(
-    threadId: string,
+    sessionId: string,
     runId: string,
     status: TerminalRunStatus,
     now: number,
   ): void {
-    const log = this.logsByThread.get(threadId);
+    const log = this.logsBySession.get(sessionId);
     if (!log?.latest || log.latest.runId !== runId) {
       return;
     }
-    this.logsByThread.set(threadId, {
+    this.logsBySession.set(sessionId, {
       ...log,
       latest: { ...log.latest, status, finishedAt: now },
     });
   }
 
-  get(threadId: string): ThreadRunLog | null {
-    return this.logsByThread.get(threadId) ?? null;
+  get(sessionId: string): SessionRunLog | null {
+    return this.logsBySession.get(sessionId) ?? null;
   }
 
   /** Forgets the runs that ended before `retentionMs` ago. */
   prune(now: number, retentionMs: number): void {
-    for (const [threadId, log] of this.logsByThread) {
+    for (const [sessionId, log] of this.logsBySession) {
       if (hasExpired(log.latest, now, retentionMs)) {
-        this.logsByThread.delete(threadId);
+        this.logsBySession.delete(sessionId);
       } else if (hasExpired(log.previous, now, retentionMs)) {
-        this.logsByThread.set(threadId, { ...log, previous: null });
+        this.logsBySession.set(sessionId, { ...log, previous: null });
       }
     }
   }
@@ -166,13 +166,13 @@ export interface RunCursor {
 }
 
 /**
- * Decides how a subscriber holding `cursor` catches up with a Thread's runs.
+ * Decides how a subscriber holding `cursor` catches up with a Session's runs.
  * A cursor is answered with exactly the events that follow it; anything else
  * gets the lossless state of the active run, or is told to realign with the
  * persisted transcript.
  */
 export function planRunReplay(
-  log: ThreadRunLog | null,
+  log: SessionRunLog | null,
   cursor: RunCursor,
 ): RunReplayPlan {
   const latest = log?.latest;
@@ -197,7 +197,7 @@ export function planRunReplay(
 }
 
 function missedFrames(
-  log: ThreadRunLog,
+  log: SessionRunLog,
   cursor: RunCursor,
 ): readonly BufferedRunEvent[] | null {
   const { previous, latest } = log;

@@ -1,4 +1,4 @@
-import type { BotDto, TargetPreference, ThreadDto } from '@bots/protocol';
+import type { BotDto, TargetPreference } from '@bots/protocol';
 
 export const DEFAULT_PRIME_BOT_CONFIG = {
   name: 'Prime',
@@ -41,12 +41,10 @@ export interface CreateDerivedBotInput {
   executionEnabled?: boolean;
   webSearchEnabled?: boolean;
   targetPreference?: TargetPreference;
-  initialThreadTitle?: string;
 }
 
 export interface CreateDerivedBotResult {
   bot: BotDto;
-  initialThread: ThreadDto;
 }
 
 export function buildResetBotValues(isDefault: boolean): {

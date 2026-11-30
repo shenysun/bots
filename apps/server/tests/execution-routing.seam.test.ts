@@ -183,7 +183,7 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
       SESSION_SECRET: 'seam-test-secret-0123456789abcdef',
       ANTHROPIC_API_KEY: 'test-key',
       ENABLE_DEV_LOGIN: 'true',
-      BOTS_THREAD_LEASE_TTL_MS: '60000',
+      BOTS_SESSION_LEASE_TTL_MS: '60000',
     });
 
     const server = await buildServer({
@@ -239,7 +239,7 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
       'routing@bots.local',
     );
     const defaultBot = client.getState().bots[0]!;
-    const defaultThreadId = client.getState().selectedThreadId!;
+    const defaultThreadId = client.getState().selectedSessionId!;
 
     // 1. Offline + auto -> routes to CloudSandbox
     await client.sendMessage(defaultThreadId, 'run on cloud');
@@ -253,19 +253,19 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
 
     // 2. Create a prefer_desktop Bot while offline -> never touches CloudSandbox
     const userId = client.getState().user!.id;
-    const { bot: desktopOnlyBot, initialThread: desktopThread } =
-      await server.repository.createDerivedBotWithInitialThread({
-        userId,
-        name: 'Desktop Specialist',
-        description: 'Requires local machine',
-        avatar: 'laptop',
-        systemPrompt: 'Work on local files.',
-        executionEnabled: true,
-        webSearchEnabled: false,
-        targetPreference: 'prefer_desktop',
-      });
+    const { bot: desktopOnlyBot } = await server.repository.createDerivedBot({
+      userId,
+      name: 'Desktop Specialist',
+      description: 'Requires local machine',
+      avatar: 'laptop',
+      systemPrompt: 'Work on local files.',
+      executionEnabled: true,
+      webSearchEnabled: false,
+      targetPreference: 'prefer_desktop',
+    });
+    const desktopThread = { id: desktopOnlyBot.id };
     await client.refreshBots();
-    await client.selectBot(desktopOnlyBot.id);
+    await client.selectSession(desktopOnlyBot.id);
     await waitFor(
       () =>
         client.getState().executionTargetStatus.kind === 'desktop_host' &&
@@ -282,8 +282,7 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
     expect(turns[1]!.toolResultText).toContain('No Desktop Host is currently online');
 
     // 3. Connect Desktop Host with remoteUseEnabled: true
-    await client.selectBot(defaultBot.id);
-    await client.selectThread(defaultThreadId);
+    await client.selectSession(defaultBot.id);
     const bridge = createTestMachineBridge({
       baseUrl,
       machineId: 'machine-mac-1',
@@ -328,19 +327,19 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
     expect(turns[2]!.input.claudeConfigDir).not.toBe(cloudConfigDir);
 
     // 5. cloud_only Bot stays on CloudSandbox even while Desktop Host is ready
-    const { bot: cloudOnlyBot, initialThread: cloudThread } =
-      await server.repository.createDerivedBotWithInitialThread({
-        userId,
-        name: 'Cloud Specialist',
-        description: 'Always cloud',
-        avatar: 'cloud',
-        systemPrompt: 'Work in cloud.',
-        executionEnabled: true,
-        webSearchEnabled: false,
-        targetPreference: 'cloud_only',
-      });
+    const { bot: cloudOnlyBot } = await server.repository.createDerivedBot({
+      userId,
+      name: 'Cloud Specialist',
+      description: 'Always cloud',
+      avatar: 'cloud',
+      systemPrompt: 'Work in cloud.',
+      executionEnabled: true,
+      webSearchEnabled: false,
+      targetPreference: 'cloud_only',
+    });
+    const cloudThread = { id: cloudOnlyBot.id };
     await client.refreshBots();
-    await client.selectBot(cloudOnlyBot.id);
+    await client.selectSession(cloudOnlyBot.id);
     await waitFor(
       () => client.getState().executionTargetStatus.kind === 'cloud_sandbox',
     );
@@ -378,7 +377,7 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
       baseUrl,
       'fence@bots.local',
     );
-    const threadId = client.getState().selectedThreadId!;
+    const threadId = client.getState().selectedSessionId!;
     const token = getToken();
 
     let activeBridge = createTestMachineBridge({
@@ -458,7 +457,7 @@ describe('Primary Seam: Online-Aware Execution Target Routing & Lease Hot-Swap',
       baseUrl,
       'list-a@bots.local',
     );
-    const threadAId = clientA.getState().selectedThreadId!;
+    const threadAId = clientA.getState().selectedSessionId!;
 
     const { client: clientB, getToken: getTokenB } = await registerClient(
       baseUrl,

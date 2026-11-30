@@ -6,6 +6,7 @@ import { useBotsClient } from '../composables/useBotsClient.js';
 import { useTheme } from '../composables/useTheme.js';
 import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
+import type { SendMessagePayload } from './ChatStage.vue';
 
 const props = defineProps<{
   client: BotsClient;
@@ -14,9 +15,14 @@ const props = defineProps<{
 useTheme();
 const state = useBotsClient(props.client);
 const machineError = ref<string | null>(null);
+const groupError = ref<string | null>(null);
+const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
 
-async function handleLogin(payload: { email: string; password: string }): Promise<void> {
+async function handleLogin(payload: {
+  email: string;
+  password: string;
+}): Promise<void> {
   await props.client.login(payload).catch(() => undefined);
 }
 
@@ -35,25 +41,74 @@ async function handleDevLogin(): Promise<void> {
 async function handleLogout(): Promise<void> {
   await props.client.logout();
 }
-async function handleCreateThread(): Promise<void> {
-  if (!state.value.selectedBotId) return;
-  await props.client.createThread(state.value.selectedBotId).catch(() => undefined);
+
+async function handleSendMessage(
+  sessionId: string,
+  payload: SendMessagePayload,
+): Promise<void> {
+  await props.client
+    .sendMessage(sessionId, payload.content, {
+      mentionBotIds: payload.mentionBotIds,
+      mentionAll: payload.mentionAll,
+    })
+    .catch(() => undefined);
 }
 
-async function handleDeleteThread(threadId: string): Promise<void> {
-  await props.client.deleteThread(threadId).catch(() => undefined);
+async function handleStopRun(sessionId: string): Promise<void> {
+  await props.client.stopRun(sessionId).catch(() => undefined);
 }
 
-async function handleSendMessage(threadId: string, content: string): Promise<void> {
-  await props.client.sendMessage(threadId, content).catch(() => undefined);
+async function handleCreateGroup(payload: {
+  name: string;
+  description: string;
+  memberBotIds: string[];
+}): Promise<void> {
+  groupError.value = null;
+  isSavingGroup.value = true;
+  try {
+    const group = await props.client.createGroup(payload);
+    await props.client.selectSession(group.id);
+  } catch (err) {
+    groupError.value =
+      err instanceof Error ? err.message : '创建群组失败';
+  } finally {
+    isSavingGroup.value = false;
+  }
 }
 
-async function handleStopRun(threadId: string): Promise<void> {
-  await props.client.stopRun(threadId).catch(() => undefined);
+async function handleUpdateGroup(payload: {
+  groupId: string;
+  name: string;
+  description: string;
+  memberBotIds: string[];
+}): Promise<void> {
+  groupError.value = null;
+  isSavingGroup.value = true;
+  try {
+    await props.client.updateGroup(payload);
+  } catch (err) {
+    groupError.value =
+      err instanceof Error ? err.message : '更新群组失败';
+  } finally {
+    isSavingGroup.value = false;
+  }
+}
+
+async function handleDeleteGroup(groupId: string): Promise<void> {
+  groupError.value = null;
+  isSavingGroup.value = true;
+  try {
+    await props.client.deleteGroup(groupId);
+  } catch (err) {
+    groupError.value =
+      err instanceof Error ? err.message : '删除群组失败';
+  } finally {
+    isSavingGroup.value = false;
+  }
 }
 
 async function handleResolveApproval(payload: {
-  threadId: string;
+  sessionId: string;
   runId: string;
   approvalId: string;
   decision: ExecutionApprovalDecision;
@@ -125,14 +180,16 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
     v-else
     :state="state"
     :machine-error="machineError"
+    :group-error="groupError"
+    :is-saving-group="isSavingGroup"
     :pending-approval-ids="pendingApprovalIds"
-    @select-bot="(id) => void props.client.selectBot(id)"
-    @select-thread="(id) => void props.client.selectThread(id)"
-    @create-thread="handleCreateThread"
-    @delete-thread="handleDeleteThread"
+    @select-session="(id) => void props.client.selectSession(id)"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"
     @resolve-approval="handleResolveApproval"
+    @create-group="handleCreateGroup"
+    @update-group="handleUpdateGroup"
+    @delete-group="handleDeleteGroup"
     @toggle-machine-remote-use="handleToggleMachineRemoteUse"
     @remove-machine="handleRemoveMachine"
     @logout="handleLogout"

@@ -11,8 +11,7 @@ import {
 } from '@bots/client-core';
 import type {
   BotDto,
-  ThreadDto,
-  ThreadMessageDto,
+  ChatMessageDto,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -21,8 +20,7 @@ import { BotsWorkspace } from '../src/index.js';
 function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
   let currentUser: UserDto | null = null;
   let bots: BotDto[] = [];
-  let threadsByBot: Record<string, ThreadDto[]> = {};
-  let messagesByThread: Record<string, ThreadMessageDto[]> = {};
+  let messagesBySession: Record<string, ChatMessageDto[]> = {};
   let activeSocket: InMemoryWs | null = null;
 
   class InMemoryWs implements WebSocketLike {
@@ -66,96 +64,65 @@ function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
             data: { bots },
           }),
         });
-      } else if (req.method === 'threads.list') {
-        const botId = (req.params as { botId: string }).botId;
+      } else if (req.method === 'groups.list') {
         this.onmessage?.({
           data: JSON.stringify({
             type: 'res',
             id: req.id,
             ok: true,
-            data: { threads: threadsByBot[botId] ?? [] },
+            data: { groups: [] },
           }),
         });
-      } else if (req.method === 'threads.create') {
-        const params = req.params as { botId: string; title?: string };
-        const now = new Date().toISOString();
-        const created: ThreadDto = {
-          id: `thread-${crypto.randomUUID().slice(0, 8)}`,
-          botId: params.botId,
-          userId: currentUser?.id ?? 'user-1',
-          title: params.title ?? 'New Thread',
-          createdAt: now,
-          updatedAt: now,
-        };
-        threadsByBot = {
-          ...threadsByBot,
-          [params.botId]: [created, ...(threadsByBot[params.botId] ?? [])],
-        };
-        messagesByThread = {
-          ...messagesByThread,
-          [created.id]: [],
-        };
+      } else if (req.method === 'machines.list') {
         this.onmessage?.({
           data: JSON.stringify({
             type: 'res',
             id: req.id,
             ok: true,
-            data: { thread: created },
+            data: { machines: [] },
           }),
         });
-      } else if (req.method === 'threads.delete') {
-        const params = req.params as { threadId: string };
-        let deletedBotId = '';
-        for (const [botId, list] of Object.entries(threadsByBot)) {
-          const found = list.find((t) => t.id === params.threadId);
-          if (found) {
-            deletedBotId = botId;
-            const nextList = list.filter((t) => t.id !== params.threadId);
-            threadsByBot = {
-              ...threadsByBot,
-              [botId]: nextList,
-            };
-            this.emitEvent('threads.updated', {
-              botId,
-              threads: nextList,
-            });
-            break;
-          }
-        }
-        this.onmessage?.({
-          data: JSON.stringify({
-            type: 'res',
-            id: req.id,
-            ok: true,
-            data: { botId: deletedBotId, threadId: params.threadId },
-          }),
-        });
-      } else if (req.method === 'threads.messages.list') {
-        const params = req.params as { threadId: string };
+      } else if (req.method === 'chat.messages.list') {
+        const params = req.params as { sessionId: string };
         this.onmessage?.({
           data: JSON.stringify({
             type: 'res',
             id: req.id,
             ok: true,
             data: {
-              threadId: params.threadId,
-              messages: messagesByThread[params.threadId] ?? [],
+              sessionId: params.sessionId,
+              messages: messagesBySession[params.sessionId] ?? [],
+            },
+          }),
+        });
+      } else if (req.method === 'chat.subscribe') {
+        const params = req.params as { sessionId: string };
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: {
+              mode: 'snapshot',
+              sessionId: params.sessionId,
+              runId: null,
+              status: null,
             },
           }),
         });
       } else if (req.method === 'chat.send') {
-        const params = req.params as { threadId: string; content: string };
-        const userMessage: ThreadMessageDto = {
+        const params = req.params as { sessionId: string; content: string };
+        const userMessage: ChatMessageDto = {
           id: `user-msg-${crypto.randomUUID().slice(0, 8)}`,
           role: 'user',
           content: params.content,
           createdAt: new Date().toISOString(),
         };
         const runId = 'run-stream-1';
-        messagesByThread = {
-          ...messagesByThread,
-          [params.threadId]: [
-            ...(messagesByThread[params.threadId] ?? []),
+        messagesBySession = {
+          ...messagesBySession,
+          [params.sessionId]: [
+            ...(messagesBySession[params.sessionId] ?? []),
             userMessage,
           ],
         };
@@ -166,13 +133,14 @@ function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
             ok: true,
             data: {
               runId,
-              threadId: params.threadId,
+              sessionId: params.sessionId,
               userMessage,
             },
           }),
         });
         this.emitEvent('chat.run.started', {
-          threadId: params.threadId,
+          sessionId: params.sessionId,
+          botId: params.sessionId,
           runId,
           userMessage,
         });
@@ -206,7 +174,7 @@ function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
       displayName,
       createdAt: now,
     };
-    const bot: BotDto = {
+    const primeBot: BotDto = {
       id: 'bot-prime',
       userId: user.id,
       name: 'Prime',
@@ -221,17 +189,27 @@ function createFakeServerChannel(options: { devLoginEnabled: boolean }) {
       createdAt: now,
       updatedAt: now,
     };
-    const thread: ThreadDto = {
-      id: 'thread-welcome',
-      botId: bot.id,
+    const coderBot: BotDto = {
+      id: 'bot-coder',
       userId: user.id,
-      title: 'Welcome to Bots',
+      name: 'Coder',
+      description: 'Coding specialist',
+      avatar: 'terminal',
+      systemPrompt: 'Write clean TypeScript',
+      memoryNotes: '',
+      executionEnabled: true,
+      webSearchEnabled: false,
+      targetPreference: 'auto',
+      isDefault: false,
       createdAt: now,
       updatedAt: now,
     };
     currentUser = user;
-    bots = [bot];
-    threadsByBot = { [bot.id]: [thread] };
+    bots = [primeBot, coderBot];
+    messagesBySession = {
+      [primeBot.id]: [],
+      [coderBot.id]: [],
+    };
     return user;
   }
 
@@ -326,7 +304,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     clients.length = 0;
   });
 
-  it('registers user, renders default main Bot & Thread, toggles mobile drawer, and logs out cleanly', async () => {
+  it('registers user, renders default main Bot session, toggles mobile drawer, and logs out cleanly', async () => {
     const channel = createFakeServerChannel({ devLoginEnabled: true });
     const client = createBotsClient({
       baseUrl: 'http://localhost:3000',
@@ -354,13 +332,9 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
 
     await flushPromises();
 
-    // Workspace renders default main Bot & initial Thread
+    // Workspace renders default main Bot session in unified sidebar
     expect(wrapper.find('[data-testid="stage-bot-name"]').text()).toBe('Prime');
-    expect(wrapper.find('[data-testid="stage-thread-title"]').text()).toContain(
-      'Welcome to Bots',
-    );
     expect(wrapper.findAll('[data-testid="bot-item"]').length).toBeGreaterThan(0);
-    expect(wrapper.findAll('[data-testid="thread-item"]').length).toBeGreaterThan(0);
 
     // Narrow-screen mobile drawer toggle
     const drawer = wrapper.find('[data-testid="mobile-drawer"]');
@@ -410,7 +384,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     wrapper.unmount();
   });
 
-  it('creates/switches/deletes threads, renders streaming deltas incrementally, and toggles ToolCallCapsule collapse/expand', async () => {
+  it('switches Bot sessions with isolated messages, renders streaming deltas incrementally, and toggles ToolCallCapsule collapse/expand', async () => {
     const channel = createFakeServerChannel({ devLoginEnabled: true });
     const client = createBotsClient({
       baseUrl: 'http://localhost:3000',
@@ -432,18 +406,10 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     await flushPromises();
 
     const desktopSidebar = wrapper.find('aside');
+    const sessionId = client.getState().selectedSessionId!;
+    expect(sessionId).toBe('bot-prime');
 
-    // 1. Create a new Thread via sidebar button
-    await desktopSidebar.find('[data-testid="new-thread-btn"]').trigger('click');
-    await flushPromises();
-
-    expect(desktopSidebar.findAll('[data-testid="thread-item"]')).toHaveLength(2);
-    expect(wrapper.find('[data-testid="stage-thread-title"]').text()).toBe(
-      'New Thread',
-    );
-    const createdThreadId = client.getState().selectedThreadId!;
-
-    // 2. Send a message via composer
+    // 1. Send a message via composer
     await wrapper.find('[data-testid="chat-input"]').setValue('Run tool test');
     await wrapper.find('form').trigger('submit.prevent');
     await flushPromises();
@@ -453,14 +419,14 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
       'Run tool test',
     );
 
-    // 3. Emit streaming events incrementally via InMemoryWs
+    // 2. Emit streaming events incrementally via InMemoryWs
     const ws = channel.getActiveSocket() as unknown as {
       emitEvent: (event: string, payload: unknown) => void;
     };
     const runId = 'run-stream-1';
 
     ws.emitEvent('chat.thinking.delta', {
-      threadId: createdThreadId,
+      sessionId,
       runId,
       delta: 'Checking tools...',
     });
@@ -472,7 +438,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     );
 
     ws.emitEvent('chat.tool.started', {
-      threadId: createdThreadId,
+      sessionId,
       runId,
       toolCallId: 'tool-1',
       name: 'sandbox_exec',
@@ -488,7 +454,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
 
     // Incremental text delta typing
     ws.emitEvent('chat.text.delta', {
-      threadId: createdThreadId,
+      sessionId,
       runId,
       delta: 'Hello ',
     });
@@ -496,7 +462,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     expect(wrapper.find('[data-testid="streaming-text"]').text()).toBe('Hello');
 
     ws.emitEvent('chat.text.delta', {
-      threadId: createdThreadId,
+      sessionId,
       runId,
       delta: 'world!',
     });
@@ -506,7 +472,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     );
 
     ws.emitEvent('chat.tool.completed', {
-      threadId: createdThreadId,
+      sessionId,
       runId,
       toolCallId: 'tool-1',
       name: 'sandbox_exec',
@@ -516,7 +482,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     });
 
     ws.emitEvent('chat.run.completed', {
-      threadId: createdThreadId,
+      sessionId,
       runId,
       message: {
         id: 'assistant-msg-1',
@@ -545,7 +511,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
       'Hello world!',
     );
 
-    // 4. ToolCallCapsule is collapsed by default, expands on click, collapses on second click
+    // 3. ToolCallCapsule is collapsed by default, expands on click, collapses on second click
     expect(wrapper.find('[data-testid="tool-capsule-details"]').exists()).toBe(
       false,
     );
@@ -561,20 +527,13 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
       false,
     );
 
-    // 5. Switch to the welcome thread and verify messages isolate per thread
-    const threadItems = desktopSidebar.findAll('[data-testid="thread-item"]');
-    await threadItems[1]!.trigger('click');
+    // 4. Switch to Coder Bot session and verify messages isolate per Bot
+    const botItems = desktopSidebar.findAll('[data-testid="bot-item"]');
+    expect(botItems).toHaveLength(2);
+    await botItems[1]!.trigger('click');
     await flushPromises();
-    expect(wrapper.find('[data-testid="stage-thread-title"]').text()).toBe(
-      'Welcome to Bots',
-    );
+    expect(wrapper.find('[data-testid="stage-bot-name"]').text()).toBe('Coder');
     expect(wrapper.findAll('[data-testid="assistant-message"]')).toHaveLength(0);
-
-    // 6. Delete the created thread
-    const deleteButtons = desktopSidebar.findAll('[data-testid="delete-thread-btn"]');
-    await deleteButtons[0]!.trigger('click');
-    await flushPromises();
-    expect(desktopSidebar.findAll('[data-testid="thread-item"]')).toHaveLength(1);
 
     wrapper.unmount();
   });

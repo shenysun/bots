@@ -132,7 +132,7 @@ export function registerAuthRoutes(
     const passwordHash = await hashPassword(password);
 
     try {
-      const created = await repository.createUserWithDefaultBotAndThread({
+      const created = await repository.createUserWithDefaultBot({
         email,
         passwordHash,
         displayName: derivedName,
@@ -224,7 +224,7 @@ export function registerAuthRoutes(
     let user = await repository.findUserByEmail(devEmail);
     if (!user) {
       const passwordHash = await hashPassword('dev-account-secret-password');
-      const created = await repository.createUserWithDefaultBotAndThread({
+      const created = await repository.createUserWithDefaultBot({
         email: devEmail,
         passwordHash,
         displayName: 'Dev Explorer',

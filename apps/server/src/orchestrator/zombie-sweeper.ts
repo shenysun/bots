@@ -30,7 +30,7 @@ type Timer = ReturnType<typeof setInterval>;
 
 /**
  * Keeps the `running` records of this instance's runs heartbeating and closes
- * the ones whose owner went away, which releases the Thread's concurrency lock.
+ * the ones whose owner went away, which releases the Session's concurrency lock.
  */
 export class ChatRunSweeper {
   private heartbeatTimer: Timer | null = null;

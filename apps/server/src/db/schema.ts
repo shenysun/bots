@@ -2,6 +2,7 @@ import {
   bigint,
   boolean,
   index,
+  int,
   longtext,
   mysqlTableCreator,
   text,
@@ -61,6 +62,7 @@ export const botsBots = botsTable(
       .notNull()
       .default('auto'),
     isDefault: boolean('is_default').notNull().default(false),
+    sdkSessionId: varchar('sdk_session_id', { length: 128 }),
     deletedAt: timestamp('deleted_at', { fsp: 3 }),
     createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
@@ -68,24 +70,6 @@ export const botsBots = botsTable(
   (table) => [
     index('idx_bots_bots_user_id').on(table.userId),
     index('idx_bots_bots_user_default').on(table.userId, table.isDefault),
-  ],
-);
-
-export const botsThreads = botsTable(
-  'threads',
-  {
-    id: varchar('id', { length: 36 }).primaryKey(),
-    botId: varchar('bot_id', { length: 36 }).notNull(),
-    userId: varchar('user_id', { length: 36 }).notNull(),
-    title: varchar('title', { length: 200 }).notNull(),
-    sdkSessionId: varchar('sdk_session_id', { length: 128 }),
-    deletedAt: timestamp('deleted_at', { fsp: 3 }),
-    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
-    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
-  },
-  (table) => [
-    index('idx_bots_threads_bot_id').on(table.botId),
-    index('idx_bots_threads_user_id').on(table.userId),
   ],
 );
 
@@ -139,7 +123,7 @@ export const botsCloudSandboxes = botsTable(
 );
 
 /**
- * Durable record of one inference turn. A `running` row is the Thread's
+ * Durable record of one inference turn. A `running` row is the Session's
  * concurrency lock: it only exists while an instance heartbeats it, so a row
  * whose heartbeat went stale belongs to a dead owner and is recovered to
  * `failed`.
@@ -148,7 +132,7 @@ export const botsChatRuns = botsTable(
   'chat_runs',
   {
     id: varchar('id', { length: 36 }).primaryKey(),
-    threadId: varchar('thread_id', { length: 36 }).notNull(),
+    sessionId: varchar('session_id', { length: 36 }).notNull(),
     botId: varchar('bot_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     // Client-chosen idempotency key; null when the sender did not provide one.
@@ -162,11 +146,11 @@ export const botsChatRuns = botsTable(
     completedAt: timestamp('completed_at', { fsp: 3 }),
   },
   (table) => [
-    uniqueIndex('uq_bots_chat_runs_thread_client_msg').on(
-      table.threadId,
+    uniqueIndex('uq_bots_chat_runs_session_client_msg').on(
+      table.sessionId,
       table.clientMessageId,
     ),
-    index('idx_bots_chat_runs_thread_status').on(table.threadId, table.status),
+    index('idx_bots_chat_runs_session_status').on(table.sessionId, table.status),
     index('idx_bots_chat_runs_status_heartbeat').on(
       table.status,
       table.heartbeatAt,
@@ -196,5 +180,38 @@ export const botsDesktopHosts = botsTable(
       table.machineId,
     ),
     index('idx_bots_desktop_hosts_user_id').on(table.userId),
+  ],
+);
+
+export const botsGroups = botsTable(
+  'groups',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    description: varchar('description', { length: 500 }).notNull().default(''),
+    deletedAt: timestamp('deleted_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_groups_user_id').on(table.userId),
+  ],
+);
+
+export const botsGroupMembers = botsTable(
+  'group_members',
+  {
+    groupId: varchar('group_id', { length: 36 }).notNull(),
+    botId: varchar('bot_id', { length: 36 }).notNull(),
+    position: int('position').notNull().default(0),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_group_members_group_bot').on(
+      table.groupId,
+      table.botId,
+    ),
+    index('idx_bots_group_members_bot_id').on(table.botId),
   ],
 );

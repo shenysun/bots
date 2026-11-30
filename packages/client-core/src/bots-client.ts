@@ -1,12 +1,11 @@
 import type {
+  ChatMessageDto,
   DesktopHostDto,
   ExecutionApprovalDecision,
+  GroupDto,
   LoginRequest,
   RegisterRequest,
-  ThreadDto,
-  ThreadMessageDto,
   UserDto,
-  WsEventMap,
   WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
@@ -16,25 +15,26 @@ import {
   createUnauthenticatedStatePatch,
   reduceBotDeleted,
   reduceBotsList,
+  reduceGroupDeleted,
+  reduceGroupsList,
+  reduceGroupUpserted,
   reduceMachineUpserted,
   type AuthStatus,
   type BotsClientOptions,
   type ClientState,
 } from './bots-client-state.js';
 import {
-  adoptBotThreads,
-  followThreadRun,
-  readThreadMessagesFromServer,
-  showThreadInClient,
-  type BotsClientThreadContext,
-} from './bots-client-threads.js';
+  followSessionRun,
+  readSessionMessagesFromServer,
+  showSessionInClient,
+  type BotsClientSessionContext,
+} from './bots-client-sessions.js';
 import { bindBotsClientWsEvents } from './bots-client-ws.js';
 import {
   createBrowserPlatformBridge,
   type PlatformBridge,
 } from './platform-bridge.js';
-import { messagesOf, withMessages } from './run-events.js';
-import { ThreadResynchronizer } from './thread-sync.js';
+import { SessionResynchronizer } from './session-sync.js';
 import { WsClient, WsRpcError, type WsConnectionStatus } from './ws-client.js';
 
 export type { AuthStatus, BotsClientOptions, ClientState };
@@ -43,12 +43,12 @@ export class BotsClient {
   private readonly bridge: PlatformBridge;
   private readonly auth: AuthClient;
   readonly ws: WsClient;
-  private readonly sync: ThreadResynchronizer;
+  private readonly sync: SessionResynchronizer;
   private state: ClientState = INITIAL_CLIENT_STATE;
   private readonly listeners = new Set<(state: ClientState) => void>();
   private readonly unsubscribers: Array<() => void> = [];
-  /** Threads whose messages are complete as of this connection. */
-  private readonly currentThreadIds = new Set<string>();
+  /** Sessions whose messages are complete as of this connection. */
+  private readonly currentSessionIds = new Set<string>();
   private machinesLoaded = false;
   private disposed = false;
 
@@ -64,14 +64,14 @@ export class BotsClient {
       requestTimeoutMs: options.requestTimeoutMs,
       baseReconnectDelayMs: options.baseReconnectDelayMs,
     });
-    this.sync = new ThreadResynchronizer({
+    this.sync = new SessionResynchronizer({
       getState: () => this.state,
-      isCurrent: (threadId) => this.currentThreadIds.has(threadId),
+      isCurrent: (sessionId) => this.currentSessionIds.has(sessionId),
       apply: (patch) => this.updateState(patch),
-      readThreadMessages: (threadId) =>
-        readThreadMessagesFromServer(this.threadContext(), threadId),
-      subscribe: async (threadId, cursor, take) => {
-        await this.ws.call('threads.subscribe', { threadId, ...cursor }, take);
+      readSessionMessages: (sessionId) =>
+        readSessionMessagesFromServer(this.sessionContext(), sessionId),
+      subscribe: async (sessionId, cursor, take) => {
+        await this.ws.call('chat.subscribe', { sessionId, ...cursor }, take);
       },
     });
     this.unsubscribers.push(
@@ -85,7 +85,7 @@ export class BotsClient {
         },
         onWsStatus: (wsStatus) => this.applyWsStatus(wsStatus),
         onBotDeleted: (botId) => this.applyBotDeleted(botId),
-        onThreadsUpdated: (payload) => this.applyThreadsUpdate(payload),
+        onGroupDeleted: (groupId) => this.applyGroupDeleted(groupId),
         onSessionRevoked: () => {
           void this.auth.clearLocalSession().catch(() => undefined);
           this.clearSessionState();
@@ -160,10 +160,42 @@ export class BotsClient {
   async refreshBots(): Promise<void> {
     const { bots } = await this.ws.call('bots.list', {});
     this.updateState(reduceBotsList(this.state, bots));
-    const activeBotId = this.state.selectedBotId;
-    if (activeBotId) {
-      await this.loadThreadsForBot(activeBotId);
+    const activeSessionId = this.state.selectedSessionId;
+    if (activeSessionId) {
+      await showSessionInClient(this.sessionContext(), activeSessionId, false);
     }
+  }
+
+  async refreshGroups(): Promise<GroupDto[]> {
+    const { groups } = await this.ws.call('groups.list', {});
+    this.updateState(reduceGroupsList(this.state, groups));
+    return groups;
+  }
+
+  async createGroup(input: {
+    name: string;
+    description?: string;
+    memberBotIds: string[];
+  }): Promise<GroupDto> {
+    const { group } = await this.ws.call('groups.create', input);
+    this.updateState(reduceGroupUpserted(this.state, group));
+    return group;
+  }
+
+  async updateGroup(input: {
+    groupId: string;
+    name?: string;
+    description?: string;
+    memberBotIds?: string[];
+  }): Promise<GroupDto> {
+    const { group } = await this.ws.call('groups.update', input);
+    this.updateState(reduceGroupUpserted(this.state, group));
+    return group;
+  }
+
+  async deleteGroup(groupId: string): Promise<void> {
+    await this.ws.call('groups.delete', { groupId });
+    this.applyGroupDeleted(groupId);
   }
 
   async refreshMachines(): Promise<DesktopHostDto[]> {
@@ -196,71 +228,33 @@ export class BotsClient {
     });
   }
 
-  async selectBot(botId: string): Promise<void> {
-    if (this.state.selectedBotId === botId) {
+  async selectSession(sessionId: string): Promise<void> {
+    if (this.state.selectedSessionId === sessionId) {
       return;
     }
-    const knownThreads = this.state.threadsByBotId[botId];
-    const nextThreadId = knownThreads?.[0]?.id ?? null;
-    this.updateState({
-      selectedBotId: botId,
-      selectedThreadId: nextThreadId,
-    });
-
-    if (knownThreads === undefined) {
-      await this.loadThreadsForBot(botId);
-    } else if (nextThreadId !== null) {
-      await showThreadInClient(this.threadContext(), nextThreadId, true);
-    }
+    this.updateState({ selectedSessionId: sessionId });
+    await showSessionInClient(this.sessionContext(), sessionId, false);
   }
 
-  async selectThread(threadId: string): Promise<void> {
-    this.updateState({ selectedThreadId: threadId });
-    await showThreadInClient(this.threadContext(), threadId, false);
-  }
-
-  async createThread(botId: string, title?: string): Promise<ThreadDto> {
-    const { thread } = await this.ws.call('threads.create', {
-      botId,
-      ...(title ? { title } : {}),
-    });
-    const known = this.state.threadsByBotId[botId] ?? [];
-    this.currentThreadIds.add(thread.id);
-    const threads = known.some((t) => t.id === thread.id)
-      ? known
-      : [thread, ...known];
-    this.updateState({
-      threadsByBotId: { ...this.state.threadsByBotId, [botId]: threads },
-      selectedBotId: botId,
-      selectedThreadId: thread.id,
-      messagesByThreadId: withMessages(
-        this.state.messagesByThreadId,
-        thread.id,
-        messagesOf(this.state, thread.id),
-      ),
-    });
-    return thread;
-  }
-
-  async deleteThread(threadId: string): Promise<void> {
-    await this.ws.call('threads.delete', { threadId });
-  }
-
-  /** The Thread's messages, once it is known whether its run is still going. */
-  async loadThreadMessages(threadId: string): Promise<ThreadMessageDto[]> {
-    await this.sync.settled(threadId);
-    return readThreadMessagesFromServer(this.threadContext(), threadId);
+  /** The Session's messages, once it is known whether its run is still going. */
+  async loadSessionMessages(sessionId: string): Promise<ChatMessageDto[]> {
+    await this.sync.settled(sessionId);
+    return readSessionMessagesFromServer(this.sessionContext(), sessionId);
   }
 
   /**
-   * Starts the Thread's next turn. Resending a message with the
+   * Starts the Session's next turn. Resending a message with the
    * `clientMessageId` of a turn still going joins that turn instead of
    * starting another.
    */
   async sendMessage(
-    threadId: string,
+    sessionId: string,
     content: string,
-    options?: { clientMessageId?: string },
+    options?: {
+      clientMessageId?: string;
+      mentionBotIds?: string[];
+      mentionAll?: boolean;
+    },
   ): Promise<void> {
     const trimmed = content.trim();
     if (!trimmed) {
@@ -270,45 +264,49 @@ export class BotsClient {
       options?.clientMessageId ?? this.bridge.randomUUID();
     try {
       const result = await this.ws.call('chat.send', {
-        threadId,
+        sessionId,
         content: trimmed,
         clientMessageId,
+        ...(options?.mentionBotIds && options.mentionBotIds.length > 0
+          ? { mentionBotIds: options.mentionBotIds }
+          : {}),
+        ...(options?.mentionAll ? { mentionAll: true } : {}),
       });
       if (result.deduplicated) {
-        followThreadRun(this.threadContext(), threadId);
+        followSessionRun(this.sessionContext(), sessionId);
       }
     } catch (err) {
-      if (err instanceof WsRpcError && err.code === 'THREAD_BUSY') {
+      if (err instanceof WsRpcError && err.code === 'SESSION_BUSY') {
         this.updateState({
-          chatErrorByThreadId: {
-            ...this.state.chatErrorByThreadId,
-            [threadId]: err.message,
+          chatErrorBySessionId: {
+            ...this.state.chatErrorBySessionId,
+            [sessionId]: err.message,
           },
         });
-        followThreadRun(this.threadContext(), threadId);
+        followSessionRun(this.sessionContext(), sessionId);
       }
       throw err;
     }
   }
 
-  /** Stops the Thread's run, resolving once the server has settled it. */
-  async stopRun(threadId: string): Promise<void> {
-    const run = this.state.activeRunByThreadId[threadId];
+  /** Stops the Session's run, resolving once the server has settled it. */
+  async stopRun(sessionId: string): Promise<void> {
+    const run = this.state.activeRunBySessionId[sessionId];
     if (run === undefined) {
       return;
     }
     const result = await this.ws.call('chat.stop', {
-      threadId,
+      sessionId,
       runId: run.runId,
     });
     if (!result.stopped) {
-      followThreadRun(this.threadContext(), threadId);
+      followSessionRun(this.sessionContext(), sessionId);
     }
   }
 
-  /** Resolves a pending execution approval request on a running Thread turn. */
+  /** Resolves a pending execution approval request on a running Session turn. */
   async resolveExecutionApproval(input: {
-    threadId: string;
+    sessionId: string;
     runId: string;
     approvalId: string;
     decision: ExecutionApprovalDecision;
@@ -373,6 +371,7 @@ export class BotsClient {
         return;
       }
       await this.refreshBots();
+      await this.refreshGroups().catch(() => []);
       await this.refreshMachines().catch(() => []);
     } finally {
       if (!this.disposed) {
@@ -398,46 +397,44 @@ export class BotsClient {
 
   private async resyncAfterReconnect(): Promise<void> {
     this.machinesLoaded = false;
-    this.currentThreadIds.clear();
+    this.currentSessionIds.clear();
     await this.sync.reconnected();
     await this.refreshBots().catch(() => undefined);
+    await this.refreshGroups().catch(() => undefined);
     await this.refreshMachines().catch(() => undefined);
   }
 
-  private applyThreadsUpdate(payload: WsEventMap['threads.updated']): void {
-    const toShow = adoptBotThreads(
-      this.threadContext(),
-      payload.botId,
-      payload.threads,
-    );
-    if (toShow !== null) {
-      void showThreadInClient(this.threadContext(), toShow, false).catch(
-        () => undefined,
-      );
-    }
-  }
-
-  private async loadThreadsForBot(botId: string): Promise<void> {
-    const { threads } = await this.ws.call('threads.list', { botId });
-    const toShow = adoptBotThreads(this.threadContext(), botId, threads);
-    if (toShow !== null) {
-      await showThreadInClient(this.threadContext(), toShow, false).catch(
-        () => undefined,
-      );
-    }
-  }
-
   private applyBotDeleted(botId: string): void {
-    const { patch, botIdToLoadThreads } = reduceBotDeleted(this.state, botId);
+    const { patch, sessionIdToLoad } = reduceBotDeleted(this.state, botId);
+    this.currentSessionIds.delete(botId);
+    this.sync.forget(botId);
     this.updateState(patch);
-    if (botIdToLoadThreads) {
-      void this.loadThreadsForBot(botIdToLoadThreads).catch(() => undefined);
+    if (sessionIdToLoad) {
+      void showSessionInClient(
+        this.sessionContext(),
+        sessionIdToLoad,
+        false,
+      ).catch(() => undefined);
+    }
+  }
+
+  private applyGroupDeleted(groupId: string): void {
+    const { patch, sessionIdToLoad } = reduceGroupDeleted(this.state, groupId);
+    this.currentSessionIds.delete(groupId);
+    this.sync.forget(groupId);
+    this.updateState(patch);
+    if (sessionIdToLoad) {
+      void showSessionInClient(
+        this.sessionContext(),
+        sessionIdToLoad,
+        false,
+      ).catch(() => undefined);
     }
   }
 
   private clearSessionState(): void {
     this.sync.reset();
-    this.currentThreadIds.clear();
+    this.currentSessionIds.clear();
     this.machinesLoaded = false;
     this.updateState(createUnauthenticatedStatePatch());
   }
@@ -449,11 +446,11 @@ export class BotsClient {
     }
   }
 
-  private threadContext(): BotsClientThreadContext {
+  private sessionContext(): BotsClientSessionContext {
     return {
       ws: this.ws,
       sync: this.sync,
-      currentThreadIds: this.currentThreadIds,
+      currentSessionIds: this.currentSessionIds,
       getState: () => this.state,
       updateState: (patch) => this.updateState(patch),
     };

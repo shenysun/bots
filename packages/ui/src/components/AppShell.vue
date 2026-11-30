@@ -1,40 +1,52 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { ClientState } from '@bots/client-core';
-import type { ExecutionApprovalDecision } from '@bots/protocol';
+import type { BotDto, ExecutionApprovalDecision, GroupDto } from '@bots/protocol';
 import { useTheme } from '../composables/useTheme.js';
 import {
   formatBotStateLabel,
-  resolveBotAggregateState,
   resolveRunVisualState,
   type BotVisualState,
 } from '../utils/botVisualState.js';
 import BotAvatar from './BotAvatar.vue';
-import ChatStage from './ChatStage.vue';
+import ChatStage, { type SendMessagePayload } from './ChatStage.vue';
+import GroupAvatar from './GroupAvatar.vue';
+import GroupModal from './GroupModal.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
 import SidebarContent from './SidebarContent.vue';
 
 const props = defineProps<{
   state: ClientState;
   machineError?: string | null;
+  groupError?: string | null;
+  isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
 }>();
 
 const emit = defineEmits<{
-  selectBot: [botId: string];
-  selectThread: [threadId: string];
-  createThread: [];
-  deleteThread: [threadId: string];
-  sendMessage: [threadId: string, content: string];
-  stopRun: [threadId: string];
+  selectSession: [sessionId: string];
+  sendMessage: [sessionId: string, payload: SendMessagePayload];
+  stopRun: [sessionId: string];
   resolveApproval: [
     payload: {
-      threadId: string;
+      sessionId: string;
       runId: string;
       approvalId: string;
       decision: ExecutionApprovalDecision;
     },
   ];
+  createGroup: [
+    payload: { name: string; description: string; memberBotIds: string[] },
+  ];
+  updateGroup: [
+    payload: {
+      groupId: string;
+      name: string;
+      description: string;
+      memberBotIds: string[];
+    },
+  ];
+  deleteGroup: [groupId: string];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
   logout: [];
@@ -45,75 +57,106 @@ const { resolvedTheme, toggleTheme } = useTheme();
 const isMobileDrawerOpen = ref(false);
 const isDesktopSidebarCollapsed = ref(false);
 const isProfileDrawerOpen = ref(false);
+const isGroupModalOpen = ref(false);
+const editingGroup = ref<GroupDto | null>(null);
 
-const activeBot = computed(
-  () => props.state.bots.find((b) => b.id === props.state.selectedBotId) ?? null,
-);
-
-const activeThreads = computed(() => {
-  if (!props.state.selectedBotId) return [];
-  return props.state.threadsByBotId[props.state.selectedBotId] ?? [];
+const botById = computed(() => {
+  const map = new Map<string, BotDto>();
+  for (const bot of props.state.bots) {
+    map.set(bot.id, bot);
+  }
+  return map;
 });
 
-const activeThread = computed(
-  () => activeThreads.value.find((t) => t.id === props.state.selectedThreadId) ?? null,
+const activeBot = computed(
+  () =>
+    props.state.bots.find((b) => b.id === props.state.selectedSessionId) ??
+    null,
 );
 
+const activeGroup = computed(
+  () =>
+    props.state.groups.find((g) => g.id === props.state.selectedSessionId) ??
+    null,
+);
+
+const activeGroupMembers = computed<BotDto[]>(() => {
+  if (!activeGroup.value) return [];
+  const members: BotDto[] = [];
+  for (const id of activeGroup.value.memberBotIds) {
+    const bot = botById.value.get(id);
+    if (bot) {
+      members.push(bot);
+    }
+  }
+  return members;
+});
+
 const activeMessages = computed(() => {
-  if (!props.state.selectedThreadId) return [];
-  return props.state.messagesByThreadId[props.state.selectedThreadId] ?? [];
+  if (!props.state.selectedSessionId) return [];
+  return props.state.messagesBySessionId[props.state.selectedSessionId] ?? [];
 });
 
 const activeRun = computed(() => {
-  if (!props.state.selectedThreadId) return undefined;
-  return props.state.activeRunByThreadId[props.state.selectedThreadId];
+  if (!props.state.selectedSessionId) return undefined;
+  return props.state.activeRunBySessionId[props.state.selectedSessionId];
 });
 
 const activeChatError = computed(() => {
-  if (!props.state.selectedThreadId) return null;
-  return props.state.chatErrorByThreadId[props.state.selectedThreadId] ?? null;
+  if (!props.state.selectedSessionId) return null;
+  return props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null;
 });
 
-const activeBotVisualState = computed<BotVisualState>(() =>
+const activeSessionVisualState = computed<BotVisualState>(() =>
   resolveRunVisualState(activeRun.value, activeChatError.value),
 );
 
-const botVisualStatesById = computed<Readonly<Record<string, BotVisualState>>>(() => {
+const sessionVisualStatesById = computed<
+  Readonly<Record<string, BotVisualState>>
+>(() => {
   const result: Record<string, BotVisualState> = {};
   for (const bot of props.state.bots) {
-    const botThreads = props.state.threadsByBotId[bot.id] ?? [];
-    result[bot.id] = resolveBotAggregateState(
-      botThreads,
-      props.state.activeRunByThreadId,
-      props.state.chatErrorByThreadId,
+    result[bot.id] = resolveRunVisualState(
+      props.state.activeRunBySessionId[bot.id],
+      props.state.chatErrorBySessionId[bot.id],
+    );
+  }
+  for (const group of props.state.groups) {
+    result[group.id] = resolveRunVisualState(
+      props.state.activeRunBySessionId[group.id],
+      props.state.chatErrorBySessionId[group.id],
     );
   }
   return result;
 });
 
-function handleSelectBot(botId: string): void {
-  emit('selectBot', botId);
+const activeBotIdBySessionId = computed<
+  Readonly<Record<string, string | undefined>>
+>(() => {
+  const result: Record<string, string | undefined> = {};
+  for (const [sessionId, run] of Object.entries(
+    props.state.activeRunBySessionId,
+  )) {
+    if (run) {
+      result[sessionId] = run.botId;
+    }
+  }
+  return result;
+});
+
+function handleSelectSession(sessionId: string): void {
+  emit('selectSession', sessionId);
   isMobileDrawerOpen.value = false;
 }
 
-function handleSelectThread(threadId: string): void {
-  emit('selectThread', threadId);
-  isMobileDrawerOpen.value = false;
-}
-
-function handleCreateThread(): void {
-  emit('createThread');
-  isMobileDrawerOpen.value = false;
-}
-
-function handleSendMessage(content: string): void {
-  if (!props.state.selectedThreadId) return;
-  emit('sendMessage', props.state.selectedThreadId, content);
+function handleSendMessage(payload: SendMessagePayload): void {
+  if (!props.state.selectedSessionId) return;
+  emit('sendMessage', props.state.selectedSessionId, payload);
 }
 
 function handleStopRun(): void {
-  if (!props.state.selectedThreadId) return;
-  emit('stopRun', props.state.selectedThreadId);
+  if (!props.state.selectedSessionId) return;
+  emit('stopRun', props.state.selectedSessionId);
 }
 
 function handleResolveApproval(payload: {
@@ -121,11 +164,56 @@ function handleResolveApproval(payload: {
   approvalId: string;
   decision: ExecutionApprovalDecision;
 }): void {
-  if (!props.state.selectedThreadId) return;
+  if (!props.state.selectedSessionId) return;
   emit('resolveApproval', {
-    threadId: props.state.selectedThreadId,
+    sessionId: props.state.selectedSessionId,
     ...payload,
   });
+}
+
+function openCreateGroupModal(): void {
+  editingGroup.value = null;
+  isGroupModalOpen.value = true;
+  isMobileDrawerOpen.value = false;
+}
+
+function openEditGroupModal(group: GroupDto): void {
+  editingGroup.value = group;
+  isGroupModalOpen.value = true;
+  isMobileDrawerOpen.value = false;
+}
+
+function closeGroupModal(): void {
+  isGroupModalOpen.value = false;
+  editingGroup.value = null;
+}
+
+function handleGroupSubmit(payload: {
+  groupId?: string;
+  name: string;
+  description: string;
+  memberBotIds: string[];
+}): void {
+  if (payload.groupId) {
+    emit('updateGroup', {
+      groupId: payload.groupId,
+      name: payload.name,
+      description: payload.description,
+      memberBotIds: payload.memberBotIds,
+    });
+  } else {
+    emit('createGroup', {
+      name: payload.name,
+      description: payload.description,
+      memberBotIds: payload.memberBotIds,
+    });
+  }
+  closeGroupModal();
+}
+
+function handleGroupDelete(groupId: string): void {
+  emit('deleteGroup', groupId);
+  closeGroupModal();
 }
 </script>
 
@@ -147,20 +235,21 @@ function handleResolveApproval(payload: {
           : 'w-[280px] p-3.5 pr-0 opacity-100 translate-x-0'
       "
     >
-      <div class="liquid-glass rounded-sheet flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div
+        class="liquid-glass rounded-sheet flex-1 min-h-0 flex flex-col overflow-hidden"
+      >
         <SidebarContent
           v-if="props.state.user"
           :user="props.state.user"
           :bots="props.state.bots"
-          :selected-bot-id="props.state.selectedBotId"
-          :threads="activeThreads"
-          :selected-thread-id="props.state.selectedThreadId"
+          :groups="props.state.groups"
+          :selected-session-id="props.state.selectedSessionId"
           :ws-status="props.state.wsStatus"
-          :bot-states="botVisualStatesById"
-          @select-bot="handleSelectBot"
-          @select-thread="handleSelectThread"
-          @create-thread="handleCreateThread"
-          @delete-thread="(id) => emit('deleteThread', id)"
+          :bot-states="sessionVisualStatesById"
+          :active-bot-id-by-session-id="activeBotIdBySessionId"
+          @select-session="handleSelectSession"
+          @create-group="openCreateGroupModal"
+          @edit-group="openEditGroupModal"
           @logout="emit('logout')"
         />
       </div>
@@ -177,22 +266,25 @@ function handleResolveApproval(payload: {
       data-testid="mobile-drawer"
       :data-open="isMobileDrawerOpen ? 'true' : 'false'"
       class="fixed inset-y-2.5 left-2.5 z-50 w-[280px] max-w-[calc(100vw-1.25rem)] liquid-glass-strong rounded-sheet overflow-hidden transform transition-transform duration-300 ease-liquid md:hidden pt-[env(safe-area-inset-top)]"
-      :class="isMobileDrawerOpen ? 'translate-x-0' : '-translate-x-[calc(100%+1.5rem)]'"
+      :class="
+        isMobileDrawerOpen
+          ? 'translate-x-0'
+          : '-translate-x-[calc(100%+1.5rem)]'
+      "
     >
       <SidebarContent
         v-if="props.state.user"
         :user="props.state.user"
         :bots="props.state.bots"
-        :selected-bot-id="props.state.selectedBotId"
-        :threads="activeThreads"
-        :selected-thread-id="props.state.selectedThreadId"
+        :groups="props.state.groups"
+        :selected-session-id="props.state.selectedSessionId"
         :ws-status="props.state.wsStatus"
-        :bot-states="botVisualStatesById"
+        :bot-states="sessionVisualStatesById"
+        :active-bot-id-by-session-id="activeBotIdBySessionId"
         :show-close-button="true"
-        @select-bot="handleSelectBot"
-        @select-thread="handleSelectThread"
-        @create-thread="handleCreateThread"
-        @delete-thread="(id) => emit('deleteThread', id)"
+        @select-session="handleSelectSession"
+        @create-group="openCreateGroupModal"
+        @edit-group="openEditGroupModal"
         @logout="emit('logout')"
         @close-drawer="isMobileDrawerOpen = false"
       />
@@ -211,8 +303,18 @@ function handleResolveApproval(payload: {
           class="liquid-glass-pill w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-transform active:scale-95"
           @click="isMobileDrawerOpen = !isMobileDrawerOpen"
         >
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          <svg
+            class="w-4 h-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M4 6h16M4 12h16M4 18h16"
+            />
           </svg>
         </button>
 
@@ -221,16 +323,30 @@ function handleResolveApproval(payload: {
             type="button"
             data-testid="mobile-open-profile-drawer-btn"
             class="liquid-glass-strong liquid-interactive max-w-full inline-flex items-center gap-2 px-3 py-1.5 rounded-pill text-xs font-medium text-ink transition-transform active:scale-[0.98]"
-            @click="isProfileDrawerOpen = !isProfileDrawerOpen"
+            @click="
+              activeGroup
+                ? openEditGroupModal(activeGroup)
+                : (isProfileDrawerOpen = !isProfileDrawerOpen)
+            "
           >
-            <BotAvatar
-              v-if="activeBot"
-              :bot-id="activeBot.id"
-              :name="activeBot.name"
-              :state="activeBotVisualState"
+            <GroupAvatar
+              v-if="activeGroup"
+              :name="activeGroup.name"
+              :members="activeGroupMembers"
+              :active-bot-id="activeRun?.botId ?? null"
+              :state="activeSessionVisualState"
               size="xs"
             />
-            <span class="truncate">{{ activeBot?.name ?? 'Bots' }}</span>
+            <BotAvatar
+              v-else-if="activeBot"
+              :bot-id="activeBot.id"
+              :name="activeBot.name"
+              :state="activeSessionVisualState"
+              size="xs"
+            />
+            <span class="truncate">
+              {{ activeGroup?.name ?? activeBot?.name ?? 'Bots' }}
+            </span>
           </button>
         </div>
 
@@ -249,7 +365,10 @@ function handleResolveApproval(payload: {
             stroke-width="1.9"
           >
             <circle cx="12" cy="12" r="4" />
-            <path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
+            <path
+              stroke-linecap="round"
+              d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"
+            />
           </svg>
           <svg
             v-else
@@ -259,7 +378,11 @@ function handleResolveApproval(payload: {
             stroke="currentColor"
             stroke-width="1.9"
           >
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"
+            />
           </svg>
         </button>
       </header>
@@ -271,12 +394,20 @@ function handleResolveApproval(payload: {
         <div class="flex items-center justify-start">
           <button
             type="button"
-            :aria-label="isDesktopSidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'"
+            :aria-label="
+              isDesktopSidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'
+            "
             :title="isDesktopSidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
             class="liquid-glass-pill w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-transform duration-200 ease-liquid active:scale-95"
             @click="isDesktopSidebarCollapsed = !isDesktopSidebarCollapsed"
           >
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <svg
+              class="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            >
               <rect x="3" y="4" width="18" height="16" rx="3" />
               <path stroke-linecap="round" d="M9 4v16" />
             </svg>
@@ -289,38 +420,45 @@ function handleResolveApproval(payload: {
             type="button"
             data-testid="open-profile-drawer-btn"
             class="liquid-glass-strong liquid-interactive inline-flex items-center gap-2.5 max-w-[460px] pl-2 pr-4 py-1.5 rounded-pill text-left transition-transform duration-200 ease-liquid active:scale-[0.985]"
-            @click="isProfileDrawerOpen = !isProfileDrawerOpen"
+            @click="
+              activeGroup
+                ? openEditGroupModal(activeGroup)
+                : (isProfileDrawerOpen = !isProfileDrawerOpen)
+            "
           >
+            <GroupAvatar
+              v-if="activeGroup"
+              :name="activeGroup.name"
+              :members="activeGroupMembers"
+              :active-bot-id="activeRun?.botId ?? null"
+              :state="activeSessionVisualState"
+              size="sm"
+            />
             <BotAvatar
-              v-if="activeBot"
+              v-else-if="activeBot"
               :bot-id="activeBot.id"
               :name="activeBot.name"
-              :state="activeBotVisualState"
+              :state="activeSessionVisualState"
               size="sm"
             />
             <div class="flex items-center gap-2 min-w-0">
               <span class="text-sm font-semibold text-ink truncate">
-                {{ activeBot?.name ?? 'Bots' }}
+                {{ activeGroup?.name ?? activeBot?.name ?? 'Bots' }}
               </span>
               <span
-                v-if="activeBot?.isDefault"
+                v-if="activeGroup"
+                class="rounded-pill bg-ink/[0.06] px-2 py-0.5 text-[10px] font-medium text-ink-secondary shrink-0"
+              >
+                {{ activeGroupMembers.length }} 位成员
+              </span>
+              <span
+                v-else-if="activeBot?.isDefault"
                 class="rounded-pill bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent shrink-0"
               >
                 Main Bot
               </span>
-              <span v-if="activeThread" class="text-ink-muted text-xs shrink-0">/</span>
-              <span
-                v-if="activeThread"
-                data-testid="stage-thread-title"
-                class="text-xs text-ink-secondary truncate max-w-[180px]"
-              >
-                {{ activeThread.title }}
-              </span>
-              <span
-                v-else
-                class="text-xs text-ink-muted truncate"
-              >
-                {{ formatBotStateLabel(activeBotVisualState) }}
+              <span class="text-xs text-ink-muted truncate">
+                {{ formatBotStateLabel(activeSessionVisualState) }}
               </span>
             </div>
           </button>
@@ -331,8 +469,14 @@ function handleResolveApproval(payload: {
           <button
             type="button"
             data-testid="theme-toggle-btn"
-            :aria-label="resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'"
-            :title="resolvedTheme === 'dark' ? '切换暖玉亮色' : '切换暖玉暗色'"
+            :aria-label="
+              resolvedTheme === 'dark'
+                ? 'Switch to light mode'
+                : 'Switch to dark mode'
+            "
+            :title="
+              resolvedTheme === 'dark' ? '切换暖玉亮色' : '切换暖玉暗色'
+            "
             class="liquid-glass-pill w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-transform duration-200 ease-liquid active:scale-95"
             @click="toggleTheme"
           >
@@ -345,7 +489,10 @@ function handleResolveApproval(payload: {
               stroke-width="1.9"
             >
               <circle cx="12" cy="12" r="4" />
-              <path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
+              <path
+                stroke-linecap="round"
+                d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"
+              />
             </svg>
             <svg
               v-else
@@ -355,7 +502,11 @@ function handleResolveApproval(payload: {
               stroke="currentColor"
               stroke-width="1.9"
             >
-              <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"
+              />
             </svg>
           </button>
         </div>
@@ -364,7 +515,8 @@ function handleResolveApproval(payload: {
       <!-- Streaming Chat Stage -->
       <ChatStage
         :bot="activeBot"
-        :thread="activeThread"
+        :group="activeGroup"
+        :group-members="activeGroupMembers"
         :messages="activeMessages"
         :active-run="activeRun"
         :chat-error="activeChatError"
@@ -372,7 +524,6 @@ function handleResolveApproval(payload: {
         :pending-approval-ids="props.pendingApprovalIds"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
-        @create-thread="handleCreateThread"
         @resolve-approval="handleResolveApproval"
       />
     </main>
@@ -385,8 +536,22 @@ function handleResolveApproval(payload: {
       :machines="props.state.machines"
       :machine-error="props.machineError"
       @close="isProfileDrawerOpen = false"
-      @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
+      @toggle-machine-remote-use="
+        (id, enabled) => emit('toggleMachineRemoteUse', id, enabled)
+      "
       @remove-machine="(id) => emit('removeMachine', id)"
+    />
+
+    <!-- Create / Edit Group Modal -->
+    <GroupModal
+      :open="isGroupModalOpen"
+      :bots="props.state.bots"
+      :editing-group="editingGroup"
+      :error="props.groupError"
+      :submitting="props.isSavingGroup"
+      @close="closeGroupModal"
+      @submit="handleGroupSubmit"
+      @delete="handleGroupDelete"
     />
   </div>
 </template>

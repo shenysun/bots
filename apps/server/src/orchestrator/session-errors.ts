@@ -1,0 +1,18 @@
+/** A Session no longer exists, or is not the caller's. */
+export class SessionNotFoundError extends Error {
+  constructor(sessionId: string) {
+    super(`Session not found: ${sessionId}`);
+    this.name = 'SessionNotFoundError';
+  }
+}
+
+/** A second turn was asked for on a Session whose last run is still going. */
+export class SessionBusyError extends Error {
+  constructor(
+    readonly sessionId: string,
+    readonly activeRunId: string,
+  ) {
+    super(`Session is busy: ${sessionId}`);
+    this.name = 'SessionBusyError';
+  }
+}

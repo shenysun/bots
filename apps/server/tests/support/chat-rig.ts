@@ -4,6 +4,7 @@ import type { ChatRunStatus } from '@bots/protocol';
 import { buildServer, type BotsServerContext } from '../../src/app.js';
 import { hashPassword } from '../../src/auth/password.js';
 import { parseServerEnv, type ServerEnv } from '../../src/config/env.js';
+import type { GroupResponderRouter } from '../../src/orchestrator/group-router.js';
 import { InMemoryBotsRepository } from '../../src/repositories/memory-repository.js';
 import {
   createRecordingPlatformBridge,
@@ -15,7 +16,7 @@ import { waitFor } from './async.js';
 const PASSWORD = 'password123';
 
 export interface ChatRigOptions {
-  /** How long a Thread keeps its lease once it is idle. */
+  /** How long a Session keeps its lease once it is idle. */
   readonly leaseTtlMs?: number;
   /** How long a client waits before it reconnects. */
   readonly reconnectDelayMs?: number;
@@ -23,6 +24,8 @@ export interface ChatRigOptions {
   readonly bufferRetentionMs?: number;
   /** Runs against the repository before the server starts. */
   readonly seed?: (setup: SeededSetup) => Promise<void>;
+  /** Optional custom router for group chats without explicit @mentions. */
+  readonly groupResponderRouter?: GroupResponderRouter;
 }
 
 /** An account in the repository, ready to be signed in to. */
@@ -31,8 +34,8 @@ export interface SeededSetup {
   readonly credentials: Credentials;
   readonly userId: string;
   readonly botId: string;
-  /** The Thread every account starts with. */
-  readonly threadId: string;
+  /** The Session id (equals botId in 1-Bot-1-Session). */
+  readonly sessionId: string;
 }
 
 export interface Credentials {
@@ -73,6 +76,7 @@ export async function startChatRig(
     env: chatTestEnv(options),
     repository: setup.repository,
     inferenceRunner: runner,
+    groupResponderRouter: options.groupResponderRouter,
   });
   await server.app.listen({ port: 0, host: '127.0.0.1' });
   const urls = urlsOf(server);
@@ -107,8 +111,8 @@ async function seedAccount(): Promise<SeededSetup> {
     email: `run-${randomUUID()}@bots.local`,
     password: PASSWORD,
   };
-  const { user, defaultBot, initialThread } =
-    await repository.createUserWithDefaultBotAndThread({
+  const { user, defaultBot } =
+    await repository.createUserWithDefaultBot({
       email: credentials.email,
       passwordHash: await hashPassword(credentials.password),
       displayName: 'Run Tester',
@@ -118,7 +122,7 @@ async function seedAccount(): Promise<SeededSetup> {
     credentials,
     userId: user.id,
     botId: defaultBot.id,
-    threadId: initialThread.id,
+    sessionId: defaultBot.id,
   };
 }
 
@@ -138,7 +142,7 @@ function chatTestEnv(options: ChatRigOptions): ServerEnv {
     BOTS_RUN_HEARTBEAT_INTERVAL_MS: '50',
     BOTS_RUN_STALE_THRESHOLD_MS: '5000',
     BOTS_RUN_SWEEP_INTERVAL_MS: '100',
-    BOTS_THREAD_LEASE_TTL_MS: `${options.leaseTtlMs ?? 60_000}`,
+    BOTS_SESSION_LEASE_TTL_MS: `${options.leaseTtlMs ?? 60_000}`,
     BOTS_RUN_BUFFER_RETENTION_MS: `${options.bufferRetentionMs ?? 60_000}`,
   });
 }
@@ -184,30 +188,30 @@ async function cutConnection(client: BotsClient, wire: WireLog): Promise<void> {
 }
 
 /**
- * Sends `content` to the Thread over the device's connection, without the
+ * Sends `content` to the Session over the device's connection, without the
  * client's own handling of the answer.
  */
 export function sendOn(
   client: BotsClient,
-  threadId: string,
+  sessionId: string,
   content: string,
   clientMessageId?: string,
 ) {
   return client.ws.call('chat.send', {
-    threadId,
+    sessionId,
     content,
     ...(clientMessageId === undefined ? {} : { clientMessageId }),
   });
 }
 
-/** The run the device is following on the Thread, if any. */
-export function runOf(client: BotsClient, threadId: string) {
-  return client.getState().activeRunByThreadId[threadId];
+/** The run the device is following on the Session, if any. */
+export function runOf(client: BotsClient, sessionId: string) {
+  return client.getState().activeRunBySessionId[sessionId];
 }
 
-/** The messages the device shows for the Thread. */
-export function messagesOf(client: BotsClient, threadId: string) {
-  return client.getState().messagesByThreadId[threadId] ?? [];
+/** The messages the device shows for the Session. */
+export function messagesOf(client: BotsClient, sessionId: string) {
+  return client.getState().messagesBySessionId[sessionId] ?? [];
 }
 
 /** Resolves once the client is back on line, and what it shows says `so`. */
@@ -255,11 +259,11 @@ export async function heartbeatPast(
 export async function claimLostRun(
   setup: Pick<SeededSetup, 'repository' | 'userId' | 'botId'>,
   runId: string,
-  threadId: string,
+  sessionId: string,
 ): Promise<void> {
   await setup.repository.claimChatRun({
     runId,
-    threadId,
+    sessionId,
     botId: setup.botId,
     userId: setup.userId,
     clientMessageId: null,

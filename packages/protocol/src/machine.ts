@@ -272,7 +272,7 @@ export type MachineCancelFrame = z.infer<typeof MachineCancelFrameSchema>;
 export const MachineApprovalRequestedFrameSchema = z.object({
   type: z.literal('machine.approval.requested'),
   approvalId: z.string().min(1).max(128),
-  threadId: z.string().min(1).max(128),
+  sessionId: z.string().min(1).max(128),
   runId: z.string().min(1).max(128),
   toolName: z.string().min(1).max(64),
   category: ExecutionApprovalCategorySchema,

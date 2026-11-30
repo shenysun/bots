@@ -29,7 +29,7 @@ describe('ApprovalCoordinator', () => {
 
     const firstPromise = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -44,7 +44,7 @@ describe('ApprovalCoordinator', () => {
 
     const resolved = coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId: firstId,
       decision: 'allow_once',
@@ -57,7 +57,7 @@ describe('ApprovalCoordinator', () => {
     // Second shell call still requires approval
     const secondPromise = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -69,7 +69,7 @@ describe('ApprovalCoordinator', () => {
     expect(coordinator.pendingCount).toBe(1);
     coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId: events[2]!.approvalId,
       decision: 'allow_once',
@@ -78,13 +78,13 @@ describe('ApprovalCoordinator', () => {
     coordinator.dispose();
   });
 
-  it('grants scoped thread-level category exemption for allow_for_thread', async () => {
+  it('grants scoped thread-level category exemption for allow_for_session', async () => {
     const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
     const requestedIds: string[] = [];
 
     const first = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -95,10 +95,10 @@ describe('ApprovalCoordinator', () => {
 
     coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId: requestedIds[0]!,
-      decision: 'allow_for_thread',
+      decision: 'allow_for_session',
     });
     await expect(first).resolves.toBeUndefined();
 
@@ -106,7 +106,7 @@ describe('ApprovalCoordinator', () => {
     await expect(
       coordinator.requestApproval({
         userId: 'u-1',
-        threadId: 't-1',
+        sessionId: 't-1',
         runId: 'r-1',
         machineId: 'm-1',
         machineLabel: 'MacBook Pro',
@@ -120,7 +120,7 @@ describe('ApprovalCoordinator', () => {
     // Different category (shell) still prompts
     const shellReq = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -131,7 +131,7 @@ describe('ApprovalCoordinator', () => {
     expect(requestedIds).toHaveLength(2);
     coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId: requestedIds[1]!,
       decision: 'allow_once',
@@ -146,7 +146,7 @@ describe('ApprovalCoordinator', () => {
 
     const pending = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -160,7 +160,7 @@ describe('ApprovalCoordinator', () => {
     // Wrong user cannot resolve
     const wrongUser = coordinator.resolveApproval({
       userId: 'u-other',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId: capturedId,
       decision: 'allow_once',
@@ -171,7 +171,7 @@ describe('ApprovalCoordinator', () => {
     // Owner denies
     const firstDeny = coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId: capturedId,
       decision: 'deny',
@@ -186,7 +186,7 @@ describe('ApprovalCoordinator', () => {
     // Second resolve is idempotent
     const secondResolve = coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId: capturedId,
       decision: 'allow_once',
@@ -204,7 +204,7 @@ describe('ApprovalCoordinator', () => {
 
     const pending = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -230,7 +230,7 @@ describe('ApprovalCoordinator', () => {
 
     const abortedPending = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -249,7 +249,7 @@ describe('ApprovalCoordinator', () => {
     // Grant exemption then invalidate machine
     const grantReq = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -261,17 +261,17 @@ describe('ApprovalCoordinator', () => {
     });
     coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId,
-      decision: 'allow_for_thread',
+      decision: 'allow_for_session',
     });
     await grantReq;
-    expect(coordinator.hasThreadExemption('u-1', 't-1', 'm-1', 'file_write')).toBe(true);
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'file_write')).toBe(true);
 
     const pendingBeforeDisconnect = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -283,12 +283,12 @@ describe('ApprovalCoordinator', () => {
       name: 'ExecutionTargetError',
       code: 'SANDBOX_UNAVAILABLE',
     });
-    expect(coordinator.hasThreadExemption('u-1', 't-1', 'm-1', 'file_write')).toBe(false);
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'file_write')).toBe(false);
 
-    // Grant on t-2 and invalidateThread
+    // Grant on t-2 and invalidateSession
     const t2Req = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-2',
+      sessionId: 't-2',
       runId: 'r-2',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -300,15 +300,15 @@ describe('ApprovalCoordinator', () => {
     });
     coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-2',
+      sessionId: 't-2',
       runId: 'r-2',
       approvalId,
-      decision: 'allow_for_thread',
+      decision: 'allow_for_session',
     });
     await t2Req;
-    expect(coordinator.hasThreadExemption('u-1', 't-2', 'm-1', 'shell')).toBe(true);
-    coordinator.invalidateThread('u-1', 't-2', 'Thread deleted');
-    expect(coordinator.hasThreadExemption('u-1', 't-2', 'm-1', 'shell')).toBe(false);
+    expect(coordinator.hasSessionExemption('u-1', 't-2', 'm-1', 'shell')).toBe(true);
+    coordinator.invalidateSession('u-1', 't-2', 'Thread deleted');
+    expect(coordinator.hasSessionExemption('u-1', 't-2', 'm-1', 'shell')).toBe(false);
 
     coordinator.dispose();
   });
@@ -321,7 +321,7 @@ describe('ApprovalCoordinator', () => {
 
     const pending = coordinator.requestApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       machineId: 'm-1',
       machineLabel: 'MacBook Pro',
@@ -343,7 +343,7 @@ describe('ApprovalCoordinator', () => {
 
     coordinator.resolveApproval({
       userId: 'u-1',
-      threadId: 't-1',
+      sessionId: 't-1',
       runId: 'r-1',
       approvalId: capturedId,
       decision: 'allow_once',
@@ -354,7 +354,7 @@ describe('ApprovalCoordinator', () => {
     expect(
       coordinator.resolveApproval({
         userId: 'u-2',
-        threadId: 't-1',
+        sessionId: 't-1',
         runId: 'r-1',
         approvalId: capturedId,
         decision: 'deny',
@@ -365,7 +365,7 @@ describe('ApprovalCoordinator', () => {
     expect(
       coordinator.resolveApproval({
         userId: 'u-1',
-        threadId: 't-1',
+        sessionId: 't-1',
         runId: 'r-1',
         approvalId: capturedId,
         decision: 'deny',
@@ -376,7 +376,7 @@ describe('ApprovalCoordinator', () => {
     await expect(
       coordinator.requestApproval({
         userId: 'u-1',
-        threadId: 't-1',
+        sessionId: 't-1',
         runId: 'r-1',
         machineId: 'm-1',
         machineLabel: 'MacBook Pro',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
-import type { ActiveThreadRun } from '@bots/client-core';
+import type { ActiveSessionRun } from '@bots/client-core';
 import BotAvatar from '../src/components/BotAvatar.vue';
 import {
   resolveBotAppearance,
@@ -8,10 +8,11 @@ import {
 } from '../src/utils/botVisualState.js';
 
 function makeRun(
-  overrides: Partial<ActiveThreadRun> = {},
-): ActiveThreadRun {
+  overrides: Partial<ActiveSessionRun> = {},
+): ActiveSessionRun {
   return {
     runId: 'run-1',
+    botId: 'bot-prime',
     prompt: {
       id: 'msg-1',
       role: 'user',

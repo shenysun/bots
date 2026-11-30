@@ -1,33 +1,35 @@
 import type { DesktopHostDto, ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
   ChatApprovalResolveParamsSchema,
+  ChatMessagesListParamsSchema,
   ChatSendParamsSchema,
   ChatStopParamsSchema,
+  ChatSubscribeParamsSchema,
   ExecutionStatusGetParamsSchema,
+  GroupsCreateParamsSchema,
+  GroupsDeleteParamsSchema,
+  GroupsUpdateParamsSchema,
   MachinesRemoveParamsSchema,
   MachinesToggleRemoteUseParamsSchema,
   SystemPingParamsSchema,
-  ThreadsCreateParamsSchema,
-  ThreadsDeleteParamsSchema,
-  ThreadsListParamsSchema,
-  ThreadsMessagesListParamsSchema,
-  ThreadsSubscribeParamsSchema,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
 import type { WebSocket } from 'ws';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
+import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import type {
-  ThreadOrchestrator,
-} from '../orchestrator/thread-orchestrator.js';
+  SessionOrchestrator,
+} from '../orchestrator/session-orchestrator.js';
 import {
-  ThreadBusyError,
-  ThreadNotFoundError,
-} from '../orchestrator/thread-errors.js';
-import type {
-  BotsRepository,
-  DesktopHostRecord,
+  SessionBusyError,
+  SessionNotFoundError,
+} from '../orchestrator/session-errors.js';
+import {
+  InvalidGroupMembersError,
+  type BotsRepository,
+  type DesktopHostRecord,
 } from '../repositories/types.js';
 import {
   sendError,
@@ -42,7 +44,7 @@ import type { MachineRegistry } from './machine-registry.js';
 export interface RequestDeps {
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
-  readonly orchestrator: ThreadOrchestrator;
+  readonly orchestrator: SessionOrchestrator;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
@@ -82,111 +84,113 @@ const handlers: Record<string, RequestHandler> = {
     reply.ok({ bots: await repository.listBotsByUserId(conn.userId) });
   },
 
-  async 'threads.list'(_, { conn, repository, reply }) {
-    const params = reply.params(
-      ThreadsListParamsSchema,
-      'botId is required for threads.list',
-    );
-    if (!params) {
-      return;
-    }
-    const bot = await repository.findBotByIdForUser(params.botId, conn.userId);
-    if (!bot) {
-      reply.error('NOT_FOUND', 'Bot not found');
-      return;
-    }
-    const threads = await repository.listThreadsByBotId(
-      params.botId,
-      conn.userId,
-    );
-    reply.ok({ threads });
+  async 'groups.list'(_, { conn, repository, reply }) {
+    reply.ok({ groups: await repository.listGroupsByUserId(conn.userId) });
   },
 
-  async 'threads.create'(_, { conn, repository, registry, reply }) {
+  async 'groups.create'(_, { conn, repository, registry, reply }) {
     const params = reply.params(
-      ThreadsCreateParamsSchema,
-      'Invalid threads.create params',
+      GroupsCreateParamsSchema,
+      'Invalid groups.create params',
     );
     if (!params) {
       return;
     }
-    const created = await repository.createThread({
-      botId: params.botId,
-      userId: conn.userId,
-      title: params.title,
-    });
-    if (!created) {
-      reply.error('NOT_FOUND', 'Bot not found');
-      return;
+    try {
+      const group = await repository.createGroup({
+        userId: conn.userId,
+        name: params.name,
+        description: params.description,
+        memberBotIds: params.memberBotIds,
+      });
+      registry.broadcastToUser(conn.userId, 'groups.created', { group });
+      reply.ok({ group });
+    } catch (err) {
+      if (err instanceof InvalidGroupMembersError) {
+        reply.error('VALIDATION_ERROR', err.message);
+        return;
+      }
+      throw err;
     }
-    const threads = await repository.listThreadsByBotId(
-      params.botId,
-      conn.userId,
-    );
-    registry.broadcastToUser(conn.userId, 'threads.updated', {
-      botId: params.botId,
-      threads,
-    });
-    // `sdkSessionId` is the server's own bookkeeping, not part of the Thread.
-    const { sdkSessionId: _sdkSessionId, ...thread } = created;
-    reply.ok({ thread });
   },
 
-  async 'threads.delete'(
-    _,
-    { conn, repository, registry, orchestrator, approvalCoordinator, reply },
-  ) {
+  async 'groups.update'(_, { conn, repository, registry, reply }) {
     const params = reply.params(
-      ThreadsDeleteParamsSchema,
-      'threadId is required for threads.delete',
+      GroupsUpdateParamsSchema,
+      'Invalid groups.update params',
     );
     if (!params) {
       return;
     }
-    const deleted = await repository.softDeleteThread(
-      params.threadId,
+    try {
+      const group = await repository.updateGroup(params.groupId, conn.userId, {
+        ...(params.name !== undefined ? { name: params.name } : {}),
+        ...(params.description !== undefined
+          ? { description: params.description }
+          : {}),
+        ...(params.memberBotIds !== undefined
+          ? { memberBotIds: params.memberBotIds }
+          : {}),
+      });
+      if (!group) {
+        reply.error('NOT_FOUND', 'Group not found');
+        return;
+      }
+      registry.broadcastToUser(conn.userId, 'groups.updated', { group });
+      reply.ok({ group });
+    } catch (err) {
+      if (err instanceof InvalidGroupMembersError) {
+        reply.error('VALIDATION_ERROR', err.message);
+        return;
+      }
+      throw err;
+    }
+  },
+
+  async 'groups.delete'(_, { conn, repository, registry, orchestrator, reply }) {
+    const params = reply.params(
+      GroupsDeleteParamsSchema,
+      'Invalid groups.delete params',
+    );
+    if (!params) {
+      return;
+    }
+    const existing = await repository.findGroupByIdForUser(
+      params.groupId,
       conn.userId,
     );
+    if (!existing) {
+      reply.error('NOT_FOUND', 'Group not found');
+      return;
+    }
+    await orchestrator.releaseLease(params.groupId);
+    const deleted = await repository.deleteGroup(params.groupId, conn.userId);
     if (!deleted) {
-      reply.error('NOT_FOUND', 'Thread not found');
+      reply.error('NOT_FOUND', 'Group not found');
       return;
     }
-    approvalCoordinator?.invalidateThread(
-      conn.userId,
-      deleted.threadId,
-      'Thread deleted',
-    );
-    await orchestrator.releaseLease(deleted.threadId);
-    const threads = await repository.listThreadsByBotId(
-      deleted.botId,
-      conn.userId,
-    );
-    registry.broadcastToUser(conn.userId, 'threads.updated', {
-      botId: deleted.botId,
-      threads,
+    await deleteGroupMessages(repository, params.groupId);
+    registry.broadcastToUser(conn.userId, 'groups.deleted', {
+      groupId: params.groupId,
     });
-    reply.ok({
-      deleted: true,
-      threadId: deleted.threadId,
-      botId: deleted.botId,
-    });
+    reply.ok({ deleted: true as const, groupId: params.groupId });
   },
 
-  async 'threads.messages.list'(_, { conn, orchestrator, reply }) {
+  async 'chat.messages.list'(_, { conn, orchestrator, reply }) {
     const params = reply.params(
-      ThreadsMessagesListParamsSchema,
-      'threadId is required for threads.messages.list',
+      ChatMessagesListParamsSchema,
+      'sessionId is required for chat.messages.list',
     );
     if (!params) {
       return;
     }
-    const delivered = await orchestrator.deliverThreadMessages(
-      params.threadId,
+    const delivered = await orchestrator.deliverSessionMessages(
+      params.sessionId,
       conn.userId,
-      (messages) => reply.ok({ threadId: params.threadId, messages }),
+      (messages) => reply.ok({ sessionId: params.sessionId, messages }),
     );
     if (!delivered) {
-      reply.error('NOT_FOUND', 'Thread not found');
+      reply.error('NOT_FOUND', 'Session not found');
     }
   },
 
@@ -227,12 +231,13 @@ const handlers: Record<string, RequestHandler> = {
     if (!params) {
       return;
     }
-    const thread = await repository.findThreadByIdForUser(
-      params.threadId,
-      conn.userId,
-    );
-    if (!thread) {
-      reply.error('NOT_FOUND', 'Thread not found');
+    const sessionExists =
+      (await repository.findBotByIdForUser(params.sessionId, conn.userId)) !==
+        null ||
+      (await repository.findGroupByIdForUser(params.sessionId, conn.userId)) !==
+        null;
+    if (!sessionExists) {
+      reply.error('NOT_FOUND', 'Session not found');
       return;
     }
     if (!approvalCoordinator) {
@@ -242,7 +247,7 @@ const handlers: Record<string, RequestHandler> = {
     reply.ok(
       approvalCoordinator.resolveApproval({
         userId: conn.userId,
-        threadId: params.threadId,
+        sessionId: params.sessionId,
         runId: params.runId,
         approvalId: params.approvalId,
         decision: params.decision,
@@ -250,15 +255,15 @@ const handlers: Record<string, RequestHandler> = {
     );
   },
 
-  async 'threads.subscribe'(_, { conn, orchestrator, reply }) {
+  async 'chat.subscribe'(_, { conn, orchestrator, reply }) {
     const params = reply.params(
-      ThreadsSubscribeParamsSchema,
-      'Invalid threads.subscribe params',
+      ChatSubscribeParamsSchema,
+      'Invalid chat.subscribe params',
     );
     if (!params) {
       return;
     }
-    await orchestrator.subscribeThread(
+    await orchestrator.subscribeSession(
       { userId: conn.userId, ...params },
       (result, frames) => {
         // One synchronous pass: the response and its replayed frames go out in
@@ -422,14 +427,14 @@ export async function handleReqFrame(
       reply,
     });
   } catch (err) {
-    if (err instanceof ThreadNotFoundError) {
-      reply.error('NOT_FOUND', 'Thread not found');
-    } else if (err instanceof ThreadBusyError) {
+    if (err instanceof SessionNotFoundError) {
+      reply.error('NOT_FOUND', 'Session not found');
+    } else if (err instanceof SessionBusyError) {
       reply.error(
-        'THREAD_BUSY',
-        'A reply is still in progress for this thread. ' +
+        'SESSION_BUSY',
+        'A reply is still in progress for this session. ' +
           'Stop it or wait for it to finish.',
-        { threadId: err.threadId, activeRunId: err.activeRunId },
+        { sessionId: err.sessionId, activeRunId: err.activeRunId },
       );
     } else {
       throw err;

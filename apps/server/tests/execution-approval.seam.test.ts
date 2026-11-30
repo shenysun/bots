@@ -132,7 +132,7 @@ async function waitFor(
 }
 
 function findPendingApproval(client: BotsClient, threadId: string) {
-  const run = client.getState().activeRunByThreadId[threadId];
+  const run = client.getState().activeRunBySessionId[threadId];
   const tool = run?.toolCalls.find(
     (tc) => tc.status === 'awaiting_approval' && tc.approval,
   );
@@ -184,7 +184,7 @@ describe('Execution Approval Seam', () => {
       SESSION_SECRET: 'seam-test-secret-0123456789abcdef',
       ANTHROPIC_API_KEY: 'test-key',
       ENABLE_DEV_LOGIN: 'true',
-      BOTS_THREAD_LEASE_TTL_MS: '60000',
+      BOTS_SESSION_LEASE_TTL_MS: '60000',
     });
 
     const server = await buildServer({
@@ -253,7 +253,7 @@ describe('Execution Approval Seam', () => {
     );
   }
 
-  it('skips approval for read-only tools, prompts for shell with machine notification, and honors allow_once vs allow_for_thread vs deny', async () => {
+  it('skips approval for read-only tools, prompts for shell with machine notification, and honors allow_once vs allow_for_session vs deny', async () => {
     const executedTools: string[] = [];
     const machineNotices: MachineApprovalRequestedFrame[] = [];
 
@@ -282,7 +282,7 @@ describe('Execution Approval Seam', () => {
     });
 
     const { client, getToken } = await registerClient(baseUrl, 'approve@bots.local');
-    const threadId = client.getState().selectedThreadId!;
+    const threadId = client.getState().selectedSessionId!;
     await connectDesktopHost(
       baseUrl,
       client,
@@ -329,7 +329,7 @@ describe('Execution Approval Seam', () => {
     expect(machineNotices[0]!.category).toBe('shell');
     const pending1 = findPendingApproval(client, threadId)!;
     await client.resolveExecutionApproval({
-      threadId,
+sessionId: threadId,
       runId: pending1.runId,
       approvalId: pending1.approval.approvalId,
       decision: 'allow_once',
@@ -337,15 +337,15 @@ describe('Execution Approval Seam', () => {
     await waitFor(() => turns.length === 2);
     expect(turns[1]).toBe('shell-ok:shell-1');
 
-    // 3. Second shell still prompts (allow_once did not exempt thread) -> allow_for_thread
+    // 3. Second shell still prompts (allow_once did not exempt thread) -> allow_for_session
     await client.sendMessage(threadId, 'shell-2');
     await waitFor(() => findPendingApproval(client, threadId) !== null, 'pending shell-2');
     const pending2 = findPendingApproval(client, threadId)!;
     await client.resolveExecutionApproval({
-      threadId,
+sessionId: threadId,
       runId: pending2.runId,
       approvalId: pending2.approval.approvalId,
-      decision: 'allow_for_thread',
+      decision: 'allow_for_session',
     });
     await waitFor(() => turns.length === 3);
     expect(turns[2]).toBe('shell-ok:shell-2');
@@ -362,7 +362,7 @@ describe('Execution Approval Seam', () => {
     const pendingWrite = findPendingApproval(client, threadId)!;
     expect(pendingWrite.approval.category).toBe('file_write');
     await client.resolveExecutionApproval({
-      threadId,
+sessionId: threadId,
       runId: pendingWrite.runId,
       approvalId: pendingWrite.approval.approvalId,
       decision: 'deny',
@@ -395,8 +395,8 @@ describe('Execution Approval Seam', () => {
 
     const { client: otherUserClient } = await registerClient(baseUrl, 'other@bots.local');
 
-    const threadId = clientA.getState().selectedThreadId!;
-    await clientB.selectThread(threadId);
+    const threadId = clientA.getState().selectedSessionId!;
+    await clientB.selectSession(threadId);
     await connectDesktopHost(baseUrl, clientA, tokenA, async () => ({
       stdout: 'Darwin',
       stderr: '',
@@ -412,7 +412,7 @@ describe('Execution Approval Seam', () => {
     const pending = findPendingApproval(clientB, threadId)!;
     await expect(
       otherUserClient.resolveExecutionApproval({
-        threadId,
+  sessionId: threadId,
         runId: pending.runId,
         approvalId: pending.approval.approvalId,
         decision: 'allow_once',
@@ -420,7 +420,7 @@ describe('Execution Approval Seam', () => {
     ).rejects.toThrow();
 
     await clientB.resolveExecutionApproval({
-      threadId,
+sessionId: threadId,
       runId: pending.runId,
       approvalId: pending.approval.approvalId,
       decision: 'allow_once',
@@ -441,7 +441,7 @@ describe('Execution Approval Seam', () => {
     }, 80);
 
     const { client, getToken } = await registerClient(baseUrl, 'timeout@bots.local');
-    const threadId = client.getState().selectedThreadId!;
+    const threadId = client.getState().selectedSessionId!;
     await connectDesktopHost(baseUrl, client, getToken(), async () => ({
       stdout: '',
       stderr: '',
@@ -453,8 +453,8 @@ describe('Execution Approval Seam', () => {
     expect(turns[0]).toBe('timeout:APPROVAL_TIMEOUT');
   });
 
-  it('restores pending approval via threads.subscribe snapshot, isolates exemptions across threads, and revokes on stopRun / remote-use disable', async () => {
-    const { baseUrl, turns } = await bootServer(async (input) => {
+  it('restores pending approval via chat.subscribe snapshot, isolates exemptions across sessions, and revokes on stopRun / remote-use disable', async () => {
+    const { server, baseUrl, turns } = await bootServer(async (input) => {
       const res = await input.computerTools.invoke('shell', {
         command: input.userMessage,
       });
@@ -466,7 +466,7 @@ describe('Execution Approval Seam', () => {
       'lifecycle@bots.local',
     );
     const tokenA = getToken();
-    const thread1 = clientA.getState().selectedThreadId!;
+    const thread1 = clientA.getState().selectedSessionId!;
     await connectDesktopHost(baseUrl, clientA, tokenA, async () => ({
       stdout: 'ok',
       stderr: '',
@@ -497,7 +497,7 @@ describe('Execution Approval Seam', () => {
       email: 'lifecycle@bots.local',
       password: 'password1234',
     });
-    await clientB.selectThread(thread1);
+    await clientB.selectSession(thread1);
     await waitFor(
       () => findPendingApproval(clientB, thread1) !== null,
       'clientB restores pending approval from snapshot',
@@ -505,17 +505,29 @@ describe('Execution Approval Seam', () => {
 
     const restored = findPendingApproval(clientB, thread1)!;
     await clientB.resolveExecutionApproval({
-      threadId: thread1,
+      sessionId: thread1,
       runId: restored.runId,
       approvalId: restored.approval.approvalId,
-      decision: 'allow_for_thread',
+      decision: 'allow_for_session',
     });
     await waitFor(() => turns.length === 1);
     expect(turns[0]).toBe('ok:cmd-snapshot');
 
-    // 2. Cross-thread isolation: a new thread must NOT inherit thread1's exemption.
-    const botId = clientA.getState().selectedBotId!;
-    const thread2 = await clientA.createThread(botId);
+    // 2. Cross-session isolation: another Bot's session must NOT inherit thread1's exemption.
+    const userId = clientA.getState().user!.id;
+    const { bot: bot2 } = await server.repository.createDerivedBot({
+      userId,
+      name: 'Second Bot',
+      description: 'Isolated session',
+      avatar: 'spark',
+      systemPrompt: 'sys',
+      executionEnabled: true,
+      webSearchEnabled: false,
+      targetPreference: 'auto',
+    });
+    await clientA.refreshBots();
+    const thread2 = { id: bot2.id };
+    await clientA.selectSession(thread2.id);
     await clientA.sendMessage(thread2.id, 'cmd-thread2');
     await waitFor(
       () => findPendingApproval(clientA, thread2.id) !== null,
@@ -526,13 +538,13 @@ describe('Execution Approval Seam', () => {
     await clientA.stopRun(thread2.id);
     await waitFor(
       () =>
-        clientA.getState().activeRunByThreadId[thread2.id] === undefined &&
+        clientA.getState().activeRunBySessionId[thread2.id] === undefined &&
         turns.length === 2,
       'thread2 run stopped',
     );
     expect(turns[1]).toBe('err:EXECUTION_ERROR');
 
-    // 4. Disabling remote use revokes thread1's allow_for_thread exemption.
+    // 4. Disabling remote use revokes thread1's allow_for_session exemption.
     const machineId = clientA.getState().machines[0]!.machineId;
     await clientA.toggleMachineRemoteUse(machineId, false);
     await clientA.toggleMachineRemoteUse(machineId, true);
@@ -543,7 +555,7 @@ describe('Execution Approval Seam', () => {
       'desktop re-enabled',
     );
 
-    await clientA.selectThread(thread1);
+    await clientA.selectSession(thread1);
     await clientA.sendMessage(thread1, 'cmd-after-revoke');
     await waitFor(
       () => findPendingApproval(clientA, thread1) !== null,
@@ -551,7 +563,7 @@ describe('Execution Approval Seam', () => {
     );
     const afterRevoke = findPendingApproval(clientA, thread1)!;
     await clientA.resolveExecutionApproval({
-      threadId: thread1,
+      sessionId: thread1,
       runId: afterRevoke.runId,
       approvalId: afterRevoke.approval.approvalId,
       decision: 'allow_once',
@@ -573,7 +585,7 @@ describe('Execution Approval Seam', () => {
       baseUrl,
       'timeout-budget@bots.local',
     );
-    const threadId = client.getState().selectedThreadId!;
+    const threadId = client.getState().selectedSessionId!;
     await connectDesktopHost(baseUrl, client, getToken(), async () => ({
       stdout: 'fast-after-wait\n',
       stderr: '',
@@ -591,7 +603,7 @@ describe('Execution Approval Seam', () => {
 
     const pending = findPendingApproval(client, threadId)!;
     await client.resolveExecutionApproval({
-      threadId,
+sessionId: threadId,
       runId: pending.runId,
       approvalId: pending.approval.approvalId,
       decision: 'allow_once',

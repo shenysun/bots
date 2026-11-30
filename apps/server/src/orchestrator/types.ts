@@ -1,9 +1,9 @@
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import type {
   BotDto,
+  ChatMessageDto,
   ExecutionApprovalCategory,
   ExecutionApprovalOutcome,
-  ThreadMessageDto,
 } from '@bots/protocol';
 import type { ComputerToolDispatcher } from '../mcp/computer-mcp.js';
 import type { SelfConfigToolDispatcher } from '../mcp/self-config-mcp.js';
@@ -46,10 +46,10 @@ export type InferenceStreamEvent =
       output?: unknown;
       isError?: boolean;
     }
-  | { type: 'completed'; message: ThreadMessageDto };
+  | { type: 'completed'; message: ChatMessageDto };
 
 export interface InferenceRunRequest {
-  threadId: string;
+  sessionId: string;
   bot: BotDto;
   userMessage: string;
   systemPrompt: string;

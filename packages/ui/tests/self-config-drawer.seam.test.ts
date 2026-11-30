@@ -11,8 +11,7 @@ import {
 } from '@bots/client-core';
 import type {
   BotDto,
-  ThreadDto,
-  ThreadMessageDto,
+  ChatMessageDto,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -43,18 +42,6 @@ function createSelfConfigChannel() {
       updatedAt: now,
     },
   ];
-  let threadsByBot: Record<string, ThreadDto[]> = {
-    'bot-prime': [
-      {
-        id: 'thread-welcome',
-        botId: 'bot-prime',
-        userId: user.id,
-        title: 'Welcome to Bots',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-  };
   let activeSocket: InMemoryWs | null = null;
 
   class InMemoryWs implements WebSocketLike {
@@ -96,6 +83,15 @@ function createSelfConfigChannel() {
             data: { bots },
           }),
         });
+      } else if (req.method === 'groups.list') {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { groups: [] },
+          }),
+        });
       } else if (req.method === 'machines.list') {
         this.onmessage?.({
           data: JSON.stringify({
@@ -105,24 +101,24 @@ function createSelfConfigChannel() {
             data: { machines: [] },
           }),
         });
-      } else if (req.method === 'threads.list') {
-        const botId = (req.params as { botId: string }).botId;
+      } else if (req.method === 'chat.messages.list') {
+        const sessionId = (req.params as { sessionId: string }).sessionId;
         this.onmessage?.({
           data: JSON.stringify({
             type: 'res',
             id: req.id,
             ok: true,
-            data: { threads: threadsByBot[botId] ?? [] },
+            data: { sessionId, messages: [] satisfies ChatMessageDto[] },
           }),
         });
-      } else if (req.method === 'threads.messages.list') {
-        const threadId = (req.params as { threadId: string }).threadId;
+      } else if (req.method === 'chat.subscribe') {
+        const sessionId = (req.params as { sessionId: string }).sessionId;
         this.onmessage?.({
           data: JSON.stringify({
             type: 'res',
             id: req.id,
             ok: true,
-            data: { threadId, messages: [] satisfies ThreadMessageDto[] },
+            data: { mode: 'snapshot', sessionId, runId: null, status: null },
           }),
         });
       } else if (req.method === 'system.ping') {
@@ -200,24 +196,23 @@ function createSelfConfigChannel() {
       bots = nextBots;
       activeSocket?.emitEvent('bots.updated', { bots });
     },
-    emitBotCreated(bot: BotDto, initialThread: ThreadDto) {
+    emitBotCreated(bot: BotDto) {
       bots = [...bots, bot];
-      threadsByBot = { ...threadsByBot, [bot.id]: [initialThread] };
-      activeSocket?.emitEvent('bots.created', { bot, initialThread });
+      activeSocket?.emitEvent('bots.created', { bot });
     },
     emitBotDeleted(botId: string) {
       bots = bots.filter((b) => b.id !== botId);
       activeSocket?.emitEvent('bots.deleted', { botId });
     },
-    emitChatMessage(threadId: string, content: string) {
-      const msg: ThreadMessageDto = {
+    emitChatMessage(sessionId: string, content: string) {
+      const msg: ChatMessageDto = {
         id: `msg-${crypto.randomUUID().slice(0, 8)}`,
         role: 'assistant',
         content,
         createdAt: new Date().toISOString(),
       };
       activeSocket?.emitEvent('chat.run.started', {
-        threadId,
+        sessionId,
         runId: 'run-1',
         botId: 'bot-prime',
         userMessage: {
@@ -228,7 +223,7 @@ function createSelfConfigChannel() {
         },
       });
       activeSocket?.emitEvent('chat.run.completed', {
-        threadId,
+        sessionId,
         runId: 'run-1',
         message: msg,
       });
@@ -295,7 +290,7 @@ describe('Secondary Seam: Read-only Profile Drawer & Live WS Sync', () => {
     };
     channel.emitBotsUpdated([updatedPrime]);
     channel.emitChatMessage(
-      'thread-welcome',
+      'bot-prime',
       'I have updated my name to Coach Nova and disabled web search.',
     );
     await flushPromises();
@@ -339,15 +334,7 @@ describe('Secondary Seam: Read-only Profile Drawer & Live WS Sync', () => {
       createdAt: now,
       updatedAt: now,
     };
-    const derivedThread: ThreadDto = {
-      id: 'thread-sql-1',
-      botId: derivedBot.id,
-      userId: 'user-1',
-      title: 'New Thread',
-      createdAt: now,
-      updatedAt: now,
-    };
-    channel.emitBotCreated(derivedBot, derivedThread);
+    channel.emitBotCreated(derivedBot);
     await flushPromises();
 
     const botItems = wrapper.findAll('[data-testid="mobile-drawer"] [data-testid="bot-item"]');

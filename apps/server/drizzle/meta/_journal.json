@@ -43,6 +43,20 @@
       "when": 1795616468529,
       "tag": "0005_secret_triathlon",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1795694289002,
+      "tag": "0006_one_bot_one_session",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1795699554792,
+      "tag": "0007_bot_groups",
+      "breakpoints": true
     }
   ]
 }

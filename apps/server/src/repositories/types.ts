@@ -2,7 +2,7 @@ import type {
   BotDto,
   DesktopHostDto,
   DesktopPlatform,
-  ThreadDto,
+  GroupDto,
   UserDto,
 } from '@bots/protocol';
 import type {
@@ -22,7 +22,7 @@ export interface UserRecord extends UserDto {
   passwordHash: string;
 }
 
-export interface ThreadRecord extends ThreadDto {
+export interface BotRecord extends BotDto {
   sdkSessionId: string | null;
 }
 
@@ -86,7 +86,6 @@ export interface CreateUserWithDefaultBotInput {
 export interface CreateUserWithDefaultBotResult {
   user: UserRecord;
   defaultBot: BotDto;
-  initialThread: ThreadDto;
 }
 
 export class EmailAlreadyExistsError extends Error {
@@ -103,8 +102,33 @@ export class DefaultBotProtectedError extends Error {
   }
 }
 
+export class InvalidGroupMembersError extends Error {
+  constructor(message = 'Group must contain at least one valid Bot member') {
+    super(message);
+    this.name = 'InvalidGroupMembersError';
+  }
+}
+
+export interface CreateGroupInput {
+  userId: string;
+  name: string;
+  description?: string;
+  memberBotIds: readonly string[];
+}
+
+export interface GroupUpdatePatch {
+  name?: string;
+  description?: string;
+  memberBotIds?: readonly string[];
+}
+
+export interface RemoveBotFromGroupsResult {
+  updatedGroups: GroupDto[];
+  deletedGroupIds: string[];
+}
+
 export interface BotsRepository extends ChatRunStore {
-  createUserWithDefaultBotAndThread(
+  createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;
 
@@ -122,7 +146,16 @@ export interface BotsRepository extends ChatRunStore {
 
   listBotsByUserId(userId: string): Promise<BotDto[]>;
   findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null>;
-  createDerivedBotWithInitialThread(
+  findBotRecordByIdForUser(
+    botId: string,
+    userId: string,
+  ): Promise<BotRecord | null>;
+  updateBotSdkSessionId(
+    botId: string,
+    userId: string,
+    sdkSessionId: string,
+  ): Promise<BotRecord | null>;
+  createDerivedBot(
     input: CreateDerivedBotInput,
   ): Promise<CreateDerivedBotResult>;
   updateBot(
@@ -131,31 +164,24 @@ export interface BotsRepository extends ChatRunStore {
     patch: BotUpdatePatch,
   ): Promise<BotDto | null>;
   resetBotToDefaults(botId: string, userId: string): Promise<BotDto | null>;
-  listThreadsByBotId(botId: string, userId: string): Promise<ThreadDto[]>;
-  createThread(input: {
-    botId: string;
-    userId: string;
-    title?: string;
-  }): Promise<ThreadRecord | null>;
-  findThreadByIdForUser(
-    threadId: string,
-    userId: string,
-  ): Promise<ThreadRecord | null>;
-  updateThreadSdkSessionId(
-    threadId: string,
-    userId: string,
-    sdkSessionId: string,
-  ): Promise<ThreadRecord | null>;
-  updateThreadTitle(
-    threadId: string,
-    userId: string,
-    title: string,
-  ): Promise<ThreadRecord | null>;
-  softDeleteThread(
-    threadId: string,
-    userId: string,
-  ): Promise<{ botId: string; threadId: string } | null>;
   deleteBot(botId: string, userId: string): Promise<boolean>;
+
+  listGroupsByUserId(userId: string): Promise<GroupDto[]>;
+  findGroupByIdForUser(
+    groupId: string,
+    userId: string,
+  ): Promise<GroupDto | null>;
+  createGroup(input: CreateGroupInput): Promise<GroupDto>;
+  updateGroup(
+    groupId: string,
+    userId: string,
+    patch: GroupUpdatePatch,
+  ): Promise<GroupDto | null>;
+  deleteGroup(groupId: string, userId: string): Promise<boolean>;
+  removeBotFromGroups(
+    botId: string,
+    userId: string,
+  ): Promise<RemoveBotFromGroupsResult>;
 
   appendTranscriptEntries(input: {
     projectKey: string;

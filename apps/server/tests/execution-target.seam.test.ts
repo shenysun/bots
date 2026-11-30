@@ -297,12 +297,12 @@ async function sendAndWaitForReply(
   content: string,
 ): Promise<void> {
   const beforeCount =
-    client.getState().messagesByThreadId[threadId]?.length ?? 0;
+    client.getState().messagesBySessionId[threadId]?.length ?? 0;
   await client.sendMessage(threadId, content);
   await waitFor(
     () =>
-      !client.getState().activeRunByThreadId[threadId] &&
-      (client.getState().messagesByThreadId[threadId]?.length ?? 0) >=
+      !client.getState().activeRunBySessionId[threadId] &&
+      (client.getState().messagesBySessionId[threadId]?.length ?? 0) >=
         beforeCount + 2,
   );
 }
@@ -374,7 +374,7 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
     expect(client.getState().executionTargetStatus.status).toBe('uninitialized');
     expect(driver.createdCount).toBe(0);
 
-    const threadId = client.getState().selectedThreadId!;
+    const threadId = client.getState().selectedSessionId!;
     const userId = client.getState().user!.id;
 
     // 1. Plain chat turn -> zero sandbox creation
@@ -382,8 +382,8 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
     await client.sendMessage(threadId, 'Hi there');
     await waitFor(
       () =>
-        !client.getState().activeRunByThreadId[threadId] &&
-        (client.getState().messagesByThreadId[threadId]?.length ?? 0) >= 2,
+        !client.getState().activeRunBySessionId[threadId] &&
+        (client.getState().messagesBySessionId[threadId]?.length ?? 0) >= 2,
     );
 
     expect(driver.createdCount).toBe(0);
@@ -405,7 +405,7 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
     await client.sendMessage(threadId, 'Create two files and check pwd');
     await waitFor(
       () =>
-        !client.getState().activeRunByThreadId[threadId] &&
+        !client.getState().activeRunBySessionId[threadId] &&
         client.getState().executionTargetStatus.status === 'ready',
     );
 
@@ -429,8 +429,8 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
       displayName: 'Seven Tools',
     });
 
-    const threadId = client.getState().selectedThreadId!;
-    const botId = client.getState().selectedBotId!;
+    const threadId = client.getState().selectedSessionId!;
+    const botId = client.getState().selectedSessionId!;
 
     runner.enqueuePlan(
       [
@@ -473,8 +473,8 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
     await sendAndWaitForReply(client, threadId, 'Run all 7 tools');
 
     // Reload messages from SessionStore via threads.messages.list
-    await client.loadThreadMessages(threadId);
-    const messages = client.getState().messagesByThreadId[threadId] ?? [];
+    await client.loadSessionMessages(threadId);
+    const messages = client.getState().messagesBySessionId[threadId] ?? [];
     const assistantMsg = messages.find(
       (m) => m.role === 'assistant' && m.toolCalls && m.toolCalls.length === 7,
     );
@@ -523,7 +523,7 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
       displayName: 'Guards Tester',
     });
 
-    const threadId = client.getState().selectedThreadId!;
+    const threadId = client.getState().selectedSessionId!;
     const hugeOutput = 'X'.repeat(MAX_SHELL_OUTPUT_BYTES + 2048);
 
     driver.setCommandHandler(async (cmd) => {
@@ -561,7 +561,7 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
 
     await sendAndWaitForReply(client, threadId, 'Test guards');
 
-    const messages = client.getState().messagesByThreadId[threadId] ?? [];
+    const messages = client.getState().messagesBySessionId[threadId] ?? [];
     const last = messages[messages.length - 1]!;
     const calls = last.toolCalls!;
     expect(calls).toHaveLength(4);
@@ -604,8 +604,8 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
     });
 
     const userId = client.getState().user!.id;
-    const botId = client.getState().selectedBotId!;
-    const threadId = client.getState().selectedThreadId!;
+    const botId = client.getState().selectedSessionId!;
+    const threadId = client.getState().selectedSessionId!;
 
     await repository.updateBot(botId, userId, { executionEnabled: false });
     await client.refreshBots();
@@ -643,18 +643,18 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
     });
 
     const userId = client.getState().user!.id;
-    const botAId = client.getState().selectedBotId!;
-    const threadAId = client.getState().selectedThreadId!;
+    const botAId = client.getState().selectedSessionId!;
+    const threadAId = client.getState().selectedSessionId!;
 
-    const { bot: botB, initialThread: threadB } =
-      await repository.createDerivedBotWithInitialThread({
-        userId,
-        name: 'Reviewer Bot',
-        description: 'Reads shared artifacts',
-        avatar: 'bot',
-        systemPrompt: 'You review artifacts.',
-        executionEnabled: true,
-      });
+    const { bot: botB } = await repository.createDerivedBot({
+      userId,
+      name: 'Reviewer Bot',
+      description: 'Reads shared artifacts',
+      avatar: 'bot',
+      systemPrompt: 'You review artifacts.',
+      executionEnabled: true,
+    });
+    const threadB = { id: botB.id };
 
     // Bot A writes private file + shared artifact
     runner.enqueuePlan(
@@ -697,7 +697,7 @@ describe('Execution Target & Cloud Sandbox Primary Seam', () => {
 
     expect(driver.createdCount).toBe(1);
 
-    const botBMessages = client.getState().messagesByThreadId[threadB.id] ?? [];
+    const botBMessages = client.getState().messagesBySessionId[threadB.id] ?? [];
     const lastB = botBMessages[botBMessages.length - 1]!;
     const calls = lastB.toolCalls!;
 

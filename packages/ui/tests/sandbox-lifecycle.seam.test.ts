@@ -11,9 +11,8 @@ import {
 } from '@bots/client-core';
 import type {
   BotDto,
+  ChatMessageDto,
   ExecutionTargetStatusCode,
-  ThreadDto,
-  ThreadMessageDto,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -40,16 +39,6 @@ function createLifecycleUiChannel() {
       webSearchEnabled: true,
       targetPreference: 'auto',
       isDefault: true,
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
-  const threads: ThreadDto[] = [
-    {
-      id: 'thread-1',
-      botId: 'bot-prime',
-      userId: user.id,
-      title: 'Sandbox Lifecycle',
       createdAt: now,
       updatedAt: now,
     },
@@ -96,6 +85,15 @@ function createLifecycleUiChannel() {
             data: { bots },
           }),
         });
+      } else if (req.method === 'groups.list') {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { groups: [] },
+          }),
+        });
       } else if (req.method === 'machines.list') {
         this.onmessage?.({
           data: JSON.stringify({
@@ -105,24 +103,29 @@ function createLifecycleUiChannel() {
             data: { machines: [] },
           }),
         });
-      } else if (req.method === 'threads.list') {
-        this.onmessage?.({
-          data: JSON.stringify({
-            type: 'res',
-            id: req.id,
-            ok: true,
-            data: { threads },
-          }),
-        });
-      } else if (req.method === 'threads.messages.list') {
+      } else if (req.method === 'chat.messages.list') {
         this.onmessage?.({
           data: JSON.stringify({
             type: 'res',
             id: req.id,
             ok: true,
             data: {
-              threadId: (req.params as { threadId: string }).threadId,
-              messages: [] satisfies ThreadMessageDto[],
+              sessionId: (req.params as { sessionId: string }).sessionId,
+              messages: [] satisfies ChatMessageDto[],
+            },
+          }),
+        });
+      } else if (req.method === 'chat.subscribe') {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: {
+              mode: 'snapshot',
+              sessionId: (req.params as { sessionId: string }).sessionId,
+              runId: null,
+              status: null,
             },
           }),
         });

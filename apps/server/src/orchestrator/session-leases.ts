@@ -3,13 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * Ephemeral per-Thread execution context: a private CLAUDE_CONFIG_DIR and the
+ * Ephemeral per-Session execution context: a private CLAUDE_CONFIG_DIR and the
  * SDK session bound to it. A lease is reused across turns and dropped once it
  * has been idle for `idleTtlMs`, or at once when its run is stopped or its Bot
  * configuration changes.
  */
-export interface ThreadLease {
-  readonly threadId: string;
+export interface SessionLease {
+  readonly sessionId: string;
   readonly botId: string;
   readonly botConfigFingerprint: string;
   readonly claudeConfigDir: string;
@@ -18,8 +18,8 @@ export interface ThreadLease {
   readonly idleTimer: ReturnType<typeof setTimeout> | null;
 }
 
-export class ThreadLeaseManager {
-  private readonly leases = new Map<string, ThreadLease>();
+export class SessionLeaseManager {
+  private readonly leases = new Map<string, SessionLease>();
   private readonly releasingLeases = new Map<string, Promise<void>>();
 
   constructor(private readonly idleTtlMs: number) {}
@@ -28,26 +28,26 @@ export class ThreadLeaseManager {
     return this.leases.size;
   }
 
-  has(threadId: string): boolean {
-    return this.leases.has(threadId) || this.releasingLeases.has(threadId);
+  has(sessionId: string): boolean {
+    return this.leases.has(sessionId) || this.releasingLeases.has(sessionId);
   }
 
-  /** Takes the Thread's lease for one more run, creating or recreating it as needed. */
+  /** Takes the Session's lease for one more run, creating or recreating it as needed. */
   async acquire(
-    threadId: string,
+    sessionId: string,
     persistedSessionId: string | null,
     botId = '',
     botConfigFingerprint = '',
-  ): Promise<ThreadLease> {
-    const releasing = this.releasingLeases.get(threadId);
+  ): Promise<SessionLease> {
+    const releasing = this.releasingLeases.get(sessionId);
     if (releasing) {
       await releasing;
     }
 
-    const existing = this.leases.get(threadId);
+    const existing = this.leases.get(sessionId);
     if (existing) {
       if (existing.botConfigFingerprint !== botConfigFingerprint) {
-        await this.drop(threadId);
+        await this.drop(sessionId);
       } else {
         if (existing.idleTimer) {
           clearTimeout(existing.idleTimer);
@@ -63,8 +63,8 @@ export class ThreadLeaseManager {
     const claudeConfigDir = await realpath(
       await mkdtemp(join(tmpdir(), 'bots-claude-cfg-')),
     );
-    const created: ThreadLease = {
-      threadId,
+    const created: SessionLease = {
+      sessionId,
       botId,
       botConfigFingerprint,
       claudeConfigDir,
@@ -72,12 +72,12 @@ export class ThreadLeaseManager {
       activeRuns: 1,
       idleTimer: null,
     };
-    this.leases.set(threadId, created);
+    this.leases.set(sessionId, created);
     return created;
   }
 
-  bindSession(threadId: string, sdkSessionId: string): void {
-    const lease = this.leases.get(threadId);
+  bindSession(sessionId: string, sdkSessionId: string): void {
+    const lease = this.leases.get(sessionId);
     if (lease && lease.sdkSessionId !== sdkSessionId) {
       this.replace(lease, { sdkSessionId });
     }
@@ -86,8 +86,8 @@ export class ThreadLeaseManager {
   /**
    * Gives back a run's hold on the lease, which is dropped after the idle TTL.
    */
-  release(threadId: string): void {
-    const lease = this.leases.get(threadId);
+  release(sessionId: string): void {
+    const lease = this.leases.get(sessionId);
     if (!lease) {
       return;
     }
@@ -95,7 +95,7 @@ export class ThreadLeaseManager {
     const released = this.replace(lease, { activeRuns });
     if (activeRuns === 0 && !released.idleTimer) {
       const idleTimer = setTimeout(() => {
-        void this.drop(threadId);
+        void this.drop(sessionId);
       }, this.idleTtlMs);
       idleTimer.unref?.();
       this.replace(released, { idleTimer });
@@ -103,17 +103,17 @@ export class ThreadLeaseManager {
   }
 
   /**
-   * Drops the lease at once; `has(threadId)` remains true until the directory
+   * Drops the lease at once; `has(sessionId)` remains true until the directory
    * removal finishes so callers never observe a half-removed lease.
    */
-  async drop(threadId: string): Promise<void> {
-    const inFlight = this.releasingLeases.get(threadId);
+  async drop(sessionId: string): Promise<void> {
+    const inFlight = this.releasingLeases.get(sessionId);
     if (inFlight) {
       await inFlight;
       return;
     }
 
-    const lease = this.leases.get(threadId);
+    const lease = this.leases.get(sessionId);
     if (!lease) {
       return;
     }
@@ -129,43 +129,43 @@ export class ThreadLeaseManager {
     })
       .catch(() => undefined)
       .finally(() => {
-        if (this.leases.get(threadId) === activeLease) {
-          this.leases.delete(threadId);
+        if (this.leases.get(sessionId) === activeLease) {
+          this.leases.delete(sessionId);
         }
-        if (this.releasingLeases.get(threadId) === releasePromise) {
-          this.releasingLeases.delete(threadId);
+        if (this.releasingLeases.get(sessionId) === releasePromise) {
+          this.releasingLeases.delete(sessionId);
         }
       });
 
-    this.releasingLeases.set(threadId, releasePromise);
+    this.releasingLeases.set(sessionId, releasePromise);
     await releasePromise;
   }
 
   /** Drops every lease belonging to `botId` (for immediate config reload). */
-  async dropByBotId(botId: string, excludeThreadId?: string): Promise<void> {
+  async dropByBotId(botId: string, excludeSessionId?: string): Promise<void> {
     const targets = [...this.leases.values()]
       .filter(
         (lease) =>
           lease.botId === botId &&
-          (lease.threadId === excludeThreadId || lease.activeRuns === 0),
+          (lease.sessionId === excludeSessionId || lease.activeRuns === 0),
       )
-      .map((lease) => lease.threadId);
+      .map((lease) => lease.sessionId);
     await Promise.all(targets.map((id) => this.drop(id)));
   }
 
   async dropAll(): Promise<void> {
     await Promise.all([
-      ...[...this.leases.keys()].map((threadId) => this.drop(threadId)),
+      ...[...this.leases.keys()].map((sessionId) => this.drop(sessionId)),
       ...[...this.releasingLeases.values()],
     ]);
   }
 
   private replace(
-    lease: ThreadLease,
-    patch: Partial<ThreadLease>,
-  ): ThreadLease {
+    lease: SessionLease,
+    patch: Partial<SessionLease>,
+  ): SessionLease {
     const next = { ...lease, ...patch };
-    this.leases.set(lease.threadId, next);
+    this.leases.set(lease.sessionId, next);
     return next;
   }
 }

@@ -3,11 +3,11 @@ import {
   type BotDto,
   type DesktopHostDto,
   type ExecutionTargetStatus,
-  type ThreadDto,
+  type GroupDto,
   type UserDto,
 } from '@bots/protocol';
 import type { PlatformBridge } from './platform-bridge.js';
-import type { RunSyncState } from './run-events.js';
+import { omitKeys, type RunSyncState } from './run-events.js';
 import type { WsConnectionStatus } from './ws-client.js';
 
 export type AuthStatus = 'unknown' | 'authenticated' | 'unauthenticated';
@@ -17,9 +17,8 @@ export interface ClientState extends RunSyncState {
   user: UserDto | null;
   wsStatus: WsConnectionStatus;
   bots: BotDto[];
-  selectedBotId: string | null;
-  threadsByBotId: Record<string, ThreadDto[]>;
-  selectedThreadId: string | null;
+  groups: GroupDto[];
+  selectedSessionId: string | null;
   isLoadingAuth: boolean;
   isLoadingWorkspace: boolean;
   authError: string | null;
@@ -49,12 +48,11 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   user: null,
   wsStatus: 'disconnected',
   bots: [],
-  selectedBotId: null,
-  threadsByBotId: {},
-  selectedThreadId: null,
-  messagesByThreadId: {},
-  activeRunByThreadId: {},
-  chatErrorByThreadId: {},
+  groups: [],
+  selectedSessionId: null,
+  messagesBySessionId: {},
+  activeRunBySessionId: {},
+  chatErrorBySessionId: {},
   isLoadingAuth: false,
   isLoadingWorkspace: false,
   authError: null,
@@ -66,25 +64,13 @@ export const INITIAL_CLIENT_STATE: ClientState = {
 
 export function reduceBotCreated(
   state: ClientState,
-  payload: { bot: BotDto; initialThread: ThreadDto },
+  payload: { bot: BotDto },
 ): Partial<ClientState> {
   const exists = state.bots.some((b) => b.id === payload.bot.id);
   const nextBots = exists
     ? state.bots.map((b) => (b.id === payload.bot.id ? payload.bot : b))
     : [...state.bots, payload.bot];
-  const existingThreads = state.threadsByBotId[payload.bot.id] ?? [];
-  const hasInitialThread = existingThreads.some(
-    (t) => t.id === payload.initialThread.id,
-  );
-  return {
-    bots: nextBots,
-    threadsByBotId: {
-      ...state.threadsByBotId,
-      [payload.bot.id]: hasInitialThread
-        ? existingThreads
-        : [payload.initialThread, ...existingThreads],
-    },
-  };
+  return { bots: nextBots };
 }
 
 export function reduceBotDeleted(
@@ -92,33 +78,23 @@ export function reduceBotDeleted(
   botId: string,
 ): {
   patch: Partial<ClientState>;
-  botIdToLoadThreads: string | null;
+  sessionIdToLoad: string | null;
 } {
   const nextBots = state.bots.filter((b) => b.id !== botId);
-  const { [botId]: _removedThreads, ...restThreadsByBot } =
-    state.threadsByBotId;
-  const wasSelected = state.selectedBotId === botId;
-  const nextSelectedBotId = wasSelected
+  const wasSelected = state.selectedSessionId === botId;
+  const nextSelectedSessionId = wasSelected
     ? (nextBots.find((b) => b.isDefault)?.id ?? nextBots[0]?.id ?? null)
-    : state.selectedBotId;
-  const nextThreads = nextSelectedBotId
-    ? (restThreadsByBot[nextSelectedBotId] ?? [])
-    : [];
-  const nextSelectedThreadId = wasSelected
-    ? (nextThreads[0]?.id ?? null)
-    : state.selectedThreadId;
+    : state.selectedSessionId;
 
   return {
     patch: {
       bots: nextBots,
-      threadsByBotId: restThreadsByBot,
-      selectedBotId: nextSelectedBotId,
-      selectedThreadId: nextSelectedThreadId,
+      selectedSessionId: nextSelectedSessionId,
+      messagesBySessionId: omitKeys(state.messagesBySessionId, [botId]),
+      activeRunBySessionId: omitKeys(state.activeRunBySessionId, [botId]),
+      chatErrorBySessionId: omitKeys(state.chatErrorBySessionId, [botId]),
     },
-    botIdToLoadThreads:
-      wasSelected && nextSelectedBotId && !restThreadsByBot[nextSelectedBotId]
-        ? nextSelectedBotId
-        : null,
+    sessionIdToLoad: wasSelected ? nextSelectedSessionId : null,
   };
 }
 
@@ -126,34 +102,81 @@ export function reduceBotsList(
   state: ClientState,
   bots: BotDto[],
 ): Partial<ClientState> {
-  const currentSelected = state.selectedBotId;
+  const currentSelected = state.selectedSessionId;
   const stillExists =
-    currentSelected !== null && bots.some((b) => b.id === currentSelected);
-  const nextSelectedBotId = stillExists
+    currentSelected !== null &&
+    (bots.some((b) => b.id === currentSelected) ||
+      state.groups.some((g) => g.id === currentSelected));
+  const nextSelectedSessionId = stillExists
     ? currentSelected
-    : (bots.find((b) => b.isDefault)?.id ?? bots[0]?.id ?? null);
+    : (bots.find((b) => b.isDefault)?.id ??
+      bots[0]?.id ??
+      state.groups[0]?.id ??
+      null);
   return {
     bots,
-    selectedBotId: nextSelectedBotId,
+    selectedSessionId: nextSelectedSessionId,
   };
 }
 
-/**
- * The Thread to select once a Bot's Threads change: the selected one if it is
- * still among them, else the first.
- */
-export function nextThreadIdOf(
+export function reduceGroupsList(
   state: ClientState,
-  botId: string,
-  threads: readonly ThreadDto[],
-): string | null {
-  const { selectedThreadId } = state;
-  if (state.selectedBotId !== botId) {
-    return selectedThreadId;
-  }
-  return threads.some((t) => t.id === selectedThreadId)
-    ? selectedThreadId
-    : (threads[0]?.id ?? null);
+  groups: GroupDto[],
+): Partial<ClientState> {
+  const currentSelected = state.selectedSessionId;
+  const stillExists =
+    currentSelected !== null &&
+    (state.bots.some((b) => b.id === currentSelected) ||
+      groups.some((g) => g.id === currentSelected));
+  const nextSelectedSessionId = stillExists
+    ? currentSelected
+    : (state.bots.find((b) => b.isDefault)?.id ??
+      state.bots[0]?.id ??
+      groups[0]?.id ??
+      null);
+  return {
+    groups,
+    selectedSessionId: nextSelectedSessionId,
+  };
+}
+
+export function reduceGroupUpserted(
+  state: ClientState,
+  group: GroupDto,
+): Partial<ClientState> {
+  const exists = state.groups.some((g) => g.id === group.id);
+  const nextGroups = exists
+    ? state.groups.map((g) => (g.id === group.id ? group : g))
+    : [...state.groups, group];
+  return { groups: nextGroups };
+}
+
+export function reduceGroupDeleted(
+  state: ClientState,
+  groupId: string,
+): {
+  patch: Partial<ClientState>;
+  sessionIdToLoad: string | null;
+} {
+  const nextGroups = state.groups.filter((g) => g.id !== groupId);
+  const wasSelected = state.selectedSessionId === groupId;
+  const nextSelectedSessionId = wasSelected
+    ? (state.bots.find((b) => b.isDefault)?.id ??
+      state.bots[0]?.id ??
+      nextGroups[0]?.id ??
+      null)
+    : state.selectedSessionId;
+
+  return {
+    patch: {
+      groups: nextGroups,
+      selectedSessionId: nextSelectedSessionId,
+      messagesBySessionId: omitKeys(state.messagesBySessionId, [groupId]),
+      activeRunBySessionId: omitKeys(state.activeRunBySessionId, [groupId]),
+      chatErrorBySessionId: omitKeys(state.chatErrorBySessionId, [groupId]),
+    },
+    sessionIdToLoad: wasSelected ? nextSelectedSessionId : null,
+  };
 }
 
 export function reduceMachineUpserted(
@@ -169,12 +192,12 @@ export function reduceMachineUpserted(
 export function resolveClientExecutionTargetStatus(
   state: Pick<
     ClientState,
-    'bots' | 'selectedBotId' | 'machines' | 'cloudSandboxStatus' | 'executionTargetStatus'
+    'bots' | 'selectedSessionId' | 'machines' | 'cloudSandboxStatus' | 'executionTargetStatus'
   >,
   machinesLoaded: boolean,
 ): ExecutionTargetStatus {
   const selectedBot =
-    state.bots.find((b) => b.id === state.selectedBotId) ??
+    state.bots.find((b) => b.id === state.selectedSessionId) ??
     state.bots.find((b) => b.isDefault) ??
     state.bots[0] ??
     null;
@@ -253,7 +276,7 @@ export function applyClientStatePatch(
   };
   const shouldResolveTarget =
     'bots' in patch ||
-    'selectedBotId' in patch ||
+    'selectedSessionId' in patch ||
     'machines' in patch ||
     'cloudSandboxStatus' in patch ||
     'executionTargetStatus' in patch;
@@ -272,12 +295,11 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     user: null,
     wsStatus: 'disconnected',
     bots: [],
-    selectedBotId: null,
-    threadsByBotId: {},
-    selectedThreadId: null,
-    messagesByThreadId: {},
-    activeRunByThreadId: {},
-    chatErrorByThreadId: {},
+    groups: [],
+    selectedSessionId: null,
+    messagesBySessionId: {},
+    activeRunBySessionId: {},
+    chatErrorBySessionId: {},
     isLoadingAuth: false,
     isLoadingWorkspace: false,
     authError: null,
@@ -286,4 +308,3 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     machines: [],
   };
 }
-

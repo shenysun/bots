@@ -85,16 +85,17 @@ export const BotDtoSchema = z.object({
 
 export type BotDto = z.infer<typeof BotDtoSchema>;
 
-export const ThreadDtoSchema = z.object({
+export const GroupDtoSchema = z.object({
   id: z.string().min(1),
-  botId: z.string().min(1),
   userId: z.string().min(1),
-  title: z.string().min(1).max(200),
+  name: z.string().min(1).max(100),
+  description: z.string().max(500),
+  memberBotIds: z.array(z.string().min(1)).min(1),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 
-export type ThreadDto = z.infer<typeof ThreadDtoSchema>;
+export type GroupDto = z.infer<typeof GroupDtoSchema>;
 
 export const ExecutionApprovalCategorySchema = z.enum([
   'file_write',
@@ -106,7 +107,7 @@ export type ExecutionApprovalCategory = z.infer<
 
 export const ExecutionApprovalDecisionSchema = z.enum([
   'allow_once',
-  'allow_for_thread',
+  'allow_for_session',
   'deny',
 ]);
 export type ExecutionApprovalDecision = z.infer<
@@ -115,7 +116,7 @@ export type ExecutionApprovalDecision = z.infer<
 
 export const ExecutionApprovalOutcomeSchema = z.enum([
   'allow_once',
-  'allow_for_thread',
+  'allow_for_session',
   'deny',
   'timed_out',
   'cancelled',
@@ -162,16 +163,17 @@ export const ToolCallProjectionSchema = z.object({
 
 export type ToolCallProjection = z.infer<typeof ToolCallProjectionSchema>;
 
-export const ThreadMessageRoleSchema = z.enum(['user', 'assistant']);
-export type ThreadMessageRole = z.infer<typeof ThreadMessageRoleSchema>;
+export const ChatMessageRoleSchema = z.enum(['user', 'assistant']);
+export type ChatMessageRole = z.infer<typeof ChatMessageRoleSchema>;
 
-export const ThreadMessageDtoSchema = z.object({
+export const ChatMessageDtoSchema = z.object({
   id: z.string().min(1),
-  role: ThreadMessageRoleSchema,
+  role: ChatMessageRoleSchema,
   content: z.string(),
+  senderBotId: z.string().min(1).optional(),
   thinking: z.string().optional(),
   toolCalls: z.array(ToolCallProjectionSchema).optional(),
   createdAt: z.string(),
 });
 
-export type ThreadMessageDto = z.infer<typeof ThreadMessageDtoSchema>;
+export type ChatMessageDto = z.infer<typeof ChatMessageDtoSchema>;

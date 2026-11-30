@@ -14,7 +14,8 @@ import {
   TicketPurposeSchema,
   WsFrameSchema,
   WsTicketResponseSchema,
-  ThreadsListParamsSchema,
+  ChatMessagesListParamsSchema,
+  ChatSubscribeParamsSchema,
 } from '../src/index.js';
 
 describe('@bots/protocol', () => {
@@ -67,10 +68,14 @@ describe('@bots/protocol', () => {
     expect(ok.email).toBe('alice@example.com');
   });
 
-  it('requires botId for threads.list', () => {
-    expect(ThreadsListParamsSchema.safeParse({}).success).toBe(false);
+  it('requires sessionId for chat.messages.list and chat.subscribe', () => {
+    expect(ChatMessagesListParamsSchema.safeParse({}).success).toBe(false);
     expect(
-      ThreadsListParamsSchema.safeParse({ botId: 'bot-1' }).success,
+      ChatMessagesListParamsSchema.safeParse({ sessionId: 'bot-1' }).success,
+    ).toBe(true);
+    expect(ChatSubscribeParamsSchema.safeParse({}).success).toBe(false);
+    expect(
+      ChatSubscribeParamsSchema.safeParse({ sessionId: 'bot-1' }).success,
     ).toBe(true);
   });
 

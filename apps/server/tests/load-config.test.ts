@@ -77,7 +77,7 @@ describe('loadServerConfig (YAML)', () => {
     expect(env.ANTHROPIC_AUTH_TOKEN).toBe('local-secret-token');
     expect(env.E2B_TEMPLATE).toBe('base-template');
     expect(env.BOTS_SANDBOX_IDLE_TIMEOUT_MS).toBe(900000);
-    expect(env.BOTS_THREAD_LEASE_TTL_MS).toBe(120000);
+    expect(env.BOTS_SESSION_LEASE_TTL_MS).toBe(120000);
   });
 
   it('supports explicit CONFIG_PATH and fails fast if CONFIG_PATH does not exist', () => {

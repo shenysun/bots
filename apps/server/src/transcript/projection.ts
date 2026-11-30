@@ -1,5 +1,5 @@
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import type { ThreadMessageDto, ToolCallProjection } from '@bots/protocol';
+import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
 
 interface ContentBlockLike {
   type?: unknown;
@@ -69,12 +69,12 @@ function resolveEntryId(entry: SessionStoreEntry, index: number): string {
 
 /**
  * Projects raw SDK `SessionStoreEntry[]` transcript lines into UI-ready
- * `ThreadMessageDto[]` without maintaining a redundant message body table.
+ * `ChatMessageDto[]` without maintaining a redundant message body table.
  */
 export function projectTranscriptToMessages(
   entries: SessionStoreEntry[],
-): ThreadMessageDto[] {
-  const messages: ThreadMessageDto[] = [];
+): ChatMessageDto[] {
+  const messages: ChatMessageDto[] = [];
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];

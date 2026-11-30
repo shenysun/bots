@@ -1,4 +1,4 @@
-import type { BotDto, ThreadMessageDto, ToolCallProjection } from '@bots/protocol';
+import type { BotDto, ChatMessageDto, ToolCallProjection } from '@bots/protocol';
 import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -9,16 +9,18 @@ import type { InferenceStreamEvent } from './types.js';
  */
 export interface ActiveRun {
   readonly runId: string;
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly userId: string;
   readonly botId: string;
   readonly bot: BotDto;
   readonly systemPrompt: string;
+  /** Optional extra system prompt section appended even when target context rebuilds the base prompt. */
+  readonly systemPromptSuffix?: string;
+  /** Whether SDK session IDs should be persisted back onto the Bot record (false for group relays). */
+  readonly persistBotSdkSession?: boolean;
   /** The turn's prompt, as sent to the model. */
   readonly prompt: string;
-  readonly userMessage: ThreadMessageDto;
-  /** Title to give the Thread once its first turn completes. */
-  readonly autoTitle: string | null;
+  readonly userMessage: ChatMessageDto;
   readonly controller: AbortController;
   /** Buffer of the run's published events, numbered by `seq`. */
   readonly buffer: RunBuffer;
@@ -40,7 +42,7 @@ export function isOpenedRun(run: ActiveRun): run is OpenedRun {
 }
 
 export type StreamOutcome =
-  | { readonly kind: 'completed'; readonly message: ThreadMessageDto }
+  | { readonly kind: 'completed'; readonly message: ChatMessageDto }
   | { readonly kind: 'cancelled' }
   | { readonly kind: 'failed'; readonly error: unknown };
 
@@ -106,9 +108,9 @@ export function applyRunEvent(
  */
 export function toRunEnvelope(
   event: InferenceStreamEvent,
-  scope: { readonly threadId: string; readonly runId: string },
+  scope: { readonly sessionId: string; readonly runId: string },
 ): ChatRunEnvelope | null {
-  const { threadId, runId } = scope;
+  const { sessionId, runId } = scope;
   switch (event.type) {
     case 'session_id':
     case 'completed':
@@ -116,18 +118,18 @@ export function toRunEnvelope(
     case 'thinking_delta':
       return {
         event: 'chat.thinking.delta',
-        payload: { threadId, runId, delta: event.delta },
+        payload: { sessionId, runId, delta: event.delta },
       };
     case 'text_delta':
       return {
         event: 'chat.text.delta',
-        payload: { threadId, runId, delta: event.delta },
+        payload: { sessionId, runId, delta: event.delta },
       };
     case 'tool_started':
       return {
         event: 'chat.tool.started',
         payload: {
-          threadId,
+          sessionId,
           runId,
           toolCallId: event.toolCallId,
           name: event.name,
@@ -139,7 +141,7 @@ export function toRunEnvelope(
       return {
         event: 'chat.tool.approval.requested',
         payload: {
-          threadId,
+          sessionId,
           runId,
           toolCallId: event.toolCallId,
           approvalId: event.approvalId,
@@ -156,7 +158,7 @@ export function toRunEnvelope(
       return {
         event: 'chat.tool.approval.resolved',
         payload: {
-          threadId,
+          sessionId,
           runId,
           toolCallId: event.toolCallId,
           approvalId: event.approvalId,
@@ -167,7 +169,7 @@ export function toRunEnvelope(
       return {
         event: 'chat.tool.completed',
         payload: {
-          threadId,
+          sessionId,
           runId,
           toolCallId: event.toolCallId,
           name: event.name,
@@ -200,7 +202,7 @@ export function stopRunningToolCalls(
 export function toAssistantMessage(
   projection: RunProjection,
   id: string,
-): ThreadMessageDto {
+): ChatMessageDto {
   return {
     id,
     role: 'assistant',
@@ -267,7 +269,7 @@ function applyApprovalRequested(
 function statusForApprovalOutcome(
   outcome: ToolApprovalResolvedEvent['outcome'],
 ): ToolCallProjection['status'] {
-  if (outcome === 'allow_once' || outcome === 'allow_for_thread') {
+  if (outcome === 'allow_once' || outcome === 'allow_for_session') {
     return 'running';
   }
   return outcome === 'cancelled' ? 'cancelled' : 'error';

@@ -51,7 +51,7 @@ export class WireLog {
   /** What the client asked to be subscribed to, oldest first. */
   subscriptions(): unknown[] {
     return this.requests.flatMap((frame) =>
-      frame.method === 'threads.subscribe' ? [frame.params] : [],
+      frame.method === 'chat.subscribe' ? [frame.params] : [],
     );
   }
 }

@@ -10,54 +10,54 @@ import {
   type BufferedRunEvent,
   type RunCursor,
   type RunReplayPlan,
-  type ThreadRunLog,
+  type SessionRunLog,
 } from './run-buffer.js';
 import type { ActiveRun } from './run-state.js';
 
-type ThreadsSubscribeResult = WsMethodMap['threads.subscribe']['result'];
+type ChatSubscribeResult = WsMethodMap['chat.subscribe']['result'];
 
 export type RunDelivery = (
-  result: ThreadsSubscribeResult,
+  result: ChatSubscribeResult,
   frames: readonly WsEventFrame[],
 ) => void;
 
-type Delivery = [ThreadsSubscribeResult, WsEventFrame[]];
+type Delivery = [ChatSubscribeResult, WsEventFrame[]];
 
-/** What the orchestrator knows about the runs of its Threads. */
+/** What the orchestrator knows about the runs of its Sessions. */
 export interface RunSubscriptionSource {
   readonly repository: BotsRepository;
-  logOf(threadId: string): ThreadRunLog | null;
-  activeRunOf(threadId: string): ActiveRun | null;
+  logOf(sessionId: string): SessionRunLog | null;
+  activeRunOf(sessionId: string): ActiveRun | null;
 }
 
 /**
- * Catches a subscriber up with a Thread's run. The frames of a `replay` are
+ * Catches a subscriber up with a Session's run. The frames of a `replay` are
  * handed to `deliver` together with its result, in one synchronous call, so no
  * live event can slip in between the two.
  */
 export async function deliverRunSubscription(
   source: RunSubscriptionSource,
-  threadId: string,
+  sessionId: string,
   cursor: RunCursor,
   deliver: RunDelivery,
 ): Promise<void> {
-  const inMemory = planRunReplay(source.logOf(threadId), cursor);
+  const inMemory = planRunReplay(source.logOf(sessionId), cursor);
   if (inMemory.kind !== 'unknown') {
-    deliver(...toDelivery(source, threadId, inMemory));
+    deliver(...toDelivery(source, sessionId, inMemory));
     return;
   }
 
-  const record = await loadRunRecord(source.repository, threadId, cursor.runId);
+  const record = await loadRunRecord(source.repository, sessionId, cursor.runId);
   // Memory may have caught up while the record loaded, and it streams better.
-  const settled = planRunReplay(source.logOf(threadId), cursor);
+  const settled = planRunReplay(source.logOf(sessionId), cursor);
   const fromRecord =
     settled.kind === 'unknown' && record ? snapshotOf(record) : settled;
-  deliver(...toDelivery(source, threadId, fromRecord));
+  deliver(...toDelivery(source, sessionId, fromRecord));
 }
 
 function toDelivery(
   source: RunSubscriptionSource,
-  threadId: string,
+  sessionId: string,
   plan: RunReplayPlan,
 ): Delivery {
   switch (plan.kind) {
@@ -65,7 +65,7 @@ function toDelivery(
       return [
         {
           mode: 'replay',
-          threadId,
+          sessionId,
           runId: plan.runId,
           toSeq: plan.toSeq,
           active: plan.active,
@@ -73,27 +73,27 @@ function toDelivery(
         plan.frames.map(toEventFrame),
       ];
     case 'resume':
-      return [resumeAnswer(source, threadId, plan.runId), []];
+      return [resumeAnswer(source, sessionId, plan.runId), []];
     case 'snapshot':
       return [
-        { mode: 'snapshot', threadId, runId: plan.runId, status: plan.status },
+        { mode: 'snapshot', sessionId, runId: plan.runId, status: plan.status },
         [],
       ];
     case 'unknown':
-      return [{ mode: 'snapshot', threadId, runId: null, status: null }, []];
+      return [{ mode: 'snapshot', sessionId, runId: null, status: null }, []];
   }
 }
 
 /** The run's whole state to take over from, or where it stands if gone. */
 function resumeAnswer(
   source: RunSubscriptionSource,
-  threadId: string,
+  sessionId: string,
   runId: string,
-): ThreadsSubscribeResult {
-  const run = source.activeRunOf(threadId);
+): ChatSubscribeResult {
+  const run = source.activeRunOf(sessionId);
   return run?.runId === runId
-    ? { mode: 'resume', threadId, run: toRunSnapshot(run) }
-    : { mode: 'snapshot', threadId, runId, status: 'running' };
+    ? { mode: 'resume', sessionId, run: toRunSnapshot(run) }
+    : { mode: 'snapshot', sessionId, runId, status: 'running' };
 }
 
 function toEventFrame(frame: BufferedRunEvent): WsEventFrame {
@@ -121,15 +121,15 @@ function toRunSnapshot(run: ActiveRun): ChatRunSnapshot {
 
 async function loadRunRecord(
   repository: BotsRepository,
-  threadId: string,
+  sessionId: string,
   runId: string | undefined,
 ): Promise<ChatRunRecord | null> {
   const record =
     runId !== undefined
       ? await repository.findChatRunById(runId)
-      : await repository.findRunningChatRunByThreadId(threadId);
-  // A run named by id has to belong to the Thread the caller was granted.
-  return record?.threadId === threadId ? record : null;
+      : await repository.findRunningChatRunBySessionId(sessionId);
+  // A run named by id has to belong to the Session the caller was granted.
+  return record?.sessionId === sessionId ? record : null;
 }
 
 function snapshotOf(record: ChatRunRecord): RunReplayPlan {

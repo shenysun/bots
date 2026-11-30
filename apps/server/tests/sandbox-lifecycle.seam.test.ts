@@ -203,14 +203,14 @@ async function sendAndAwaitReply(
   const prevCount =
     client
       .getState()
-      .messagesByThreadId[threadId]?.filter((m) => m.role === 'assistant')
+      .messagesBySessionId[threadId]?.filter((m) => m.role === 'assistant')
       .length ?? 0;
   await client.sendMessage(threadId, text);
   await waitFor(() => {
     const assistants =
       client
         .getState()
-        .messagesByThreadId[threadId]?.filter((m) => m.role === 'assistant') ??
+        .messagesBySessionId[threadId]?.filter((m) => m.role === 'assistant') ??
       [];
     return (
       assistants.length > prevCount &&
@@ -307,7 +307,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
     );
 
     const botA = clientA.getState().bots[0]!;
-    const threadA = clientA.getState().threadsByBotId[botA.id]![0]!;
+    const sessionAId = botA.id;
     const userId = clientA.getState().user!.id;
 
     return {
@@ -318,7 +318,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
       clientA,
       clientB,
       botA,
-      threadA,
+      sessionAId,
       userId,
       statusHistoryA,
       statusHistoryB,
@@ -336,7 +336,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
     ]);
     await sendAndAwaitReply(
       h.clientA,
-      h.threadA.id,
+      h.sessionAId,
       'write workspace file',
       'Done.',
     );
@@ -362,7 +362,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
     ]);
     await sendAndAwaitReply(
       h.clientA,
-      h.threadA.id,
+      h.sessionAId,
       'write shared file',
       'Done.',
     );
@@ -405,7 +405,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
         },
       },
     ]);
-    await sendAndAwaitReply(h.clientA, h.threadA.id, 'seed files', 'Done.');
+    await sendAndAwaitReply(h.clientA, h.sessionAId, 'seed files', 'Done.');
 
     await h.clock.advanceBy(10 * 60 * 1000);
     await h.server.cloudSandboxManager.waitForIdleTasks();
@@ -431,7 +431,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
 
     await sendAndAwaitReply(
       h.clientA,
-      h.threadA.id,
+      h.sessionAId,
       'read both after sleep',
       'Recovered both.',
     );
@@ -442,7 +442,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
 
     const lastMsg = h.clientA
       .getState()
-      .messagesByThreadId[h.threadA.id]?.at(-1);
+      .messagesBySessionId[h.sessionAId]?.at(-1);
     const outputs = (lastMsg?.toolCalls ?? []).map((t) =>
       JSON.stringify(t.output),
     );
@@ -462,7 +462,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
     ]);
     await sendAndAwaitReply(
       h.clientA,
-      h.threadA.id,
+      h.sessionAId,
       'create initial',
       'Done.',
     );
@@ -491,7 +491,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
 
     await sendAndAwaitReply(
       h.clientA,
-      h.threadA.id,
+      h.sessionAId,
       'use after platform expiry',
       'Healed after sleep expiry.',
     );
@@ -509,7 +509,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
     // Verify read_file on old unpersisted file returned NOT_FOUND with self-healing note
     const msgAfterSleepHeal = h.clientA
       .getState()
-      .messagesByThreadId[h.threadA.id]?.at(-1);
+      .messagesBySessionId[h.sessionAId]?.at(-1);
     const readTool = msgAfterSleepHeal?.toolCalls?.[0];
     expect(readTool?.isError).toBe(true);
     expect(JSON.stringify(readTool?.output)).toContain('NOT_FOUND');
@@ -525,7 +525,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
 
     await sendAndAwaitReply(
       h.clientA,
-      h.threadA.id,
+      h.sessionAId,
       'run pwd after active loss',
       'Healed active expiry.',
     );
@@ -536,7 +536,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
       h.userId,
     );
     expect(thirdRecord?.sandboxId).not.toBe(secondSandboxId);
-    const pwdMsg = h.clientA.getState().messagesByThreadId[h.threadA.id]?.at(-1);
+    const pwdMsg = h.clientA.getState().messagesBySessionId[h.sessionAId]?.at(-1);
     expect(pwdMsg?.toolCalls?.[0]?.isError).toBe(false);
     expect(JSON.stringify(pwdMsg?.toolCalls?.[0]?.output)).toContain(
       `/home/user/workspace/bots/${h.botA.id}`,
@@ -563,7 +563,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
       'Long task done.',
     );
 
-    const sendPromise = h.clientA.sendMessage(h.threadA.id, 'run long task');
+    const sendPromise = h.clientA.sendMessage(h.sessionAId, 'run long task');
     await waitFor(() => h.driver.createdCount === 1);
 
     // Advance 12 minutes while command is still in flight
@@ -580,7 +580,7 @@ describe('Cloud Sandbox Lifecycle Primary Seam (Idle Sleep, Wakeup, Self-Healing
     await waitFor(() =>
       h.clientA
         .getState()
-        .messagesByThreadId[h.threadA.id]?.some(
+        .messagesBySessionId[h.sessionAId]?.some(
           (m) => m.role === 'assistant' && m.content === 'Long task done.',
         ),
     );

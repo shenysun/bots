@@ -11,7 +11,11 @@ import { ExecutionTargetRouter } from './execution/execution-target-router.js';
 import type { SandboxClock } from './execution/sandbox-idle-scheduler.js';
 import type { SandboxDriver } from './execution/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
-import { ThreadOrchestrator } from './orchestrator/thread-orchestrator.js';
+import {
+  ClaudeSdkGroupResponderRouter,
+  type GroupResponderRouter,
+} from './orchestrator/group-router.js';
+import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import type { BotsRepository } from './repositories/types.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -35,6 +39,7 @@ export interface BuildServerOptions {
   sandboxClock?: SandboxClock;
   sandboxIdleTimeoutMs?: number;
   approvalCoordinator?: ApprovalCoordinator;
+  groupResponderRouter?: GroupResponderRouter;
 }
 
 export interface BotsServerContext {
@@ -46,7 +51,7 @@ export interface BotsServerContext {
   wsTicketStore: WsTicketStore;
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
-  orchestrator: ThreadOrchestrator;
+  orchestrator: SessionOrchestrator;
   cloudSandboxManager: CloudSandboxManager;
   executionTargetRouter: ExecutionTargetRouter;
 }
@@ -145,16 +150,16 @@ function createServerOrchestrator(
     approvalCoordinator: ApprovalCoordinator;
     machineRegistry: MachineRegistry;
   },
-): ThreadOrchestrator {
+): SessionOrchestrator {
   const { env, repository } = options;
-  return new ThreadOrchestrator({
+  return new SessionOrchestrator({
     repository,
     sessionStore: infra.sessionStore,
     runner: inferenceRunnerOf(options),
     registry: infra.registry,
     model: env.BOTS_LLM_MODEL,
     logger: infra.app.log,
-    leaseTtlMs: env.BOTS_THREAD_LEASE_TTL_MS,
+    leaseTtlMs: env.BOTS_SESSION_LEASE_TTL_MS,
     heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,
     staleThresholdMs: env.BOTS_RUN_STALE_THRESHOLD_MS,
     sweepIntervalMs: env.BOTS_RUN_SWEEP_INTERVAL_MS,
@@ -163,6 +168,9 @@ function createServerOrchestrator(
     executionTargetRouter: infra.executionTargetRouter,
     approvalCoordinator: infra.approvalCoordinator,
     machineRegistry: infra.machineRegistry,
+    groupResponderRouter:
+      options.groupResponderRouter ??
+      new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
   });
 }
 
@@ -209,7 +217,7 @@ export async function buildServer(
     executionTargetRouter,
   });
   // Before serving traffic, so the runs left `running` by a previous process
-  // cannot keep their Threads locked.
+  // cannot keep their Sessions locked.
   await orchestrator.start();
 
   const context: BotsServerContext = {

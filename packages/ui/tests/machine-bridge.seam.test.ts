@@ -11,9 +11,8 @@ import {
 } from '@bots/client-core';
 import type {
   BotDto,
+  ChatMessageDto,
   DesktopHostDto,
-  ThreadDto,
-  ThreadMessageDto,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -40,16 +39,6 @@ function createMachinesUiChannel() {
       webSearchEnabled: true,
       targetPreference: 'auto',
       isDefault: true,
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
-  const threads: ThreadDto[] = [
-    {
-      id: 'thread-1',
-      botId: 'bot-prime',
-      userId: user.id,
-      title: 'Welcome',
       createdAt: now,
       updatedAt: now,
     },
@@ -100,6 +89,8 @@ function createMachinesUiChannel() {
       const req = JSON.parse(data) as WsReqFrame;
       if (req.method === 'bots.list') {
         this.reply(req.id, { bots });
+      } else if (req.method === 'groups.list') {
+        this.reply(req.id, { groups: [] });
       } else if (req.method === 'machines.list') {
         this.reply(req.id, { machines });
       } else if (req.method === 'machines.toggleRemoteUse') {
@@ -130,12 +121,17 @@ function createMachinesUiChannel() {
         machines = machines.filter((m) => m.machineId !== params.machineId);
         this.emitEvent('machines.updated', { machines });
         this.reply(req.id, { removed: true, machineId: params.machineId });
-      } else if (req.method === 'threads.list') {
-        this.reply(req.id, { threads });
-      } else if (req.method === 'threads.messages.list') {
+      } else if (req.method === 'chat.messages.list') {
         this.reply(req.id, {
-          threadId: (req.params as { threadId: string }).threadId,
-          messages: [] satisfies ThreadMessageDto[],
+          sessionId: (req.params as { sessionId: string }).sessionId,
+          messages: [] satisfies ChatMessageDto[],
+        });
+      } else if (req.method === 'chat.subscribe') {
+        this.reply(req.id, {
+          mode: 'snapshot',
+          sessionId: (req.params as { sessionId: string }).sessionId,
+          runId: null,
+          status: null,
         });
       }
     }

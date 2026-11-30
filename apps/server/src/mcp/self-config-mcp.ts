@@ -10,6 +10,18 @@ import {
   type BotsRepository,
 } from '../repositories/types.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
+import {
+  CreateGroupShape,
+  DeleteGroupShape,
+  ListBotsShape,
+  ListGroupsShape,
+  UpdateGroupShape,
+  handleCreateGroup,
+  handleDeleteGroup,
+  handleListBots,
+  handleListGroups,
+  handleUpdateGroup,
+} from './self-config-group-tools.js';
 
 export const SELF_CONFIG_MCP_SERVER_NAME = 'self_config';
 
@@ -18,6 +30,11 @@ export const SELF_CONFIG_TOOL_NAMES = [
   'create_bot',
   'reset_self_bot',
   'delete_bot',
+  'list_bots',
+  'list_groups',
+  'create_group',
+  'update_group',
+  'delete_group',
 ] as const;
 
 export type SelfConfigToolName = (typeof SELF_CONFIG_TOOL_NAMES)[number];
@@ -46,7 +63,6 @@ export const CreateBotShape = {
   executionEnabled: z.boolean().optional(),
   webSearchEnabled: z.boolean().optional(),
   targetPreference: TargetPreferenceSchema.optional(),
-  initialThreadTitle: z.string().trim().min(1).max(200).optional(),
 };
 
 export const ResetSelfBotShape = {
@@ -83,6 +99,7 @@ export interface SelfConfigToolContext {
   repository: BotsRepository;
   registry: WsConnectionRegistry;
   onBotMutated?: (botId: string) => Promise<void> | void;
+  onGroupDeleted?: (groupId: string) => Promise<void> | void;
 }
 
 export interface SelfConfigToolResult {
@@ -153,18 +170,17 @@ async function handleCreateBot(
       message: parsed.error.issues.map((i) => i.message).join('; '),
     };
   }
-  const created = await ctx.repository.createDerivedBotWithInitialThread({
+  const created = await ctx.repository.createDerivedBot({
     userId: ctx.userId,
     ...parsed.data,
   });
   ctx.registry.broadcastToUser(ctx.userId, 'bots.created', {
     bot: created.bot,
-    initialThread: created.initialThread,
   });
   return {
     ok: true,
     code: 'BOT_CREATED',
-    message: `Created derived Bot "${created.bot.name}" with initial thread "${created.initialThread.title}".`,
+    message: `Created derived Bot "${created.bot.name}".`,
     data: created,
   };
 }
@@ -259,9 +275,17 @@ async function handleDeleteBot(
   }
 
   await ctx.onBotMutated?.(target.id);
+  const { updatedGroups, deletedGroupIds } =
+    await ctx.repository.removeBotFromGroups(target.id, ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.deleted', {
     botId: target.id,
   });
+  for (const group of updatedGroups) {
+    ctx.registry.broadcastToUser(ctx.userId, 'groups.updated', { group });
+  }
+  for (const groupId of deletedGroupIds) {
+    ctx.registry.broadcastToUser(ctx.userId, 'groups.deleted', { groupId });
+  }
   return {
     ok: true,
     code: 'BOT_DELETED',
@@ -284,6 +308,16 @@ export function createSelfConfigToolDispatcher(
           return handleResetSelfBot(rawArgs, ctx);
         case 'delete_bot':
           return handleDeleteBot(rawArgs, ctx);
+        case 'list_bots':
+          return handleListBots(ctx);
+        case 'list_groups':
+          return handleListGroups(ctx);
+        case 'create_group':
+          return handleCreateGroup(rawArgs, ctx);
+        case 'update_group':
+          return handleUpdateGroup(rawArgs, ctx);
+        case 'delete_group':
+          return handleDeleteGroup(rawArgs, ctx);
       }
     },
   };
@@ -301,13 +335,13 @@ export function createSelfConfigMcpServer(
     tools: [
       tool(
         'update_self_bot',
-        'Incrementally update the current Bot configuration (name, description, avatar, systemPrompt, cross-thread memoryNotes, executionEnabled, webSearchEnabled, targetPreference).',
+        'Incrementally update the current Bot configuration (name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference).',
         UpdateSelfBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('update_self_bot', args)),
       ),
       tool(
         'create_bot',
-        'Create a new derived specialist Bot (isDefault=false) for the current user and initialize its first Thread.',
+        'Create a new derived specialist Bot (isDefault=false) for the current user.',
         CreateBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('create_bot', args)),
       ),
@@ -322,6 +356,36 @@ export function createSelfConfigMcpServer(
         'Soft-delete a derived Bot. IMPORTANT: You MUST ask the user for explicit verbal confirmation in conversation first before calling this tool with userConfirmed: true. Never pass userConfirmed: true without prior user agreement. Default main Bot cannot be deleted.',
         DeleteBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('delete_bot', args)),
+      ),
+      tool(
+        'list_bots',
+        'List all available Bots for the current user (including their id, name, description, and isDefault) so you can reference accurate botIds when creating or updating groups.',
+        ListBotsShape,
+        async () => toMcpResult(await dispatcher.invoke('list_bots', {})),
+      ),
+      tool(
+        'list_groups',
+        'List all multi-Bot groups belonging to the current user (including groupId, name, description, and memberBotIds).',
+        ListGroupsShape,
+        async () => toMcpResult(await dispatcher.invoke('list_groups', {})),
+      ),
+      tool(
+        'create_group',
+        'Create a new multi-Bot collaboration group for the current user. Omit memberBotIds to default to the current Bot, or pass specific botIds obtained from list_bots or create_bot.',
+        CreateGroupShape,
+        async (args) => toMcpResult(await dispatcher.invoke('create_group', args)),
+      ),
+      tool(
+        'update_group',
+        'Update an existing multi-Bot group (name, description, or memberBotIds).',
+        UpdateGroupShape,
+        async (args) => toMcpResult(await dispatcher.invoke('update_group', args)),
+      ),
+      tool(
+        'delete_group',
+        'Delete a multi-Bot group and its chat history. IMPORTANT: You MUST ask the user for explicit verbal confirmation in conversation first before calling this tool with userConfirmed: true.',
+        DeleteGroupShape,
+        async (args) => toMcpResult(await dispatcher.invoke('delete_group', args)),
       ),
     ],
   });

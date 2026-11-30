@@ -11,8 +11,7 @@ import {
 } from '@bots/client-core';
 import type {
   BotDto,
-  ThreadDto,
-  ThreadMessageDto,
+  ChatMessageDto,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -39,16 +38,6 @@ function createSandboxUiChannel() {
       webSearchEnabled: true,
       targetPreference: 'auto',
       isDefault: true,
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
-  const threads: ThreadDto[] = [
-    {
-      id: 'thread-1',
-      botId: 'bot-prime',
-      userId: user.id,
-      title: 'Sandbox Work',
       createdAt: now,
       updatedAt: now,
     },
@@ -99,6 +88,15 @@ function createSandboxUiChannel() {
             data: { bots },
           }),
         });
+      } else if (req.method === 'groups.list') {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { groups: [] },
+          }),
+        });
       } else if (req.method === 'machines.list') {
         this.onmessage?.({
           data: JSON.stringify({
@@ -108,35 +106,40 @@ function createSandboxUiChannel() {
             data: { machines: [] },
           }),
         });
-      } else if (req.method === 'threads.list') {
-        this.onmessage?.({
-          data: JSON.stringify({
-            type: 'res',
-            id: req.id,
-            ok: true,
-            data: { threads },
-          }),
-        });
-      } else if (req.method === 'threads.messages.list') {
+      } else if (req.method === 'chat.messages.list') {
         this.onmessage?.({
           data: JSON.stringify({
             type: 'res',
             id: req.id,
             ok: true,
             data: {
-              threadId: (req.params as { threadId: string }).threadId,
-              messages: [] satisfies ThreadMessageDto[],
+              sessionId: (req.params as { sessionId: string }).sessionId,
+              messages: [] satisfies ChatMessageDto[],
             },
           }),
         });
-      } else if (req.method === 'chat.send') {
-        const params = req.params as { threadId: string; content: string };
+      } else if (req.method === 'chat.subscribe') {
         this.onmessage?.({
           data: JSON.stringify({
             type: 'res',
             id: req.id,
             ok: true,
-            data: { runId: 'run-ui-1', threadId: params.threadId },
+            data: {
+              mode: 'snapshot',
+              sessionId: (req.params as { sessionId: string }).sessionId,
+              runId: null,
+              status: null,
+            },
+          }),
+        });
+      } else if (req.method === 'chat.send') {
+        const params = req.params as { sessionId: string; content: string };
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { runId: 'run-ui-1', sessionId: params.sessionId },
           }),
         });
       }
@@ -252,7 +255,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
 
     // Simulate a multi-step sandbox tool execution turn in chat
     socket.emitEvent('chat.run.started', {
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-ui-1',
       botId: 'bot-prime',
       userMessage: {
@@ -263,7 +266,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       },
     });
     socket.emitEvent('chat.tool.started', {
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-ui-1',
       toolCallId: 'tc-1',
       name: 'mcp__computer__write_file',
@@ -271,7 +274,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       input: { path: 'hello.txt', content: 'hi' },
     });
     socket.emitEvent('chat.tool.completed', {
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-ui-1',
       toolCallId: 'tc-1',
       name: 'mcp__computer__write_file',
@@ -280,7 +283,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       isError: false,
     });
     socket.emitEvent('chat.tool.started', {
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-ui-1',
       toolCallId: 'tc-2',
       name: 'mcp__computer__shell',
@@ -288,7 +291,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       input: { command: 'pwd' },
     });
     socket.emitEvent('chat.tool.completed', {
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-ui-1',
       toolCallId: 'tc-2',
       name: 'mcp__computer__shell',
@@ -297,7 +300,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
       isError: false,
     });
     socket.emitEvent('chat.run.completed', {
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-ui-1',
       message: {
         id: 'msg-assistant-1',

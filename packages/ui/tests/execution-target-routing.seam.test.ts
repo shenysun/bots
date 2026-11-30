@@ -11,10 +11,9 @@ import {
 } from '@bots/client-core';
 import type {
   BotDto,
+  ChatMessageDto,
   DesktopHostDto,
   ExecutionTargetStatus,
-  ThreadDto,
-  ThreadMessageDto,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -75,39 +74,6 @@ function createRoutingUiChannel() {
       updatedAt: now,
     },
   ];
-  const threadsByBot: Record<string, ThreadDto[]> = {
-    'bot-auto': [
-      {
-        id: 'thread-auto',
-        botId: 'bot-auto',
-        userId: user.id,
-        title: 'Auto Thread',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-    'bot-cloud': [
-      {
-        id: 'thread-cloud',
-        botId: 'bot-cloud',
-        userId: user.id,
-        title: 'Cloud Thread',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-    'bot-desktop': [
-      {
-        id: 'thread-desktop',
-        botId: 'bot-desktop',
-        userId: user.id,
-        title: 'Desktop Thread',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-  };
-
   let machines: DesktopHostDto[] = [];
   let activeSocket: InMemoryWs | null = null;
 
@@ -149,6 +115,8 @@ function createRoutingUiChannel() {
       const req = JSON.parse(data) as WsReqFrame;
       if (req.method === 'bots.list') {
         this.reply(req.id, { bots });
+      } else if (req.method === 'groups.list') {
+        this.reply(req.id, { groups: [] });
       } else if (req.method === 'machines.list') {
         this.reply(req.id, { machines });
       } else if (req.method === 'machines.toggleRemoteUse') {
@@ -161,20 +129,18 @@ function createRoutingUiChannel() {
         const updated = machines.find((m) => m.machineId === params.machineId)!;
         this.emitEvent('machines.updated', { machines });
         this.reply(req.id, { machine: updated });
-      } else if (req.method === 'threads.list') {
-        const params = req.params as { botId: string };
-        this.reply(req.id, { threads: threadsByBot[params.botId] ?? [] });
-      } else if (req.method === 'threads.messages.list') {
+      } else if (req.method === 'chat.messages.list') {
         this.reply(req.id, {
-          threadId: (req.params as { threadId: string }).threadId,
-          messages: [] satisfies ThreadMessageDto[],
+          sessionId: (req.params as { sessionId: string }).sessionId,
+          messages: [] satisfies ChatMessageDto[],
         });
-      } else if (req.method === 'threads.subscribe') {
-        const params = req.params as { threadId: string };
+      } else if (req.method === 'chat.subscribe') {
+        const params = req.params as { sessionId: string };
         this.reply(req.id, {
-          threadId: params.threadId,
-          activeRun: null,
-          replayedEvents: [],
+          mode: 'snapshot',
+          sessionId: params.sessionId,
+          runId: null,
+          status: null,
         });
       }
     }

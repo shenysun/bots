@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import type { ThreadMessageDto } from '@bots/protocol';
+import type { ChatMessageDto } from '@bots/protocol';
 import type {
   InferenceRunRequest,
   InferenceRunner,
@@ -165,11 +165,11 @@ export class ControlledTurn implements AsyncIterable<InferenceStreamEvent> {
 
   /** The turn as it ends up stored: the prompt, then the reply so far. */
   private storedTurn(): {
-    message: ThreadMessageDto;
+    message: ChatMessageDto;
     entries: SessionStoreEntry[];
   } {
     const timestamp = new Date().toISOString();
-    const message: ThreadMessageDto = {
+    const message: ChatMessageDto = {
       id: randomUUID(),
       role: 'assistant',
       content: this.reply,

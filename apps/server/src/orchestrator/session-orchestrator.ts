@@ -1,20 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  BotDto,
-  ThreadMessageDto,
-  WsMethodMap,
-} from '@bots/protocol';
-import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
+import type { ChatMessageDto, WsMethodMap } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
-import type { BotsRepository, ThreadRecord } from '../repositories/types.js';
-import { projectTranscriptToMessages } from '../transcript/projection.js';
+import type { BotsRepository } from '../repositories/types.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
+import {
+  createInitialGroupRun,
+  executeGroupRelayRun,
+  prepareGroupRelay,
+} from './group-relay.js';
+import type { GroupResponderRouter } from './group-router.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
   settleCancelledRun,
@@ -27,7 +27,6 @@ import {
 import {
   EMPTY_RUN_PROJECTION,
   applyRunEvent,
-  isOpenedRun,
   toRunEnvelope,
   type ActiveRun,
   type OpenedRun,
@@ -38,17 +37,21 @@ import {
   type RunSubscriptionSource,
 } from './run-subscription.js';
 import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
-import { buildBotSystemPrompt, firstTurnTitle } from './system-prompt.js';
-import { ThreadBusyError, ThreadNotFoundError } from './thread-errors.js';
-import { ThreadLeaseManager } from './thread-leases.js';
+import { SessionBusyError, SessionNotFoundError } from './session-errors.js';
+import { SessionLeaseManager } from './session-leases.js';
+import { deliverSettledSessionMessages } from './session-messages.js';
+import { resolveSessionScope, type SessionScope } from './session-scope.js';
+import { buildBotSystemPrompt } from './system-prompt.js';
 import type { InferenceRunner, InferenceStreamEvent } from './types.js';
 import { ChatRunSweeper } from './zombie-sweeper.js';
 
-export { ThreadBusyError, ThreadNotFoundError };
+export { SessionBusyError, SessionNotFoundError };
 
+type ChatSendParams = WsMethodMap['chat.send']['params'];
+type ChatSendInput = ChatSendParams & { readonly userId: string };
 type ChatSendResult = WsMethodMap['chat.send']['result'];
 type ChatStopResult = WsMethodMap['chat.stop']['result'];
-type ThreadsSubscribeParams = WsMethodMap['threads.subscribe']['params'];
+type ChatSubscribeParams = WsMethodMap['chat.subscribe']['params'];
 
 /** Run events kept in memory for subscribers that reconnect mid-stream. */
 const RUN_BUFFER_CAPACITY = 10_000;
@@ -66,14 +69,11 @@ interface TrackedRun {
   readonly run: ActiveRun;
   /** Settles once the run's outcome is recorded. It never rejects. */
   readonly done: Promise<void>;
+  /** For group runs, message count settled before this run started. */
+  readonly groupBaselineCount?: number;
 }
 
-interface ThreadScope {
-  readonly thread: ThreadRecord;
-  readonly bot: BotDto;
-}
-
-export interface ThreadOrchestratorOptions {
+export interface SessionOrchestratorOptions {
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
   runner: InferenceRunner;
@@ -91,26 +91,27 @@ export interface ThreadOrchestratorOptions {
   executionTargetRouter?: ExecutionTargetRouter;
   approvalCoordinator?: ApprovalCoordinator;
   machineRegistry?: MachineRegistry;
+  groupResponderRouter?: GroupResponderRouter;
 }
 
 /**
- * Runs the turns of every Thread. A turn's lifecycle is decoupled from the
+ * Runs the turns of every Session. A turn's lifecycle is decoupled from the
  * connection that asked for it: it keeps running, and keeps being buffered,
  * whether or not anyone is watching.
  */
-export class ThreadOrchestrator {
+export class SessionOrchestrator {
   private readonly instanceId: string;
   private readonly runLog = new RunEventLog(RUN_BUFFER_CAPACITY);
   private readonly activeRuns = new Map<string, TrackedRun>();
-  private readonly leases: ThreadLeaseManager;
+  private readonly leases: SessionLeaseManager;
   private readonly sweeper: ChatRunSweeper;
   private readonly runDeps: RunTurnDeps;
   private readonly runSource: RunSubscriptionSource;
 
-  constructor(private readonly deps: ThreadOrchestratorOptions) {
+  constructor(private readonly deps: SessionOrchestratorOptions) {
     const options = this.deps;
     this.instanceId = options.instanceId ?? randomUUID();
-    this.leases = new ThreadLeaseManager(options.leaseTtlMs);
+    this.leases = new SessionLeaseManager(options.leaseTtlMs);
     this.runDeps = {
       repository: options.repository,
       sessionStore: options.sessionStore,
@@ -125,8 +126,8 @@ export class ThreadOrchestrator {
     };
     this.runSource = {
       repository: options.repository,
-      logOf: (threadId) => this.runLog.get(threadId),
-      activeRunOf: (threadId) => this.activeRuns.get(threadId)?.run ?? null,
+      logOf: (sessionId) => this.runLog.get(sessionId),
+      activeRunOf: (sessionId) => this.activeRuns.get(sessionId)?.run ?? null,
     };
     this.sweeper = new ChatRunSweeper(
       {
@@ -154,151 +155,227 @@ export class ThreadOrchestrator {
     return this.leases.count;
   }
 
-  hasActiveLease(threadId: string): boolean {
-    return this.leases.has(threadId);
+  hasActiveLease(sessionId: string): boolean {
+    return this.leases.has(sessionId);
   }
 
   /**
-   * Reads a Thread's messages and hands them to `deliver`, or reports the
-   * Thread gone. A run still going is left out, as it is final only once ended.
+   * Reads a Session's messages and hands them to `deliver`, or reports the
+   * Session gone. A run still going is left out, as it is final only once ended.
    * Delivered in the same synchronous step as it is checked, so a list that
    * leaves a run out always goes out before that run's last event.
    */
-  async deliverThreadMessages(
-    threadId: string,
+  async deliverSessionMessages(
+    sessionId: string,
     userId: string,
-    deliver: (messages: ThreadMessageDto[]) => void,
+    deliver: (messages: ChatMessageDto[]) => void,
   ): Promise<boolean> {
-    const thread = await this.deps.repository.findThreadByIdForUser(
-      threadId,
-      userId,
-    );
-    if (!thread) {
+    const scope = await this.resolveScope(sessionId, userId);
+    if (!scope) {
       return false;
     }
-    const read = (entries: SessionStoreEntry[] | null) =>
-      deliver(entries ? projectTranscriptToMessages(entries) : []);
-    await this.withSettledTranscript(threadId, thread.sdkSessionId, read);
+    await deliverSettledSessionMessages(
+      {
+        repository: this.deps.repository,
+        sessionStore: this.deps.sessionStore,
+        runLog: this.runLog,
+        activeRunOf: (id) => this.activeRuns.get(id),
+      },
+      sessionId,
+      scope,
+      deliver,
+    );
     return true;
   }
 
   /**
-   * Starts the Thread's next turn. A Thread runs one turn at a time: a second
-   * turn is refused with `ThreadBusyError` instead of being queued, unless it
+   * Starts the Session's next turn. A Session runs one turn at a time: a second
+   * turn is refused with `SessionBusyError` instead of being queued, unless it
    * resends the `clientMessageId` of the running turn, which is idempotent.
    */
-  async startChatTurn(input: {
-    userId: string;
-    threadId: string;
-    content: string;
-    clientMessageId?: string;
-  }): Promise<ChatSendResult> {
-    const { threadId, userId } = input;
-    const scope = await this.resolveScope(threadId, userId);
+  async startChatTurn(input: ChatSendInput): Promise<ChatSendResult> {
+    const { sessionId, userId } = input;
+    const scope = await this.resolveScope(sessionId, userId);
     if (!scope) {
-      throw new ThreadNotFoundError(threadId);
+      throw new SessionNotFoundError(sessionId);
     }
 
-    const runId = randomUUID();
-    const claim = await this.deps.repository.claimChatRun({
-      runId,
-      threadId,
-      botId: scope.bot.id,
+    if (scope.kind === 'group') {
+      return this.startGroupChatTurn(scope, input);
+    }
+
+    const claimed = await this.claimRun(
+      sessionId,
+      scope.bot.id,
       userId,
-      clientMessageId: input.clientMessageId ?? null,
-      ownerInstanceId: this.instanceId,
-      now: new Date(),
-    });
-    if (claim.outcome === 'not_found') {
-      throw new ThreadNotFoundError(threadId);
-    }
-    if (claim.outcome === 'duplicate') {
-      return { runId: claim.run.id, threadId, deduplicated: true };
-    }
-    if (claim.outcome === 'busy') {
-      throw new ThreadBusyError(threadId, claim.run.id);
+      input.clientMessageId,
+    );
+    if (claimed.deduplicated) {
+      return claimed;
     }
 
     this.launchRun({
-      runId,
-      threadId,
+      runId: claimed.runId,
+      sessionId,
       userId,
       botId: scope.bot.id,
       bot: scope.bot,
       systemPrompt: buildBotSystemPrompt(scope.bot),
       prompt: input.content,
-      sdkSessionId: scope.thread.sdkSessionId,
-      autoTitle: firstTurnTitle(scope.thread, input.content),
+      sdkSessionId: scope.botRecord.sdkSessionId,
     });
-    return { runId, threadId };
+    return claimed;
   }
 
-  /** Stops the Thread's active run and resolves once its outcome is settled. */
-  async stopChatRun(input: {
-    userId: string;
-    threadId: string;
-    runId?: string;
-  }): Promise<ChatStopResult> {
-    const { threadId, userId } = input;
-    const thread = await this.deps.repository.findThreadByIdForUser(
-      threadId,
-      userId,
-    );
-    if (!thread) {
-      throw new ThreadNotFoundError(threadId);
+  private async startGroupChatTurn(
+    scope: Extract<SessionScope, { kind: 'group' }>,
+    input: ChatSendInput,
+  ): Promise<ChatSendResult> {
+    const { sessionId, userId } = input;
+    const prepared = await prepareGroupRelay({
+      repository: this.deps.repository,
+      group: scope.group,
+      members: scope.members,
+      userContent: input.content,
+      mentionBotIds: input.mentionBotIds,
+      mentionAll: input.mentionAll,
+      router: this.deps.groupResponderRouter,
+      logger: this.deps.logger,
+    });
+    if (!prepared) {
+      throw new SessionNotFoundError(sessionId);
     }
 
-    const tracked = this.activeRuns.get(threadId);
+    const claimed = await this.claimRun(
+      sessionId,
+      prepared.firstBot.id,
+      userId,
+      input.clientMessageId,
+    );
+    if (claimed.deduplicated) {
+      return claimed;
+    }
+
+    const buffer = this.runLog.begin(sessionId, claimed.runId);
+    const run = createInitialGroupRun({
+      runId: claimed.runId,
+      sessionId,
+      userId,
+      group: scope.group,
+      members: scope.members,
+      firstBot: prepared.firstBot,
+      history: prepared.history,
+      userContent: input.content,
+      buffer,
+    });
+    const done = executeGroupRelayRun({
+      group: scope.group,
+      members: scope.members,
+      responders: prepared.responders,
+      initialHistory: prepared.history,
+      initialRun: run,
+      runDeps: this.runDeps,
+      host: this.groupRelayHost(),
+    }).catch((err: unknown) => {
+      this.deps.logger.error({ err, runId: run.runId }, 'Group chat run crashed');
+    });
+    this.activeRuns.set(sessionId, {
+      run,
+      done,
+      groupBaselineCount: prepared.history.length,
+    });
+    this.publishRunStarted(run);
+    return claimed;
+  }
+
+  private async claimRun(
+    sessionId: string,
+    botId: string,
+    userId: string,
+    clientMessageId?: string,
+  ): Promise<ChatSendResult> {
+    const runId = randomUUID();
+    const claim = await this.deps.repository.claimChatRun({
+      runId,
+      sessionId,
+      botId,
+      userId,
+      clientMessageId: clientMessageId ?? null,
+      ownerInstanceId: this.instanceId,
+      now: new Date(),
+    });
+    if (claim.outcome === 'not_found') {
+      throw new SessionNotFoundError(sessionId);
+    }
+    if (claim.outcome === 'duplicate') {
+      return { runId: claim.run.id, sessionId, deduplicated: true };
+    }
+    if (claim.outcome === 'busy') {
+      throw new SessionBusyError(sessionId, claim.run.id);
+    }
+    return { runId, sessionId };
+  }
+
+  /** Stops the Session's active run and resolves once its outcome is settled. */
+  async stopChatRun(input: {
+    userId: string;
+    sessionId: string;
+    runId?: string;
+  }): Promise<ChatStopResult> {
+    const { sessionId, userId } = input;
+    const scope = await this.resolveScope(sessionId, userId);
+    if (!scope) {
+      throw new SessionNotFoundError(sessionId);
+    }
+
+    const tracked = this.activeRuns.get(sessionId);
     if (
       !tracked ||
       (input.runId !== undefined && input.runId !== tracked.run.runId)
     ) {
-      return { threadId, runId: null, stopped: false };
+      return { sessionId, runId: null, stopped: false };
     }
     const { run, done } = tracked;
     run.controller.abort();
     await done;
-    const latest = this.runLog.get(threadId)?.latest;
+    const latest = this.runLog.get(sessionId)?.latest;
     return {
-      threadId,
+      sessionId,
       runId: run.runId,
       stopped: latest?.runId === run.runId && latest.status === 'cancelled',
     };
   }
 
   /**
-   * Attaches a connection to a Thread's run stream; see
+   * Attaches a connection to a Session's run stream; see
    * `deliverRunSubscription`.
    */
-  async subscribeThread(
-    params: ThreadsSubscribeParams & { readonly userId: string },
+  async subscribeSession(
+    params: ChatSubscribeParams & { readonly userId: string },
     deliver: RunDelivery,
   ): Promise<void> {
-    const { threadId } = params;
-    const thread = await this.deps.repository.findThreadByIdForUser(
-      threadId,
-      params.userId,
-    );
-    if (!thread) {
-      throw new ThreadNotFoundError(threadId);
+    const { sessionId } = params;
+    const scope = await this.resolveScope(sessionId, params.userId);
+    if (!scope) {
+      throw new SessionNotFoundError(sessionId);
     }
     await deliverRunSubscription(
       this.runSource,
-      threadId,
+      sessionId,
       { runId: params.runId, afterSeq: params.afterSeq },
       deliver,
     );
   }
 
-  /** Drops the Thread's lease, stopping a run that is still going first. */
-  async releaseLease(threadId: string): Promise<void> {
-    const tracked = this.activeRuns.get(threadId);
+  /** Drops the Session's lease, stopping a run that is still going first. */
+  async releaseLease(sessionId: string): Promise<void> {
+    const tracked = this.activeRuns.get(sessionId);
     if (tracked) {
       tracked.run.controller.abort();
       await tracked.done;
       return;
     }
-    await this.leases.drop(threadId);
+    await this.leases.drop(sessionId);
   }
 
   async releaseLeasesForBot(botId: string): Promise<void> {
@@ -316,7 +393,7 @@ export class ThreadOrchestrator {
   }
 
   private launchRun(seed: RunSeed): void {
-    const buffer = this.runLog.begin(seed.threadId, seed.runId);
+    const buffer = this.runLog.begin(seed.sessionId, seed.runId);
     const run: ActiveRun = {
       ...seed,
       userMessage: {
@@ -333,16 +410,31 @@ export class ThreadOrchestrator {
       this.deps.logger.error({ err, runId: run.runId }, 'Chat run crashed');
     });
     // Tracked before anything is published, so a stop can reach it at once.
-    this.activeRuns.set(run.threadId, { run, done });
+    this.activeRuns.set(run.sessionId, { run, done });
+    this.publishRunStarted(run);
+  }
+
+  private publishRunStarted(run: ActiveRun): void {
     this.publish(run, {
       event: 'chat.run.started',
       payload: {
-        threadId: run.threadId,
+        sessionId: run.sessionId,
         runId: run.runId,
         botId: run.botId,
         userMessage: run.userMessage,
       },
     });
+  }
+
+  private groupRelayHost() {
+    return {
+      ...this.settlementHost(),
+      track: (run: ActiveRun) => this.track(run),
+      publish: (run: ActiveRun, envelope: ChatRunEnvelope) =>
+        this.publish(run, envelope),
+      publishRunEvent: (run: OpenedRun, event: InferenceStreamEvent) =>
+        this.publishRunEvent(run, event),
+    };
   }
 
   private async executeRun(run: ActiveRun): Promise<void> {
@@ -406,11 +498,14 @@ export class ThreadOrchestrator {
     return next;
   }
 
-  /** Tracks the run in its latest state, for as long as it is the Thread's. */
+  /** Tracks the run in its latest state, for as long as it is the Session's. */
   private track(run: ActiveRun): void {
-    const tracked = this.activeRuns.get(run.threadId);
+    const tracked = this.activeRuns.get(run.sessionId);
     if (tracked?.run.runId === run.runId) {
-      this.activeRuns.set(run.threadId, { run, done: tracked.done });
+      this.activeRuns.set(run.sessionId, {
+        ...tracked,
+        run,
+      });
     }
   }
 
@@ -424,7 +519,7 @@ export class ThreadOrchestrator {
     envelope: ChatRunEnvelope,
   ): void {
     this.publish(run, envelope);
-    this.runLog.finish(run.threadId, run.runId, status, Date.now());
+    this.runLog.finish(run.sessionId, run.runId, status, Date.now());
     // Untracked at once: from here the run's entries are history to readers,
     // and a stop finds nothing left to stop. Its record is settled next.
     this.untrack(run);
@@ -441,7 +536,7 @@ export class ThreadOrchestrator {
   }
 
   /**
-   * Records the run's end, which releases the Thread's lock. It is the last
+   * Records the run's end, which releases the Session's lock. It is the last
    * step of a run, so the terminal event is always out before a next run can
    * be claimed.
    */
@@ -467,56 +562,16 @@ export class ThreadOrchestrator {
   }
 
   private untrack(run: ActiveRun): void {
-    if (this.activeRuns.get(run.threadId)?.run.runId === run.runId) {
-      this.activeRuns.delete(run.threadId);
+    if (this.activeRuns.get(run.sessionId)?.run.runId === run.runId) {
+      this.activeRuns.delete(run.sessionId);
     }
   }
 
-  /** The Thread and its Bot, or `null` once either is gone. */
-  private async resolveScope(
-    threadId: string,
+  private resolveScope(
+    sessionId: string,
     userId: string,
-  ): Promise<ThreadScope | null> {
-    const thread = await this.deps.repository.findThreadByIdForUser(
-      threadId,
-      userId,
-    );
-    const bot = thread
-      ? await this.deps.repository.findBotByIdForUser(thread.botId, userId)
-      : null;
-    return thread && bot ? { thread, bot } : null;
-  }
-
-  /**
-   * Hands `read` the transcript with the entries of a run still going left out.
-   * Checked and handed over in one synchronous step, and read again when a run
-   * began or ended meanwhile, as such a reading may be behind.
-   */
-  private async withSettledTranscript(
-    threadId: string,
-    sdkSessionId: string | null,
-    read: (entries: SessionStoreEntry[] | null) => void,
-  ): Promise<void> {
-    if (sdkSessionId === null) {
-      read(null);
-      return;
-    }
-    for (;;) {
-      const runs = this.runLog.get(threadId)?.latest;
-      const entries = await this.deps.sessionStore.loadMainTranscript(
-        sdkSessionId,
-      );
-      if (this.runLog.get(threadId)?.latest !== runs) {
-        continue;
-      }
-      const run = this.activeRuns.get(threadId)?.run;
-      read(
-        entries !== null && run !== undefined && isOpenedRun(run)
-          ? entries.slice(0, run.baselineEntryCount)
-          : entries,
-      );
-      return;
-    }
+  ): Promise<SessionScope | null> {
+    return resolveSessionScope(this.deps.repository, sessionId, userId);
   }
 
   private activeRunIds(): string[] {
@@ -525,7 +580,7 @@ export class ThreadOrchestrator {
 
   private announceStaleRun(record: ChatRunRecord): void {
     this.deps.registry.broadcastToUser(record.userId, 'chat.run.failed', {
-      threadId: record.threadId,
+      sessionId: record.sessionId,
       runId: record.id,
       error: {
         code: 'INTERNAL_ERROR',

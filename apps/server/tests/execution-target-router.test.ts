@@ -75,7 +75,7 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
 
   it('selects most recently active desktop host for auto and falls back to cloud_sandbox when offline', async () => {
     const repository = new InMemoryBotsRepository();
-    const { user } = await repository.createUserWithDefaultBotAndThread({
+    const { user } = await repository.createUserWithDefaultBot({
       email: 'router@bots.local',
       passwordHash: 'hash',
       displayName: 'Router User',
@@ -179,7 +179,7 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
 
   it('prefer_desktop returns unavailable ExecutionTarget without touching CloudSandboxManager', async () => {
     const repository = new InMemoryBotsRepository();
-    const { user } = await repository.createUserWithDefaultBotAndThread({
+    const { user } = await repository.createUserWithDefaultBot({
       email: 'prefer@bots.local',
       passwordHash: 'hash',
       displayName: 'Prefer User',

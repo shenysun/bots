@@ -36,7 +36,7 @@ const countOf = (workspace: Workspace, id: string): number =>
 const streamedTextOf = (workspace: Workspace): string =>
   workspace.find(testId('streaming-text')).element.textContent ?? '';
 
-/** Opens a device on the server and signs it in, landing on its first Thread. */
+/** Opens a device on the server and signs it in, landing on its first Session. */
 async function openDevice(
   server: FakeBotsServer,
   options: { reconnectDelayMs?: number } = {},
@@ -58,13 +58,13 @@ async function openDevice(
   return { client, workspace };
 }
 
-/** The Thread the device has on screen. */
-function shownThreadOf(client: BotsClient): string {
-  const { selectedThreadId } = client.getState();
-  if (selectedThreadId === null) {
-    throw new Error('No Thread is on screen');
+/** The Session the device has on screen. */
+function shownSessionOf(client: BotsClient): string {
+  const { selectedSessionId } = client.getState();
+  if (selectedSessionId === null) {
+    throw new Error('No Session is on screen');
   }
-  return selectedThreadId;
+  return selectedSessionId;
 }
 
 function draftOf(workspace: Workspace): string {
@@ -95,7 +95,7 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
   it('swaps Send for Stop while a turn is going, and shows what it generates as it comes', async () => {
     const server = new FakeBotsServer();
     const { client, workspace } = await openDevice(server);
-    const threadId = shownThreadOf(client);
+    const sessionId = shownSessionOf(client);
 
     // Idle: there is a Send, disabled while nothing is drafted, and no Stop.
     expect(countOf(workspace, 'chat-stop-btn')).toBe(0);
@@ -103,16 +103,16 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
 
     await submit(workspace, 'Factor 15');
     expect(server.sentMessages()).toEqual([
-      { threadId, content: 'Factor 15', clientMessageId: expect.any(String) },
+      { sessionId, content: 'Factor 15', clientMessageId: expect.any(String) },
     ]);
-    // From its first event the turn holds the Thread: Stop takes Send's place.
+    // From its first event the turn holds the Session: Stop takes Send's place.
     expect(textOf(workspace, 'user-message')).toBe('Factor 15');
     expect(countOf(workspace, 'chat-send-btn')).toBe(0);
     expect(workspace.find(testId('chat-stop-btn')).attributes('disabled')).toBeUndefined();
 
-    server.think(threadId, 'Small primes only');
-    server.reply(threadId, 'Three, five');
-    server.startTool(threadId, 'tool-1', 'Sieve to 15');
+    server.think(sessionId, 'Small primes only');
+    server.reply(sessionId, 'Three, five');
+    server.startTool(sessionId, 'tool-1', 'Sieve to 15');
     await flushPromises();
     expect(textOf(workspace, 'streaming-thinking')).toBe('Small primes only');
     expect(textOf(workspace, 'streaming-text')).toBe('Three, five');
@@ -122,7 +122,7 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
   it('keeps what a stopped turn generated, and sends the draft typed meanwhile once it is over', async () => {
     const server = new FakeBotsServer();
     const { client, workspace } = await openDevice(server);
-    const threadId = shownThreadOf(client);
+    const sessionId = shownSessionOf(client);
     await submit(workspace, 'Factor 15');
 
     // A draft typed meanwhile is kept for once the turn is over, not sent.
@@ -131,18 +131,18 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
     expect(countOf(workspace, 'user-message')).toBe(1);
     expect(draftOf(workspace)).toBe('Too soon');
 
-    server.think(threadId, 'Small primes only');
-    server.reply(threadId, 'Three, five');
-    server.startTool(threadId, 'tool-1', 'Sieve to 15');
+    server.think(sessionId, 'Small primes only');
+    server.reply(sessionId, 'Three, five');
+    server.startTool(sessionId, 'tool-1', 'Sieve to 15');
     await flushPromises();
 
     // Stopped in the middle of a tool call: the run named is the one stopped.
     await clickStop(workspace);
-    expect(server.stops()).toEqual([{ threadId, runId: 'run-1' }]);
+    expect(server.stops()).toEqual([{ sessionId, runId: 'run-1' }]);
     expect(countOf(workspace, 'streaming-turn')).toBe(0);
     expect(countOf(workspace, 'chat-stop-btn')).toBe(0);
     // Everything generated before the stop stays on screen, as a reply of the
-    // Thread, with the tool call left unfinished marked so.
+    // Session, with the tool call left unfinished marked so.
     expect(textOf(workspace, 'assistant-message-text')).toBe('Three, five');
     expect(textOf(workspace, 'tool-capsule')).toBe('1 tool step stopped');
 
@@ -162,10 +162,10 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
   it('catches up from its last event after a dropped connection, and the stream goes on', async () => {
     const server = new FakeBotsServer();
     const { client, workspace } = await openDevice(server, { reconnectDelayMs: 1 });
-    const threadId = shownThreadOf(client);
+    const sessionId = shownSessionOf(client);
 
     await submit(workspace, 'Spell it out');
-    server.reply(threadId, 'Alpha ');
+    server.reply(sessionId, 'Alpha ');
     await flushPromises();
     expect(streamedTextOf(workspace)).toBe('Alpha ');
 
@@ -176,8 +176,8 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
     expect(workspace.find(testId('chat-stop-btn')).attributes('disabled')).toBeDefined();
 
     // The turn itself never depended on the connection: it goes on, unseen.
-    server.reply(threadId, 'Beta ');
-    server.reply(threadId, 'Gamma');
+    server.reply(sessionId, 'Beta ');
+    server.reply(sessionId, 'Gamma');
 
     // Back on line, the client asks for exactly what it missed: the events of
     // the run after the last one it applied. They are resent, then it streams on.
@@ -185,7 +185,7 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
       expect(streamedTextOf(workspace)).toBe('Alpha Beta Gamma'),
     );
     expect(server.subscriptions()).toContainEqual({
-      threadId,
+      sessionId,
       runId: 'run-1',
       afterSeq: 2,
     });
@@ -193,11 +193,11 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
     // Nothing was resent twice, and the prompt is not repeated either.
     expect(countOf(workspace, 'user-message')).toBe(1);
 
-    server.reply(threadId, 'Delta');
+    server.reply(sessionId, 'Delta');
     await flushPromises();
     expect(streamedTextOf(workspace)).toBe('Alpha Beta GammaDelta');
 
-    server.finishRun(threadId);
+    server.finishRun(sessionId);
     await flushPromises();
     expect(countOf(workspace, 'streaming-turn')).toBe(0);
     expect(textOf(workspace, 'assistant-message-text')).toBe('Alpha Beta GammaDelta');
@@ -206,23 +206,23 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
   it('shows a turn whole that ended while the connection was down', async () => {
     const server = new FakeBotsServer();
     const { client, workspace } = await openDevice(server, { reconnectDelayMs: 1 });
-    const threadId = shownThreadOf(client);
+    const sessionId = shownSessionOf(client);
 
     await submit(workspace, 'Keep going');
-    server.reply(threadId, 'One ');
+    server.reply(sessionId, 'One ');
     await flushPromises();
     expect(streamedTextOf(workspace)).toBe('One ');
 
     // The turn runs to its end while nobody is connected to see it.
     server.dropConnections();
-    server.reply(threadId, 'two.');
-    server.finishRun(threadId);
+    server.reply(sessionId, 'two.');
+    server.finishRun(sessionId);
 
     // Its last events are resent, so the reply lands whole rather than as a
     // turn cut short where the connection was lost.
     await until(() => expect(countOf(workspace, 'assistant-message')).toBe(1));
     expect(server.subscriptions()).toContainEqual({
-      threadId,
+      sessionId,
       runId: 'run-1',
       afterSeq: 2,
     });
@@ -236,7 +236,7 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
     const server = new FakeBotsServer();
     const phone = await openDevice(server);
     const laptop = await openDevice(server);
-    const threadId = shownThreadOf(phone.client);
+    const sessionId = shownSessionOf(phone.client);
     const both = [phone.workspace, laptop.workspace];
 
     // A turn asked for on one device is followed on the other.
@@ -246,7 +246,7 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
       expect(countOf(workspace, 'chat-stop-btn')).toBe(1);
     }
 
-    server.reply(threadId, 'Shared reply');
+    server.reply(sessionId, 'Shared reply');
     await flushPromises();
     for (const workspace of both) {
       expect(textOf(workspace, 'streaming-text')).toBe('Shared reply');
@@ -254,28 +254,11 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
 
     // Stopped from the other device: both keep what was generated.
     await clickStop(laptop.workspace);
-    expect(server.stops()).toEqual([{ threadId, runId: 'run-1' }]);
+    expect(server.stops()).toEqual([{ sessionId, runId: 'run-1' }]);
     for (const workspace of both) {
       expect(countOf(workspace, 'streaming-turn')).toBe(0);
       expect(textOf(workspace, 'assistant-message-text')).toBe('Shared reply');
       expect(countOf(workspace, 'chat-send-btn')).toBe(1);
     }
-
-    // A Thread made or removed on either device reaches both.
-    await phone.workspace.find('aside').find(testId('new-thread-btn')).trigger('click');
-    await flushPromises();
-    for (const workspace of both) {
-      expect(workspace.find('aside').findAll(testId('thread-item'))).toHaveLength(2);
-    }
-    expect(textOf(phone.workspace, 'stage-thread-title')).toBe('New Thread');
-
-    await phone.workspace.find('aside').find(testId('delete-thread-btn')).trigger('click');
-    await flushPromises();
-    for (const workspace of both) {
-      expect(workspace.find('aside').findAll(testId('thread-item'))).toHaveLength(1);
-    }
-    // The device that removed it is moved back onto a Thread that is left.
-    expect(textOf(phone.workspace, 'stage-thread-title')).toBe('Welcome to Bots');
-    expect(textOf(phone.workspace, 'assistant-message-text')).toBe('Shared reply');
   });
 });

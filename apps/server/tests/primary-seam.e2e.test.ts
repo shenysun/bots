@@ -146,11 +146,7 @@ describe('Primary Seam: Real client-core <-> Real Fastify HTTP/WS Server', () =>
     const defaultBot = stateAfterRegister.bots[0]!;
     expect(defaultBot.isDefault).toBe(true);
     expect(defaultBot.name).toBe('Prime');
-    expect(stateAfterRegister.selectedBotId).toBe(defaultBot.id);
-
-    const threads = stateAfterRegister.threadsByBotId[defaultBot.id];
-    expect(threads).toHaveLength(1);
-    expect(stateAfterRegister.selectedThreadId).toBe(threads![0]!.id);
+    expect(stateAfterRegister.selectedSessionId).toBe(defaultBot.id);
 
     // 2. Default main Bot cannot be deleted
     await expect(
@@ -191,14 +187,14 @@ describe('Primary Seam: Real client-core <-> Real Fastify HTTP/WS Server', () =>
     const meAfterLogout = await bridge.fetch(`${baseUrl}/api/auth/me`);
     expect(meAfterLogout.status).toBe(401);
 
-    // 5. Re-login restores existing default Bot & Thread
+    // 5. Re-login restores existing default Bot & Session
     await client.login({ email, password: 'password123' });
     const stateAfterRelogin = client.getState();
     expect(stateAfterRelogin.authStatus).toBe('authenticated');
     expect(stateAfterRelogin.wsStatus).toBe('connected');
     expect(stateAfterRelogin.bots).toHaveLength(1);
     expect(stateAfterRelogin.bots[0]!.id).toBe(defaultBot.id);
-    expect(stateAfterRelogin.threadsByBotId[defaultBot.id]).toHaveLength(1);
+    expect(stateAfterRelogin.selectedSessionId).toBe(defaultBot.id);
   });
 
   it('supports dev quick login when enabled, rejects when disabled, and broadcasts to multiple clients of the same user', async () => {

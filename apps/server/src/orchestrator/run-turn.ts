@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ThreadMessageDto, ToolCallProjection } from '@bots/protocol';
+import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
@@ -99,7 +99,7 @@ function buildApprovalGate(
     const machineId = meta.machineId ?? 'unknown';
     await coordinator.requestApproval({
       userId: run.userId,
-      threadId: run.threadId,
+      sessionId: run.sessionId,
       runId: run.runId,
       machineId,
       machineLabel: label,
@@ -128,7 +128,7 @@ function buildApprovalGate(
         deps.machineRegistry?.sendToMachine(notice.userId, notice.machineId, {
           type: 'machine.approval.requested',
           approvalId: notice.approvalId,
-          threadId: notice.threadId,
+          sessionId: notice.sessionId,
           runId: notice.runId,
           toolName: notice.tool,
           category: notice.category,
@@ -247,7 +247,7 @@ async function resolveTurnExecutionTarget(
 }
 
 /**
- * Takes the Thread's lease and notes where the turn's own transcript entries
+ * Takes the Session's lease and notes where the turn's own transcript entries
  * start.
  */
 async function openRun(
@@ -261,7 +261,7 @@ async function openRun(
     sink,
   );
   const lease = await deps.leases.acquire(
-    run.threadId,
+    run.sessionId,
     run.sdkSessionId,
     run.bot.id,
     computeBotConfigFingerprint(run.bot, resolvedExecutionTarget?.targetKey),
@@ -269,9 +269,12 @@ async function openRun(
   const transcript = lease.sdkSessionId
     ? await deps.sessionStore.loadMainTranscript(lease.sdkSessionId)
     : null;
-  const systemPrompt = resolvedExecutionTarget
+  const baseSystemPrompt = resolvedExecutionTarget
     ? buildBotSystemPrompt(run.bot, resolvedExecutionTarget.promptContext)
     : run.systemPrompt;
+  const systemPrompt = run.systemPromptSuffix
+    ? `${baseSystemPrompt}\n\n${run.systemPromptSuffix}`
+    : baseSystemPrompt;
   return {
     ...run,
     systemPrompt,
@@ -342,6 +345,11 @@ function buildTurnRunnerInput(
       mutatedBotIds.add(mutatedBotId);
       await deps.executionTargetRouter?.broadcastStatus(run.userId);
     },
+    onGroupDeleted: async (deletedGroupId: string) => {
+      if (deletedGroupId !== run.sessionId) {
+        await deps.leases.drop(deletedGroupId);
+      }
+    },
   };
   const executionEnabled = Boolean(run.resolvedExecutionTarget);
   const computerCtx = {
@@ -350,7 +358,7 @@ function buildTurnRunnerInput(
     listMachines: buildListMachinesQuery(run, deps),
   };
   return {
-    threadId: run.threadId,
+    sessionId: run.sessionId,
     bot: run.bot,
     userMessage: run.prompt,
     systemPrompt: run.systemPrompt,
@@ -383,7 +391,7 @@ async function pumpTurn(
   getLatestRun: () => OpenedRun,
 ): Promise<TurnResult> {
   let run = initial;
-  let completedMessage: ThreadMessageDto | null = null;
+  let completedMessage: ChatMessageDto | null = null;
 
   try {
     const stream = deps.runner.runTurn(
@@ -426,12 +434,12 @@ async function bindSession(
   sdkSessionId: string,
   deps: RunTurnDeps,
 ): Promise<OpenedRun> {
-  deps.leases.bindSession(run.threadId, sdkSessionId);
-  if (sdkSessionId === run.sdkSessionId) {
+  deps.leases.bindSession(run.sessionId, sdkSessionId);
+  if (run.persistBotSdkSession === false || sdkSessionId === run.sdkSessionId) {
     return run;
   }
-  await deps.repository.updateThreadSdkSessionId(
-    run.threadId,
+  await deps.repository.updateBotSdkSessionId(
+    run.botId,
     run.userId,
     sdkSessionId,
   );

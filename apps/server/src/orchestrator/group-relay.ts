@@ -1,0 +1,284 @@
+import { randomUUID } from 'node:crypto';
+import type { BotDto, ChatMessageDto, GroupDto } from '@bots/protocol';
+import type { FastifyBaseLogger } from 'fastify';
+import type { BotsRepository } from '../repositories/types.js';
+import {
+  appendGroupMessage,
+  buildGroupSystemPromptAddon,
+  buildGroupTurnPrompt,
+  loadGroupMessages,
+} from './group-history.js';
+import {
+  resolveGroupResponders,
+  type GroupResponderRouter,
+} from './group-router.js';
+import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
+import {
+  settleFailedRun,
+  type RunSettlementHost,
+} from './run-settlement.js';
+import {
+  EMPTY_RUN_PROJECTION,
+  stopRunningToolCalls,
+  toAssistantMessage,
+  type ActiveRun,
+  type OpenedRun,
+} from './run-state.js';
+import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
+import { buildBotSystemPrompt } from './system-prompt.js';
+import type { InferenceStreamEvent } from './types.js';
+
+export interface GroupRelayHost extends RunSettlementHost {
+  track(run: ActiveRun): void;
+  publish(run: ActiveRun, envelope: ChatRunEnvelope): void;
+  publishRunEvent(run: OpenedRun, event: InferenceStreamEvent): OpenedRun;
+}
+
+export interface GroupRelayInput {
+  readonly group: GroupDto;
+  readonly members: readonly BotDto[];
+  readonly responders: readonly BotDto[];
+  readonly initialHistory: readonly ChatMessageDto[];
+  readonly initialRun: ActiveRun;
+  readonly runDeps: RunTurnDeps;
+  readonly host: GroupRelayHost;
+}
+
+export async function prepareGroupRelay(input: {
+  readonly repository: BotsRepository;
+  readonly group: GroupDto;
+  readonly members: readonly BotDto[];
+  readonly userContent: string;
+  readonly mentionBotIds?: string[];
+  readonly mentionAll?: boolean;
+  readonly router?: GroupResponderRouter;
+  readonly logger?: FastifyBaseLogger;
+}): Promise<{
+  readonly history: readonly ChatMessageDto[];
+  readonly responders: readonly BotDto[];
+  readonly firstBot: BotDto;
+} | null> {
+  if (input.members.length === 0) {
+    return null;
+  }
+  const history = await loadGroupMessages(input.repository, input.group.id);
+  const responders = await resolveGroupResponders({
+    group: input.group,
+    members: input.members,
+    recentMessages: history,
+    userMessage: input.userContent,
+    mentionBotIds: input.mentionBotIds,
+    mentionAll: input.mentionAll,
+    router: input.router,
+    logger: input.logger,
+  });
+  const firstBot = responders[0];
+  return firstBot ? { history, responders, firstBot } : null;
+}
+
+export interface CreateInitialGroupRunInput {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly userId: string;
+  readonly group: GroupDto;
+  readonly members: readonly BotDto[];
+  readonly firstBot: BotDto;
+  readonly history: readonly ChatMessageDto[];
+  readonly userContent: string;
+  readonly buffer: RunBuffer;
+}
+
+export function createInitialGroupRun(
+  input: CreateInitialGroupRunInput,
+): ActiveRun {
+  const userMessage: ChatMessageDto = {
+    id: randomUUID(),
+    role: 'user',
+    content: input.userContent,
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    runId: input.runId,
+    sessionId: input.sessionId,
+    userId: input.userId,
+    botId: input.firstBot.id,
+    bot: input.firstBot,
+    systemPrompt: buildBotSystemPrompt(input.firstBot),
+    systemPromptSuffix: buildGroupSystemPromptAddon(
+      input.group,
+      input.members,
+      input.firstBot,
+    ),
+    persistBotSdkSession: false,
+    prompt: buildGroupTurnPrompt({
+      members: input.members,
+      history: input.history,
+      userContent: input.userContent,
+    }),
+    sdkSessionId: null,
+    userMessage,
+    controller: new AbortController(),
+    buffer: input.buffer,
+    projection: EMPTY_RUN_PROJECTION,
+  };
+}
+
+function buildStepRun(
+  baseRun: ActiveRun,
+  group: GroupDto,
+  members: readonly BotDto[],
+  bot: BotDto,
+  history: readonly ChatMessageDto[],
+): ActiveRun {
+  return {
+    ...baseRun,
+    botId: bot.id,
+    bot,
+    systemPrompt: buildBotSystemPrompt(bot),
+    systemPromptSuffix: buildGroupSystemPromptAddon(group, members, bot),
+    persistBotSdkSession: false,
+    prompt: buildGroupTurnPrompt({
+      members,
+      history,
+      userContent: baseRun.userMessage.content,
+    }),
+    sdkSessionId: null,
+    projection: EMPTY_RUN_PROJECTION,
+  };
+}
+
+/**
+ * Executes a multi-Bot serial relay within one group run. Each responder sees
+ * the shared group history including earlier responders' replies from this same
+ * turn, and emits `chat.relay.step` before handing off to the next Bot.
+ */
+export async function executeGroupRelayRun(
+  input: GroupRelayInput,
+): Promise<void> {
+  const { group, members, responders, runDeps, host } = input;
+  const history: ChatMessageDto[] = [...input.initialHistory];
+  let currentRun = input.initialRun;
+
+  try {
+    await appendGroupMessage(
+      host.repository,
+      group.id,
+      currentRun.userMessage,
+    );
+    history.push(currentRun.userMessage);
+
+    for (let i = 0; i < responders.length; i += 1) {
+      const bot = responders[i]!;
+      const stepRun =
+        i === 0
+          ? currentRun
+          : buildStepRun(currentRun, group, members, bot, history);
+      currentRun = stepRun;
+      host.track(currentRun);
+
+      const result = await streamRunTurn(currentRun, runDeps, {
+        onOpen: (opened) => {
+          currentRun = opened;
+          host.track(opened);
+        },
+        onEvent: (streamed, event) => {
+          const next = host.publishRunEvent(streamed, event);
+          currentRun = next;
+          return next;
+        },
+      });
+
+      if (result.kind === 'cancelled') {
+        const projection = {
+          ...result.run.projection,
+          toolCalls: stopRunningToolCalls(result.run.projection.toolCalls),
+        };
+        const partialMessage: ChatMessageDto = {
+          ...toAssistantMessage(projection, randomUUID()),
+          senderBotId: bot.id,
+        };
+        if (
+          partialMessage.content.length > 0 ||
+          (partialMessage.toolCalls && partialMessage.toolCalls.length > 0)
+        ) {
+          await appendGroupMessage(host.repository, group.id, partialMessage);
+        }
+        await host.leases.drop(currentRun.sessionId);
+        host.publishOutcome(result.run, 'cancelled', {
+          event: 'chat.run.cancelled',
+          payload: {
+            sessionId: currentRun.sessionId,
+            runId: currentRun.runId,
+            message: partialMessage,
+          },
+        });
+        await host.finish(result.run, 'cancelled');
+        return;
+      }
+
+      if (result.kind === 'failed') {
+        await settleFailedRun(
+          host,
+          result.run,
+          result.error,
+          result.mutatedBotIds,
+        );
+        return;
+      }
+
+      const completedMessage: ChatMessageDto = {
+        ...result.message,
+        senderBotId: bot.id,
+      };
+      await appendGroupMessage(host.repository, group.id, completedMessage);
+      history.push(completedMessage);
+
+      // Drop this responder's temporary lease so the next responder starts clean.
+      await host.leases.drop(currentRun.sessionId);
+      if (result.mutatedBotIds.size > 0) {
+        await Promise.all(
+          [...result.mutatedBotIds].map((id) =>
+            host.leases.dropByBotId(id, currentRun.sessionId),
+          ),
+        );
+      }
+
+      const nextBot = responders[i + 1];
+      if (nextBot && !currentRun.controller.signal.aborted) {
+        const nextRun = buildStepRun(
+          currentRun,
+          group,
+          members,
+          nextBot,
+          history,
+        );
+        currentRun = nextRun;
+        host.track(currentRun);
+        host.publish(currentRun, {
+          event: 'chat.relay.step',
+          payload: {
+            sessionId: currentRun.sessionId,
+            runId: currentRun.runId,
+            completedMessage,
+            nextBotId: nextBot.id,
+          },
+        });
+        continue;
+      }
+
+      await host.sessionStore.settle();
+      host.publishOutcome(result.run, 'completed', {
+        event: 'chat.run.completed',
+        payload: {
+          sessionId: currentRun.sessionId,
+          runId: currentRun.runId,
+          message: completedMessage,
+        },
+      });
+      await host.finish(result.run, 'completed');
+      return;
+    }
+  } catch (err) {
+    await settleFailedRun(host, currentRun, err, new Set());
+  }
+}

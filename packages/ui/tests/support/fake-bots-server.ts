@@ -1,11 +1,10 @@
 import type { PlatformBridge } from '@bots/client-core';
 import type {
   BotDto,
+  ChatMessageDto,
   ChatRunEventName,
   ChatRunSnapshot,
   ErrorCode,
-  ThreadDto,
-  ThreadMessageDto,
   ToolCallProjection,
   WsEventFrame,
   WsMethodMap,
@@ -15,8 +14,7 @@ import { createFakeChannel, DEV_USER, type FakeSocket } from './fake-channel.js'
 
 type ChatSendParams = WsMethodMap['chat.send']['params'];
 type ChatStopParams = WsMethodMap['chat.stop']['params'];
-type CreateThreadParams = WsMethodMap['threads.create']['params'];
-type SubscribeParams = WsMethodMap['threads.subscribe']['params'];
+type SubscribeParams = WsMethodMap['chat.subscribe']['params'];
 
 /** A run event as it was published, numbered as the run's `seq` goes. */
 interface RunEvent {
@@ -28,7 +26,7 @@ interface RunEvent {
 /** A turn from its first event on, whether or not it has ended. */
 interface Turn {
   readonly runId: string;
-  readonly userMessage: ThreadMessageDto;
+  readonly userMessage: ChatMessageDto;
   readonly status: 'running' | 'completed' | 'cancelled';
   readonly thinking: string;
   readonly content: string;
@@ -37,18 +35,17 @@ interface Turn {
 }
 
 interface ServerState {
-  /** Every Thread there is. */
-  readonly threads: readonly ThreadDto[];
-  /** What each Thread stores, which only an ended turn is part of. */
-  readonly messages: Readonly<Record<string, readonly ThreadMessageDto[]>>;
-  /** The last turn of each Thread. */
+  /** Every Bot (1-Bot-1-Session) there is. */
+  readonly bots: readonly BotDto[];
+  /** What each Session stores, which only an ended turn is part of. */
+  readonly messages: Readonly<Record<string, readonly ChatMessageDto[]>>;
+  /** The last turn of each Session. */
   readonly turns: Readonly<Record<string, Turn>>;
   /** The run each `clientMessageId` started. */
   readonly runsByMessageId: Readonly<Record<string, string>>;
 }
 
 const BOT_ID = 'bot-prime';
-const THREAD_TITLE = 'Welcome to Bots';
 const TOOL_NAME = 'sandbox_exec';
 const NOW = '2026-01-01T00:00:00.000Z';
 
@@ -59,7 +56,7 @@ const NOW = '2026-01-01T00:00:00.000Z';
  * that drops and returns, or several at once, see what the real one shows them.
  */
 export class FakeBotsServer {
-  private readonly bot: BotDto = {
+  private readonly defaultBot: BotDto = {
     id: BOT_ID,
     userId: DEV_USER.id,
     name: 'Prime',
@@ -76,17 +73,8 @@ export class FakeBotsServer {
   };
 
   private state: ServerState = {
-    threads: [
-      {
-        id: 'thread-welcome',
-        botId: BOT_ID,
-        userId: DEV_USER.id,
-        title: THREAD_TITLE,
-        createdAt: NOW,
-        updatedAt: NOW,
-      },
-    ],
-    messages: { 'thread-welcome': [] },
+    bots: [this.defaultBot],
+    messages: { [BOT_ID]: [] },
     turns: {},
     runsByMessageId: {},
   };
@@ -96,7 +84,6 @@ export class FakeBotsServer {
   private readonly subscribed: SubscribeParams[] = [];
   private readonly stopped: ChatStopParams[] = [];
   private runCount = 0;
-  private threadCount = 1;
 
   /** A bridge through which one client reaches the server. */
   createBridge(): PlatformBridge {
@@ -122,37 +109,37 @@ export class FakeBotsServer {
     return [...this.stopped];
   }
 
-  /** Streams `delta` of thought into the Thread's turn under way. */
-  think(threadId: string, delta: string): void {
-    this.stream(threadId, 'chat.thinking.delta', { delta }, (turn) => ({
+  /** Streams `delta` of thought into the Session's turn under way. */
+  think(sessionId: string, delta: string): void {
+    this.stream(sessionId, 'chat.thinking.delta', { delta }, (turn) => ({
       ...turn,
       thinking: turn.thinking + delta,
     }));
   }
 
-  /** Streams `delta` of reply into the Thread's turn under way. */
-  reply(threadId: string, delta: string): void {
-    this.stream(threadId, 'chat.text.delta', { delta }, (turn) => ({
+  /** Streams `delta` of reply into the Session's turn under way. */
+  reply(sessionId: string, delta: string): void {
+    this.stream(sessionId, 'chat.text.delta', { delta }, (turn) => ({
       ...turn,
       content: turn.content + delta,
     }));
   }
 
-  /** Starts a tool call in the Thread's turn under way, left running until the turn ends. */
-  startTool(threadId: string, toolCallId: string, summary: string): void {
-    this.stream(threadId, 'chat.tool.started', { toolCallId, summary }, (turn) => ({
+  /** Starts a tool call in the Session's turn under way, left running until the turn ends. */
+  startTool(sessionId: string, toolCallId: string, summary: string): void {
+    this.stream(sessionId, 'chat.tool.started', { toolCallId, summary }, (turn) => ({
       ...turn,
       toolCalls: [...turn.toolCalls, { id: toolCallId, name: TOOL_NAME, summary, status: 'running' }],
     }));
   }
 
-  /** Ends the Thread's turn under way with everything it generated. */
-  finishRun(threadId: string): void {
-    const turn = this.underWay(threadId);
+  /** Ends the Session's turn under way with everything it generated. */
+  finishRun(sessionId: string): void {
+    const turn = this.underWay(sessionId);
     const reply = replyOf(turn, turn.toolCalls);
     this.settle(
-      threadId,
-      this.publish(turn, 'chat.run.completed', { threadId, message: reply }),
+      sessionId,
+      this.publish(turn, 'chat.run.completed', { sessionId, message: reply }),
       reply,
       'completed',
     );
@@ -173,19 +160,13 @@ export class FakeBotsServer {
         this.answer(socket, id, { pong: true, ts: Date.now(), serverTime: NOW });
         return;
       case 'bots.list':
-        this.answer(socket, id, { bots: [this.bot] });
+        this.answer(socket, id, { bots: [...this.state.bots] });
         return;
-      case 'threads.list':
-        this.answer(socket, id, { threads: this.threadsOf((of as { botId: string }).botId) });
+      case 'groups.list':
+        this.answer(socket, id, { groups: [] });
         return;
-      case 'threads.create':
-        this.createThread(socket, id, of as CreateThreadParams);
-        return;
-      case 'threads.delete':
-        this.deleteThread(socket, id, (of as { threadId: string }).threadId);
-        return;
-      case 'threads.messages.list':
-        this.listMessages(socket, id, (of as { threadId: string }).threadId);
+      case 'chat.messages.list':
+        this.listMessages(socket, id, (of as { sessionId: string }).sessionId);
         return;
       case 'chat.send':
         this.send(socket, id, of as ChatSendParams);
@@ -193,7 +174,7 @@ export class FakeBotsServer {
       case 'chat.stop':
         this.stop(socket, id, of as ChatStopParams);
         return;
-      case 'threads.subscribe':
+      case 'chat.subscribe':
         this.subscribe(socket, id, of as SubscribeParams);
         return;
       default:
@@ -201,77 +182,41 @@ export class FakeBotsServer {
     }
   }
 
-  private createThread(socket: FakeSocket, id: string, params: CreateThreadParams): void {
-    this.threadCount += 1;
-    const thread: ThreadDto = {
-      id: `thread-${this.threadCount}`,
-      botId: params.botId,
-      userId: DEV_USER.id,
-      title: params.title ?? 'New Thread',
-      createdAt: NOW,
-      updatedAt: NOW,
-    };
-    this.state = {
-      ...this.state,
-      threads: [thread, ...this.state.threads],
-      messages: { ...this.state.messages, [thread.id]: [] },
-    };
-    // Told to every device before the one asking is answered.
-    this.announceThreads(params.botId);
-    this.answer(socket, id, { thread });
-  }
-
-  private deleteThread(socket: FakeSocket, id: string, threadId: string): void {
-    const thread = this.state.threads.find((candidate) => candidate.id === threadId);
-    if (thread === undefined) {
-      this.refuse(socket, id, 'NOT_FOUND', `Thread not found: ${threadId}`);
+  private listMessages(socket: FakeSocket, id: string, sessionId: string): void {
+    if (!this.hasSession(sessionId)) {
+      this.refuse(socket, id, 'NOT_FOUND', `Session not found: ${sessionId}`);
       return;
     }
-    this.state = {
-      ...this.state,
-      threads: this.state.threads.filter((candidate) => candidate.id !== threadId),
-      messages: withoutKey(this.state.messages, threadId),
-      turns: withoutKey(this.state.turns, threadId),
-    };
-    this.announceThreads(thread.botId);
-    this.answer(socket, id, { deleted: true, threadId, botId: thread.botId });
+    this.answer(socket, id, { sessionId, messages: this.state.messages[sessionId] ?? [] });
   }
 
-  private listMessages(socket: FakeSocket, id: string, threadId: string): void {
-    if (!this.hasThread(threadId)) {
-      this.refuse(socket, id, 'NOT_FOUND', `Thread not found: ${threadId}`);
-      return;
-    }
-    this.answer(socket, id, { threadId, messages: this.state.messages[threadId] ?? [] });
-  }
-
-  /** Starts the Thread's next turn, or joins the one its message already started. */
+  /** Starts the Session's next turn, or joins the one its message already started. */
   private send(socket: FakeSocket, id: string, params: ChatSendParams): void {
-    const { threadId } = params;
+    const { sessionId } = params;
     this.sent.push(params);
     const clientMessageId = params.clientMessageId;
     const resent = clientMessageId === undefined ? undefined : this.state.runsByMessageId[clientMessageId];
     if (resent !== undefined) {
       // The same message again: the turn it started is the answer.
-      this.answer(socket, id, { runId: resent, threadId, deduplicated: true });
+      this.answer(socket, id, { runId: resent, sessionId, deduplicated: true });
       return;
     }
-    const busy = this.runningTurnOf(threadId);
+    const busy = this.runningTurnOf(sessionId);
     if (busy !== undefined) {
       // One turn at a time: refused outright, never queued.
-      this.refuse(socket, id, 'THREAD_BUSY', `Thread is busy: ${threadId}`, {
-        threadId,
+      this.refuse(socket, id, 'SESSION_BUSY', `Session is busy: ${sessionId}`, {
+        sessionId,
         activeRunId: busy.runId,
       });
       return;
     }
     const turn = this.startTurn(params);
-    this.answer(socket, id, { runId: turn.runId, threadId });
+    this.answer(socket, id, { runId: turn.runId, sessionId });
   }
 
-  /** Opens the Thread's next turn, its first event sent to every device alike. */
+  /** Opens the Session's next turn, its first event sent to every device alike. */
   private startTurn(params: ChatSendParams): Turn {
-    const { threadId, clientMessageId } = params;
+    const { sessionId, clientMessageId } = params;
     this.runCount += 1;
     const turn: Turn = {
       runId: `run-${this.runCount}`,
@@ -289,10 +234,10 @@ export class FakeBotsServer {
     };
     // Announced before the asking device is answered, to every device alike.
     this.keepTurn(
-      threadId,
+      sessionId,
       this.publish(turn, 'chat.run.started', {
-        threadId,
-        botId: BOT_ID,
+        sessionId,
+        botId: sessionId,
         userMessage: turn.userMessage,
       }),
     );
@@ -306,38 +251,38 @@ export class FakeBotsServer {
     return turn;
   }
 
-  /** Stops the Thread's turn under way, keeping what it generated. */
+  /** Stops the Session's turn under way, keeping what it generated. */
   private stop(socket: FakeSocket, id: string, params: ChatStopParams): void {
-    const { threadId, runId } = params;
+    const { sessionId, runId } = params;
     this.stopped.push(params);
-    const turn = this.runningTurnOf(threadId);
+    const turn = this.runningTurnOf(sessionId);
     if (turn === undefined || (runId !== undefined && runId !== turn.runId)) {
       // Nothing is left to stop: idempotent, rather than an error.
-      this.answer(socket, id, { threadId, runId: null, stopped: false });
+      this.answer(socket, id, { sessionId, runId: null, stopped: false });
       return;
     }
     const reply = replyOf(turn, turn.toolCalls.map(stoppedTool));
     this.settle(
-      threadId,
-      this.publish(turn, 'chat.run.cancelled', { threadId, message: reply }),
+      sessionId,
+      this.publish(turn, 'chat.run.cancelled', { sessionId, message: reply }),
       reply,
       'cancelled',
     );
-    this.answer(socket, id, { threadId, runId: turn.runId, stopped: true });
+    this.answer(socket, id, { sessionId, runId: turn.runId, stopped: true });
   }
 
-  /** Sends what the cursor says was missed, or else where the Thread's run stands. */
+  /** Sends what the cursor says was missed, or else where the Session's run stands. */
   private subscribe(socket: FakeSocket, id: string, params: SubscribeParams): void {
-    const { threadId, runId, afterSeq } = params;
+    const { sessionId, runId, afterSeq } = params;
     this.subscribed.push(params);
-    if (!this.hasThread(threadId)) {
-      this.refuse(socket, id, 'NOT_FOUND', `Thread not found: ${threadId}`);
+    if (!this.hasSession(sessionId)) {
+      this.refuse(socket, id, 'NOT_FOUND', `Session not found: ${sessionId}`);
       return;
     }
-    const turn = this.state.turns[threadId];
+    const turn = this.state.turns[sessionId];
     if (turn === undefined) {
       // Never a turn: nothing to stream, and nothing stored beyond what was read.
-      this.answer(socket, id, { mode: 'snapshot', threadId, runId: null, status: null });
+      this.answer(socket, id, { mode: 'snapshot', sessionId, runId: null, status: null });
       return;
     }
     const missed =
@@ -349,7 +294,7 @@ export class FakeBotsServer {
       // Sent after the answer, each on its own frame; the live stream goes on.
       this.answer(socket, id, {
         mode: 'replay',
-        threadId,
+        sessionId,
         runId: turn.runId,
         toSeq: last.seq,
         active: turn.status === 'running',
@@ -359,19 +304,19 @@ export class FakeBotsServer {
       }
     } else if (turn.status === 'running') {
       // Nothing missed, yet what was streamed is not the whole of it.
-      this.answer(socket, id, { mode: 'resume', threadId, run: snapshotOf(turn) });
+      this.answer(socket, id, { mode: 'resume', sessionId, run: snapshotOf(turn, sessionId) });
     } else {
-      this.answer(socket, id, { mode: 'snapshot', threadId, runId: turn.runId, status: turn.status });
+      this.answer(socket, id, { mode: 'snapshot', sessionId, runId: turn.runId, status: turn.status });
     }
   }
 
   private stream(
-    threadId: string,
+    sessionId: string,
     event: ChatRunEventName,
     delta: object,
     grow: (turn: Turn) => Turn,
   ): void {
-    this.keepTurn(threadId, this.publish(grow(this.underWay(threadId)), event, { threadId, ...delta }));
+    this.keepTurn(sessionId, this.publish(grow(this.underWay(sessionId)), event, { sessionId, ...delta }));
   }
 
   /** Numbers `event` after the turn's last one, sends it to every device, and records it. */
@@ -389,60 +334,44 @@ export class FakeBotsServer {
     return { ...turn, events: [...turn.events, { seq, event, payload: frame.payload }] };
   }
 
-  /** Ends `turn`: its prompt and reply are what the Thread stores from here on. */
+  /** Ends `turn`: its prompt and reply are what the Session stores from here on. */
   private settle(
-    threadId: string,
+    sessionId: string,
     turn: Turn,
-    reply: ThreadMessageDto,
+    reply: ChatMessageDto,
     status: 'completed' | 'cancelled',
   ): void {
-    this.keepTurn(threadId, { ...turn, status });
+    this.keepTurn(sessionId, { ...turn, status });
     this.state = {
       ...this.state,
       messages: {
         ...this.state.messages,
-        [threadId]: [...(this.state.messages[threadId] ?? []), turn.userMessage, reply],
+        [sessionId]: [...(this.state.messages[sessionId] ?? []), turn.userMessage, reply],
       },
     };
   }
 
-  private keepTurn(threadId: string, turn: Turn): void {
-    this.state = { ...this.state, turns: { ...this.state.turns, [threadId]: turn } };
+  private keepTurn(sessionId: string, turn: Turn): void {
+    this.state = { ...this.state, turns: { ...this.state.turns, [sessionId]: turn } };
   }
 
-  /** The Thread's turn still going, if there is one. */
-  private runningTurnOf(threadId: string): Turn | undefined {
-    const turn = this.state.turns[threadId];
+  /** The Session's turn still going, if there is one. */
+  private runningTurnOf(sessionId: string): Turn | undefined {
+    const turn = this.state.turns[sessionId];
     return turn?.status === 'running' ? turn : undefined;
   }
 
-  /** The Thread's turn under way; a test asking for one where there is none is mistaken. */
-  private underWay(threadId: string): Turn {
-    const turn = this.runningTurnOf(threadId);
+  /** The Session's turn under way; a test asking for one where there is none is mistaken. */
+  private underWay(sessionId: string): Turn {
+    const turn = this.runningTurnOf(sessionId);
     if (turn === undefined) {
-      throw new Error(`No turn is under way on ${threadId}`);
+      throw new Error(`No turn is under way on ${sessionId}`);
     }
     return turn;
   }
 
-  private hasThread(threadId: string): boolean {
-    return this.state.threads.some((thread) => thread.id === threadId);
-  }
-
-  private threadsOf(botId: string): ThreadDto[] {
-    return this.state.threads.filter((thread) => thread.botId === botId);
-  }
-
-  /** Tells every device of a Bot's Threads as they now are. */
-  private announceThreads(botId: string): void {
-    const frame: WsEventFrame = {
-      type: 'event',
-      event: 'threads.updated',
-      payload: { botId, threads: this.threadsOf(botId) },
-    };
-    for (const socket of this.sockets) {
-      socket.deliver(frame);
-    }
+  private hasSession(sessionId: string): boolean {
+    return this.state.bots.some((bot) => bot.id === sessionId);
   }
 
   private admit(socket: FakeSocket): void {
@@ -468,18 +397,13 @@ export class FakeBotsServer {
   }
 }
 
-/** A copy of `record` without `key`. */
-function withoutKey<T>(record: Readonly<Record<string, T>>, key: string): Record<string, T> {
-  return Object.fromEntries(Object.entries(record).filter(([known]) => known !== key));
-}
-
 /** A tool call still running when its turn was stopped. */
 function stoppedTool(tool: ToolCallProjection): ToolCallProjection {
   return tool.status === 'running' ? { ...tool, status: 'cancelled' } : tool;
 }
 
 /** The reply a turn ends with: all it generated, and its tool calls as they ended. */
-function replyOf(turn: Turn, toolCalls: readonly ToolCallProjection[]): ThreadMessageDto {
+function replyOf(turn: Turn, toolCalls: readonly ToolCallProjection[]): ChatMessageDto {
   return {
     id: `${turn.runId}-reply`,
     role: 'assistant',
@@ -491,10 +415,10 @@ function replyOf(turn: Turn, toolCalls: readonly ToolCallProjection[]): ThreadMe
 }
 
 /** The turn's whole state as of its last event. */
-function snapshotOf(turn: Turn): ChatRunSnapshot {
+function snapshotOf(turn: Turn, botId: string): ChatRunSnapshot {
   return {
     runId: turn.runId,
-    botId: BOT_ID,
+    botId,
     userMessage: turn.userMessage,
     status: turn.content.length > 0 || turn.toolCalls.length > 0 ? 'streaming' : 'thinking',
     thinking: turn.thinking,

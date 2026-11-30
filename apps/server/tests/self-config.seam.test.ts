@@ -199,7 +199,7 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     const env = parseServerEnv({
       NODE_ENV: 'test',
       SESSION_SECRET: 'test-secret-value-at-least-16',
-      BOTS_THREAD_LEASE_TTL_MS: '60000',
+      BOTS_SESSION_LEASE_TTL_MS: '60000',
       ...(mysqlUrl ? { MYSQL_URL: mysqlUrl } : {}),
     });
     const repository = mysqlUrl
@@ -231,8 +231,8 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     });
     await clientB.login({ email, password: 'password123' });
 
-    const defaultBotId = clientA.getState().selectedBotId!;
-    const initialThreadId = clientA.getState().selectedThreadId!;
+    const defaultBotId = clientA.getState().selectedSessionId!;
+    const initialThreadId = defaultBotId;
     expect(defaultBotId).toBeTruthy();
     expect(initialThreadId).toBeTruthy();
 
@@ -260,7 +260,7 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
       return (
         botA?.name === 'Coach Nova' &&
         botB?.name === 'Coach Nova' &&
-        !clientA.getState().activeRunByThreadId[initialThreadId]
+        !clientA.getState().activeRunBySessionId[initialThreadId]
       );
     });
 
@@ -273,7 +273,7 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     await waitFor(
       () =>
         runner.requests.length === 2 &&
-        !clientA.getState().activeRunByThreadId[initialThreadId],
+        !clientA.getState().activeRunBySessionId[initialThreadId],
     );
 
     const secondReq = runner.requests[1]!;
@@ -285,15 +285,7 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     expect(secondReq.disallowedTools).toContain('WebFetch');
     expect(secondReq.allowedTools).not.toContain('WebSearch');
 
-    // 3. New Thread under same Bot shares memoryNotes
-    const secondThread = await clientA.createThread(defaultBotId);
-    await clientA.sendMessage(secondThread.id, 'Hello in thread 2');
-    await waitFor(() => runner.requests.length === 3);
-    expect(runner.requests[2]!.systemPrompt).toContain(
-      'User prefers Zod schemas and immutable patterns.',
-    );
-
-    // 4. Create derived Bot via real create_bot MCP handler
+    // 3. Create derived Bot via real create_bot MCP handler
     runner.planToolCalls([
       {
         name: 'create_bot',
@@ -310,7 +302,7 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     await waitFor(
       () =>
         clientB.getState().bots.length === 2 &&
-        !clientA.getState().activeRunByThreadId[initialThreadId],
+        !clientA.getState().activeRunBySessionId[initialThreadId],
     );
 
     const derivedBot = clientB
@@ -318,13 +310,12 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
       .bots.find((b) => b.name === 'SQL Reviewer')!;
     expect(derivedBot).toBeTruthy();
     expect(derivedBot.isDefault).toBe(false);
-    expect(clientB.getState().threadsByBotId[derivedBot.id]?.length).toBe(1);
 
     // Select derived Bot on clientB so we can also test fallback on delete
-    await clientB.selectBot(derivedBot.id);
-    expect(clientB.getState().selectedBotId).toBe(derivedBot.id);
+    await clientB.selectSession(derivedBot.id);
+    expect(clientB.getState().selectedSessionId).toBe(derivedBot.id);
 
-    // 5. Delete validation: missing userConfirmed=true is rejected, then confirmed delete succeeds
+    // 4. Delete validation: missing userConfirmed=true is rejected, then confirmed delete succeeds
     runner.planToolCalls([
       {
         name: 'delete_bot',
@@ -334,8 +325,8 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     await clientA.sendMessage(initialThreadId, 'Delete SQL Reviewer');
     await waitFor(
       () =>
-        runner.requests.length === 5 &&
-        !clientA.getState().activeRunByThreadId[initialThreadId],
+        runner.requests.length === 4 &&
+        !clientA.getState().activeRunBySessionId[initialThreadId],
     );
     expect(clientA.getState().bots.some((b) => b.id === derivedBot.id)).toBe(
       true,
@@ -351,13 +342,13 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     await waitFor(
       () =>
         !clientB.getState().bots.some((b) => b.id === derivedBot.id) &&
-        !clientA.getState().activeRunByThreadId[initialThreadId],
+        !clientA.getState().activeRunBySessionId[initialThreadId],
     );
 
     expect(clientA.getState().bots.some((b) => b.id === derivedBot.id)).toBe(false);
-    expect(clientB.getState().selectedBotId).toBe(defaultBotId);
+    expect(clientB.getState().selectedSessionId).toBe(defaultBotId);
 
-    // 6. Default main Bot protection (tool layer + repository layer) and reset_self_bot
+    // 5. Default main Bot protection (tool layer + repository layer) and reset_self_bot
     await expect(
       repository.deleteBot(defaultBotId, clientA.getState().user!.id),
     ).rejects.toBeInstanceOf(DefaultBotProtectedError);
@@ -371,11 +362,11 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     await clientA.sendMessage(initialThreadId, 'Delete Prime anyway');
     await waitFor(
       () =>
-        runner.requests.length === 7 &&
-        !clientA.getState().activeRunByThreadId[initialThreadId],
+        runner.requests.length === 6 &&
+        !clientA.getState().activeRunBySessionId[initialThreadId],
     );
     const msgsAfterProtected =
-      clientA.getState().messagesByThreadId[initialThreadId] ?? [];
+      clientA.getState().messagesBySessionId[initialThreadId] ?? [];
     expect(msgsAfterProtected.at(-1)?.content).toContain('DEFAULT_BOT_PROTECTED');
     expect(clientA.getState().bots.some((b) => b.id === defaultBotId)).toBe(true);
 
@@ -387,7 +378,7 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
       return (
         botB?.name === 'Prime' &&
         botB.memoryNotes === '' &&
-        !clientA.getState().activeRunByThreadId[initialThreadId]
+        !clientA.getState().activeRunBySessionId[initialThreadId]
       );
     });
 
@@ -398,8 +389,166 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
 
     // Next turn restores WebSearch/WebFetch allowed tools
     await clientA.sendMessage(initialThreadId, 'Can you search the web now?');
-    await waitFor(() => runner.requests.length === 9);
-    expect(runner.requests[8]!.disallowedTools).not.toContain('WebSearch');
-    expect(runner.requests[8]!.allowedTools).toContain('WebSearch');
+    await waitFor(() => runner.requests.length === 8);
+    expect(runner.requests[7]!.disallowedTools).not.toContain('WebSearch');
+    expect(runner.requests[7]!.allowedTools).toContain('WebSearch');
+  });
+
+  it('creates, lists, updates, and deletes groups via self-config MCP tools and broadcasts to all user clients', async () => {
+    const env = parseServerEnv({
+      NODE_ENV: 'test',
+      PORT: '0',
+      HOST: '127.0.0.1',
+      SESSION_SECRET: 'test-session-secret-0123456789abcdef',
+      DEV_AUTH_ENABLED: 'true',
+    });
+    const repository = new InMemoryBotsRepository();
+    const runner = new SelfConfigProgrammableRunner();
+
+    serverCtx = await buildServer({ env, repository, inferenceRunner: runner });
+    await serverCtx.app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (serverCtx.app.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const clientA = createBotsClient({
+      baseUrl,
+      wsUrl,
+      bridge: createNodePlatformBridge(),
+    });
+    const clientB = createBotsClient({
+      baseUrl,
+      wsUrl,
+      bridge: createNodePlatformBridge(),
+    });
+    cleanupClients.push(clientA, clientB);
+
+    const email = `group-mcp-${randomUUID()}@bots.local`;
+    await clientA.register({
+      email,
+      password: 'strong-password-123',
+      displayName: 'Group MCP User',
+    });
+    await clientB.login({ email, password: 'strong-password-123' });
+    await waitFor(
+      () =>
+        clientA.getState().wsStatus === 'connected' &&
+        clientB.getState().wsStatus === 'connected',
+    );
+
+    const defaultBotId = clientA.getState().bots[0]!.id;
+
+    // 1. Create a specialist Bot and a group defaulting to currentBotId, plus test invalid member rejection
+    runner.planToolCalls([
+      { name: 'list_bots', args: {} },
+      {
+        name: 'create_bot',
+        args: {
+          name: 'Architect',
+          description: 'System design specialist',
+          systemPrompt: 'Focus on architecture reviews.',
+        },
+      },
+      {
+        name: 'create_group',
+        args: {
+          name: '默认群组',
+          description: '由对话直接创建的群组',
+        },
+      },
+      {
+        name: 'create_group',
+        args: {
+          name: '非法成员群组',
+          memberBotIds: ['non-existent-bot-id'],
+        },
+      },
+    ]);
+
+    await clientA.sendMessage(defaultBotId, '帮我建一个默认群组和架构师 Bot');
+    await waitFor(() => {
+      const stA = clientA.getState();
+      const stB = clientB.getState();
+      return (
+        stA.bots.length === 2 &&
+        stA.groups.length === 1 &&
+        stB.groups.length === 1 &&
+        !stA.activeRunBySessionId[defaultBotId]
+      );
+    });
+
+    const createdGroup = clientA.getState().groups[0]!;
+    const architectBot = clientA
+      .getState()
+      .bots.find((b) => b.name === 'Architect')!;
+    expect(createdGroup.name).toBe('默认群组');
+    expect(createdGroup.memberBotIds).toEqual([defaultBotId]);
+    expect(clientB.getState().groups[0]!.id).toBe(createdGroup.id);
+
+    const msgsAfterCreate = clientA.getState().messagesBySessionId[defaultBotId] ?? [];
+    const lastCreateMsg = msgsAfterCreate[msgsAfterCreate.length - 1]!;
+    expect(lastCreateMsg.content).toContain('list_bots:BOTS_LISTED');
+    expect(lastCreateMsg.content).toContain('create_group:GROUP_CREATED');
+    expect(lastCreateMsg.content).toContain('create_group:VALIDATION_ERROR');
+
+    // 2. List groups, update group members/name, and verify delete_group confirmation gate
+    runner.planToolCalls([
+      { name: 'list_groups', args: {} },
+      {
+        name: 'update_group',
+        args: {
+          groupId: createdGroup.id,
+          name: '架构评审群',
+          memberBotIds: [defaultBotId, architectBot.id],
+        },
+      },
+      {
+        name: 'delete_group',
+        args: {
+          groupId: createdGroup.id,
+          userConfirmed: false,
+        },
+      },
+    ]);
+
+    await clientA.sendMessage(defaultBotId, '把架构师拉进群里并改名');
+    await waitFor(() => {
+      const gA = clientA.getState().groups.find((g) => g.id === createdGroup.id);
+      const gB = clientB.getState().groups.find((g) => g.id === createdGroup.id);
+      return (
+        gA?.name === '架构评审群' &&
+        gA.memberBotIds.length === 2 &&
+        gB?.name === '架构评审群' &&
+        gB.memberBotIds.length === 2 &&
+        !clientA.getState().activeRunBySessionId[defaultBotId]
+      );
+    });
+
+    const msgsAfterUpdate = clientA.getState().messagesBySessionId[defaultBotId] ?? [];
+    const lastUpdateMsg = msgsAfterUpdate[msgsAfterUpdate.length - 1]!;
+    expect(lastUpdateMsg.content).toContain('list_groups:GROUPS_LISTED');
+    expect(lastUpdateMsg.content).toContain('update_group:GROUP_UPDATED');
+    expect(lastUpdateMsg.content).toContain(
+      'delete_group:USER_CONFIRMATION_REQUIRED',
+    );
+
+    // 3. Delete group with explicit user confirmation
+    runner.planToolCalls([
+      {
+        name: 'delete_group',
+        args: {
+          groupId: createdGroup.id,
+          userConfirmed: true,
+        },
+      },
+    ]);
+
+    await clientA.sendMessage(defaultBotId, '确认删除架构评审群');
+    await waitFor(
+      () =>
+        clientA.getState().groups.length === 0 &&
+        clientB.getState().groups.length === 0 &&
+        !clientA.getState().activeRunBySessionId[defaultBotId],
+    );
   });
 });

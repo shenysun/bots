@@ -221,7 +221,7 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
-      <!-- Cross-Thread Memory Notes -->
+      <!-- Memory Notes -->
       <section class="space-y-2">
         <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
           Memory Notes
@@ -234,7 +234,7 @@ const targetStatusLabel = computed(() => {
           {{
             props.bot.memoryNotes.trim()
               ? props.bot.memoryNotes
-              : 'No memory notes yet. Ask in chat to remember preferences across threads.'
+              : 'No memory notes yet. Ask in chat to remember preferences.'
           }}
         </div>
       </section>

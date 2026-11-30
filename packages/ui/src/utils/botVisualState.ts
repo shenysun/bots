@@ -1,5 +1,4 @@
-import type { ActiveThreadRun } from '@bots/client-core';
-import type { ThreadDto } from '@bots/protocol';
+import type { ActiveSessionRun } from '@bots/client-core';
 
 export type BotVisualState =
   | 'idle'
@@ -65,7 +64,7 @@ export function resolveBotAppearance(botId: string): BotAppearance {
 }
 
 export function resolveRunVisualState(
-  activeRun: ActiveThreadRun | undefined,
+  activeRun: ActiveSessionRun | undefined,
   chatError: string | null | undefined,
 ): BotVisualState {
   if (activeRun) {
@@ -86,17 +85,11 @@ export function resolveRunVisualState(
   return 'idle';
 }
 
-export function resolveBotAggregateState(
-  threads: readonly ThreadDto[],
-  activeRunByThreadId: Readonly<Record<string, ActiveThreadRun | undefined>>,
-  chatErrorByThreadId: Readonly<Record<string, string | null | undefined>>,
+export function resolveHighestVisualState(
+  states: readonly BotVisualState[],
 ): BotVisualState {
   let highest: BotVisualState = 'idle';
-  for (const thread of threads) {
-    const candidate = resolveRunVisualState(
-      activeRunByThreadId[thread.id],
-      chatErrorByThreadId[thread.id],
-    );
+  for (const candidate of states) {
     if (STATE_PRIORITY[candidate] > STATE_PRIORITY[highest]) {
       highest = candidate;
     }

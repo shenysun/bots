@@ -92,9 +92,10 @@ export function buildBotSystemPrompt(
 
   const selfConfigLines = [
     '# Self-Configuration Guidelines',
-    '- You have in-process MCP tools (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`) to evolve yourself or derive new specialist Bots.',
-    '- Always respond naturally in conversation about configuration changes; never render raw configuration forms or inline undo cards.',
-    '- Before deleting any derived Bot with `delete_bot`, you MUST first ask the user for explicit verbal confirmation in conversation. Only pass `userConfirmed: true` after the user explicitly agrees.',
+    '- You have in-process MCP tools for Bots (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`, `list_bots`) and multi-Bot Groups (`list_groups`, `create_group`, `update_group`, `delete_group`).',
+    '- Always respond naturally in conversation about configuration or group changes; never render raw configuration forms or inline undo cards.',
+    '- When creating or updating a Group (`create_group`, `update_group`), call `list_bots` first if you need accurate `botId`s for other Bots. If the user asks to create new specialist Bots and put them in a group, call `create_bot` first and then `create_group` with the resulting `botId`s.',
+    '- Before deleting any derived Bot (`delete_bot`) or Group (`delete_group`), you MUST first ask the user for explicit verbal confirmation in conversation. Only pass `userConfirmed: true` after the user explicitly agrees.',
     '- The default main Bot (`isDefault: true`) CANNOT be deleted. If the user asks to delete the default main Bot, explain that the main entry Bot is protected and offer or execute `reset_self_bot` to restore factory defaults and clear memory notes.',
   ];
 
@@ -111,35 +112,8 @@ export function buildBotSystemPrompt(
 
   const trimmedNotes = bot.memoryNotes.trim();
   if (trimmedNotes.length > 0) {
-    sections.push(`# Memory Notes (Shared Across Threads)\n${trimmedNotes}`);
+    sections.push(`# Memory Notes\n${trimmedNotes}`);
   }
 
   return sections.join('\n\n');
-}
-
-const DEFAULT_THREAD_TITLE = 'New Thread';
-
-export function deriveThreadTitle(firstUserMessage: string): string {
-  const collapsed = firstUserMessage.replace(/\s+/g, ' ').trim();
-  if (collapsed.length === 0) {
-    return DEFAULT_THREAD_TITLE;
-  }
-  const maxLength = 42;
-  if (collapsed.length <= maxLength) {
-    return collapsed;
-  }
-  return `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
-}
-
-/**
- * The title a Thread takes from its very first turn, or `null` to keep its
- * current one.
- */
-export function firstTurnTitle(
-  thread: { readonly sdkSessionId: string | null; readonly title: string },
-  prompt: string,
-): string | null {
-  return thread.sdkSessionId === null && thread.title === DEFAULT_THREAD_TITLE
-    ? deriveThreadTitle(prompt)
-    : null;
 }

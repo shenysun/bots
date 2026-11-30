@@ -2,14 +2,9 @@ import {
   TargetPreferenceSchema,
   type BotDto,
   type TargetPreference,
-  type ThreadDto,
 } from '@bots/protocol';
-import type {
-  botsBots,
-  botsThreads,
-  botsUsers,
-} from '../db/schema.js';
-import type { ThreadRecord, UserRecord } from './types.js';
+import type { botsBots, botsUsers } from '../db/schema.js';
+import type { BotRecord, UserRecord } from './types.js';
 
 export function parseTargetPreference(value: string): TargetPreference {
   const parsed = TargetPreferenceSchema.safeParse(value);
@@ -44,22 +39,9 @@ export function toBotDto(row: typeof botsBots.$inferSelect): BotDto {
   };
 }
 
-export function toThreadDto(row: typeof botsThreads.$inferSelect): ThreadDto {
+export function toBotRecord(row: typeof botsBots.$inferSelect): BotRecord {
   return {
-    id: row.id,
-    botId: row.botId,
-    userId: row.userId,
-    title: row.title,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-export function toThreadRecord(
-  row: typeof botsThreads.$inferSelect,
-): ThreadRecord {
-  return {
-    ...toThreadDto(row),
+    ...toBotDto(row),
     sdkSessionId: row.sdkSessionId ?? null,
   };
 }

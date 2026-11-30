@@ -7,7 +7,7 @@ import {
   type BotsSessionStore,
 } from '../transcript/session-store.js';
 import type { ActiveRun, OpenedRun, RunProjection } from './run-state.js';
-import type { ThreadLeaseManager } from './thread-leases.js';
+import type { SessionLeaseManager } from './session-leases.js';
 
 /** `tool_result` content written for a tool call interrupted by a stop. */
 export const STOPPED_BY_USER_RESULT = '[Stopped by user]';
@@ -23,7 +23,7 @@ interface TurnSummary {
 interface InterruptedTurnInput {
   /** The prompt the interrupted run was answering. */
   readonly content: string;
-  /** The Thread's transcript, as the session store holds it. */
+  /** The Session's transcript, as the session store holds it. */
   readonly transcript: readonly SessionStoreEntry[];
   /** Transcript length when the run opened: the turn's entries follow. */
   readonly baselineEntryCount: number;
@@ -233,28 +233,28 @@ export function buildInterruptedTurnEntries(
 export interface InterruptedTurnDeps {
   readonly repository: BotsRepository;
   readonly sessionStore: BotsSessionStore;
-  readonly leases: ThreadLeaseManager;
+  readonly leases: SessionLeaseManager;
 }
 
 /**
- * Writes what a stopped run generated into the Thread's transcript, so that it
+ * Writes what a stopped run generated into the Session's transcript, so that it
  * survives a reload and the SDK can resume the session without a dangling turn.
  */
 export async function persistInterruptedTurn(
   run: OpenedRun,
-  threadSessionId: string | null,
+  botSessionId: string | null,
   deps: InterruptedTurnDeps,
 ): Promise<void> {
   // Entries the SDK had queued when the stop landed are written by that flush.
   await deps.sessionStore.settle();
   const sdkSessionId =
-    threadSessionId ??
+    botSessionId ??
     run.sdkSessionId ??
     (await allocateSdkSession(run, deps));
   if (!sdkSessionId) {
     return;
   }
-  deps.leases.bindSession(run.threadId, sdkSessionId);
+  deps.leases.bindSession(run.sessionId, sdkSessionId);
   const transcript = await deps.sessionStore.loadMainTranscript(sdkSessionId);
   const entries = buildInterruptedTurnEntries({
     content: run.prompt,
@@ -269,16 +269,15 @@ export async function persistInterruptedTurn(
 }
 
 /**
- * Binds a session to a Thread that has none yet; `null` once the Thread is
- * gone.
+ * Binds a session to a Bot that has none yet; `null` once the Bot is gone.
  */
 async function allocateSdkSession(
   run: ActiveRun,
   deps: InterruptedTurnDeps,
 ): Promise<string | null> {
   const sdkSessionId = randomUUID();
-  const updated = await deps.repository.updateThreadSdkSessionId(
-    run.threadId,
+  const updated = await deps.repository.updateBotSdkSessionId(
+    run.botId,
     run.userId,
     sdkSessionId,
   );

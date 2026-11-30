@@ -172,7 +172,7 @@ describe('Primary Seam: Thread Lifecycle, Streaming Chat & SessionStore Resume',
       SESSION_SECRET: 'test-session-secret-must-be-long-enough',
       ENABLE_DEV_LOGIN: 'true',
       BOTS_LLM_MODEL: 'claude-sonnet-4-6',
-      BOTS_THREAD_LEASE_TTL_MS: '60',
+      BOTS_SESSION_LEASE_TTL_MS: '60',
       ...(mysqlUrl ? { MYSQL_URL: mysqlUrl } : {}),
     });
 
@@ -202,27 +202,22 @@ describe('Primary Seam: Thread Lifecycle, Streaming Chat & SessionStore Resume',
       displayName: 'Seam Tester',
     });
 
-    const botId = client.getState().selectedBotId!;
-    expect(botId).toBeTruthy();
+    const sessionId = client.getState().selectedSessionId!;
+    expect(sessionId).toBeTruthy();
 
-    // 1. Create a new Thread
-    const createdThread = await client.createThread(botId);
-    expect(createdThread.title).toBe('New Thread');
-    expect(client.getState().selectedThreadId).toBe(createdThread.id);
-
-    // 2. Send first message and observe streaming + auto-title
+    // 1. Send first message and observe streaming
     await client.sendMessage(
-      createdThread.id,
+      sessionId,
       'Explain how SessionStore works in Bots',
     );
 
     await waitFor(() => {
-      const msgs = client.getState().messagesByThreadId[createdThread.id] ?? [];
-      return msgs.length >= 2 && !client.getState().activeRunByThreadId[createdThread.id];
+      const msgs = client.getState().messagesBySessionId[sessionId] ?? [];
+      return msgs.length >= 2 && !client.getState().activeRunBySessionId[sessionId];
     });
 
     const firstTurnMsgs =
-      client.getState().messagesByThreadId[createdThread.id]!;
+      client.getState().messagesBySessionId[sessionId]!;
     expect(firstTurnMsgs[0]?.role).toBe('user');
     expect(firstTurnMsgs[1]?.role).toBe('assistant');
     expect(firstTurnMsgs[1]?.content).toContain(
@@ -231,47 +226,31 @@ describe('Primary Seam: Thread Lifecycle, Streaming Chat & SessionStore Resume',
     expect(firstTurnMsgs[1]?.toolCalls).toHaveLength(1);
     expect(firstTurnMsgs[1]?.toolCalls?.[0]?.status).toBe('completed');
 
-    // Auto-title updated via threads.updated broadcast
-    await waitFor(() => {
-      const threads = client.getState().threadsByBotId[botId] ?? [];
-      const updated = threads.find((t) => t.id === createdThread.id);
-      return updated?.title === 'Explain how SessionStore works in Bots';
-    });
-
-    // 3. Wait for short lease to expire and verify temp CLAUDE_CONFIG_DIR is cleaned up
+    // 2. Wait for short lease to expire and verify temp CLAUDE_CONFIG_DIR is cleaned up
     const firstConfigDir = runner.seenConfigDirs[0]!;
-    expect(serverCtx.orchestrator.hasActiveLease(createdThread.id)).toBe(true);
+    expect(serverCtx.orchestrator.hasActiveLease(sessionId)).toBe(true);
     await waitFor(
-      () => !serverCtx!.orchestrator.hasActiveLease(createdThread.id),
+      () => !serverCtx!.orchestrator.hasActiveLease(sessionId),
       2000,
     );
     expect(existsSync(firstConfigDir)).toBe(false);
 
-    // 4. Send follow-up message after lease expiry -> resumes via SessionStore
-    await client.sendMessage(createdThread.id, 'Follow-up question');
+    // 3. Send follow-up message after lease expiry -> resumes via SessionStore
+    await client.sendMessage(sessionId, 'Follow-up question');
     await waitFor(() => {
-      const msgs = client.getState().messagesByThreadId[createdThread.id] ?? [];
-      return msgs.length >= 4 && !client.getState().activeRunByThreadId[createdThread.id];
+      const msgs = client.getState().messagesBySessionId[sessionId] ?? [];
+      return msgs.length >= 4 && !client.getState().activeRunBySessionId[sessionId];
     });
 
     expect(runner.requests).toHaveLength(2);
     expect(runner.requests[1]?.resumeSessionId).toBeTruthy();
     const secondReply =
-      client.getState().messagesByThreadId[createdThread.id]![3]!;
+      client.getState().messagesBySessionId[sessionId]![3]!;
     expect(secondReply.content).toContain('Resumed (4 prior entries): Follow-up question');
 
-    // 5. Verify threads.messages.list derives projection from SessionStore
-    const projected = await client.loadThreadMessages(createdThread.id);
+    // 4. Verify chat.messages.list derives projection from SessionStore
+    const projected = await client.loadSessionMessages(sessionId);
     expect(projected).toHaveLength(4);
     expect(projected[1]?.toolCalls?.[0]?.output).toBe('hello\n');
-
-    // 6. Soft-delete the thread
-    await client.deleteThread(createdThread.id);
-    expect(
-      client
-        .getState()
-        .threadsByBotId[botId]?.some((t) => t.id === createdThread.id),
-    ).toBe(false);
-    expect(serverCtx.orchestrator.hasActiveLease(createdThread.id)).toBe(false);
   });
 });

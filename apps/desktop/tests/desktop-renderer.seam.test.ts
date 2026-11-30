@@ -38,15 +38,6 @@ const DEFAULT_BOT = {
   updatedAt: '2026-01-01T00:00:00.000Z',
 };
 
-const DEFAULT_THREAD = {
-  id: 'thread-welcome',
-  botId: DEFAULT_BOT.id,
-  userId: DEV_USER.id,
-  title: 'Welcome to Bots',
-  createdAt: '2026-01-01T00:00:00.000Z',
-  updatedAt: '2026-01-01T00:00:00.000Z',
-};
-
 class InMemoryDesktopWs implements WebSocketLike {
   readyState: number = WS_READY_STATE.CONNECTING;
   onopen: ((event: unknown) => void) | null = null;
@@ -205,31 +196,31 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
               data: { bots: [DEFAULT_BOT] },
             });
             break;
-          case 'threads.list':
+          case 'groups.list':
             socket.deliver({
               type: 'res',
               id: frame.id,
               ok: true,
-              data: { threads: [DEFAULT_THREAD] },
+              data: { groups: [] },
             });
             break;
-          case 'threads.messages.list':
+          case 'chat.messages.list':
             socket.deliver({
               type: 'res',
               id: frame.id,
               ok: true,
-              data: { messages: [...storedMessages] },
+              data: { sessionId: DEFAULT_BOT.id, messages: [...storedMessages] },
             });
             break;
-          case 'threads.subscribe': {
-            const subParams = frame.params as { threadId: string };
+          case 'chat.subscribe': {
+            const subParams = frame.params as { sessionId: string };
             socket.deliver({
               type: 'res',
               id: frame.id,
               ok: true,
               data: {
                 mode: 'snapshot',
-                threadId: subParams.threadId,
+                sessionId: subParams.sessionId,
                 runId: null,
                 status: null,
               },
@@ -238,7 +229,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
           }
           case 'chat.send': {
             const params = frame.params as {
-              threadId: string;
+              sessionId: string;
               content: string;
             };
             const userMsg = {
@@ -261,7 +252,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
               seq: 1,
               payload: {
                 runId: 'run-1',
-                threadId: params.threadId,
+                sessionId: params.sessionId,
                 botId: DEFAULT_BOT.id,
                 userMessage: userMsg,
               },
@@ -272,7 +263,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
               ok: true,
               data: {
                 runId: 'run-1',
-                threadId: params.threadId,
+                sessionId: params.sessionId,
                 deduplicated: false,
               },
             });
@@ -282,7 +273,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
               seq: 2,
               payload: {
                 runId: 'run-1',
-                threadId: params.threadId,
+                sessionId: params.sessionId,
                 delta: assistantMsg.content,
               },
             });
@@ -293,7 +284,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
               seq: 3,
               payload: {
                 runId: 'run-1',
-                threadId: params.threadId,
+                sessionId: params.sessionId,
                 message: assistantMsg,
               },
             });
@@ -334,11 +325,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
     await waitUntil(() => wrapper1.find('[data-testid="dev-login-btn"]').exists());
     const devBtn = wrapper1.get('[data-testid="dev-login-btn"]');
     await devBtn.trigger('click');
-    await waitUntil(
-      () =>
-        wrapper1.text().includes('Prime') &&
-        wrapper1.text().includes('Welcome to Bots'),
-    );
+    await waitUntil(() => wrapper1.text().includes('Prime'));
     expect(await credentialStore.getSessionToken()).toBe(
       'desktop-bearer-token-001',
     );
@@ -376,7 +363,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
     // 2.5. External credential invalidation in main process drives renderer back to AuthView
     await credentialStore.clearSessionToken();
     await waitUntil(() => wrapper2.find('[data-testid="dev-login-btn"]').exists());
-    expect(wrapper2.text()).not.toContain('Welcome to Bots');
+    expect(wrapper2.text()).not.toContain('Hello from cloud brain into Desktop thin shell!');
 
     // Re-authenticate from AuthView and then sign out normally
     await wrapper2.get('[data-testid="dev-login-btn"]').trigger('click');

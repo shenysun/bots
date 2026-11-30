@@ -1,15 +1,14 @@
-import type {
-  ChatRunEventName,
-  WsEventMap,
-} from '@bots/protocol';
+import type { ChatRunEventName } from '@bots/protocol';
 import {
   reduceBotCreated,
   reduceBotsList,
   reduceConnectionReadyExecution,
   reduceExecutionTargetUpdated,
+  reduceGroupUpserted,
   type ClientState,
 } from './bots-client-state.js';
 import {
+  relayStep,
   runCancelled,
   runCompleted,
   runFailed,
@@ -22,18 +21,18 @@ import {
   toolStarted,
   type RunReducer,
 } from './run-events.js';
-import type { ThreadResynchronizer } from './thread-sync.js';
+import type { SessionResynchronizer } from './session-sync.js';
 import type { WsClient, WsConnectionStatus } from './ws-client.js';
 
 export interface BotsClientWsBindings {
   readonly ws: WsClient;
-  readonly sync: ThreadResynchronizer;
+  readonly sync: SessionResynchronizer;
   readonly getState: () => ClientState;
   readonly updateState: (patch: Partial<ClientState>) => void;
   readonly setMachinesLoaded: (loaded: boolean) => void;
   readonly onWsStatus: (status: WsConnectionStatus) => void;
   readonly onBotDeleted: (botId: string) => void;
-  readonly onThreadsUpdated: (payload: WsEventMap['threads.updated']) => void;
+  readonly onGroupDeleted: (groupId: string) => void;
   readonly onSessionRevoked: () => void;
 }
 
@@ -85,8 +84,14 @@ export function bindBotsClientWsEvents(
     ws.onEvent('bots.deleted', (payload) => {
       bindings.onBotDeleted(payload.botId);
     }),
-    ws.onEvent('threads.updated', (payload) => {
-      bindings.onThreadsUpdated(payload);
+    ws.onEvent('groups.created', (payload) => {
+      updateState(reduceGroupUpserted(getState(), payload.group));
+    }),
+    ws.onEvent('groups.updated', (payload) => {
+      updateState(reduceGroupUpserted(getState(), payload.group));
+    }),
+    ws.onEvent('groups.deleted', (payload) => {
+      bindings.onGroupDeleted(payload.groupId);
     }),
     listenRunEvent(bindings, 'chat.run.started', runStarted),
     listenRunEvent(bindings, 'chat.thinking.delta', thinkingDelta),
@@ -95,6 +100,7 @@ export function bindBotsClientWsEvents(
     listenRunEvent(bindings, 'chat.tool.approval.requested', toolApprovalRequested),
     listenRunEvent(bindings, 'chat.tool.approval.resolved', toolApprovalResolved),
     listenRunEvent(bindings, 'chat.tool.completed', toolCompleted),
+    listenRunEvent(bindings, 'chat.relay.step', relayStep),
     listenRunEvent(bindings, 'chat.run.completed', runCompleted),
     listenRunEvent(bindings, 'chat.run.cancelled', runCancelled),
     listenRunEvent(bindings, 'chat.run.failed', runFailed),

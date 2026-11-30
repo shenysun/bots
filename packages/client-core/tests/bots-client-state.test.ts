@@ -70,7 +70,7 @@ describe('bots-client-state target status resolution', () => {
     const state: ClientState = {
       ...INITIAL_CLIENT_STATE,
       bots: [autoBot],
-      selectedBotId: autoBot.id,
+      selectedSessionId: autoBot.id,
       cloudSandboxStatus: cloudReady,
       executionTargetStatus: desktopOffline,
       machines: [],
@@ -92,7 +92,7 @@ describe('bots-client-state target status resolution', () => {
     const staleState: ClientState = {
       ...INITIAL_CLIENT_STATE,
       bots: [autoBot],
-      selectedBotId: autoBot.id,
+      selectedSessionId: autoBot.id,
       machines: [makeMachine({ online: true, remoteUseEnabled: true })],
       cloudSandboxStatus: cloudReady,
       executionTargetStatus: desktopConnected,

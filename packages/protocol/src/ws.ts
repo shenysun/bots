@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import {
   BotDtoSchema,
+  ChatMessageDtoSchema,
   DesktopHostDtoSchema,
   ExecutionApprovalCategorySchema,
   ExecutionApprovalDecisionSchema,
   ExecutionApprovalOutcomeSchema,
   ExecutionTargetStatusSchema,
-  ThreadDtoSchema,
-  ThreadMessageDtoSchema,
+  GroupDtoSchema,
   ToolCallProjectionSchema,
   UserDtoSchema,
 } from './domain.js';
@@ -66,56 +66,67 @@ export const BotsListResultSchema = z.object({
   bots: z.array(BotDtoSchema),
 });
 
-export const ThreadsListParamsSchema = z.object({
-  botId: z.string().min(1),
+export const GroupsListParamsSchema = z.object({}).optional();
+
+export const GroupsListResultSchema = z.object({
+  groups: z.array(GroupDtoSchema),
 });
 
-export const ThreadsListResultSchema = z.object({
-  threads: z.array(ThreadDtoSchema),
+export const GroupsCreateParamsSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(500).optional(),
+  memberBotIds: z.array(z.string().trim().min(1)).min(1).max(20),
 });
 
-export const ThreadsCreateParamsSchema = z.object({
-  botId: z.string().min(1),
-  title: z.string().trim().min(1).max(200).optional(),
+export const GroupsCreateResultSchema = z.object({
+  group: GroupDtoSchema,
 });
 
-export const ThreadsCreateResultSchema = z.object({
-  thread: ThreadDtoSchema,
+export const GroupsUpdateParamsSchema = z.object({
+  groupId: z.string().trim().min(1),
+  name: z.string().trim().min(1).max(100).optional(),
+  description: z.string().trim().max(500).optional(),
+  memberBotIds: z.array(z.string().trim().min(1)).min(1).max(20).optional(),
 });
 
-export const ThreadsDeleteParamsSchema = z.object({
-  threadId: z.string().min(1),
+export const GroupsUpdateResultSchema = z.object({
+  group: GroupDtoSchema,
 });
 
-export const ThreadsDeleteResultSchema = z.object({
+export const GroupsDeleteParamsSchema = z.object({
+  groupId: z.string().trim().min(1),
+});
+
+export const GroupsDeleteResultSchema = z.object({
   deleted: z.literal(true),
-  threadId: z.string().min(1),
-  botId: z.string().min(1),
+  groupId: z.string().min(1),
 });
 
-export const ThreadsMessagesListParamsSchema = z.object({
-  threadId: z.string().min(1),
+export const ChatMessagesListParamsSchema = z.object({
+  sessionId: z.string().min(1),
 });
 
-export const ThreadsMessagesListResultSchema = z.object({
-  threadId: z.string().min(1),
-  messages: z.array(ThreadMessageDtoSchema),
+export const ChatMessagesListResultSchema = z.object({
+  sessionId: z.string().min(1),
+  messages: z.array(ChatMessageDtoSchema),
 });
 
 /**
  * `clientMessageId` makes a send idempotent: resending the same id on the
- * same Thread returns the original run instead of starting (or rejecting)
+ * same Session returns the original run instead of starting (or rejecting)
  * another.
  */
 export const ChatSendParamsSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   content: z.string().trim().min(1).max(32_000),
   clientMessageId: z.string().trim().min(1).max(128).optional(),
+  mentionBotIds: z.array(z.string().trim().min(1)).max(20).optional(),
+  mentionAll: z.boolean().optional(),
 });
 
 export const ChatSendResultSchema = z.object({
   runId: z.string().min(1),
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   deduplicated: z.boolean().optional(),
 });
 
@@ -152,9 +163,9 @@ export const MachinesRemoveResultSchema = z.object({
   machineId: z.string().min(1).max(64),
 });
 
-/** Stops the active run of a Thread; `runId` pins the stop to one run. */
+/** Stops the active run of a Session; `runId` pins the stop to one run. */
 export const ChatStopParamsSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1).optional(),
 });
 
@@ -163,13 +174,13 @@ export const ChatStopParamsSchema = z.object({
  * is left to stop.
  */
 export const ChatStopResultSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().nullable(),
   stopped: z.boolean(),
 });
 
 export const ChatApprovalResolveParamsSchema = z.object({
-  threadId: z.string().trim().min(1).max(128),
+  sessionId: z.string().trim().min(1).max(128),
   runId: z.string().trim().min(1).max(128),
   approvalId: z.string().trim().min(1).max(128),
   decision: ExecutionApprovalDecisionSchema,
@@ -182,13 +193,13 @@ export const ChatApprovalResolveResultSchema = z.object({
 });
 
 /**
- * Attaches a connection to a Thread's run stream. The cursor (`runId` +
+ * Attaches a connection to a Session's run stream. The cursor (`runId` +
  * `afterSeq`) names the last event the caller has already applied. Run-scoped
  * events carry a per-run `seq` on the event frame that increases by one from
  * the first event of the run.
  */
-export const ThreadsSubscribeParamsSchema = z.object({
-  threadId: z.string().min(1),
+export const ChatSubscribeParamsSchema = z.object({
+  sessionId: z.string().min(1),
   runId: z.string().min(1).optional(),
   afterSeq: z.number().int().nonnegative().optional(),
 });
@@ -206,7 +217,7 @@ export type ChatRunStatus = z.infer<typeof ChatRunStatusSchema>;
 export const ChatRunSnapshotSchema = z.object({
   runId: z.string().min(1),
   botId: z.string().min(1),
-  userMessage: ThreadMessageDtoSchema,
+  userMessage: ChatMessageDtoSchema,
   status: z.enum(['thinking', 'streaming']),
   thinking: z.string(),
   content: z.string(),
@@ -224,24 +235,24 @@ export type ChatRunSnapshot = z.infer<typeof ChatRunSnapshotSchema>;
  * - `resume`: nothing is resent; `run` is the run's whole state as of
  *   `run.seq`, which becomes the caller's new cursor.
  * - `snapshot`: nothing can be streamed from memory; drop any local run state
- *   and realign with `threads.messages.list`.
+ *   and realign with `chat.messages.list`.
  */
-export const ThreadsSubscribeResultSchema = z.discriminatedUnion('mode', [
+export const ChatSubscribeResultSchema = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('replay'),
-    threadId: z.string().min(1),
+    sessionId: z.string().min(1),
     runId: z.string().min(1),
     toSeq: z.number().int().positive(),
     active: z.boolean(),
   }),
   z.object({
     mode: z.literal('resume'),
-    threadId: z.string().min(1),
+    sessionId: z.string().min(1),
     run: ChatRunSnapshotSchema,
   }),
   z.object({
     mode: z.literal('snapshot'),
-    threadId: z.string().min(1),
+    sessionId: z.string().min(1),
     runId: z.string().nullable(),
     status: ChatRunStatusSchema.nullable(),
   }),
@@ -262,7 +273,6 @@ export const ExecutionTargetUpdatedPayloadSchema = z.object({
 
 export const BotsCreatedPayloadSchema = z.object({
   bot: BotDtoSchema,
-  initialThread: ThreadDtoSchema,
 });
 
 export const BotsUpdatedPayloadSchema = z.object({
@@ -273,9 +283,16 @@ export const BotsDeletedPayloadSchema = z.object({
   botId: z.string().min(1),
 });
 
-export const ThreadsUpdatedPayloadSchema = z.object({
-  botId: z.string().min(1),
-  threads: z.array(ThreadDtoSchema),
+export const GroupsCreatedPayloadSchema = z.object({
+  group: GroupDtoSchema,
+});
+
+export const GroupsUpdatedPayloadSchema = z.object({
+  group: GroupDtoSchema,
+});
+
+export const GroupsDeletedPayloadSchema = z.object({
+  groupId: z.string().min(1),
 });
 
 export const SessionRevokedPayloadSchema = z.object({
@@ -287,26 +304,26 @@ export const MachinesUpdatedPayloadSchema = z.object({
 });
 
 export const ChatRunStartedPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
   botId: z.string().min(1),
-  userMessage: ThreadMessageDtoSchema,
+  userMessage: ChatMessageDtoSchema,
 });
 
 export const ChatThinkingDeltaPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
   delta: z.string(),
 });
 
 export const ChatTextDeltaPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
   delta: z.string(),
 });
 
 export const ChatToolStartedPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
   toolCallId: z.string().min(1),
   name: z.string().min(1),
@@ -315,7 +332,7 @@ export const ChatToolStartedPayloadSchema = z.object({
 });
 
 export const ChatToolCompletedPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
   toolCallId: z.string().min(1),
   name: z.string().min(1),
@@ -325,7 +342,7 @@ export const ChatToolCompletedPayloadSchema = z.object({
 });
 
 export const ChatToolApprovalRequestedPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
   toolCallId: z.string().min(1),
   approvalId: z.string().min(1),
@@ -339,21 +356,28 @@ export const ChatToolApprovalRequestedPayloadSchema = z.object({
 });
 
 export const ChatToolApprovalResolvedPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
   toolCallId: z.string().min(1),
   approvalId: z.string().min(1),
   outcome: ExecutionApprovalOutcomeSchema,
 });
 
-export const ChatRunCompletedPayloadSchema = z.object({
-  threadId: z.string().min(1),
+export const ChatRelayStepPayloadSchema = z.object({
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
-  message: ThreadMessageDtoSchema,
+  completedMessage: ChatMessageDtoSchema,
+  nextBotId: z.string().min(1),
+});
+
+export const ChatRunCompletedPayloadSchema = z.object({
+  sessionId: z.string().min(1),
+  runId: z.string().min(1),
+  message: ChatMessageDtoSchema,
 });
 
 export const ChatRunFailedPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
   error: ProtocolErrorSchema,
 });
@@ -363,9 +387,9 @@ export const ChatRunFailedPayloadSchema = z.object({
  * before the stop.
  */
 export const ChatRunCancelledPayloadSchema = z.object({
-  threadId: z.string().min(1),
+  sessionId: z.string().min(1),
   runId: z.string().min(1),
-  message: ThreadMessageDtoSchema,
+  message: ChatMessageDtoSchema,
 });
 
 export interface WsMethodMap {
@@ -377,21 +401,25 @@ export interface WsMethodMap {
     params: Record<string, never>;
     result: z.infer<typeof BotsListResultSchema>;
   };
-  'threads.list': {
-    params: z.infer<typeof ThreadsListParamsSchema>;
-    result: z.infer<typeof ThreadsListResultSchema>;
+  'groups.list': {
+    params: Record<string, never>;
+    result: z.infer<typeof GroupsListResultSchema>;
   };
-  'threads.create': {
-    params: z.infer<typeof ThreadsCreateParamsSchema>;
-    result: z.infer<typeof ThreadsCreateResultSchema>;
+  'groups.create': {
+    params: z.infer<typeof GroupsCreateParamsSchema>;
+    result: z.infer<typeof GroupsCreateResultSchema>;
   };
-  'threads.delete': {
-    params: z.infer<typeof ThreadsDeleteParamsSchema>;
-    result: z.infer<typeof ThreadsDeleteResultSchema>;
+  'groups.update': {
+    params: z.infer<typeof GroupsUpdateParamsSchema>;
+    result: z.infer<typeof GroupsUpdateResultSchema>;
   };
-  'threads.messages.list': {
-    params: z.infer<typeof ThreadsMessagesListParamsSchema>;
-    result: z.infer<typeof ThreadsMessagesListResultSchema>;
+  'groups.delete': {
+    params: z.infer<typeof GroupsDeleteParamsSchema>;
+    result: z.infer<typeof GroupsDeleteResultSchema>;
+  };
+  'chat.messages.list': {
+    params: z.infer<typeof ChatMessagesListParamsSchema>;
+    result: z.infer<typeof ChatMessagesListResultSchema>;
   };
   'chat.send': {
     params: z.infer<typeof ChatSendParamsSchema>;
@@ -421,9 +449,9 @@ export interface WsMethodMap {
     params: z.infer<typeof ChatApprovalResolveParamsSchema>;
     result: z.infer<typeof ChatApprovalResolveResultSchema>;
   };
-  'threads.subscribe': {
-    params: z.infer<typeof ThreadsSubscribeParamsSchema>;
-    result: z.infer<typeof ThreadsSubscribeResultSchema>;
+  'chat.subscribe': {
+    params: z.infer<typeof ChatSubscribeParamsSchema>;
+    result: z.infer<typeof ChatSubscribeResultSchema>;
   };
 }
 
@@ -435,7 +463,9 @@ export interface WsEventMap {
   'bots.created': z.infer<typeof BotsCreatedPayloadSchema>;
   'bots.updated': z.infer<typeof BotsUpdatedPayloadSchema>;
   'bots.deleted': z.infer<typeof BotsDeletedPayloadSchema>;
-  'threads.updated': z.infer<typeof ThreadsUpdatedPayloadSchema>;
+  'groups.created': z.infer<typeof GroupsCreatedPayloadSchema>;
+  'groups.updated': z.infer<typeof GroupsUpdatedPayloadSchema>;
+  'groups.deleted': z.infer<typeof GroupsDeletedPayloadSchema>;
   'machines.updated': z.infer<typeof MachinesUpdatedPayloadSchema>;
   'session.revoked': z.infer<typeof SessionRevokedPayloadSchema>;
   'chat.run.started': z.infer<typeof ChatRunStartedPayloadSchema>;
@@ -445,25 +475,12 @@ export interface WsEventMap {
   'chat.tool.approval.requested': z.infer<typeof ChatToolApprovalRequestedPayloadSchema>;
   'chat.tool.approval.resolved': z.infer<typeof ChatToolApprovalResolvedPayloadSchema>;
   'chat.tool.completed': z.infer<typeof ChatToolCompletedPayloadSchema>;
+  'chat.relay.step': z.infer<typeof ChatRelayStepPayloadSchema>;
   'chat.run.completed': z.infer<typeof ChatRunCompletedPayloadSchema>;
-  'chat.run.cancelled': z.infer<typeof ChatRunCancelledPayloadSchema>;
   'chat.run.failed': z.infer<typeof ChatRunFailedPayloadSchema>;
+  'chat.run.cancelled': z.infer<typeof ChatRunCancelledPayloadSchema>;
 }
 
 export type WsEventName = keyof WsEventMap;
 
-/** Every event scoped to one chat run: the frames that carry a `seq`. */
-export const CHAT_RUN_EVENT_NAMES = [
-  'chat.run.started',
-  'chat.thinking.delta',
-  'chat.text.delta',
-  'chat.tool.started',
-  'chat.tool.approval.requested',
-  'chat.tool.approval.resolved',
-  'chat.tool.completed',
-  'chat.run.completed',
-  'chat.run.cancelled',
-  'chat.run.failed',
-] as const satisfies readonly WsEventName[];
-
-export type ChatRunEventName = (typeof CHAT_RUN_EVENT_NAMES)[number];
+export type ChatRunEventName = Extract<WsEventName, `chat.${string}`>;

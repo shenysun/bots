@@ -28,8 +28,8 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
     'resumes conversation across distinct realpath-normalized temp CLAUDE_CONFIG_DIRs with zero JSONL artifacts',
     async () => {
       const repository = new InMemoryBotsRepository();
-      const { user, defaultBot, initialThread } =
-        await repository.createUserWithDefaultBotAndThread({
+      const { user, defaultBot } =
+        await repository.createUserWithDefaultBot({
           email: 'sdk-contract@example.com',
           passwordHash: 'hash',
           displayName: 'SDK Contract',
@@ -73,7 +73,7 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
       try {
         // Turn 1 in dir1
         for await (const event of runner.runTurn({
-          threadId: initialThread.id,
+          sessionId: defaultBot.id,
           bot: defaultBot,
           model,
           systemPrompt: 'You are a concise assistant. Follow instructions exactly.',
@@ -106,7 +106,7 @@ describe('Real Claude Agent SDK × SessionStore Cross-Temp-Dir Resume Contract',
 
         // Turn 2 in dir2 with resumeSessionId
         for await (const event of runner.runTurn({
-          threadId: initialThread.id,
+          sessionId: defaultBot.id,
           bot: defaultBot,
           model,
           systemPrompt: 'You are a concise assistant. Follow instructions exactly.',

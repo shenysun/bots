@@ -2,13 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, isNull } from 'drizzle-orm';
 import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import mysql from 'mysql2/promise';
-import type { BotDto, ThreadDto } from '@bots/protocol';
-import {
-  botsAuthSessions,
-  botsBots,
-  botsThreads,
-  botsUsers,
-} from '../db/schema.js';
+import type { BotDto, GroupDto } from '@bots/protocol';
+import { botsAuthSessions, botsBots, botsUsers } from '../db/schema.js';
 import { MySqlChatRunStore } from './chat-runs-store.js';
 import type {
   ChatRunRecord,
@@ -17,34 +12,33 @@ import type {
   FailStaleChatRunsInput,
   FinishChatRunInput,
 } from './chat-runs-store.js';
+import { MySqlGroupsStore } from './groups-store.js';
 import {
   buildResetBotValues,
   DEFAULT_BOT_CAPABILITIES,
   DEFAULT_PRIME_BOT_CONFIG,
 } from './bot-defaults.js';
-import {
-  toBotDto,
-  toThreadDto,
-  toUserRecord,
-} from './mappers.js';
+import { toBotDto, toBotRecord, toUserRecord } from './mappers.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
-import { MySqlThreadHelpers } from './mysql-threads.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
   DefaultBotProtectedError,
   EmailAlreadyExistsError,
   type AuthSessionRecord,
+  type BotRecord,
   type BotsRepository,
   type BotUpdatePatch,
   type CloudSandboxRecord,
   type CloudSandboxStatus,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
+  type CreateGroupInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type DesktopHostRecord,
-  type ThreadRecord,
+  type GroupUpdatePatch,
+  type RemoveBotFromGroupsResult,
   type TranscriptEntryInsert,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
@@ -57,7 +51,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly transcript: MySqlTranscriptHelpers;
   private readonly sandboxes: MySqlSandboxHelpers;
   private readonly desktopHosts: MySqlDesktopHostHelpers;
-  private readonly threads: MySqlThreadHelpers;
+  private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
 
   constructor(mysqlUrl: string) {
@@ -66,18 +60,17 @@ export class MySqlBotsRepository implements BotsRepository {
     this.transcript = new MySqlTranscriptHelpers(this.db);
     this.sandboxes = new MySqlSandboxHelpers(this.db);
     this.desktopHosts = new MySqlDesktopHostHelpers(this.db);
-    this.threads = new MySqlThreadHelpers(this.db);
+    this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
 
-  async createUserWithDefaultBotAndThread(
+  async createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult> {
     const normalizedEmail = input.email.trim().toLowerCase();
     const now = new Date();
     const userId = randomUUID();
     const botId = randomUUID();
-    const threadId = randomUUID();
 
     try {
       return await this.db.transaction(async (tx) => {
@@ -105,23 +98,12 @@ export class MySqlBotsRepository implements BotsRepository {
           userId,
           ...DEFAULT_PRIME_BOT_CONFIG,
           isDefault: true,
-          deletedAt: null,
-          createdAt: now,
-          updatedAt: now,
-        };
-        await tx.insert(botsBots).values(defaultBotRow);
-
-        const initialThreadRow = {
-          id: threadId,
-          botId,
-          userId,
-          title: 'Welcome to Bots',
           sdkSessionId: null,
           deletedAt: null,
           createdAt: now,
           updatedAt: now,
         };
-        await tx.insert(botsThreads).values(initialThreadRow);
+        await tx.insert(botsBots).values(defaultBotRow);
 
         return {
           user: {
@@ -132,7 +114,6 @@ export class MySqlBotsRepository implements BotsRepository {
             createdAt: now.toISOString(),
           },
           defaultBot: toBotDto(defaultBotRow),
-          initialThread: toThreadDto(initialThreadRow),
         };
       });
     } catch (err) {
@@ -245,52 +226,81 @@ export class MySqlBotsRepository implements BotsRepository {
     return rows[0] ? toBotDto(rows[0]) : null;
   }
 
-  async createDerivedBotWithInitialThread(
+  async findBotRecordByIdForUser(
+    botId: string,
+    userId: string,
+  ): Promise<BotRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(botsBots)
+      .where(
+        and(
+          eq(botsBots.id, botId),
+          eq(botsBots.userId, userId),
+          isNull(botsBots.deletedAt),
+        ),
+      )
+      .limit(1);
+    return rows[0] ? toBotRecord(rows[0]) : null;
+  }
+
+  async updateBotSdkSessionId(
+    botId: string,
+    userId: string,
+    sdkSessionId: string,
+  ): Promise<BotRecord | null> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+      const existing = rows[0];
+      if (!existing) {
+        return null;
+      }
+      const now = new Date();
+      await tx
+        .update(botsBots)
+        .set({ sdkSessionId, updatedAt: now })
+        .where(eq(botsBots.id, botId));
+      return toBotRecord({ ...existing, sdkSessionId, updatedAt: now });
+    });
+  }
+
+  async createDerivedBot(
     input: CreateDerivedBotInput,
   ): Promise<CreateDerivedBotResult> {
     const now = new Date();
     const botId = randomUUID();
-    const threadId = randomUUID();
-
-    return this.db.transaction(async (tx) => {
-      const botRow = {
-        id: botId,
-        userId: input.userId,
-        name: input.name,
-        description: input.description ?? '',
-        avatar: input.avatar ?? 'bot',
-        systemPrompt: input.systemPrompt,
-        memoryNotes: input.memoryNotes ?? DEFAULT_BOT_CAPABILITIES.memoryNotes,
-        executionEnabled:
-          input.executionEnabled ?? DEFAULT_BOT_CAPABILITIES.executionEnabled,
-        webSearchEnabled:
-          input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
-        targetPreference:
-          input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
-        isDefault: false,
-        deletedAt: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await tx.insert(botsBots).values(botRow);
-
-      const threadRow = {
-        id: threadId,
-        botId,
-        userId: input.userId,
-        title: input.initialThreadTitle ?? 'New Thread',
-        sdkSessionId: null,
-        deletedAt: null,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await tx.insert(botsThreads).values(threadRow);
-
-      return {
-        bot: toBotDto(botRow),
-        initialThread: toThreadDto(threadRow),
-      };
-    });
+    const botRow = {
+      id: botId,
+      userId: input.userId,
+      name: input.name,
+      description: input.description ?? '',
+      avatar: input.avatar ?? 'bot',
+      systemPrompt: input.systemPrompt,
+      memoryNotes: input.memoryNotes ?? DEFAULT_BOT_CAPABILITIES.memoryNotes,
+      executionEnabled:
+        input.executionEnabled ?? DEFAULT_BOT_CAPABILITIES.executionEnabled,
+      webSearchEnabled:
+        input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
+      targetPreference:
+        input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
+      isDefault: false,
+      sdkSessionId: null,
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.db.insert(botsBots).values(botRow);
+    return { bot: toBotDto(botRow) };
   }
 
   async updateBot(
@@ -374,48 +384,6 @@ export class MySqlBotsRepository implements BotsRepository {
     });
   }
 
-  listThreadsByBotId(botId: string, userId: string): Promise<ThreadDto[]> {
-    return this.threads.listByBotId(botId, userId);
-  }
-
-  createThread(input: {
-    botId: string;
-    userId: string;
-    title?: string;
-  }): Promise<ThreadRecord | null> {
-    return this.threads.create(input, (b, u) => this.findBotByIdForUser(b, u));
-  }
-
-  findThreadByIdForUser(
-    threadId: string,
-    userId: string,
-  ): Promise<ThreadRecord | null> {
-    return this.threads.findByIdForUser(threadId, userId);
-  }
-
-  updateThreadSdkSessionId(
-    threadId: string,
-    userId: string,
-    sdkSessionId: string,
-  ): Promise<ThreadRecord | null> {
-    return this.threads.updateSdkSessionId(threadId, userId, sdkSessionId);
-  }
-
-  updateThreadTitle(
-    threadId: string,
-    userId: string,
-    title: string,
-  ): Promise<ThreadRecord | null> {
-    return this.threads.updateTitle(threadId, userId, title);
-  }
-
-  softDeleteThread(
-    threadId: string,
-    userId: string,
-  ): Promise<{ botId: string; threadId: string } | null> {
-    return this.threads.softDelete(threadId, userId);
-  }
-
   async deleteBot(botId: string, userId: string): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const rows = await tx
@@ -437,7 +405,6 @@ export class MySqlBotsRepository implements BotsRepository {
       if (bot.isDefault) {
         throw new DefaultBotProtectedError();
       }
-
       const now = new Date();
       await tx
         .update(botsBots)
@@ -445,6 +412,40 @@ export class MySqlBotsRepository implements BotsRepository {
         .where(eq(botsBots.id, botId));
       return true;
     });
+  }
+
+  listGroupsByUserId(userId: string): Promise<GroupDto[]> {
+    return this.groups.listByUserId(userId);
+  }
+
+  findGroupByIdForUser(
+    groupId: string,
+    userId: string,
+  ): Promise<GroupDto | null> {
+    return this.groups.findByIdForUser(groupId, userId);
+  }
+
+  createGroup(input: CreateGroupInput): Promise<GroupDto> {
+    return this.groups.create(input);
+  }
+
+  updateGroup(
+    groupId: string,
+    userId: string,
+    patch: GroupUpdatePatch,
+  ): Promise<GroupDto | null> {
+    return this.groups.update(groupId, userId, patch);
+  }
+
+  deleteGroup(groupId: string, userId: string): Promise<boolean> {
+    return this.groups.delete(groupId, userId);
+  }
+
+  removeBotFromGroups(
+    botId: string,
+    userId: string,
+  ): Promise<RemoveBotFromGroupsResult> {
+    return this.groups.removeBotFromGroups(botId, userId);
   }
 
   async appendTranscriptEntries(input: {
@@ -554,10 +555,10 @@ export class MySqlBotsRepository implements BotsRepository {
     return this.chatRuns.findChatRunById(runId);
   }
 
-  findRunningChatRunByThreadId(
-    threadId: string,
+  findRunningChatRunBySessionId(
+    sessionId: string,
   ): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findRunningChatRunByThreadId(threadId);
+    return this.chatRuns.findRunningChatRunBySessionId(sessionId);
   }
 
   finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> {

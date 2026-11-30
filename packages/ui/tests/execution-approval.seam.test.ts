@@ -11,9 +11,8 @@ import {
 } from '@bots/client-core';
 import type {
   BotDto,
+  ChatMessageDto,
   ExecutionApprovalDecision,
-  ThreadDto,
-  ThreadMessageDto,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -44,18 +43,8 @@ function createApprovalUiChannel() {
       updatedAt: now,
     },
   ];
-  const threads: ThreadDto[] = [
-    {
-      id: 'thread-1',
-      botId: 'bot-prime',
-      userId: user.id,
-      title: 'Welcome',
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
   const resolvedCalls: Array<{
-    threadId: string;
+    sessionId: string;
     runId: string;
     approvalId: string;
     decision: ExecutionApprovalDecision;
@@ -98,24 +87,25 @@ function createApprovalUiChannel() {
       const req = JSON.parse(data) as WsReqFrame;
       if (req.method === 'bots.list') {
         this.reply(req.id, { bots });
+      } else if (req.method === 'groups.list') {
+        this.reply(req.id, { groups: [] });
       } else if (req.method === 'machines.list') {
         this.reply(req.id, { machines: [] });
-      } else if (req.method === 'threads.list') {
-        this.reply(req.id, { threads });
-      } else if (req.method === 'threads.messages.list') {
+      } else if (req.method === 'chat.messages.list') {
         this.reply(req.id, {
-          threadId: (req.params as { threadId: string }).threadId,
-          messages: [] satisfies ThreadMessageDto[],
+          sessionId: (req.params as { sessionId: string }).sessionId,
+          messages: [] satisfies ChatMessageDto[],
         });
-      } else if (req.method === 'threads.subscribe') {
+      } else if (req.method === 'chat.subscribe') {
         this.reply(req.id, {
-          threadId: (req.params as { threadId: string }).threadId,
-          activeRun: null,
-          events: [],
+          mode: 'snapshot',
+          sessionId: (req.params as { sessionId: string }).sessionId,
+          runId: null,
+          status: null,
         });
       } else if (req.method === 'chat.approval.resolve') {
         const params = req.params as {
-          threadId: string;
+          sessionId: string;
           runId: string;
           approvalId: string;
           decision: ExecutionApprovalDecision;
@@ -141,7 +131,7 @@ function createApprovalUiChannel() {
         this.emitEvent(
           'chat.tool.approval.resolved',
           {
-            threadId: params.threadId,
+            sessionId: params.sessionId,
             runId: params.runId,
             toolCallId: params.approvalId.replace('approval-', 'tc-'),
             approvalId: params.approvalId,
@@ -257,20 +247,19 @@ describe('Execution Approval UI Seam', () => {
   ): void {
     if (startRun) {
       channel.emitEvent('chat.run.started', {
-        threadId: 'thread-1',
+        sessionId: 'bot-prime',
         runId: 'run-1',
+        botId: 'bot-prime',
         userMessage: {
           id: 'msg-user-1',
-          threadId: 'thread-1',
           role: 'user',
           content: 'run pwd',
           createdAt: new Date().toISOString(),
-          seq: 1,
         },
       });
     }
     channel.emitEvent('chat.tool.started', {
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-1',
       toolCallId,
       toolName: 'mcp__computer__shell',
@@ -278,7 +267,7 @@ describe('Execution Approval UI Seam', () => {
       input: { command: 'pwd' },
     });
     channel.emitEvent('chat.tool.approval.requested', {
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-1',
       toolCallId,
       approvalId,
@@ -292,7 +281,7 @@ describe('Execution Approval UI Seam', () => {
     });
   }
 
-  it('renders inline approval card, sends allow_once / allow_for_thread / deny, transitions status, and allows retry after RPC failure', async () => {
+  it('renders inline approval card, sends allow_once / allow_for_session / deny, transitions status, and allows retry after RPC failure', async () => {
     const { wrapper, client, channel } = await mountReadyWorkspace();
 
     emitPendingShellApproval(channel, 'approval-once', 'tc-once', true);
@@ -318,7 +307,7 @@ describe('Execution Approval UI Seam', () => {
 
     expect(channel.resolvedCalls).toEqual([
       {
-        threadId: 'thread-1',
+        sessionId: 'bot-prime',
         runId: 'run-1',
         approvalId: 'approval-once',
         decision: 'allow_once',
@@ -326,27 +315,27 @@ describe('Execution Approval UI Seam', () => {
     ]);
     expect(wrapper.find('[data-testid="execution-approval-card"]').exists()).toBe(false);
     expect(
-      client.getState().activeRunByThreadId['thread-1']?.toolCalls.find(
+      client.getState().activeRunBySessionId['bot-prime']?.toolCalls.find(
         (tc) => tc.id === 'tc-once',
       )?.status,
     ).toBe('running');
 
-    // Second approval: allow_for_thread
-    emitPendingShellApproval(channel, 'approval-thread', 'tc-thread', false);
+    // Second approval: allow_for_session
+    emitPendingShellApproval(channel, 'approval-session', 'tc-session', false);
     await flushPromises();
-    await wrapper.get('[data-testid="approval-allow-thread"]').trigger('click');
+    await wrapper.get('[data-testid="approval-allow-session"]').trigger('click');
     await flushPromises();
 
     expect(channel.resolvedCalls[1]).toEqual({
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-1',
-      approvalId: 'approval-thread',
-      decision: 'allow_for_thread',
+      approvalId: 'approval-session',
+      decision: 'allow_for_session',
     });
     expect(wrapper.find('[data-testid="execution-approval-card"]').exists()).toBe(false);
     expect(
-      client.getState().activeRunByThreadId['thread-1']?.toolCalls.find(
-        (tc) => tc.id === 'tc-thread',
+      client.getState().activeRunBySessionId['bot-prime']?.toolCalls.find(
+        (tc) => tc.id === 'tc-session',
       )?.status,
     ).toBe('running');
 
@@ -357,14 +346,14 @@ describe('Execution Approval UI Seam', () => {
     await flushPromises();
 
     expect(channel.resolvedCalls[2]).toEqual({
-      threadId: 'thread-1',
+      sessionId: 'bot-prime',
       runId: 'run-1',
       approvalId: 'approval-deny',
       decision: 'deny',
     });
     expect(wrapper.find('[data-testid="execution-approval-card"]').exists()).toBe(false);
     expect(
-      client.getState().activeRunByThreadId['thread-1']?.toolCalls.find(
+      client.getState().activeRunBySessionId['bot-prime']?.toolCalls.find(
         (tc) => tc.id === 'tc-deny',
       )?.status,
     ).toBe('error');

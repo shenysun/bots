@@ -177,7 +177,7 @@ function yamlConfigToEnvMap(
       config.sandbox?.idleTimeoutMs !== undefined
         ? String(config.sandbox.idleTimeoutMs)
         : undefined,
-    BOTS_THREAD_LEASE_TTL_MS:
+    BOTS_SESSION_LEASE_TTL_MS:
       config.orchestrator?.leaseTtlMs !== undefined
         ? String(config.orchestrator.leaseTtlMs)
         : undefined,

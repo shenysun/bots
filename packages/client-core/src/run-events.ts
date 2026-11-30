@@ -1,16 +1,17 @@
 import type {
+  ChatMessageDto,
   ChatRunEventName,
   ChatRunSnapshot,
-  ThreadMessageDto,
   ToolCallProjection,
   WsEventMap,
 } from '@bots/protocol';
 
 /** A run in progress, as this client has received it so far. */
-export interface ActiveThreadRun {
+export interface ActiveSessionRun {
   runId: string;
+  botId: string;
   /** The prompt being answered. It stays on screen ahead of the reply. */
-  prompt: ThreadMessageDto;
+  prompt: ChatMessageDto;
   /**
    * `seq` of the run's last event applied. A resubscription resumes after it.
    */
@@ -21,11 +22,11 @@ export interface ActiveThreadRun {
   toolCalls: ToolCallProjection[];
 }
 
-/** The per-Thread state that run events are folded into. */
+/** The per-Session state that run events are folded into. */
 export interface RunSyncState {
-  readonly messagesByThreadId: Record<string, ThreadMessageDto[]>;
-  readonly activeRunByThreadId: Record<string, ActiveThreadRun | undefined>;
-  readonly chatErrorByThreadId: Record<string, string | null | undefined>;
+  readonly messagesBySessionId: Record<string, ChatMessageDto[]>;
+  readonly activeRunBySessionId: Record<string, ActiveSessionRun | undefined>;
+  readonly chatErrorBySessionId: Record<string, string | null | undefined>;
 }
 
 /** What an event cannot settle by itself, and asks to have done for it. */
@@ -33,15 +34,15 @@ export type RunFollowUp =
   /** Events of the run were missed: they are asked to be sent again. */
   | {
       readonly kind: 'catchUp';
-      readonly threadId: string;
+      readonly sessionId: string;
       readonly runId: string;
       readonly afterSeq: number;
     }
   /**
-   * A run ended that nothing here streamed, so the Thread's messages are
+   * A run ended that nothing here streamed, so the Session's messages are
    * behind.
    */
-  | { readonly kind: 'reload'; readonly threadId: string };
+  | { readonly kind: 'reload'; readonly sessionId: string };
 
 export interface RunEventOutcome {
   /** The change the event makes, or `null` when it makes none. */
@@ -60,7 +61,7 @@ export type RunReducer<E extends ChatRunEventName> = (
 ) => RunEventOutcome;
 
 interface RunAddress {
-  readonly threadId: string;
+  readonly sessionId: string;
   readonly runId: string;
 }
 
@@ -83,17 +84,17 @@ function orderOf(
 /** The run an event addresses, provided that run is the one being followed. */
 function followedRun(
   state: RunSyncState,
-  { threadId, runId }: RunAddress,
-): ActiveThreadRun | undefined {
-  const run = state.activeRunByThreadId[threadId];
+  { sessionId, runId }: RunAddress,
+): ActiveSessionRun | undefined {
+  const run = state.activeRunBySessionId[sessionId];
   return run?.runId === runId ? run : undefined;
 }
 
 /** Appends `message`, unless one with the same id is already there. */
 export function appendOnce(
-  messages: readonly ThreadMessageDto[],
-  message: ThreadMessageDto,
-): ThreadMessageDto[] {
+  messages: readonly ChatMessageDto[],
+  message: ChatMessageDto,
+): ChatMessageDto[] {
   return messages.some((existing) => existing.id === message.id)
     ? [...messages]
     : [...messages, message];
@@ -112,29 +113,30 @@ export function omitKeys<T>(
   );
 }
 
-/** The Thread's messages as last read or streamed. */
+/** The Session's messages as last read or streamed. */
 export function messagesOf(
   state: RunSyncState,
-  threadId: string,
-): ThreadMessageDto[] {
-  return state.messagesByThreadId[threadId] ?? [];
+  sessionId: string,
+): ChatMessageDto[] {
+  return state.messagesBySessionId[sessionId] ?? [];
 }
 
-/** The Thread's messages as last read, a run still going ahead of its reply. */
+/** The Session's messages as last read, a run still going ahead of its reply. */
 export function withMessages(
-  record: RunSyncState['messagesByThreadId'],
-  threadId: string,
-  messages: ThreadMessageDto[],
-): RunSyncState['messagesByThreadId'] {
-  return { ...record, [threadId]: messages };
+  record: RunSyncState['messagesBySessionId'],
+  sessionId: string,
+  messages: ChatMessageDto[],
+): RunSyncState['messagesBySessionId'] {
+  return { ...record, [sessionId]: messages };
 }
 
 /** The run a `resume` answer carries, followed from its last event on. */
 export function activeRunFromSnapshot(
   snapshot: ChatRunSnapshot,
-): ActiveThreadRun {
+): ActiveSessionRun {
   return {
     runId: snapshot.runId,
+    botId: snapshot.botId,
     prompt: snapshot.userMessage,
     lastSeq: snapshot.seq,
     status: snapshot.status,
@@ -152,7 +154,7 @@ function withEntry<T>(
   return { ...record, [key]: value };
 }
 
-function hasReply(message: ThreadMessageDto): boolean {
+function hasReply(message: ChatMessageDto): boolean {
   return message.content.length > 0 || (message.toolCalls?.length ?? 0) > 0;
 }
 
@@ -165,9 +167,9 @@ function streamed(
   state: RunSyncState,
   payload: RunAddress,
   seq: number | undefined,
-  patch: (run: ActiveThreadRun) => ActiveThreadRun,
+  patch: (run: ActiveSessionRun) => ActiveSessionRun,
 ): RunEventOutcome {
-  const { threadId } = payload;
+  const { sessionId } = payload;
   const run = followedRun(state, payload);
   if (run === undefined) {
     return NOTHING;
@@ -176,10 +178,14 @@ function streamed(
     case 'next':
       return {
         state: {
-          activeRunByThreadId: withEntry(state.activeRunByThreadId, threadId, {
-            ...patch(run),
-            lastSeq: seq ?? run.lastSeq,
-          }),
+          activeRunBySessionId: withEntry(
+            state.activeRunBySessionId,
+            sessionId,
+            {
+              ...patch(run),
+              lastSeq: seq ?? run.lastSeq,
+            },
+          ),
         },
         followUp: null,
       };
@@ -190,7 +196,7 @@ function streamed(
         state: null,
         followUp: {
           kind: 'catchUp',
-          threadId,
+          sessionId,
           runId: run.runId,
           afterSeq: run.lastSeq,
         },
@@ -203,14 +209,15 @@ export const runStarted: RunReducer<'chat.run.started'> = (
   payload,
   seq,
 ) => {
-  const { threadId } = payload;
-  const followed = state.activeRunByThreadId[threadId];
+  const { sessionId } = payload;
+  const followed = state.activeRunBySessionId[sessionId];
   if (followed?.runId === payload.runId) {
     // Already being followed, so already counted from its first event.
     return NOTHING;
   }
-  const run: ActiveThreadRun = {
+  const run: ActiveSessionRun = {
     runId: payload.runId,
+    botId: payload.botId,
     prompt: payload.userMessage,
     lastSeq: seq ?? 0,
     status: 'thinking',
@@ -220,17 +227,25 @@ export const runStarted: RunReducer<'chat.run.started'> = (
   };
   return {
     state: {
-      messagesByThreadId: withEntry(
-        state.messagesByThreadId,
-        threadId,
-        appendOnce(messagesOf(state, threadId), run.prompt),
+      messagesBySessionId: withEntry(
+        state.messagesBySessionId,
+        sessionId,
+        appendOnce(messagesOf(state, sessionId), run.prompt),
       ),
-      activeRunByThreadId: withEntry(state.activeRunByThreadId, threadId, run),
-      chatErrorByThreadId: withEntry(state.chatErrorByThreadId, threadId, null),
+      activeRunBySessionId: withEntry(
+        state.activeRunBySessionId,
+        sessionId,
+        run,
+      ),
+      chatErrorBySessionId: withEntry(
+        state.chatErrorBySessionId,
+        sessionId,
+        null,
+      ),
     },
-    // Another run was being followed: how it ended is only in the Thread's
+    // Another run was being followed: how it ended is only in the Session's
     // messages.
-    followUp: followed === undefined ? null : { kind: 'reload', threadId },
+    followUp: followed === undefined ? null : { kind: 'reload', sessionId },
   };
 };
 
@@ -345,7 +360,7 @@ export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> =
 function statusForApprovalOutcome(
   outcome: WsEventMap['chat.tool.approval.resolved']['outcome'],
 ): ToolCallProjection['status'] {
-  if (outcome === 'allow_once' || outcome === 'allow_for_thread') {
+  if (outcome === 'allow_once' || outcome === 'allow_for_session') {
     return 'running';
   }
   return outcome === 'cancelled' ? 'cancelled' : 'error';
@@ -379,39 +394,94 @@ export const toolApprovalResolved: RunReducer<'chat.tool.approval.resolved'> = (
  */
 function endRun(
   state: RunSyncState,
-  payload: RunAddress & { readonly message: ThreadMessageDto },
+  payload: RunAddress & { readonly message: ChatMessageDto },
   seq: number | undefined,
 ): RunEventOutcome {
-  const { threadId } = payload;
+  const { sessionId } = payload;
   const run = followedRun(state, payload);
   if (run === undefined) {
     // Nothing here streamed this run, so its prompt is not on screen either:
-    // the Thread's messages are read whole rather than its reply alone. While
-    // another run of the Thread is being followed, that run brings them up to
+    // the Session's messages are read whole rather than its reply alone. While
+    // another run of the Session is being followed, that run brings them up to
     // date.
-    return state.activeRunByThreadId[threadId] === undefined
-      ? { state: null, followUp: { kind: 'reload', threadId } }
+    return state.activeRunBySessionId[sessionId] === undefined
+      ? { state: null, followUp: { kind: 'reload', sessionId } }
       : NOTHING;
   }
   if (orderOf(seq, run.lastSeq) === 'duplicate') {
     return NOTHING;
   }
-  const messages = messagesOf(state, threadId);
+  const messages = messagesOf(state, sessionId);
   const withReply = hasReply(payload.message)
     ? appendOnce(messages, payload.message)
     : messages;
   return {
     state: {
-      messagesByThreadId: withEntry(
-        state.messagesByThreadId,
-        threadId,
+      messagesBySessionId: withEntry(
+        state.messagesBySessionId,
+        sessionId,
         withReply,
       ),
-      activeRunByThreadId: omitKeys(state.activeRunByThreadId, [threadId]),
+      activeRunBySessionId: omitKeys(state.activeRunBySessionId, [sessionId]),
     },
     followUp: null,
   };
 }
+
+export const relayStep: RunReducer<'chat.relay.step'> = (
+  state,
+  payload,
+  seq,
+) => {
+  const { sessionId } = payload;
+  const run = followedRun(state, payload);
+  if (run === undefined) {
+    return NOTHING;
+  }
+  switch (orderOf(seq, run.lastSeq)) {
+    case 'next': {
+      const messages = messagesOf(state, sessionId);
+      const nextMessages = hasReply(payload.completedMessage)
+        ? appendOnce(messages, payload.completedMessage)
+        : messages;
+      return {
+        state: {
+          messagesBySessionId: withEntry(
+            state.messagesBySessionId,
+            sessionId,
+            nextMessages,
+          ),
+          activeRunBySessionId: withEntry(
+            state.activeRunBySessionId,
+            sessionId,
+            {
+              ...run,
+              botId: payload.nextBotId,
+              lastSeq: seq ?? run.lastSeq,
+              status: 'thinking',
+              thinking: '',
+              content: '',
+              toolCalls: [],
+            },
+          ),
+        },
+        followUp: null,
+      };
+    }
+    case 'duplicate':
+      return NOTHING;
+    default:
+      return {
+        state: null,
+        followUp: {
+          kind: 'catchUp',
+          sessionId,
+          runId: run.runId,
+          afterSeq: run.lastSeq,
+        },
+      };
+  }
+};
 
 export const runCompleted: RunReducer<'chat.run.completed'> = endRun;
 export const runCancelled: RunReducer<'chat.run.cancelled'> = endRun;
@@ -421,17 +491,17 @@ export const runFailed: RunReducer<'chat.run.failed'> = (
   payload,
   seq,
 ) => {
-  const { threadId } = payload;
+  const { sessionId } = payload;
   const run = followedRun(state, payload);
   if (run === undefined || orderOf(seq, run.lastSeq) === 'duplicate') {
     return NOTHING;
   }
   return {
     state: {
-      activeRunByThreadId: omitKeys(state.activeRunByThreadId, [threadId]),
-      chatErrorByThreadId: withEntry(
-        state.chatErrorByThreadId,
-        threadId,
+      activeRunBySessionId: omitKeys(state.activeRunBySessionId, [sessionId]),
+      chatErrorBySessionId: withEntry(
+        state.chatErrorBySessionId,
+        sessionId,
         payload.error.message,
       ),
     },

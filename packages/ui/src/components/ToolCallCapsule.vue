@@ -170,12 +170,12 @@ function submitDecision(
         </button>
         <button
           type="button"
-          data-testid="approval-allow-thread"
+          data-testid="approval-allow-session"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"
           class="rounded-pill bg-warn-soft px-3.5 py-1.5 text-[11.5px] font-medium text-warn-foreground hover:opacity-85 disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
-          @click="submitDecision(tool.approval!.approvalId, 'allow_for_thread')"
+          @click="submitDecision(tool.approval!.approvalId, 'allow_for_session')"
         >
-          Allow for this thread
+          Allow for this session
         </button>
         <button
           type="button"

@@ -1,15 +1,15 @@
 import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import { ChatRunStatusSchema, type ChatRunStatus } from '@bots/protocol';
-import { botsChatRuns, botsThreads } from '../db/schema.js';
+import { botsBots, botsChatRuns, botsGroups } from '../db/schema.js';
 
 /**
- * Durable state of one inference turn. A `running` record is the Thread's
+ * Durable state of one inference turn. A `running` record is the Session's
  * concurrency lock: it exists only while `ownerInstanceId` heartbeats it.
  */
 export interface ChatRunRecord {
   id: string;
-  threadId: string;
+  sessionId: string;
   botId: string;
   userId: string;
   clientMessageId: string | null;
@@ -24,7 +24,7 @@ export interface ChatRunRecord {
 
 export interface ClaimChatRunInput {
   runId: string;
-  threadId: string;
+  sessionId: string;
   botId: string;
   userId: string;
   clientMessageId: string | null;
@@ -54,15 +54,15 @@ export interface FailStaleChatRunsInput {
 
 export interface ChatRunStore {
   /**
-   * Atomically takes the Thread's lock by inserting its single `running`
+   * Atomically takes the Session's lock by inserting its single `running`
    * record. `duplicate` answers a resend of a known `clientMessageId` with the
    * original run; `busy` refuses a second run while one is still running;
-   * `not_found` means the Thread does not exist for that user.
+   * `not_found` means the Session does not exist for that user.
    */
   claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult>;
   findChatRunById(runId: string): Promise<ChatRunRecord | null>;
-  findRunningChatRunByThreadId(
-    threadId: string,
+  findRunningChatRunBySessionId(
+    sessionId: string,
   ): Promise<ChatRunRecord | null>;
   /** Ends a `running` record; a record already ended is left untouched. */
   finishChatRun(runId: string, input: FinishChatRunInput): Promise<void>;
@@ -80,7 +80,7 @@ function toChatRunRecord(row: typeof botsChatRuns.$inferSelect): ChatRunRecord {
   const status = ChatRunStatusSchema.safeParse(row.status);
   return {
     id: row.id,
-    threadId: row.threadId,
+    sessionId: row.sessionId,
     botId: row.botId,
     userId: row.userId,
     clientMessageId: row.clientMessageId ?? null,
@@ -101,11 +101,11 @@ type RunTransaction = Parameters<
 
 const RUNNING = 'running' as const;
 
-/** The record a run starts out as: the Thread's lock, held by its owner. */
+/** The record a run starts out as: the Session's lock, held by its owner. */
 function runningChatRunRecord(input: ClaimChatRunInput): ChatRunRecord {
   return {
     id: input.runId,
-    threadId: input.threadId,
+    sessionId: input.sessionId,
     botId: input.botId,
     userId: input.userId,
     clientMessageId: input.clientMessageId,
@@ -120,32 +120,48 @@ function runningChatRunRecord(input: ClaimChatRunInput): ChatRunRecord {
 }
 
 /**
- * Locks the Thread's row for the rest of the transaction, which holds claims
- * on it one at a time. `false` once the Thread is not the user's.
+ * Locks the Session's owner row (Bot or Group) for the rest of the transaction,
+ * which holds claims on it one at a time. `false` when the Session is not the
+ * user's.
  */
-async function lockThread(
+async function lockSession(
   tx: RunTransaction,
   input: ClaimChatRunInput,
 ): Promise<boolean> {
-  const threadRows = await tx
-    .select({ id: botsThreads.id })
-    .from(botsThreads)
+  const botRows = await tx
+    .select({ id: botsBots.id })
+    .from(botsBots)
     .where(
       and(
-        eq(botsThreads.id, input.threadId),
-        eq(botsThreads.userId, input.userId),
-        isNull(botsThreads.deletedAt),
+        eq(botsBots.id, input.sessionId),
+        eq(botsBots.userId, input.userId),
+        isNull(botsBots.deletedAt),
       ),
     )
     .for('update')
     .limit(1);
-  return threadRows[0] !== undefined;
+  if (botRows[0] !== undefined) {
+    return true;
+  }
+  const groupRows = await tx
+    .select({ id: botsGroups.id })
+    .from(botsGroups)
+    .where(
+      and(
+        eq(botsGroups.id, input.sessionId),
+        eq(botsGroups.userId, input.userId),
+        isNull(botsGroups.deletedAt),
+      ),
+    )
+    .for('update')
+    .limit(1);
+  return groupRows[0] !== undefined;
 }
 
-/** The run a `clientMessageId` already started on the Thread, if any. */
+/** The run a `clientMessageId` already started on the Session, if any. */
 async function findChatRunOfMessage(
   tx: RunTransaction,
-  threadId: string,
+  sessionId: string,
   clientMessageId: string,
 ): Promise<ChatRunRecord | null> {
   const rows = await tx
@@ -153,7 +169,7 @@ async function findChatRunOfMessage(
     .from(botsChatRuns)
     .where(
       and(
-        eq(botsChatRuns.threadId, threadId),
+        eq(botsChatRuns.sessionId, sessionId),
         eq(botsChatRuns.clientMessageId, clientMessageId),
       ),
     )
@@ -161,19 +177,19 @@ async function findChatRunOfMessage(
   return rows[0] ? toChatRunRecord(rows[0]) : null;
 }
 
-/** The condition of a record still going on a Thread. */
-const runningOn = (threadId: string) =>
-  and(eq(botsChatRuns.threadId, threadId), eq(botsChatRuns.status, RUNNING));
+/** The condition of a record still going on a Session. */
+const runningOn = (sessionId: string) =>
+  and(eq(botsChatRuns.sessionId, sessionId), eq(botsChatRuns.status, RUNNING));
 
-/** The run still going on the Thread, if any. */
+/** The run still going on the Session, if any. */
 async function findRunningChatRun(
   tx: RunTransaction,
-  threadId: string,
+  sessionId: string,
 ): Promise<ChatRunRecord | null> {
   const rows = await tx
     .select()
     .from(botsChatRuns)
-    .where(runningOn(threadId))
+    .where(runningOn(sessionId))
     .limit(1);
   return rows[0] ? toChatRunRecord(rows[0]) : null;
 }
@@ -188,9 +204,7 @@ export class MySqlChatRunStore implements ChatRunStore {
   async claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> {
     return this.db.transaction(
       async (tx) => {
-        // Locked first, the Thread row keeps the running check and the insert
-        // below from interleaving with another claim on the Thread.
-        if (!(await lockThread(tx, input))) {
+        if (!(await lockSession(tx, input))) {
           return { outcome: 'not_found' };
         }
         const duplicate =
@@ -198,13 +212,13 @@ export class MySqlChatRunStore implements ChatRunStore {
             ? null
             : await findChatRunOfMessage(
                 tx,
-                input.threadId,
+                input.sessionId,
                 input.clientMessageId,
               );
         if (duplicate) {
           return { outcome: 'duplicate', run: duplicate };
         }
-        const running = await findRunningChatRun(tx, input.threadId);
+        const running = await findRunningChatRun(tx, input.sessionId);
         if (running) {
           return { outcome: 'busy', run: running };
         }
@@ -225,13 +239,13 @@ export class MySqlChatRunStore implements ChatRunStore {
     return rows[0] ? toChatRunRecord(rows[0]) : null;
   }
 
-  async findRunningChatRunByThreadId(
-    threadId: string,
+  async findRunningChatRunBySessionId(
+    sessionId: string,
   ): Promise<ChatRunRecord | null> {
     const rows = await this.db
       .select()
       .from(botsChatRuns)
-      .where(runningOn(threadId))
+      .where(runningOn(sessionId))
       .limit(1);
     return rows[0] ? toChatRunRecord(rows[0]) : null;
   }
@@ -271,8 +285,6 @@ export class MySqlChatRunStore implements ChatRunStore {
   ): Promise<ChatRunRecord[]> {
     return this.db.transaction(
       async (tx) => {
-        // Locking reads keep two sweepers, or a sweeper and a finishing run,
-        // from acting on the same record.
         const staleRows = await tx
           .select()
           .from(botsChatRuns)
@@ -314,14 +326,14 @@ export class InMemoryChatRunStore implements ChatRunStore {
   private readonly recordsById = new Map<string, ChatRunRecord>();
 
   constructor(
-    private readonly threadExists: (
-      threadId: string,
+    private readonly sessionExists: (
+      sessionId: string,
       userId: string,
     ) => Promise<boolean>,
   ) {}
 
   async claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> {
-    if (!(await this.threadExists(input.threadId, input.userId))) {
+    if (!(await this.sessionExists(input.sessionId, input.userId))) {
       return { outcome: 'not_found' };
     }
 
@@ -331,14 +343,14 @@ export class InMemoryChatRunStore implements ChatRunStore {
         ? undefined
         : records.find(
             (record) =>
-              record.threadId === input.threadId &&
+              record.sessionId === input.sessionId &&
               record.clientMessageId === input.clientMessageId,
           );
     if (duplicate) {
       return { outcome: 'duplicate', run: { ...duplicate } };
     }
 
-    const running = this.findByThread(input.threadId).find(isRunning);
+    const running = this.findBySession(input.sessionId).find(isRunning);
     if (running) {
       return { outcome: 'busy', run: { ...running } };
     }
@@ -353,10 +365,10 @@ export class InMemoryChatRunStore implements ChatRunStore {
     return record ? { ...record } : null;
   }
 
-  async findRunningChatRunByThreadId(
-    threadId: string,
+  async findRunningChatRunBySessionId(
+    sessionId: string,
   ): Promise<ChatRunRecord | null> {
-    const running = this.findByThread(threadId).find(isRunning);
+    const running = this.findBySession(sessionId).find(isRunning);
     return running ? { ...running } : null;
   }
 
@@ -406,9 +418,9 @@ export class InMemoryChatRunStore implements ChatRunStore {
     return failed;
   }
 
-  private findByThread(threadId: string): ChatRunRecord[] {
+  private findBySession(sessionId: string): ChatRunRecord[] {
     return [...this.recordsById.values()].filter(
-      (record) => record.threadId === threadId,
+      (record) => record.sessionId === sessionId,
     );
   }
 }
