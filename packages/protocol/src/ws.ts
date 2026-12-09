@@ -8,6 +8,7 @@ import {
   ExecutionApprovalOutcomeSchema,
   ExecutionTargetStatusSchema,
   GroupDtoSchema,
+  SubagentTaskProjectionSchema,
   ToolCallProjectionSchema,
   UserDtoSchema,
 } from './domain.js';
@@ -220,8 +221,10 @@ export const ChatRunSnapshotSchema = z.object({
   userMessage: ChatMessageDtoSchema,
   status: z.enum(['thinking', 'streaming']),
   thinking: z.string(),
+  statusText: z.string().optional(),
   content: z.string(),
   toolCalls: z.array(ToolCallProjectionSchema),
+  subagents: z.array(SubagentTaskProjectionSchema).optional(),
   seq: z.number().int().positive(),
 });
 
@@ -314,6 +317,18 @@ export const ChatThinkingDeltaPayloadSchema = z.object({
   sessionId: z.string().min(1),
   runId: z.string().min(1),
   delta: z.string(),
+});
+
+export const ChatProgressPayloadSchema = z.object({
+  sessionId: z.string().min(1),
+  runId: z.string().min(1),
+  statusText: z.string(),
+});
+
+export const ChatSubagentUpdatedPayloadSchema = z.object({
+  sessionId: z.string().min(1),
+  runId: z.string().min(1),
+  task: SubagentTaskProjectionSchema,
 });
 
 export const ChatTextDeltaPayloadSchema = z.object({
@@ -470,6 +485,8 @@ export interface WsEventMap {
   'session.revoked': z.infer<typeof SessionRevokedPayloadSchema>;
   'chat.run.started': z.infer<typeof ChatRunStartedPayloadSchema>;
   'chat.thinking.delta': z.infer<typeof ChatThinkingDeltaPayloadSchema>;
+  'chat.progress': z.infer<typeof ChatProgressPayloadSchema>;
+  'chat.subagent.updated': z.infer<typeof ChatSubagentUpdatedPayloadSchema>;
   'chat.text.delta': z.infer<typeof ChatTextDeltaPayloadSchema>;
   'chat.tool.started': z.infer<typeof ChatToolStartedPayloadSchema>;
   'chat.tool.approval.requested': z.infer<typeof ChatToolApprovalRequestedPayloadSchema>;

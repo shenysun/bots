@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ToolCallProjection } from '@bots/protocol';
+import type {
+  Options,
+  SDKMessage,
+  query as sdkQuery,
+} from '@anthropic-ai/claude-agent-sdk';
+import type {
+  SubagentTaskProjection,
+  ToolCallProjection,
+} from '@bots/protocol';
 import {
   COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS,
   COMPUTER_MCP_SERVER_NAME,
@@ -11,11 +18,18 @@ import {
   SELF_CONFIG_MCP_SERVER_NAME,
 } from '../mcp/self-config-mcp.js';
 import { summarizeToolCall } from '../transcript/projection.js';
+import {
+  BackgroundTaskTracker,
+  createSingleTurnPromptStream,
+  decideTurnSettlement,
+} from './background-task-tracker.js';
 import type {
   InferenceRunRequest,
   InferenceRunner,
   InferenceStreamEvent,
 } from './types.js';
+
+export type SdkQueryFn = typeof sdkQuery;
 
 export const BASE_HOST_DISALLOWED_TOOLS = [
   'Bash',
@@ -27,10 +41,11 @@ export const BASE_HOST_DISALLOWED_TOOLS = [
   'Grep',
   'NotebookEdit',
   'TodoWrite',
-  'Task',
   'KillShell',
   'BashOutput',
 ] as const;
+
+export const SUBAGENT_TOOLS = ['Agent', 'TaskStop', 'SendMessage'] as const;
 
 export const WEB_SEARCH_TOOLS = ['WebFetch', 'WebSearch'] as const;
 
@@ -55,6 +70,7 @@ export function computeAllowedTools(
   executionEnabled: boolean = false,
 ): string[] {
   return [
+    ...SUBAGENT_TOOLS,
     ...SELF_CONFIG_ALLOWED_MCP_TOOLS,
     ...COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
     ...(webSearchEnabled ? WEB_SEARCH_TOOLS : []),
@@ -66,6 +82,109 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function readOptionalString(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = record[key];
+  return typeof value === 'string' && value.trim().length > 0
+    ? value.trim()
+    : undefined;
+}
+
+function isSubagentMessage(msg: SDKMessage): boolean {
+  if (!('parent_tool_use_id' in msg)) {
+    return false;
+  }
+  return msg.parent_tool_use_id !== null && msg.parent_tool_use_id !== undefined;
+}
+
+function handleSystemMessage(
+  msg: SDKMessage,
+  tracker: BackgroundTaskTracker,
+  hasSeenResult: boolean,
+): {
+  readonly statusText?: string;
+  readonly task?: SubagentTaskProjection;
+  readonly shouldSettle?: boolean;
+} {
+  const record = msg as Record<string, unknown>;
+  const subtype = record.subtype;
+
+  if (subtype === 'task_started') {
+    const taskId = readOptionalString(record, 'task_id');
+    if (!taskId) return {};
+    const description = readOptionalString(record, 'description');
+    const tracked = tracker.onTaskStarted({
+      taskId,
+      description,
+      taskType: readOptionalString(record, 'task_type'),
+      ambient: record.ambient === true,
+    });
+    const task = tracked ? tracker.getTask(taskId) : undefined;
+    return {
+      ...(tracked && description ? { statusText: description } : {}),
+      ...(task ? { task } : {}),
+    };
+  }
+
+  if (subtype === 'task_updated') {
+    const taskId = readOptionalString(record, 'task_id');
+    if (!taskId) return {};
+    const patch = isRecord(record.patch) ? record.patch : {};
+    const description = readOptionalString(patch, 'description');
+    const changed = tracker.onTaskUpdated({
+      taskId,
+      isBackgrounded: patch.is_backgrounded === true,
+      status: readOptionalString(patch, 'status'),
+      description,
+      ambient: record.ambient === true || patch.ambient === true,
+    });
+    const task = tracker.getTask(taskId);
+    return {
+      ...(changed && description ? { statusText: description } : {}),
+      ...(task ? { task } : {}),
+    };
+  }
+
+  if (subtype === 'task_progress') {
+    const taskId = readOptionalString(record, 'task_id');
+    if (!taskId) return {};
+    const statusText = tracker.onTaskProgress({
+      taskId,
+      summary: readOptionalString(record, 'summary'),
+      description: readOptionalString(record, 'description'),
+    });
+    const task = tracker.getTask(taskId);
+    return {
+      ...(statusText ? { statusText } : {}),
+      ...(task ? { task } : {}),
+    };
+  }
+
+  if (subtype === 'task_notification') {
+    const taskId = readOptionalString(record, 'task_id');
+    if (!taskId) return {};
+    tracker.onTaskNotification({
+      taskId,
+      status: readOptionalString(record, 'status'),
+    });
+    const task = tracker.getTask(taskId);
+    return task ? { task } : {};
+  }
+
+  if (subtype === 'session_state_changed' && record.state === 'idle') {
+    const decision = decideTurnSettlement({
+      eventKind: 'session_idle',
+      hasActiveBackgroundTasks: tracker.hasActiveTasks(),
+      hasSeenResult,
+    });
+    return decision === 'settle' ? { shouldSettle: true } : {};
+  }
+
+  return {};
+}
+
 export class ClaudeSdkInferenceRunner implements InferenceRunner {
   constructor(
     private readonly sdkEnv: {
@@ -73,14 +192,23 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       anthropicAuthToken?: string;
       anthropicBaseUrl?: string;
     } = {},
+    private readonly queryFn?: SdkQueryFn,
   ) {}
 
   async *runTurn(
     request: InferenceRunRequest,
   ): AsyncIterable<InferenceStreamEvent> {
-    const sdk = await import('@anthropic-ai/claude-agent-sdk');
+    const runQuery =
+      this.queryFn ?? (await import('@anthropic-ai/claude-agent-sdk')).query;
     const abortController = new AbortController();
-    const onAbort = () => abortController.abort();
+    const promptStream = createSingleTurnPromptStream(
+      request.userMessage,
+      request.resumeSessionId ?? '',
+    );
+    const onAbort = () => {
+      promptStream.close();
+      abortController.abort();
+    };
     request.signal?.addEventListener('abort', onAbort, { once: true });
 
     const env: Record<string, string | undefined> = {
@@ -100,7 +228,10 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
     const options: Options = {
       model: request.model,
       systemPrompt: request.systemPrompt,
-      tools: request.bot.webSearchEnabled ? [...WEB_SEARCH_TOOLS] : [],
+      tools: [
+        ...SUBAGENT_TOOLS,
+        ...(request.bot.webSearchEnabled ? WEB_SEARCH_TOOLS : []),
+      ],
       disallowedTools: [...request.disallowedTools],
       allowedTools: [...request.allowedTools],
       mcpServers: {
@@ -110,6 +241,7 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       settingSources: [],
       permissionMode: 'dontAsk',
       includePartialMessages: true,
+      agentProgressSummaries: true,
       sessionStore: request.sessionStore,
       cwd: request.claudeConfigDir,
       env,
@@ -117,18 +249,25 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       ...(request.resumeSessionId ? { resume: request.resumeSessionId } : {}),
     };
 
-    const query = sdk.query({
-      prompt: request.userMessage,
+    const query = runQuery({
+      prompt: promptStream.iterable,
       options,
     });
 
+    const tracker = new BackgroundTaskTracker();
+    let hasSeenResult = false;
     let emittedSessionId = request.resumeSessionId;
     let accumulatedThinking = '';
     let accumulatedText = '';
+    let streamedTextInCurrentMessage = false;
     const toolCalls: ToolCallProjection[] = [];
 
     try {
       for await (const msg of query as AsyncIterable<SDKMessage>) {
+        if (isSubagentMessage(msg)) {
+          continue;
+        }
+
         if (
           'session_id' in msg &&
           typeof msg.session_id === 'string' &&
@@ -139,9 +278,38 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
           yield { type: 'session_id', sessionId: msg.session_id };
         }
 
+        if (msg.type === 'system') {
+          const outcome = handleSystemMessage(msg, tracker, hasSeenResult);
+          if (outcome.task) {
+            yield { type: 'subagent_updated', task: outcome.task };
+          }
+          if (outcome.statusText) {
+            yield { type: 'progress', statusText: outcome.statusText };
+          }
+          if (outcome.shouldSettle) {
+            promptStream.close();
+          }
+          continue;
+        }
+
+        if (msg.type === 'result') {
+          hasSeenResult = true;
+          const decision = decideTurnSettlement({
+            eventKind: 'result',
+            hasActiveBackgroundTasks: tracker.hasActiveTasks(),
+            hasSeenResult,
+          });
+          if (decision === 'settle') {
+            promptStream.close();
+          }
+          continue;
+        }
+
         if (msg.type === 'stream_event' && isRecord(msg.event)) {
           const event = msg.event;
-          if (
+          if (event.type === 'message_start') {
+            streamedTextInCurrentMessage = false;
+          } else if (
             event.type === 'content_block_delta' &&
             isRecord(event.delta)
           ) {
@@ -155,6 +323,7 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
               event.delta.type === 'text_delta' &&
               typeof event.delta.text === 'string'
             ) {
+              streamedTextInCurrentMessage = true;
               accumulatedText += event.delta.text;
               yield { type: 'text_delta', delta: event.delta.text };
             }
@@ -186,15 +355,21 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
           }
         } else if (msg.type === 'assistant' && isRecord(msg.message)) {
           const content = msg.message.content;
-          if (Array.isArray(content) && accumulatedText.length === 0) {
+          if (Array.isArray(content) && !streamedTextInCurrentMessage) {
             for (const block of content) {
               if (!isRecord(block)) continue;
-              if (block.type === 'text' && typeof block.text === 'string') {
-                accumulatedText += block.text;
-                yield { type: 'text_delta', delta: block.text };
+              if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 0) {
+                const separator =
+                  accumulatedText.length > 0 && !accumulatedText.endsWith('\n')
+                    ? '\n\n'
+                    : '';
+                const delta = separator + block.text;
+                accumulatedText += delta;
+                yield { type: 'text_delta', delta };
               }
             }
           }
+          streamedTextInCurrentMessage = false;
         }
       }
 
@@ -213,6 +388,7 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       };
     } finally {
       request.signal?.removeEventListener('abort', onAbort);
+      promptStream.close();
       query.close();
     }
   }

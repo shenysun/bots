@@ -67,6 +67,17 @@ function resolveEntryId(entry: SessionStoreEntry, index: number): string {
   return `entry-${index}`;
 }
 
+function isSubagentTranscriptEntry(entry: SessionStoreEntry): boolean {
+  const record = entry as Record<string, unknown>;
+  if (record.isSidechain === true) {
+    return true;
+  }
+  return (
+    record.parent_tool_use_id !== undefined &&
+    record.parent_tool_use_id !== null
+  );
+}
+
 /**
  * Projects raw SDK `SessionStoreEntry[]` transcript lines into UI-ready
  * `ChatMessageDto[]` without maintaining a redundant message body table.
@@ -78,7 +89,7 @@ export function projectTranscriptToMessages(
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
-    if (!entry || entry.isMeta === true) {
+    if (!entry || entry.isMeta === true || isSubagentTranscriptEntry(entry)) {
       continue;
     }
 

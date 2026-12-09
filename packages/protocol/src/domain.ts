@@ -163,6 +163,26 @@ export const ToolCallProjectionSchema = z.object({
 
 export type ToolCallProjection = z.infer<typeof ToolCallProjectionSchema>;
 
+export const SubagentTaskStatusSchema = z.enum([
+  'running',
+  'completed',
+  'failed',
+  'stopped',
+]);
+export type SubagentTaskStatus = z.infer<typeof SubagentTaskStatusSchema>;
+
+export const SubagentTaskProjectionSchema = z.object({
+  taskId: z.string().min(1),
+  title: z.string(),
+  summary: z.string().optional(),
+  status: SubagentTaskStatusSchema,
+  startedAt: z.string(),
+  completedAt: z.string().optional(),
+});
+export type SubagentTaskProjection = z.infer<
+  typeof SubagentTaskProjectionSchema
+>;
+
 export const ChatMessageRoleSchema = z.enum(['user', 'assistant']);
 export type ChatMessageRole = z.infer<typeof ChatMessageRoleSchema>;
 

@@ -2,6 +2,7 @@ import type {
   ChatMessageDto,
   ChatRunEventName,
   ChatRunSnapshot,
+  SubagentTaskProjection,
   ToolCallProjection,
   WsEventMap,
 } from '@bots/protocol';
@@ -18,8 +19,10 @@ export interface ActiveSessionRun {
   lastSeq: number;
   status: 'thinking' | 'streaming';
   thinking: string;
+  statusText?: string;
   content: string;
   toolCalls: ToolCallProjection[];
+  subagents: SubagentTaskProjection[];
 }
 
 /** The per-Session state that run events are folded into. */
@@ -141,8 +144,12 @@ export function activeRunFromSnapshot(
     lastSeq: snapshot.seq,
     status: snapshot.status,
     thinking: snapshot.thinking,
+    ...(snapshot.statusText !== undefined
+      ? { statusText: snapshot.statusText }
+      : {}),
     content: snapshot.content,
     toolCalls: snapshot.toolCalls.map((tool) => ({ ...tool })),
+    subagents: (snapshot.subagents ?? []).map((task) => ({ ...task })),
   };
 }
 
@@ -224,6 +231,7 @@ export const runStarted: RunReducer<'chat.run.started'> = (
     thinking: '',
     content: '',
     toolCalls: [],
+    subagents: [],
   };
   return {
     state: {
@@ -260,16 +268,49 @@ export const thinkingDelta: RunReducer<'chat.thinking.delta'> = (
     thinking: run.thinking + payload.delta,
   }));
 
-export const textDelta: RunReducer<'chat.text.delta'> = (
+export const runProgress: RunReducer<'chat.progress'> = (
   state,
   payload,
   seq,
 ) =>
   streamed(state, payload, seq, (run) => ({
     ...run,
-    status: 'streaming',
-    content: run.content + payload.delta,
+    statusText: payload.statusText,
   }));
+
+export const subagentUpdated: RunReducer<'chat.subagent.updated'> = (
+  state,
+  payload,
+  seq,
+) =>
+  streamed(state, payload, seq, (run) => {
+    const exists = run.subagents.some(
+      (item) => item.taskId === payload.task.taskId,
+    );
+    const subagents = exists
+      ? run.subagents.map((item) =>
+          item.taskId === payload.task.taskId ? { ...payload.task } : item,
+        )
+      : [...run.subagents, { ...payload.task }];
+    return {
+      ...run,
+      subagents,
+    };
+  });
+
+export const textDelta: RunReducer<'chat.text.delta'> = (
+  state,
+  payload,
+  seq,
+) =>
+  streamed(state, payload, seq, (run) => {
+    const { statusText: _cleared, ...rest } = run;
+    return {
+      ...rest,
+      status: 'streaming',
+      content: run.content + payload.delta,
+    };
+  });
 
 export const toolStarted: RunReducer<'chat.tool.started'> = (
   state,
@@ -444,6 +485,7 @@ export const relayStep: RunReducer<'chat.relay.step'> = (
       const nextMessages = hasReply(payload.completedMessage)
         ? appendOnce(messages, payload.completedMessage)
         : messages;
+      const { statusText: _cleared, ...runRest } = run;
       return {
         state: {
           messagesBySessionId: withEntry(
@@ -455,13 +497,14 @@ export const relayStep: RunReducer<'chat.relay.step'> = (
             state.activeRunBySessionId,
             sessionId,
             {
-              ...run,
+              ...runRest,
               botId: payload.nextBotId,
               lastSeq: seq ?? run.lastSeq,
               status: 'thinking',
               thinking: '',
               content: '',
               toolCalls: [],
+              subagents: [],
             },
           ),
         },

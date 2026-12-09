@@ -4,6 +4,7 @@ import type {
   ChatMessageDto,
   ExecutionApprovalCategory,
   ExecutionApprovalOutcome,
+  SubagentTaskProjection,
 } from '@bots/protocol';
 import type { ComputerToolDispatcher } from '../mcp/computer-mcp.js';
 import type { SelfConfigToolDispatcher } from '../mcp/self-config-mcp.js';
@@ -12,6 +13,8 @@ import type { BotsSessionStore } from '../transcript/session-store.js';
 export type InferenceStreamEvent =
   | { type: 'session_id'; sessionId: string }
   | { type: 'thinking_delta'; delta: string }
+  | { type: 'progress'; statusText: string }
+  | { type: 'subagent_updated'; task: SubagentTaskProjection }
   | { type: 'text_delta'; delta: string }
   | {
       type: 'tool_started';

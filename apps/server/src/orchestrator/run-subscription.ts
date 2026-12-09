@@ -113,8 +113,14 @@ function toRunSnapshot(run: ActiveRun): ChatRunSnapshot {
     userMessage: run.userMessage,
     status: run.projection.content.length > 0 ? 'streaming' : 'thinking',
     thinking: run.projection.thinking,
+    ...(run.projection.statusText !== undefined
+      ? { statusText: run.projection.statusText }
+      : {}),
     content: run.projection.content,
     toolCalls: [...run.projection.toolCalls],
+    ...(run.projection.subagents.length > 0
+      ? { subagents: [...run.projection.subagents] }
+      : {}),
     seq: Math.max(1, run.buffer.lastSeq),
   };
 }

@@ -1,4 +1,9 @@
-import type { BotDto, ChatMessageDto, ToolCallProjection } from '@bots/protocol';
+import type {
+  BotDto,
+  ChatMessageDto,
+  SubagentTaskProjection,
+  ToolCallProjection,
+} from '@bots/protocol';
 import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -49,15 +54,31 @@ export type StreamOutcome =
 /** Everything a run has generated so far, rebuilt from its stream events. */
 export interface RunProjection {
   readonly thinking: string;
+  readonly statusText?: string;
   readonly content: string;
   readonly toolCalls: readonly ToolCallProjection[];
+  readonly subagents: readonly SubagentTaskProjection[];
 }
 
 export const EMPTY_RUN_PROJECTION: RunProjection = {
   thinking: '',
   content: '',
   toolCalls: [],
+  subagents: [],
 };
+
+function upsertSubagent(
+  subagents: readonly SubagentTaskProjection[],
+  task: SubagentTaskProjection,
+): SubagentTaskProjection[] {
+  const exists = subagents.some((item) => item.taskId === task.taskId);
+  if (exists) {
+    return subagents.map((item) =>
+      item.taskId === task.taskId ? task : item,
+    );
+  }
+  return [...subagents, task];
+}
 
 /**
  * Folds one stream event into the run's state; `session_id` and `completed`
@@ -70,8 +91,17 @@ export function applyRunEvent(
   switch (event.type) {
     case 'thinking_delta':
       return { ...projection, thinking: projection.thinking + event.delta };
-    case 'text_delta':
-      return { ...projection, content: projection.content + event.delta };
+    case 'progress':
+      return { ...projection, statusText: event.statusText };
+    case 'subagent_updated':
+      return {
+        ...projection,
+        subagents: upsertSubagent(projection.subagents, event.task),
+      };
+    case 'text_delta': {
+      const { statusText: _cleared, ...rest } = projection;
+      return { ...rest, content: projection.content + event.delta };
+    }
     case 'tool_started':
       return {
         ...projection,
@@ -119,6 +149,16 @@ export function toRunEnvelope(
       return {
         event: 'chat.thinking.delta',
         payload: { sessionId, runId, delta: event.delta },
+      };
+    case 'progress':
+      return {
+        event: 'chat.progress',
+        payload: { sessionId, runId, statusText: event.statusText },
+      };
+    case 'subagent_updated':
+      return {
+        event: 'chat.subagent.updated',
+        payload: { sessionId, runId, task: event.task },
       };
     case 'text_delta':
       return {
