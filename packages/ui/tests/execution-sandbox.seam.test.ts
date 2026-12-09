@@ -236,7 +236,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
 
     const targetBox = wrapper.get('[data-testid="profile-drawer-execution-target"]');
     expect(targetBox.text()).toContain('Personal Cloud Sandbox');
-    expect(targetBox.text()).toContain('Uninitialized');
+    expect(targetBox.text()).toContain('待启动');
 
     // Simulate WS push when sandbox lazily provisions
     const socket = channel.getSocket()!;
@@ -251,7 +251,7 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
 
     expect(
       wrapper.get('[data-testid="profile-drawer-execution-target"]').text(),
-    ).toContain('Ready');
+    ).toContain('就绪');
 
     // Simulate a multi-step sandbox tool execution turn in chat
     socket.emitEvent('chat.run.started', {
@@ -329,18 +329,15 @@ describe('Execution Sandbox & Tool Capsule Secondary Seam', () => {
     });
     await flushPromises();
 
-    // Collapsed by default, shows single-line summary
-    const toggle = wrapper.get('[data-testid="tool-capsule-toggle"]');
-    expect(toggle.text()).toContain('2 tool steps completed');
+    // Chat hides tool call details and only shows the assistant's final result
+    expect(wrapper.find('[data-testid="tool-capsule"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="tool-capsule-toggle"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="tool-capsule-details"]').exists()).toBe(false);
-
-    // Click to expand and verify details
-    await toggle.trigger('click');
-    await flushPromises();
-    const details = wrapper.get('[data-testid="tool-capsule-details"]');
-    expect(details.text()).toContain('write_file: FILE_WRITTEN');
-    expect(details.text()).toContain('shell: SHELL_OK');
-    expect(details.text()).toContain('hello.txt');
+    const assistantMsg = wrapper.get('[data-testid="assistant-message"]');
+    expect(assistantMsg.text()).toContain('File written and pwd checked.');
+    expect(assistantMsg.text()).not.toContain('write_file: FILE_WRITTEN');
+    expect(assistantMsg.text()).not.toContain('shell: SHELL_OK');
+    expect(assistantMsg.text()).not.toContain('hello.txt');
 
     wrapper.unmount();
   });

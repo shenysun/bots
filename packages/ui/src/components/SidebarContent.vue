@@ -6,6 +6,7 @@ import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import {
   formatBotStateLabel,
+  formatWsStatusLabel,
   type BotVisualState,
 } from '../utils/botVisualState.js';
 
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   createGroup: [];
   editGroup: [group: GroupDto];
+  openSettings: [];
   logout: [];
   closeDrawer: [];
 }>();
@@ -99,6 +101,15 @@ const filteredSessions = computed<FlatSessionItem[]>(() => {
   return items;
 });
 
+const hasActiveFilter = computed(
+  () => normalizedQuery.value.length > 0 || activeFilter.value !== 'all',
+);
+
+function resetFilters(): void {
+  searchQuery.value = '';
+  activeFilter.value = 'all';
+}
+
 const userInitial = computed(() => {
   const source =
     props.user.displayName?.trim() || props.user.email?.trim() || 'U';
@@ -128,6 +139,8 @@ function stateBadgeClass(state: BotVisualState): string {
     case 'working':
     case 'thinking':
       return 'bg-accent-soft text-accent';
+    case 'done':
+      return 'bg-ok-soft text-ok-foreground';
     case 'error':
       return 'bg-danger-soft text-danger-foreground';
     default:
@@ -155,8 +168,8 @@ function stateBadgeClass(state: BotVisualState): string {
           type="button"
           data-testid="create-group-btn"
           title="新建群组"
-          aria-label="Create group"
-          class="w-8 h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
+          aria-label="新建群组"
+          class="w-11 h-11 md:w-8 md:h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
           @click="emit('createGroup')"
         >
           <svg
@@ -177,8 +190,8 @@ function stateBadgeClass(state: BotVisualState): string {
           v-if="props.showCloseButton"
           type="button"
           data-testid="mobile-drawer-close"
-          aria-label="Close navigation"
-          class="w-8 h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
+          aria-label="关闭导航栏"
+          class="w-11 h-11 md:w-8 md:h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
           @click="emit('closeDrawer')"
         >
           <svg
@@ -216,11 +229,30 @@ function stateBadgeClass(state: BotVisualState): string {
         </svg>
         <input
           v-model="searchQuery"
+          data-testid="sidebar-search-input"
           type="search"
           placeholder="搜索 Bot 或群组…"
-          aria-label="Search bots and groups"
+          aria-label="搜索 Bot 或群组"
           class="w-full min-w-0 bg-transparent text-xs text-ink placeholder:text-ink-muted focus:outline-none"
         />
+        <button
+          v-if="searchQuery.length > 0"
+          type="button"
+          data-testid="sidebar-search-clear-btn"
+          aria-label="清空搜索"
+          class="w-5 h-5 rounded-pill inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-ink/[0.08] transition-colors shrink-0"
+          @click="searchQuery = ''"
+        >
+          <svg
+            class="w-3 h-3"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
       </label>
 
       <div v-if="props.groups.length > 0" class="flex items-center gap-1.5 px-0.5">
@@ -260,13 +292,25 @@ function stateBadgeClass(state: BotVisualState): string {
         <div
           class="px-2 text-[11px] font-medium uppercase tracking-wider text-ink-muted"
         >
-          Chats
+          会话
         </div>
         <div
           v-if="filteredSessions.length === 0"
-          class="px-2 py-2 text-xs text-ink-muted"
+          data-testid="sidebar-empty-state"
+          class="px-2 py-4 space-y-2.5 text-center rounded-item bg-ink/[0.025] border border-hairline"
         >
-          No matching chats
+          <p class="text-xs text-ink-muted">
+            {{ hasActiveFilter ? '未找到匹配的会话' : '暂无会话' }}
+          </p>
+          <button
+            v-if="hasActiveFilter"
+            type="button"
+            data-testid="sidebar-reset-filter-btn"
+            class="inline-flex items-center justify-center rounded-pill bg-accent-soft px-3 py-1 text-[11px] font-medium text-accent hover:opacity-85 transition-opacity"
+            @click="resetFilters"
+          >
+            清空筛选
+          </button>
         </div>
         <div v-else class="space-y-1">
           <template v-for="item in filteredSessions" :key="item.id">
@@ -275,7 +319,7 @@ function stateBadgeClass(state: BotVisualState): string {
               v-if="item.kind === 'bot'"
               type="button"
               data-testid="bot-item"
-              class="w-full flex items-center justify-between gap-2 rounded-item px-2.5 py-2 text-left text-sm transition-all duration-200 ease-liquid"
+              class="liquid-interactive w-full flex items-center justify-between gap-2 rounded-item px-2.5 py-2 text-left text-sm transition-[background-color,color,box-shadow] duration-200 ease-liquid"
               :class="
                 item.id === props.selectedSessionId
                   ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm ring-1 ring-inset ring-white/40 dark:ring-white/10'
@@ -306,7 +350,7 @@ function stateBadgeClass(state: BotVisualState): string {
                   v-if="item.bot.isDefault"
                   class="rounded-pill bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent"
                 >
-                  Main
+                  主 Bot
                 </span>
               </div>
             </button>
@@ -319,7 +363,7 @@ function stateBadgeClass(state: BotVisualState): string {
               <button
                 type="button"
                 data-testid="group-item"
-                class="w-full flex items-center justify-between gap-2 rounded-item px-2.5 py-2 text-left text-sm transition-all duration-200 ease-liquid"
+                class="liquid-interactive w-full flex items-center justify-between gap-2 rounded-item pl-2.5 pr-12 md:pr-2.5 py-2 text-left text-sm transition-[background-color,color,box-shadow] duration-200 ease-liquid"
                 :class="
                   item.id === props.selectedSessionId
                     ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm ring-1 ring-inset ring-white/40 dark:ring-white/10'
@@ -348,7 +392,7 @@ function stateBadgeClass(state: BotVisualState): string {
                     {{ formatBotStateLabel(sessionStateOf(item.group.id)) }}
                   </span>
                   <span
-                    class="rounded-pill bg-ink/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-ink-muted group-hover/row:hidden"
+                    class="hidden md:inline-flex [@media(hover:none)]:hidden md:group-hover/row:hidden md:group-focus-within/row:hidden rounded-pill bg-ink/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-ink-muted"
                   >
                     {{ item.members.length }}
                   </span>
@@ -358,8 +402,8 @@ function stateBadgeClass(state: BotVisualState): string {
                 type="button"
                 data-testid="edit-group-btn"
                 title="编辑群组"
-                aria-label="Edit group"
-                class="hidden group-hover/row:inline-flex absolute right-2 w-6 h-6 rounded-pill items-center justify-center text-ink-muted hover:text-ink hover:bg-ink/[0.08] transition-colors"
+                aria-label="编辑群组"
+                class="inline-flex absolute right-1 md:right-2 w-11 h-11 md:w-7 md:h-7 rounded-pill items-center justify-center text-ink-muted hover:text-ink hover:bg-ink/[0.08] transition-all md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100 md:focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                 @click.stop="emit('editGroup', item.group)"
               >
                 <svg
@@ -386,7 +430,14 @@ function stateBadgeClass(state: BotVisualState): string {
     <div
       class="border-t border-hairline px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2.5 shrink-0"
     >
-      <div class="flex items-center justify-between gap-2 px-1">
+      <button
+        type="button"
+        data-testid="open-settings-drawer-btn"
+        aria-label="打开账号与设备设置"
+        title="账号、桌面宿主与外观设置"
+        class="liquid-interactive w-full min-h-[44px] flex items-center justify-between gap-2 rounded-item px-2 py-1.5 text-left hover:bg-[var(--glass-item-hover)] transition-colors duration-200 ease-liquid"
+        @click="emit('openSettings')"
+      >
         <div class="flex items-center gap-2.5 min-w-0">
           <span
             class="w-7 h-7 rounded-pill bg-accent-soft text-accent text-xs font-semibold flex items-center justify-center shrink-0"
@@ -403,26 +454,43 @@ function stateBadgeClass(state: BotVisualState): string {
           </div>
         </div>
         <div
+          role="status"
+          aria-live="polite"
           class="flex items-center gap-1.5 shrink-0"
-          :title="`WS: ${props.wsStatus}`"
+          :title="`实时连接：${formatWsStatusLabel(props.wsStatus)}`"
         >
           <span
             class="w-2 h-2 rounded-pill"
             :class="statusDotClass(props.wsStatus)"
           />
-          <span class="text-[10px] text-ink-secondary capitalize">
-            {{ props.wsStatus }}
+          <span class="text-[10px] text-ink-secondary">
+            {{ formatWsStatusLabel(props.wsStatus) }}
           </span>
+          <svg
+            class="w-3.5 h-3.5 text-ink-muted shrink-0"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            aria-hidden="true"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M10.325 4.317a1.724 1.724 0 0 1 3.35 0 1.724 1.724 0 0 0 2.573 1.066 1.724 1.724 0 0 1 2.37 2.37 1.724 1.724 0 0 0 1.065 2.572 1.724 1.724 0 0 1 0 3.35 1.724 1.724 0 0 0-1.066 2.573 1.724 1.724 0 0 1-2.37 2.37 1.724 1.724 0 0 0-2.572 1.065 1.724 1.724 0 0 1-3.35 0 1.724 1.724 0 0 0-2.573-1.066 1.724 1.724 0 0 1-2.37-2.37 1.724 1.724 0 0 0-1.065-2.572 1.724 1.724 0 0 1 0-3.35 1.724 1.724 0 0 0 1.066-2.573 1.724 1.724 0 0 1 2.37-2.37c.996.608 2.296.07 2.572-1.065Z"
+            />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
         </div>
-      </div>
+      </button>
 
       <button
         type="button"
         data-testid="logout-btn"
-        class="w-full rounded-control border border-hairline bg-ink/[0.035] py-1.5 text-xs font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
+        class="w-full min-h-[44px] md:min-h-0 rounded-control border border-hairline bg-ink/[0.035] py-1.5 text-xs font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
         @click="emit('logout')"
       >
-        Sign Out
+        退出登录
       </button>
     </div>
   </div>

@@ -1,60 +1,83 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type {
   BotDto,
-  DesktopHostDto,
   ExecutionTargetStatus,
+  GroupDto,
   TargetPreference,
 } from '@bots/protocol';
-import {
-  useTheme,
-  type GlassVariant,
-  type ThemeMode,
-} from '../composables/useTheme.js';
+import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import BotAvatar from './BotAvatar.vue';
+import GroupAvatar from './GroupAvatar.vue';
+
+const COLLAPSE_CHAR_LIMIT = 220;
+const COLLAPSE_LINE_LIMIT = 4;
 
 const props = withDefaults(
   defineProps<{
     bot: BotDto | null;
+    group?: GroupDto | null;
+    groupMembers?: readonly BotDto[];
     open: boolean;
     executionTargetStatus: ExecutionTargetStatus;
-    machines?: readonly DesktopHostDto[];
-    machineError?: string | null;
   }>(),
   {
-    machines: () => [],
-    machineError: null,
+    group: null,
+    groupMembers: () => [],
   },
 );
 
 const emit = defineEmits<{
   close: [];
-  toggleMachineRemoteUse: [machineId: string, enabled: boolean];
-  removeMachine: [machineId: string];
+  editGroup: [group: GroupDto];
+  selectSession: [sessionId: string];
 }>();
 
-const { mode, variant, setMode, setVariant } = useTheme();
+const drawerRef = ref<HTMLElement | null>(null);
+const isPromptExpanded = ref(false);
+const isMemoryExpanded = ref(false);
 
-const THEME_MODES: readonly { readonly id: ThemeMode; readonly label: string }[] = [
-  { id: 'light', label: '亮色' },
-  { id: 'dark', label: '暗色' },
-  { id: 'system', label: '系统' },
-];
+const isGroupMode = computed(() => Boolean(props.group));
+const isDrawerOpen = computed(
+  () => props.open && Boolean(props.group || props.bot),
+);
 
-const GLASS_VARIANTS: readonly { readonly id: GlassVariant; readonly label: string }[] = [
-  { id: 'warm-jade', label: '暖玉' },
-  { id: 'crystal', label: '冰晶' },
-  { id: 'mercury', label: '水银' },
-];
+useDialogFocusTrap({
+  containerRef: drawerRef,
+  isOpen: isDrawerOpen,
+  onClose: () => emit('close'),
+});
+
+watch(
+  () => [props.bot?.id, props.group?.id, props.open],
+  () => {
+    isPromptExpanded.value = false;
+    isMemoryExpanded.value = false;
+  },
+);
+
+function isLongText(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length > COLLAPSE_CHAR_LIMIT) return true;
+  return trimmed.split('\n').length > COLLAPSE_LINE_LIMIT;
+}
+
+const isSystemPromptLong = computed(() =>
+  props.bot ? isLongText(props.bot.systemPrompt) : false,
+);
+
+const isMemoryNotesLong = computed(() =>
+  props.bot ? isLongText(props.bot.memoryNotes) : false,
+);
 
 function formatTargetPreference(pref: TargetPreference): string {
   switch (pref) {
     case 'auto':
-      return 'Auto';
+      return '自动选择';
     case 'cloud_only':
-      return 'Cloud Only';
+      return '仅云端';
     case 'prefer_desktop':
-      return 'Prefer Desktop';
+      return '优先桌面';
   }
 }
 
@@ -80,51 +103,59 @@ const targetStatusDotClass = computed(() => {
 const targetStatusLabel = computed(() => {
   switch (props.executionTargetStatus.status) {
     case 'ready':
-      return 'Ready';
+      return '就绪';
     case 'connected':
-      return 'Connected';
+      return '已连接';
     case 'sleeping':
-      return 'Sleeping';
+      return '休眠中';
     case 'waking':
-      return 'Waking…';
+      return '唤醒中…';
     case 'recreating':
-      return 'Recreating…';
+      return '重建中…';
     case 'offline':
-      return 'Offline';
+      return '已离线';
     case 'unavailable':
-      return 'Unavailable';
+      return '暂不可用';
     default:
-      return 'Uninitialized';
+      return '待启动';
   }
 });
 </script>
 
 <template>
-  <!-- Mobile Backdrop -->
-  <div
-    v-if="props.open"
-    data-testid="profile-drawer-backdrop"
-    class="fixed inset-0 z-40 bg-black/35 backdrop-blur-xs lg:hidden"
-    @click="emit('close')"
-  />
+  <!-- Mobile / Tablet Backdrop -->
+  <Transition name="bots-backdrop">
+    <div
+      v-if="isDrawerOpen"
+      data-testid="profile-drawer-backdrop"
+      class="fixed inset-0 z-40 bg-black/35 backdrop-blur-xs lg:hidden"
+      @click="emit('close')"
+    />
+  </Transition>
 
-  <aside
-    v-if="props.open && props.bot"
-    data-testid="profile-drawer"
-    class="fixed inset-y-2.5 right-2.5 z-50 w-[340px] max-w-[calc(100vw-1.25rem)] liquid-glass-strong rounded-sheet overflow-hidden flex flex-col text-ink lg:static lg:z-20 lg:my-3.5 lg:mr-3.5 lg:w-[340px] lg:shrink-0 lg:liquid-glass pt-[env(safe-area-inset-top)] lg:pt-0"
-  >
+  <Transition name="bots-drawer-right">
+    <aside
+      v-if="isDrawerOpen"
+      ref="drawerRef"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="isGroupMode ? '群组上下文' : 'Bot 名片'"
+      tabindex="-1"
+      data-testid="profile-drawer"
+      class="fixed inset-y-2.5 right-2.5 z-50 w-[340px] max-w-[calc(100vw-1.25rem)] liquid-glass-strong rounded-sheet overflow-hidden flex flex-col text-ink lg:static lg:z-20 lg:my-3.5 lg:mr-3.5 lg:w-[340px] lg:shrink-0 lg:liquid-glass pt-[env(safe-area-inset-top)] lg:pt-0 focus:outline-none"
+    >
     <!-- Header -->
     <div
       class="flex items-center justify-between px-4 h-14 border-b border-hairline shrink-0"
     >
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-        Bot Profile
+      <span class="text-xs font-semibold tracking-wide text-ink-muted">
+        {{ isGroupMode ? '群组上下文' : 'Bot 名片' }}
       </span>
       <button
         type="button"
         data-testid="close-profile-drawer-btn"
-        aria-label="Close profile drawer"
-        class="w-8 h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
+        :aria-label="isGroupMode ? '关闭群组上下文' : '关闭 Bot 名片'"
+        class="w-11 h-11 md:w-8 md:h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
         @click="emit('close')"
       >
         <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -133,8 +164,106 @@ const targetStatusLabel = computed(() => {
       </button>
     </div>
 
-    <!-- Read-only Profile & Bridge Content -->
-    <div class="flex-1 overflow-y-auto px-4 py-5 space-y-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+    <!-- Group Context Body -->
+    <div
+      v-if="props.group"
+      data-testid="group-context-body"
+      class="flex-1 overflow-y-auto px-4 py-5 space-y-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+    >
+      <!-- Group Identity -->
+      <section class="flex items-start gap-3">
+        <GroupAvatar
+          :name="props.group.name"
+          :members="props.groupMembers"
+          size="lg"
+        />
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h3
+              data-testid="group-drawer-name"
+              class="text-sm font-semibold text-ink truncate"
+            >
+              {{ props.group.name }}
+            </h3>
+            <span class="rounded-pill bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
+              {{ props.groupMembers.length }} 位成员
+            </span>
+          </div>
+          <p
+            data-testid="group-drawer-description"
+            class="text-xs text-ink-secondary leading-relaxed"
+          >
+            {{ props.group.description || '多 Bot 协作讨论组，支持 @提及 指定发言或自动路由协同。' }}
+          </p>
+        </div>
+      </section>
+
+      <!-- Group Routing Note -->
+      <section class="space-y-2" data-testid="group-drawer-routing-note">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+          发言路由规则
+        </div>
+        <div class="rounded-item border border-hairline bg-code p-3 text-xs text-ink-secondary leading-relaxed space-y-1.5">
+          <p>
+            <strong class="font-medium text-ink">无 @ 自动路由：</strong>未指定成员时，系统会根据问题语境自动调度最合适的成员回复。
+          </p>
+          <p>
+            <strong class="font-medium text-ink">定向协作：</strong>点击输入框上方 <span class="font-mono text-ink">@全员</span> 或成员胶囊即可指定单人或全体接力回答。
+          </p>
+        </div>
+      </section>
+
+      <!-- Group Members List -->
+      <section class="space-y-2" data-testid="group-drawer-members">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+          群组成员
+        </div>
+        <div class="space-y-1.5">
+          <button
+            v-for="member in props.groupMembers"
+            :key="member.id"
+            type="button"
+            :data-testid="`group-drawer-member-${member.id}`"
+            class="w-full flex items-center gap-2.5 rounded-item border border-hairline bg-code px-3 py-2 text-left hover:bg-[var(--glass-item-hover)] transition-colors duration-150 ease-liquid"
+            @click="emit('selectSession', member.id)"
+          >
+            <BotAvatar :bot-id="member.id" :name="member.name" size="sm" />
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-medium text-ink truncate">{{ member.name }}</span>
+                <span
+                  v-if="member.isDefault"
+                  class="rounded-pill bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent shrink-0"
+                >
+                  主 Bot
+                </span>
+              </div>
+              <div class="text-[11px] text-ink-secondary truncate">
+                {{ member.description || '专项 Bot' }}
+              </div>
+            </div>
+          </button>
+        </div>
+      </section>
+
+      <!-- Edit Group Action -->
+      <section class="pt-2 border-t border-hairline">
+        <button
+          type="button"
+          data-testid="group-drawer-edit-btn"
+          class="w-full min-h-[44px] md:min-h-0 rounded-pill bg-accent text-accent-foreground px-4 py-2 text-xs font-medium shadow-glass-sm hover:opacity-92 transition-all duration-200 ease-liquid active:scale-[0.98]"
+          @click="emit('editGroup', props.group)"
+        >
+          编辑群组与成员
+        </button>
+      </section>
+    </div>
+
+    <!-- Single Bot Profile Body -->
+    <div
+      v-else-if="props.bot"
+      class="flex-1 overflow-y-auto px-4 py-5 space-y-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+    >
       <!-- Identity -->
       <section class="flex items-start gap-3">
         <div
@@ -159,14 +288,14 @@ const targetStatusLabel = computed(() => {
               data-testid="profile-drawer-role"
               class="rounded-pill bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent"
             >
-              {{ props.bot.isDefault ? 'Main Bot' : 'Specialist' }}
+              {{ props.bot.isDefault ? '主 Bot' : '专项 Bot' }}
             </span>
           </div>
           <p
             data-testid="profile-drawer-description"
             class="text-xs text-ink-secondary leading-relaxed"
           >
-            {{ props.bot.description || 'No description set.' }}
+            {{ props.bot.description || '暂未设置简介。' }}
           </p>
         </div>
       </section>
@@ -174,7 +303,7 @@ const targetStatusLabel = computed(() => {
       <!-- Capabilities -->
       <section class="space-y-2" data-testid="profile-drawer-capabilities">
         <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-          Capabilities
+          能力配置
         </div>
         <div class="flex flex-wrap gap-1.5">
           <span
@@ -186,7 +315,7 @@ const targetStatusLabel = computed(() => {
                 : 'bg-ink/[0.05] text-ink-secondary'
             "
           >
-            Remote Execution: {{ props.bot.executionEnabled ? 'On' : 'Off' }}
+            远程执行：{{ props.bot.executionEnabled ? '开启' : '关闭' }}
           </span>
           <span
             data-testid="capability-web-search"
@@ -197,52 +326,21 @@ const targetStatusLabel = computed(() => {
                 : 'bg-ink/[0.05] text-ink-secondary'
             "
           >
-            Web Search: {{ props.bot.webSearchEnabled ? 'On' : 'Off' }}
+            联网搜索：{{ props.bot.webSearchEnabled ? '开启' : '关闭' }}
           </span>
           <span
             data-testid="capability-target-preference"
             class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-ink/[0.03] px-2.5 py-1 text-[11px] font-medium text-ink-secondary"
           >
-            Target: {{ formatTargetPreference(props.bot.targetPreference) }}
+            运行环境：{{ formatTargetPreference(props.bot.targetPreference) }}
           </span>
-        </div>
-      </section>
-
-      <!-- Persona / System Prompt -->
-      <section class="space-y-2">
-        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-          Persona Instructions
-        </div>
-        <div
-          data-testid="profile-drawer-system-prompt"
-          class="rounded-item border border-hairline bg-code p-3 text-xs text-ink-secondary leading-relaxed whitespace-pre-wrap"
-        >
-          {{ props.bot.systemPrompt }}
-        </div>
-      </section>
-
-      <!-- Memory Notes -->
-      <section class="space-y-2">
-        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-          Memory Notes
-        </div>
-        <div
-          data-testid="profile-drawer-memory-notes"
-          class="rounded-item border border-hairline bg-code p-3 text-xs leading-relaxed whitespace-pre-wrap"
-          :class="props.bot.memoryNotes.trim() ? 'text-ink-secondary' : 'text-ink-muted italic'"
-        >
-          {{
-            props.bot.memoryNotes.trim()
-              ? props.bot.memoryNotes
-              : 'No memory notes yet. Ask in chat to remember preferences.'
-          }}
         </div>
       </section>
 
       <!-- Execution Target Status Slot -->
       <section class="space-y-2">
         <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-          Execution Target
+          执行环境
         </div>
         <div
           data-testid="profile-drawer-execution-target"
@@ -262,132 +360,65 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
-      <!-- Desktop Machines -->
-      <section class="space-y-2" data-testid="profile-drawer-machines">
-        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-          Desktop Machines
-        </div>
-        <div
-          v-if="props.machineError"
-          data-testid="profile-drawer-machines-error"
-          class="rounded-item bg-danger-soft px-3 py-2 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
-        >
-          {{ props.machineError }}
-        </div>
-        <div
-          v-if="props.machines.length === 0"
-          data-testid="profile-drawer-machines-empty"
-          class="rounded-item border border-hairline bg-code p-3 text-xs text-ink-muted italic"
-        >
-          No desktop machines registered.
-        </div>
-        <div v-else class="space-y-2">
-          <div
-            v-for="machine in props.machines"
-            :key="machine.machineId"
-            :data-testid="`machine-card-${machine.machineId}`"
-            class="rounded-item border border-hairline bg-code p-3 space-y-2.5"
-          >
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5">
-                  <span
-                    class="w-2 h-2 rounded-pill shrink-0"
-                    :class="machine.online ? 'bg-ok shadow-[0_0_6px_var(--ok)]' : 'bg-ink-muted'"
-                  />
-                  <span
-                    :data-testid="`machine-label-${machine.machineId}`"
-                    class="text-xs font-medium text-ink truncate"
-                  >
-                    {{ machine.label }}
-                  </span>
-                </div>
-                <div class="text-[11px] text-ink-muted mt-0.5 font-mono">
-                  {{ machine.platform }} · {{ machine.arch }} ·
-                  {{ machine.online ? 'Online' : 'Offline' }}
-                </div>
-              </div>
-              <button
-                type="button"
-                :disabled="machine.online"
-                :title="
-                  machine.online
-                    ? 'Quit or sign out on this desktop host before removing it'
-                    : 'Remove desktop machine'
-                "
-                :data-testid="`machine-remove-${machine.machineId}`"
-                class="rounded-pill px-2.5 py-0.5 text-[11px] transition-colors"
-                :class="
-                  machine.online
-                    ? 'text-ink-muted cursor-not-allowed opacity-45'
-                    : 'text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground'
-                "
-                @click="emit('removeMachine', machine.machineId)"
-              >
-                Remove
-              </button>
-            </div>
-            <div class="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
-              <span class="text-xs text-ink-secondary">Allow Remote Use</span>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="machine.remoteUseEnabled"
-                :data-testid="`machine-remote-use-toggle-${machine.machineId}`"
-                class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-pill border-2 border-transparent transition-colors duration-200 ease-liquid"
-                :class="machine.remoteUseEnabled ? 'bg-ok' : 'bg-ink/20'"
-                @click="emit('toggleMachineRemoteUse', machine.machineId, !machine.remoteUseEnabled)"
-              >
-                <span
-                  class="pointer-events-none inline-block h-4 w-4 transform rounded-pill bg-white shadow-xs transition duration-200 ease-spring"
-                  :class="machine.remoteUseEnabled ? 'translate-x-4' : 'translate-x-0'"
-                />
-              </button>
-            </div>
+      <!-- Persona / System Prompt (Progressive Disclosure) -->
+      <section class="space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+            角色指令
           </div>
+          <button
+            v-if="isSystemPromptLong"
+            type="button"
+            data-testid="toggle-system-prompt-btn"
+            :aria-expanded="isPromptExpanded ? 'true' : 'false'"
+            class="text-[11px] font-medium text-accent hover:underline"
+            @click="isPromptExpanded = !isPromptExpanded"
+          >
+            {{ isPromptExpanded ? '收起' : '展开全部' }}
+          </button>
+        </div>
+        <div
+          data-testid="profile-drawer-system-prompt"
+          class="rounded-item border border-hairline bg-code p-3 text-xs text-ink-secondary leading-relaxed whitespace-pre-wrap"
+          :class="isSystemPromptLong && !isPromptExpanded ? 'line-clamp-4' : ''"
+        >
+          {{ props.bot.systemPrompt }}
         </div>
       </section>
 
-      <!-- Appearance & Liquid Glass Variant -->
-      <section class="space-y-2.5 pt-2 border-t border-hairline">
-        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-          Appearance
+      <!-- Memory Notes (Progressive Disclosure) -->
+      <section class="space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+            记忆笔记
+          </div>
+          <button
+            v-if="isMemoryNotesLong"
+            type="button"
+            data-testid="toggle-memory-notes-btn"
+            :aria-expanded="isMemoryExpanded ? 'true' : 'false'"
+            class="text-[11px] font-medium text-accent hover:underline"
+            @click="isMemoryExpanded = !isMemoryExpanded"
+          >
+            {{ isMemoryExpanded ? '收起' : '展开全部' }}
+          </button>
         </div>
-        <div class="space-y-2">
-          <div class="grid grid-cols-3 gap-1 rounded-control bg-ink/[0.045] p-1 ring-1 ring-inset ring-hairline">
-            <button
-              v-for="item in THEME_MODES"
-              :key="item.id"
-              type="button"
-              class="rounded-lg py-1 text-[11px] font-medium transition-all duration-200 ease-liquid"
-              :class="
-                mode === item.id
-                  ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm'
-                  : 'text-ink-secondary hover:text-ink'
-              "
-              @click="setMode(item.id)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-          <div class="grid grid-cols-3 gap-1 rounded-control bg-ink/[0.045] p-1 ring-1 ring-inset ring-hairline">
-            <button
-              v-for="item in GLASS_VARIANTS"
-              :key="item.id"
-              type="button"
-              class="rounded-lg py-1 text-[11px] font-medium transition-all duration-200 ease-liquid"
-              :class="
-                variant === item.id
-                  ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm'
-                  : 'text-ink-secondary hover:text-ink'
-              "
-              @click="setVariant(item.id)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
+        <div
+          data-testid="profile-drawer-memory-notes"
+          class="rounded-item border border-hairline bg-code p-3 text-xs leading-relaxed whitespace-pre-wrap"
+          :class="[
+            props.bot.memoryNotes.trim() ? 'text-ink-secondary' : 'text-ink-muted italic',
+            isMemoryNotesLong && !isMemoryExpanded ? 'line-clamp-4' : '',
+          ]"
+        >
+          {{
+            props.bot.memoryNotes.trim()
+              ? props.bot.memoryNotes
+              : '暂无记忆笔记，可在对话中让 Bot 记住你的偏好。'
+          }}
         </div>
       </section>
     </div>
-  </aside>
+    </aside>
+  </Transition>
 </template>

@@ -35,15 +35,15 @@ function handleSubmit(): void {
 
   const trimmedEmail = email.value.trim();
   if (!trimmedEmail || !trimmedEmail.includes('@')) {
-    localError.value = 'Please enter a valid email address.';
+    localError.value = '请输入有效的邮箱地址。';
     return;
   }
   if (mode.value === 'register' && password.value.length < 8) {
-    localError.value = 'Password must be at least 8 characters.';
+    localError.value = '密码长度至少需要 8 位字符。';
     return;
   }
   if (mode.value === 'login' && password.value.length === 0) {
-    localError.value = 'Please enter your password.';
+    localError.value = '请输入密码。';
     return;
   }
 
@@ -83,7 +83,7 @@ function handleSubmit(): void {
           Bots
         </h1>
         <p class="text-sm text-ink-secondary">
-          Your personal cloud Bots &amp; persistent workspace
+          你的个人云端 Bots 与持久协作工作台
         </p>
       </div>
 
@@ -104,7 +104,7 @@ function handleSubmit(): void {
             "
             @click="switchMode('login')"
           >
-            Sign In
+            登录
           </button>
           <button
             type="button"
@@ -117,7 +117,7 @@ function handleSubmit(): void {
             "
             @click="switchMode('register')"
           >
-            Create Account
+            注册账号
           </button>
         </div>
 
@@ -126,19 +126,20 @@ function handleSubmit(): void {
           v-if="localError || props.error"
           data-testid="auth-error"
           role="alert"
+          aria-live="assertive"
           class="rounded-control bg-danger-soft px-3.5 py-2.5 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
         >
           {{ localError || props.error }}
         </div>
 
-        <!-- Form -->
-        <form class="space-y-4" @submit.prevent="handleSubmit">
+        <!-- Form (novalidate unifies validation feedback in the glass alert banner) -->
+        <form class="space-y-4" novalidate @submit.prevent="handleSubmit">
           <div v-if="mode === 'register'" class="space-y-1.5">
             <label
               for="auth-display-name"
               class="block text-xs font-medium text-ink-secondary"
             >
-              Display Name (optional)
+              昵称（可选）
             </label>
             <input
               id="auth-display-name"
@@ -146,7 +147,7 @@ function handleSubmit(): void {
               data-testid="display-name-input"
               type="text"
               autocomplete="name"
-              placeholder="Alice"
+              placeholder="例如：林澈"
               class="w-full rounded-control bg-ink/[0.04] ring-1 ring-inset ring-hairline px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-[image:var(--glass-item-active)] focus:ring-accent/50 transition-all duration-200 ease-liquid"
             />
           </div>
@@ -156,7 +157,7 @@ function handleSubmit(): void {
               for="auth-email"
               class="block text-xs font-medium text-ink-secondary"
             >
-              Email
+              邮箱
             </label>
             <input
               id="auth-email"
@@ -175,7 +176,7 @@ function handleSubmit(): void {
               for="auth-password"
               class="block text-xs font-medium text-ink-secondary"
             >
-              Password
+              密码
             </label>
             <input
               id="auth-password"
@@ -184,7 +185,7 @@ function handleSubmit(): void {
               type="password"
               :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
               required
-              placeholder="••••••••"
+              :placeholder="mode === 'register' ? '至少 8 位字符' : '请输入密码'"
               class="w-full rounded-control bg-ink/[0.04] ring-1 ring-inset ring-hairline px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:bg-[image:var(--glass-item-active)] focus:ring-accent/50 transition-all duration-200 ease-liquid"
             />
           </div>
@@ -197,10 +198,10 @@ function handleSubmit(): void {
           >
             {{
               props.isLoading
-                ? 'Connecting...'
+                ? '连接中…'
                 : mode === 'login'
-                  ? 'Sign In'
-                  : 'Create Account & Start'
+                  ? '登录'
+                  : '创建账号并进入'
             }}
           </button>
         </form>
@@ -214,7 +215,7 @@ function handleSubmit(): void {
             class="w-full rounded-pill border border-hairline bg-ink/[0.035] py-2 text-xs font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink disabled:opacity-50 transition-colors duration-200 ease-liquid"
             @click="emit('devLogin')"
           >
-            Quick Dev Login (dev@bots.local)
+            开发者快捷登录 (dev@bots.local)
           </button>
         </div>
       </div>

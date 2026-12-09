@@ -7,15 +7,25 @@ import type {
   ExecutionApprovalDecision,
   GroupDto,
 } from '@bots/protocol';
-import { resolveRunVisualState } from '../utils/botVisualState.js';
+import {
+  resolveRunVisualState,
+  type BotVisualState,
+} from '../utils/botVisualState.js';
 import BotAvatar from './BotAvatar.vue';
+import ExecutionApprovalCard from './ExecutionApprovalCard.vue';
 import GroupAvatar from './GroupAvatar.vue';
-import ToolCallCapsule from './ToolCallCapsule.vue';
+import MarkdownContent from './MarkdownContent.vue';
+import SubagentActivityCard from './SubagentActivityCard.vue';
 
 export interface SendMessagePayload {
   readonly content: string;
   readonly mentionBotIds?: string[];
   readonly mentionAll?: boolean;
+}
+
+export interface ChatActionError {
+  readonly message: string;
+  readonly retryLabel?: string;
 }
 
 const props = withDefaults(
@@ -25,13 +35,17 @@ const props = withDefaults(
     groupMembers?: readonly BotDto[];
     messages: ChatMessageDto[];
     activeRun?: ActiveSessionRun;
+    visualState?: BotVisualState;
     chatError?: string | null;
+    actionError?: ChatActionError | null;
     wsStatus: WsConnectionStatus;
     pendingApprovalIds?: Readonly<Record<string, boolean>>;
+    approvalErrors?: Readonly<Record<string, string | undefined>>;
   }>(),
   {
     group: null,
     groupMembers: () => [],
+    actionError: null,
   },
 );
 
@@ -45,12 +59,17 @@ const emit = defineEmits<{
       decision: ExecutionApprovalDecision;
     },
   ];
+  retryActionError: [];
+  dismissActionError: [];
 }>();
+
+const MAX_TEXTAREA_HEIGHT = 160;
 
 const draft = ref('');
 const mentionAll = ref(false);
 const selectedMentionBotIds = ref<string[]>([]);
 const scrollContainer = ref<HTMLElement | null>(null);
+const textareaRef = ref<HTMLTextAreaElement | null>(null);
 
 const isGroupSession = computed(() => Boolean(props.group));
 const activeSessionId = computed(
@@ -65,8 +84,14 @@ const memberById = computed(() => {
   return map;
 });
 
-const sessionVisualState = computed(() =>
-  resolveRunVisualState(props.activeRun, props.chatError),
+const effectiveChatError = computed(
+  () => props.actionError?.message ?? props.chatError ?? null,
+);
+
+const sessionVisualState = computed(
+  () =>
+    props.visualState ??
+    resolveRunVisualState(props.activeRun, effectiveChatError.value),
 );
 
 const activeStreamingSpeaker = computed<BotDto | null>(() => {
@@ -75,6 +100,20 @@ const activeStreamingSpeaker = computed<BotDto | null>(() => {
   }
   return memberById.value.get(props.activeRun.botId) ?? null;
 });
+
+const visibleMessages = computed(() =>
+  props.messages.filter(
+    (msg) => msg.role === 'user' || msg.content.trim().length > 0,
+  ),
+);
+
+const awaitingApprovalTools = computed(() =>
+  (props.activeRun?.toolCalls ?? []).filter(
+    (tc) => tc.status === 'awaiting_approval' && tc.approval !== undefined,
+  ),
+);
+
+const activeSubagents = computed(() => props.activeRun?.subagents ?? []);
 
 function speakerForMessage(msg: ChatMessageDto): BotDto | null {
   if (!isGroupSession.value || msg.role !== 'assistant' || !msg.senderBotId) {
@@ -89,19 +128,39 @@ function scrollToBottom(): void {
   el.scrollTop = el.scrollHeight;
 }
 
-watch(activeSessionId, () => {
+function syncTextareaHeight(): void {
+  const el = textareaRef.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  const scrollHeight = el.scrollHeight;
+  if (scrollHeight > 0) {
+    el.style.height = `${Math.min(scrollHeight, MAX_TEXTAREA_HEIGHT)}px`;
+  }
+  el.style.overflowY = scrollHeight > MAX_TEXTAREA_HEIGHT ? 'auto' : 'hidden';
+}
+
+watch(draft, async () => {
+  await nextTick();
+  syncTextareaHeight();
+});
+
+watch(activeSessionId, async () => {
   mentionAll.value = false;
   selectedMentionBotIds.value = [];
+  await nextTick();
+  syncTextareaHeight();
 });
 
 watch(
   () => [
     activeSessionId.value,
-    props.messages.length,
+    visibleMessages.value.length,
     props.activeRun?.botId,
     props.activeRun?.content,
     props.activeRun?.thinking,
-    props.activeRun?.toolCalls.length,
+    props.activeRun?.statusText,
+    activeSubagents.value.length,
+    awaitingApprovalTools.value.length,
   ],
   async () => {
     await nextTick();
@@ -177,7 +236,7 @@ function handleKeydown(event: KeyboardEvent): void {
             Bots
           </h3>
           <p class="text-sm text-ink-secondary leading-relaxed max-w-sm">
-            Select a bot or group to begin.
+            从左侧选择一个 Bot 或群组开始对话。
           </p>
         </div>
       </div>
@@ -185,11 +244,17 @@ function handleKeydown(event: KeyboardEvent): void {
 
     <!-- Active Session Stream + Floating Composer -->
     <template v-else>
-      <div
-        ref="scrollContainer"
-        data-testid="chat-scroll-area"
-        class="flex-1 overflow-y-auto px-4 md:px-8 pt-4 pb-8 scroll-smooth"
-      >
+      <div class="relative flex-1 min-h-0 flex flex-col">
+        <div
+          data-testid="stage-fade-top"
+          aria-hidden="true"
+          class="stage-fade-top absolute inset-x-0 top-0 h-7 z-10"
+        />
+        <div
+          ref="scrollContainer"
+          data-testid="chat-scroll-area"
+          class="flex-1 overflow-y-auto px-4 md:px-8 pt-6 pb-10 scroll-smooth"
+        >
         <div class="mx-auto max-w-[660px] space-y-6">
           <!-- Intro when session has no messages yet -->
           <div
@@ -221,7 +286,7 @@ function handleKeydown(event: KeyboardEvent): void {
                 props.group
                   ? props.group.description ||
                     '直接提问由最匹配的成员回复，或使用下方 @提及 指定多位成员串行接力。'
-                  : props.bot?.description || 'Ask anything to start chatting.'
+                  : props.bot?.description || '发一句消息，随时开始协作。'
               }}
             </p>
             <div
@@ -240,58 +305,59 @@ function handleKeydown(event: KeyboardEvent): void {
           </div>
 
           <!-- Persisted History Messages -->
-          <div
-            v-for="msg in props.messages"
-            :key="msg.id"
-            :data-testid="
-              msg.role === 'user' ? 'user-message' : 'assistant-message'
-            "
-            class="flex"
-            :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
+          <TransitionGroup
+            :key="activeSessionId ?? 'empty'"
+            name="bots-message"
+            tag="div"
+            class="space-y-5"
           >
             <div
-              v-if="msg.role === 'user'"
-              class="max-w-[78%] rounded-[22px_22px_6px_22px] bg-[image:var(--user-bubble-bg)] text-[var(--user-bubble-text)] shadow-glass-sm backdrop-blur-md px-4 py-3 text-[14.5px] whitespace-pre-wrap leading-[1.64] ring-1 ring-inset ring-white/45 dark:ring-white/10"
+              v-for="msg in visibleMessages"
+              :key="msg.id"
+              :data-testid="
+                msg.role === 'user' ? 'user-message' : 'assistant-message'
+              "
+              class="flex"
+              :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
             >
-              {{ msg.content }}
-            </div>
-
-            <div v-else class="w-full space-y-2.5">
-              <!-- Group Speaker Attribution Bar (20px micro-orb + Name · Role) -->
               <div
-                v-if="speakerForMessage(msg)"
-                data-testid="group-speaker-bar"
-                class="flex items-center gap-2 text-xs text-ink-secondary"
-              >
-                <BotAvatar
-                  :bot-id="speakerForMessage(msg)!.id"
-                  :name="speakerForMessage(msg)!.name"
-                  size="xs"
-                />
-                <span class="font-medium text-ink">
-                  {{ speakerForMessage(msg)!.name }}
-                </span>
-                <span
-                  v-if="speakerForMessage(msg)!.description"
-                  class="text-ink-muted truncate"
-                >
-                  · {{ speakerForMessage(msg)!.description }}
-                </span>
-              </div>
-
-              <ToolCallCapsule
-                v-if="msg.toolCalls && msg.toolCalls.length > 0"
-                :tool-calls="msg.toolCalls"
-              />
-              <div
-                v-if="msg.content"
-                data-testid="assistant-message-text"
-                class="text-[15.5px] text-ink leading-[1.8] tracking-[-0.006em] whitespace-pre-wrap"
+                v-if="msg.role === 'user'"
+                class="max-w-[78%] rounded-[22px_22px_6px_22px] bg-[image:var(--user-bubble-bg)] text-[var(--user-bubble-text)] shadow-glass-sm backdrop-blur-md px-4 py-3 text-[14.5px] whitespace-pre-wrap leading-[1.64] ring-1 ring-inset ring-white/45 dark:ring-white/10"
               >
                 {{ msg.content }}
               </div>
+
+              <div v-else class="w-full space-y-2.5">
+                <!-- Group Speaker Attribution Bar (20px micro-orb + Name · Role) -->
+                <div
+                  v-if="speakerForMessage(msg)"
+                  data-testid="group-speaker-bar"
+                  class="flex items-center gap-2 text-xs text-ink-secondary"
+                >
+                  <BotAvatar
+                    :bot-id="speakerForMessage(msg)!.id"
+                    :name="speakerForMessage(msg)!.name"
+                    size="xs"
+                  />
+                  <span class="font-medium text-ink">
+                    {{ speakerForMessage(msg)!.name }}
+                  </span>
+                  <span
+                    v-if="speakerForMessage(msg)!.description"
+                    class="text-ink-muted truncate"
+                  >
+                    · {{ speakerForMessage(msg)!.description }}
+                  </span>
+                </div>
+
+                <MarkdownContent
+                  v-if="msg.content"
+                  data-testid="assistant-message-text"
+                  :content="msg.content"
+                />
+              </div>
             </div>
-          </div>
+          </TransitionGroup>
 
           <!-- Active Streaming Turn -->
           <div
@@ -322,30 +388,45 @@ function handleKeydown(event: KeyboardEvent): void {
               </span>
             </div>
 
-            <div
-              v-if="
-                props.activeRun.status === 'thinking' ||
-                props.activeRun.thinking
-              "
-              data-testid="streaming-thinking"
-              class="flex items-center gap-2 text-xs text-ink-secondary"
-            >
-              <span
-                class="w-1.5 h-1.5 rounded-pill bg-accent animate-pulse shrink-0"
-              />
-              <span class="truncate">
-                {{
-                  props.activeRun.thinking
-                    ? props.activeRun.thinking
-                    : 'Thinking…'
-                }}
-              </span>
-            </div>
+            <Transition name="bots-status">
+              <div
+                v-if="
+                  activeSubagents.length === 0 &&
+                  (props.activeRun.status === 'thinking' ||
+                    props.activeRun.thinking ||
+                    props.activeRun.statusText)
+                "
+                data-testid="streaming-thinking"
+                role="status"
+                aria-live="polite"
+                class="flex items-center gap-2 text-xs text-ink-secondary"
+              >
+                <span
+                  class="w-1.5 h-1.5 rounded-pill bg-accent animate-pulse shrink-0"
+                />
+                <span class="truncate">
+                  {{
+                    props.activeRun.statusText ||
+                    props.activeRun.thinking ||
+                    '思考中…'
+                  }}
+                </span>
+              </div>
+            </Transition>
 
-            <ToolCallCapsule
-              v-if="props.activeRun.toolCalls.length > 0"
-              :tool-calls="props.activeRun.toolCalls"
+            <Transition name="bots-status">
+              <SubagentActivityCard
+                v-if="activeSubagents.length > 0"
+                :subagents="activeSubagents"
+                :has-streaming-content="Boolean(props.activeRun.content)"
+              />
+            </Transition>
+
+            <ExecutionApprovalCard
+              v-if="awaitingApprovalTools.length > 0"
+              :tool-calls="awaitingApprovalTools"
               :pending-approval-ids="props.pendingApprovalIds"
+              :approval-errors="props.approvalErrors"
               @resolve-approval="
                 (payload) =>
                   props.activeRun &&
@@ -356,30 +437,59 @@ function handleKeydown(event: KeyboardEvent): void {
               "
             />
 
-            <div
+            <MarkdownContent
               v-if="props.activeRun.content"
               data-testid="streaming-text"
-              class="text-[15.5px] text-ink leading-[1.8] tracking-[-0.006em] whitespace-pre-wrap"
-            >
-              {{ props.activeRun.content
-              }}<span
-                class="inline-block w-1.5 h-4 rounded-xs bg-accent/80 animate-pulse align-middle ml-0.5"
-              />
-            </div>
+              :content="props.activeRun.content"
+              :streaming="true"
+            />
           </div>
         </div>
       </div>
 
       <!-- Error Notice -->
-      <div
-        v-if="props.chatError"
-        class="mx-auto w-full max-w-[660px] px-4 md:px-0 pb-2"
-      >
+      <Transition name="bots-status">
         <div
-          class="liquid-glass rounded-item px-3.5 py-2.5 text-xs text-danger-foreground bg-danger-soft ring-1 ring-inset ring-danger/25"
+          v-if="effectiveChatError"
+          class="mx-auto w-full max-w-[660px] px-4 md:px-0 pb-2"
         >
-          {{ props.chatError }}
+          <div
+            data-testid="chat-error-banner"
+            role="alert"
+            aria-live="assertive"
+            class="liquid-glass rounded-item px-3.5 py-2.5 text-xs text-danger-foreground bg-danger-soft ring-1 ring-inset ring-danger/25 flex items-center justify-between gap-3"
+          >
+            <span class="min-w-0 break-words">{{ effectiveChatError }}</span>
+            <div
+              v-if="props.actionError"
+              class="flex items-center gap-1.5 shrink-0"
+            >
+              <button
+                type="button"
+                data-testid="chat-error-retry-btn"
+                class="min-h-[36px] md:min-h-0 rounded-pill bg-danger-foreground/15 px-3 py-1 text-[11px] font-medium text-danger-foreground hover:bg-danger-foreground/25 transition-colors"
+                @click="emit('retryActionError')"
+              >
+                {{ props.actionError.retryLabel ?? '重试' }}
+              </button>
+              <button
+                type="button"
+                data-testid="chat-error-dismiss-btn"
+                aria-label="关闭错误提示"
+                class="min-h-[36px] min-w-[36px] md:min-h-0 md:min-w-0 rounded-pill px-2 py-1 text-[11px] text-danger-foreground/80 hover:text-danger-foreground hover:bg-danger-foreground/10 transition-colors"
+                @click="emit('dismissActionError')"
+              >
+                ×
+              </button>
+            </div>
+          </div>
         </div>
+      </Transition>
+        <div
+          data-testid="stage-fade-bottom"
+          aria-hidden="true"
+          class="stage-fade-bottom absolute inset-x-0 bottom-0 h-9 z-10"
+        />
       </div>
 
       <!-- Floating Liquid Glass Composer (+ Group @Mention Pill Bar) -->
@@ -396,7 +506,7 @@ function handleKeydown(event: KeyboardEvent): void {
             type="button"
             data-testid="mention-all-pill"
             :aria-pressed="mentionAll"
-            class="shrink-0 min-h-[36px] md:min-h-[32px] px-3 rounded-pill text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-150 ease-liquid active:scale-95"
+            class="liquid-interactive shrink-0 min-h-[36px] md:min-h-[32px] px-3 rounded-pill text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-150 ease-liquid active:scale-95"
             :class="
               mentionAll
                 ? 'bg-accent text-accent-foreground shadow-glass-sm'
@@ -413,7 +523,7 @@ function handleKeydown(event: KeyboardEvent): void {
             type="button"
             data-testid="mention-member-pill"
             :aria-pressed="selectedMentionBotIds.includes(member.id)"
-            class="shrink-0 min-h-[36px] md:min-h-[32px] pl-1.5 pr-3 rounded-pill text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-150 ease-liquid active:scale-95"
+            class="liquid-interactive shrink-0 min-h-[36px] md:min-h-[32px] pl-1.5 pr-3 rounded-pill text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-150 ease-liquid active:scale-95"
             :class="
               selectedMentionBotIds.includes(member.id)
                 ? 'bg-accent text-accent-foreground shadow-glass-sm'
@@ -431,10 +541,11 @@ function handleKeydown(event: KeyboardEvent): void {
         </div>
 
         <form
-          class="liquid-glass-strong mx-auto max-w-[660px] rounded-modal flex items-end gap-2.5 pl-4 pr-2.5 py-2 transition-shadow duration-200 ease-liquid focus-within:ring-1 focus-within:ring-accent/40"
+          class="liquid-glass-strong liquid-interactive mx-auto max-w-[660px] rounded-modal flex items-end gap-2.5 pl-4 pr-2.5 py-2 transition-shadow duration-200 ease-liquid focus-within:ring-1 focus-within:ring-accent/40"
           @submit.prevent="submitDraft"
         >
           <textarea
+            ref="textareaRef"
             v-model="draft"
             data-testid="chat-input"
             rows="1"
@@ -445,9 +556,10 @@ function handleKeydown(event: KeyboardEvent): void {
                   : selectedMentionBotIds.length > 0
                     ? `向已选 ${selectedMentionBotIds.length} 位成员提问…`
                     : '在群组中提问，或点上方 @提及 指定成员…'
-                : 'Message…'
+                : '输入消息，按 Enter 发送…'
             "
-            class="flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-snug text-ink placeholder:text-ink-muted focus:outline-none max-h-36"
+            class="flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-snug text-ink placeholder:text-ink-muted focus:outline-none max-h-[160px] overflow-y-hidden"
+            @input="syncTextareaHeight"
             @keydown="handleKeydown"
           />
           <button
@@ -455,19 +567,19 @@ function handleKeydown(event: KeyboardEvent): void {
             type="button"
             data-testid="chat-stop-btn"
             :disabled="props.wsStatus !== 'connected'"
-            class="shrink-0 rounded-pill bg-ink text-canvas px-4 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all duration-200 ease-liquid active:scale-95"
+            class="shrink-0 min-h-[44px] md:min-h-0 rounded-pill bg-ink text-canvas px-4 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all duration-200 ease-liquid active:scale-95"
             @click="emit('stopRun')"
           >
-            Stop
+            停止
           </button>
           <button
             v-else
             type="submit"
             data-testid="chat-send-btn"
             :disabled="!draft.trim() || props.wsStatus !== 'connected'"
-            class="shrink-0 rounded-pill bg-accent text-accent-foreground px-4 py-2 text-xs font-medium shadow-glass-sm hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all duration-200 ease-liquid active:scale-95"
+            class="shrink-0 min-h-[44px] md:min-h-0 rounded-pill bg-accent text-accent-foreground px-4 py-2 text-xs font-medium shadow-glass-sm hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all duration-200 ease-liquid active:scale-95"
           >
-            Send
+            发送
           </button>
         </form>
       </div>

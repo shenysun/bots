@@ -1,0 +1,288 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { DesktopHostDto, UserDto } from '@bots/protocol';
+import type { WsConnectionStatus } from '@bots/client-core';
+import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import {
+  useTheme,
+  type GlassVariant,
+  type ThemeMode,
+} from '../composables/useTheme.js';
+import { formatWsStatusLabel } from '../utils/botVisualState.js';
+
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    user: UserDto | null;
+    wsStatus: WsConnectionStatus;
+    machines?: readonly DesktopHostDto[];
+    machineError?: string | null;
+  }>(),
+  {
+    machines: () => [],
+    machineError: null,
+  },
+);
+
+const emit = defineEmits<{
+  close: [];
+  toggleMachineRemoteUse: [machineId: string, enabled: boolean];
+  removeMachine: [machineId: string];
+  logout: [];
+}>();
+
+const { mode, variant, setMode, setVariant } = useTheme();
+const drawerRef = ref<HTMLElement | null>(null);
+const isDrawerOpen = computed(() => props.open);
+
+useDialogFocusTrap({
+  containerRef: drawerRef,
+  isOpen: isDrawerOpen,
+  onClose: () => emit('close'),
+});
+
+const THEME_MODES: readonly { readonly id: ThemeMode; readonly label: string }[] = [
+  { id: 'light', label: '亮色' },
+  { id: 'dark', label: '暗色' },
+  { id: 'system', label: '系统' },
+];
+
+const GLASS_VARIANTS: readonly { readonly id: GlassVariant; readonly label: string }[] = [
+  { id: 'warm-jade', label: '暖玉' },
+  { id: 'crystal', label: '冰晶' },
+  { id: 'mercury', label: '水银' },
+];
+
+const userInitial = computed(() => {
+  const source =
+    props.user?.displayName?.trim() || props.user?.email?.trim() || 'U';
+  return source.charAt(0).toUpperCase();
+});
+
+const wsStatusDotClass = computed(() => {
+  switch (props.wsStatus) {
+    case 'connected':
+      return 'bg-ok shadow-[0_0_8px_var(--ok)]';
+    case 'connecting':
+    case 'reconnecting':
+      return 'bg-warn animate-pulse';
+    default:
+      return 'bg-ink-muted';
+  }
+});
+</script>
+
+<template>
+  <!-- Mobile / Tablet Backdrop -->
+  <Transition name="bots-backdrop">
+    <div
+      v-if="props.open"
+      data-testid="settings-drawer-backdrop"
+      class="fixed inset-0 z-40 bg-black/35 backdrop-blur-xs lg:hidden"
+      @click="emit('close')"
+    />
+  </Transition>
+
+  <Transition name="bots-drawer-right">
+    <aside
+      v-if="props.open"
+      ref="drawerRef"
+      role="dialog"
+      aria-modal="true"
+      aria-label="账号与设备设置"
+      tabindex="-1"
+      data-testid="account-settings-drawer"
+      class="fixed inset-y-2.5 right-2.5 z-50 w-[340px] max-w-[calc(100vw-1.25rem)] liquid-glass-strong rounded-sheet overflow-hidden flex flex-col text-ink lg:static lg:z-20 lg:my-3.5 lg:mr-3.5 lg:w-[340px] lg:shrink-0 lg:liquid-glass pt-[env(safe-area-inset-top)] lg:pt-0 focus:outline-none"
+    >
+    <!-- Header -->
+    <div
+      class="flex items-center justify-between px-4 h-14 border-b border-hairline shrink-0"
+    >
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        账号与设备
+      </span>
+      <button
+        type="button"
+        data-testid="close-settings-drawer-btn"
+        aria-label="关闭账号与设备设置"
+        class="w-11 h-11 md:w-8 md:h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors duration-200 ease-liquid"
+        @click="emit('close')"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Scrollable Settings Content -->
+    <div class="flex-1 overflow-y-auto px-4 py-5 space-y-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <!-- Account Summary -->
+      <section v-if="props.user" class="space-y-3" data-testid="settings-drawer-account">
+        <div class="flex items-center gap-3">
+          <span
+            class="w-11 h-11 rounded-pill bg-accent-soft text-accent text-sm font-semibold flex items-center justify-center shrink-0 ring-1 ring-inset ring-accent/20"
+          >
+            {{ userInitial }}
+          </span>
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-semibold text-ink truncate">
+              {{ props.user.displayName }}
+            </div>
+            <div class="text-xs text-ink-secondary truncate">
+              {{ props.user.email }}
+            </div>
+          </div>
+          <div
+            role="status"
+            aria-live="polite"
+            class="inline-flex items-center gap-1.5 rounded-pill bg-ink/[0.045] px-2.5 py-1 text-[11px] text-ink-secondary shrink-0"
+          >
+            <span class="w-2 h-2 rounded-pill" :class="wsStatusDotClass" />
+            <span>{{ formatWsStatusLabel(props.wsStatus) }}</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          data-testid="settings-drawer-logout-btn"
+          class="w-full min-h-[44px] md:min-h-0 rounded-control border border-hairline bg-ink/[0.035] py-2 text-xs font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground transition-colors duration-200 ease-liquid"
+          @click="emit('logout')"
+        >
+          退出登录
+        </button>
+      </section>
+
+      <!-- Desktop Machines -->
+      <section class="space-y-2.5 pt-2 border-t border-hairline" data-testid="profile-drawer-machines">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+          桌面宿主设备
+        </div>
+        <div
+          v-if="props.machineError"
+          data-testid="profile-drawer-machines-error"
+          role="alert"
+          aria-live="assertive"
+          class="rounded-item bg-danger-soft px-3 py-2 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
+        >
+          {{ props.machineError }}
+        </div>
+        <div
+          v-if="props.machines.length === 0"
+          data-testid="profile-drawer-machines-empty"
+          class="rounded-item border border-hairline bg-code p-3 text-xs text-ink-muted italic"
+        >
+          暂未绑定桌面宿主设备。
+        </div>
+        <div v-else class="space-y-2">
+          <div
+            v-for="machine in props.machines"
+            :key="machine.machineId"
+            :data-testid="`machine-card-${machine.machineId}`"
+            class="rounded-item border border-hairline bg-code p-3 space-y-2.5"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span
+                    class="w-2 h-2 rounded-pill shrink-0"
+                    :class="machine.online ? 'bg-ok shadow-[0_0_6px_var(--ok)]' : 'bg-ink-muted'"
+                  />
+                  <span
+                    :data-testid="`machine-label-${machine.machineId}`"
+                    class="text-xs font-medium text-ink truncate"
+                  >
+                    {{ machine.label }}
+                  </span>
+                </div>
+                <div class="text-[11px] text-ink-muted mt-0.5 font-mono">
+                  {{ machine.platform }} · {{ machine.arch }} ·
+                  {{ machine.online ? '在线' : '离线' }}
+                </div>
+              </div>
+              <button
+                type="button"
+                :disabled="machine.online"
+                :title="
+                  machine.online
+                    ? '请先在该桌面端退出登录，再移除设备'
+                    : '移除该桌面设备'
+                "
+                :data-testid="`machine-remove-${machine.machineId}`"
+                class="min-h-[36px] md:min-h-0 rounded-pill px-2.5 py-1 text-[11px] transition-colors"
+                :class="
+                  machine.online
+                    ? 'text-ink-muted cursor-not-allowed opacity-45'
+                    : 'text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground'
+                "
+                @click="emit('removeMachine', machine.machineId)"
+              >
+                移除
+              </button>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
+              <span class="text-xs text-ink-secondary">允许远程调用</span>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="machine.remoteUseEnabled"
+                :data-testid="`machine-remote-use-toggle-${machine.machineId}`"
+                class="relative inline-flex h-6 w-10 shrink-0 cursor-pointer rounded-pill border-2 border-transparent transition-colors duration-200 ease-liquid"
+                :class="machine.remoteUseEnabled ? 'bg-ok' : 'bg-ink/20'"
+                @click="emit('toggleMachineRemoteUse', machine.machineId, !machine.remoteUseEnabled)"
+              >
+                <span
+                  class="pointer-events-none inline-block h-5 w-5 transform rounded-pill bg-white shadow-xs transition-transform duration-200 ease-out-expo"
+                  :class="machine.remoteUseEnabled ? 'translate-x-4' : 'translate-x-0'"
+                />
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Appearance & Liquid Glass Variant -->
+      <section class="space-y-2.5 pt-2 border-t border-hairline" data-testid="settings-drawer-appearance">
+        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+          外观与材质
+        </div>
+        <div class="space-y-2">
+          <div class="grid grid-cols-3 gap-1 rounded-control bg-ink/[0.045] p-1 ring-1 ring-inset ring-hairline">
+            <button
+              v-for="item in THEME_MODES"
+              :key="item.id"
+              type="button"
+              :data-testid="`theme-mode-${item.id}`"
+              class="min-h-[38px] md:min-h-0 rounded-lg py-1.5 text-[11px] font-medium transition-all duration-200 ease-liquid"
+              :class="
+                mode === item.id
+                  ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm'
+                  : 'text-ink-secondary hover:text-ink'
+              "
+              @click="setMode(item.id)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <div class="grid grid-cols-3 gap-1 rounded-control bg-ink/[0.045] p-1 ring-1 ring-inset ring-hairline">
+            <button
+              v-for="item in GLASS_VARIANTS"
+              :key="item.id"
+              type="button"
+              :data-testid="`glass-variant-${item.id}`"
+              class="min-h-[38px] md:min-h-0 rounded-lg py-1.5 text-[11px] font-medium transition-all duration-200 ease-liquid"
+              :class="
+                variant === item.id
+                  ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm'
+                  : 'text-ink-secondary hover:text-ink'
+              "
+              @click="setVariant(item.id)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+    </aside>
+  </Transition>
+</template>

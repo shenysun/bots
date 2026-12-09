@@ -256,27 +256,27 @@ describe('Secondary Seam: Per-Bot Execution Target Routing View', () => {
     await wrapper.get('[data-testid="open-profile-drawer-btn"]').trigger('click');
     await flushPromises();
 
-    // 1. Offline: Auto Bot -> Personal Cloud Sandbox (Uninitialized)
+    // 1. Offline: Auto Bot -> Personal Cloud Sandbox (待启动)
     expect(wrapper.get('[data-testid="capability-target-preference"]').text()).toBe(
-      'Target: Auto',
+      '运行环境：自动选择',
     );
     expect(wrapper.get('[data-testid="profile-drawer-execution-target"]').text()).toContain(
       'Personal Cloud Sandbox',
     );
     expect(wrapper.get('[data-testid="profile-drawer-target-status"]').text()).toBe(
-      'Uninitialized',
+      '待启动',
     );
 
-    // 2. Switch to Desktop Bot while offline -> Desktop Host (Offline)
+    // 2. Switch to Desktop Bot while offline -> Desktop Host (已离线)
     await selectBotByName('Desktop Bot');
     expect(wrapper.get('[data-testid="capability-target-preference"]').text()).toBe(
-      'Target: Prefer Desktop',
+      '运行环境：优先桌面',
     );
     expect(wrapper.get('[data-testid="profile-drawer-execution-target"]').text()).toContain(
       'Desktop Host',
     );
     expect(wrapper.get('[data-testid="profile-drawer-target-status"]').text()).toBe(
-      'Offline',
+      '已离线',
     );
 
     // 3. Desktop host comes online with remoteUseEnabled: true
@@ -301,16 +301,16 @@ describe('Secondary Seam: Per-Bot Execution Target Routing View', () => {
       'Alice MacBook',
     );
     expect(wrapper.get('[data-testid="profile-drawer-target-status"]').text()).toBe(
-      'Connected',
+      '已连接',
     );
 
-    // 4. Switch to Auto Bot -> now shows Alice MacBook (Connected)
+    // 4. Switch to Auto Bot -> now shows Alice MacBook (已连接)
     await selectBotByName('Auto Bot');
     expect(wrapper.get('[data-testid="profile-drawer-execution-target"]').text()).toContain(
       'Alice MacBook',
     );
     expect(wrapper.get('[data-testid="profile-drawer-target-status"]').text()).toBe(
-      'Connected',
+      '已连接',
     );
 
     // 5. Cloud sandbox status updates to Ready -> Auto Bot stays on Alice MacBook
@@ -324,32 +324,36 @@ describe('Secondary Seam: Per-Bot Execution Target Routing View', () => {
       'Alice MacBook',
     );
     expect(wrapper.get('[data-testid="profile-drawer-target-status"]').text()).toBe(
-      'Connected',
+      '已连接',
     );
 
-    // 6. Switch to Cloud Only Bot -> shows Personal Cloud Sandbox (Ready)
+    // 6. Switch to Cloud Only Bot -> shows Personal Cloud Sandbox (就绪)
     await selectBotByName('Cloud Bot');
     expect(wrapper.get('[data-testid="capability-target-preference"]').text()).toBe(
-      'Target: Cloud Only',
+      '运行环境：仅云端',
     );
     expect(wrapper.get('[data-testid="profile-drawer-execution-target"]').text()).toContain(
       'Personal Cloud Sandbox',
     );
     expect(wrapper.get('[data-testid="profile-drawer-target-status"]').text()).toBe(
-      'Ready',
+      '就绪',
     );
 
-    // 7. Toggle remoteUse off on Alice MacBook while on Auto Bot -> falls back to Personal Cloud Sandbox (Ready)
+    // 7. Toggle remoteUse off on Alice MacBook in Account Settings Drawer while on Auto Bot -> falls back to Personal Cloud Sandbox (就绪)
     await selectBotByName('Auto Bot');
+    await wrapper.get('[data-testid="open-settings-drawer-btn"]').trigger('click');
+    await flushPromises();
     await wrapper
       .get('[data-testid="machine-remote-use-toggle-mac-1"]')
       .trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="open-profile-drawer-btn"]').trigger('click');
     await flushPromises();
     expect(wrapper.get('[data-testid="profile-drawer-execution-target"]').text()).toContain(
       'Personal Cloud Sandbox',
     );
     expect(wrapper.get('[data-testid="profile-drawer-target-status"]').text()).toBe(
-      'Ready',
+      '就绪',
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
     await flushPromises();

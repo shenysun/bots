@@ -264,12 +264,12 @@ describe('Secondary Seam: Read-only Profile Drawer & Live WS Sync', () => {
 
     const drawer = wrapper.get('[data-testid="profile-drawer"]');
     expect(drawer.get('[data-testid="profile-drawer-name"]').text()).toBe('Prime');
-    expect(drawer.get('[data-testid="profile-drawer-role"]').text()).toBe('Main Bot');
-    expect(drawer.get('[data-testid="capability-web-search"]').text()).toContain('On');
-    expect(drawer.get('[data-testid="capability-execution"]').text()).toContain('On');
-    expect(drawer.get('[data-testid="capability-target-preference"]').text()).toContain('Auto');
+    expect(drawer.get('[data-testid="profile-drawer-role"]').text()).toBe('主 Bot');
+    expect(drawer.get('[data-testid="capability-web-search"]').text()).toContain('开启');
+    expect(drawer.get('[data-testid="capability-execution"]').text()).toContain('开启');
+    expect(drawer.get('[data-testid="capability-target-preference"]').text()).toContain('自动选择');
     expect(drawer.get('[data-testid="profile-drawer-memory-notes"]').text()).toContain(
-      'No memory notes yet',
+      '暂无记忆笔记',
     );
     expect(drawer.get('[data-testid="profile-drawer-execution-target"]').text()).toContain(
       'Cloud Sandbox',
@@ -305,9 +305,9 @@ describe('Secondary Seam: Read-only Profile Drawer & Live WS Sync', () => {
     expect(drawer.get('[data-testid="profile-drawer-memory-notes"]').text()).toContain(
       'User prefers TypeScript strict mode.',
     );
-    expect(drawer.get('[data-testid="capability-web-search"]').text()).toContain('Off');
+    expect(drawer.get('[data-testid="capability-web-search"]').text()).toContain('关闭');
     expect(drawer.get('[data-testid="capability-target-preference"]').text()).toContain(
-      'Prefer Desktop',
+      '优先桌面',
     );
     // Sidebar reflects new name
     expect(wrapper.get('[data-testid="bot-item"]').text()).toContain('Coach Nova');

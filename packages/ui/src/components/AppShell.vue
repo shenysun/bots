@@ -2,15 +2,19 @@
 import { computed, ref } from 'vue';
 import type { ClientState } from '@bots/client-core';
 import type { BotDto, ExecutionApprovalDecision, GroupDto } from '@bots/protocol';
-import { useTheme } from '../composables/useTheme.js';
+import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import { usePointerSheen } from '../composables/usePointerSheen.js';
+import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
 import {
-  formatBotStateLabel,
   resolveRunVisualState,
   type BotVisualState,
 } from '../utils/botVisualState.js';
-import BotAvatar from './BotAvatar.vue';
-import ChatStage, { type SendMessagePayload } from './ChatStage.vue';
-import GroupAvatar from './GroupAvatar.vue';
+import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
+import AppTopBar from './AppTopBar.vue';
+import ChatStage, {
+  type ChatActionError,
+  type SendMessagePayload,
+} from './ChatStage.vue';
 import GroupModal from './GroupModal.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
 import SidebarContent from './SidebarContent.vue';
@@ -21,6 +25,8 @@ const props = defineProps<{
   groupError?: string | null;
   isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
+  approvalErrors?: Readonly<Record<string, string | undefined>>;
+  actionErrorBySessionId?: Readonly<Record<string, ChatActionError | undefined>>;
 }>();
 
 const emit = defineEmits<{
@@ -35,8 +41,15 @@ const emit = defineEmits<{
       decision: ExecutionApprovalDecision;
     },
   ];
+  retryActionError: [sessionId: string];
+  dismissActionError: [sessionId: string];
   createGroup: [
-    payload: { name: string; description: string; memberBotIds: string[] },
+    payload: {
+      name: string;
+      description: string;
+      memberBotIds: string[];
+      onSuccess?: () => void;
+    },
   ];
   updateGroup: [
     payload: {
@@ -44,21 +57,42 @@ const emit = defineEmits<{
       name: string;
       description: string;
       memberBotIds: string[];
+      onSuccess?: () => void;
     },
   ];
-  deleteGroup: [groupId: string];
+  deleteGroup: [payload: { groupId: string; onSuccess?: () => void }];
+  clearGroupError: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
   logout: [];
 }>();
 
-const { resolvedTheme, toggleTheme } = useTheme();
-
+const shellRootRef = ref<HTMLElement | null>(null);
+const mobileDrawerRef = ref<HTMLElement | null>(null);
 const isMobileDrawerOpen = ref(false);
 const isDesktopSidebarCollapsed = ref(false);
 const isProfileDrawerOpen = ref(false);
+const isSettingsDrawerOpen = ref(false);
 const isGroupModalOpen = ref(false);
 const editingGroup = ref<GroupDto | null>(null);
+
+usePointerSheen(shellRootRef);
+
+const activeRunMapRef = computed(() => props.state.activeRunBySessionId);
+const { doneBySessionId, markManualStop } = useSessionDoneFeedback({
+  activeRunBySessionId: activeRunMapRef,
+  getSessionError: (sessionId) =>
+    props.actionErrorBySessionId?.[sessionId]?.message ??
+    props.state.chatErrorBySessionId[sessionId],
+});
+
+useDialogFocusTrap({
+  containerRef: mobileDrawerRef,
+  isOpen: isMobileDrawerOpen,
+  onClose: () => {
+    isMobileDrawerOpen.value = false;
+  },
+});
 
 const botById = computed(() => {
   const map = new Map<string, BotDto>();
@@ -107,9 +141,19 @@ const activeChatError = computed(() => {
   return props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null;
 });
 
-const activeSessionVisualState = computed<BotVisualState>(() =>
-  resolveRunVisualState(activeRun.value, activeChatError.value),
-);
+const activeActionError = computed<ChatActionError | null>(() => {
+  if (!props.state.selectedSessionId) return null;
+  return props.actionErrorBySessionId?.[props.state.selectedSessionId] ?? null;
+});
+
+const activeSessionVisualState = computed<BotVisualState>(() => {
+  const sessionId = props.state.selectedSessionId;
+  return resolveRunVisualState(
+    activeRun.value,
+    activeActionError.value?.message ?? activeChatError.value,
+    sessionId ? Boolean(doneBySessionId.value[sessionId]) : false,
+  );
+});
 
 const sessionVisualStatesById = computed<
   Readonly<Record<string, BotVisualState>>
@@ -118,13 +162,17 @@ const sessionVisualStatesById = computed<
   for (const bot of props.state.bots) {
     result[bot.id] = resolveRunVisualState(
       props.state.activeRunBySessionId[bot.id],
-      props.state.chatErrorBySessionId[bot.id],
+      props.actionErrorBySessionId?.[bot.id]?.message ??
+        props.state.chatErrorBySessionId[bot.id],
+      Boolean(doneBySessionId.value[bot.id]),
     );
   }
   for (const group of props.state.groups) {
     result[group.id] = resolveRunVisualState(
       props.state.activeRunBySessionId[group.id],
-      props.state.chatErrorBySessionId[group.id],
+      props.actionErrorBySessionId?.[group.id]?.message ??
+        props.state.chatErrorBySessionId[group.id],
+      Boolean(doneBySessionId.value[group.id]),
     );
   }
   return result;
@@ -156,6 +204,7 @@ function handleSendMessage(payload: SendMessagePayload): void {
 
 function handleStopRun(): void {
   if (!props.state.selectedSessionId) return;
+  markManualStop(props.state.selectedSessionId);
   emit('stopRun', props.state.selectedSessionId);
 }
 
@@ -171,21 +220,67 @@ function handleResolveApproval(payload: {
   });
 }
 
+function handleRetryActionError(): void {
+  if (!props.state.selectedSessionId) return;
+  emit('retryActionError', props.state.selectedSessionId);
+}
+
+function handleDismissActionError(): void {
+  if (!props.state.selectedSessionId) return;
+  emit('dismissActionError', props.state.selectedSessionId);
+}
+
+function closeAllOverlays(): void {
+  isMobileDrawerOpen.value = false;
+  isProfileDrawerOpen.value = false;
+  isSettingsDrawerOpen.value = false;
+  if (!props.isSavingGroup) {
+    isGroupModalOpen.value = false;
+    editingGroup.value = null;
+  }
+}
+
+function toggleMobileDrawer(): void {
+  const nextOpen = !isMobileDrawerOpen.value;
+  closeAllOverlays();
+  isMobileDrawerOpen.value = nextOpen;
+}
+
+function toggleProfileDrawer(): void {
+  const nextOpen = !isProfileDrawerOpen.value;
+  closeAllOverlays();
+  isProfileDrawerOpen.value = nextOpen;
+}
+
+function toggleSettingsDrawer(): void {
+  const nextOpen = !isSettingsDrawerOpen.value;
+  closeAllOverlays();
+  isSettingsDrawerOpen.value = nextOpen;
+}
+
 function openCreateGroupModal(): void {
+  emit('clearGroupError');
+  closeAllOverlays();
   editingGroup.value = null;
   isGroupModalOpen.value = true;
-  isMobileDrawerOpen.value = false;
 }
 
 function openEditGroupModal(group: GroupDto): void {
+  emit('clearGroupError');
+  closeAllOverlays();
   editingGroup.value = group;
   isGroupModalOpen.value = true;
-  isMobileDrawerOpen.value = false;
+}
+
+function forceCloseGroupModal(): void {
+  emit('clearGroupError');
+  isGroupModalOpen.value = false;
+  editingGroup.value = null;
 }
 
 function closeGroupModal(): void {
-  isGroupModalOpen.value = false;
-  editingGroup.value = null;
+  if (props.isSavingGroup) return;
+  forceCloseGroupModal();
 }
 
 function handleGroupSubmit(payload: {
@@ -194,31 +289,39 @@ function handleGroupSubmit(payload: {
   description: string;
   memberBotIds: string[];
 }): void {
+  if (props.isSavingGroup) return;
   if (payload.groupId) {
     emit('updateGroup', {
       groupId: payload.groupId,
       name: payload.name,
       description: payload.description,
       memberBotIds: payload.memberBotIds,
+      onSuccess: forceCloseGroupModal,
     });
   } else {
     emit('createGroup', {
       name: payload.name,
       description: payload.description,
       memberBotIds: payload.memberBotIds,
+      onSuccess: forceCloseGroupModal,
     });
   }
-  closeGroupModal();
 }
 
 function handleGroupDelete(groupId: string): void {
-  emit('deleteGroup', groupId);
-  closeGroupModal();
+  if (props.isSavingGroup) return;
+  emit('deleteGroup', {
+    groupId,
+    onSuccess: forceCloseGroupModal,
+  });
 }
 </script>
 
 <template>
-  <div class="relative h-dvh w-full overflow-hidden flex bg-canvas text-ink">
+  <div
+    ref="shellRootRef"
+    class="relative h-dvh w-full overflow-hidden flex bg-canvas text-ink"
+  >
     <!-- Atmospheric Ambient Orbs (Refracted through Liquid Glass) -->
     <div class="ambient-backdrop" aria-hidden="true">
       <div class="ambient-orb ambient-orb-1" />
@@ -226,13 +329,17 @@ function handleGroupDelete(groupId: string): void {
       <div class="ambient-orb ambient-orb-3" />
     </div>
 
-    <!-- Desktop Floating Liquid Glass Sidebar -->
+    <!-- Desktop Floating Liquid Glass Sidebar (GPU transform-only collapse, zero reflow) -->
     <aside
-      class="relative z-20 hidden md:flex md:shrink-0 flex-col transition-all duration-300 ease-liquid"
+      data-testid="desktop-sidebar"
+      :data-collapsed="isDesktopSidebarCollapsed ? 'true' : 'false'"
+      :inert="isDesktopSidebarCollapsed ? true : undefined"
+      :aria-hidden="isDesktopSidebarCollapsed ? 'true' : undefined"
+      class="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:z-20 md:w-[280px] md:p-3.5 md:pr-0 flex-col will-change-transform transition-[transform,opacity] duration-300 ease-liquid"
       :class="
         isDesktopSidebarCollapsed
-          ? 'w-0 p-0 opacity-0 pointer-events-none -translate-x-4 overflow-hidden'
-          : 'w-[280px] p-3.5 pr-0 opacity-100 translate-x-0'
+          ? '-translate-x-full opacity-0 pointer-events-none'
+          : 'translate-x-0 opacity-100'
       "
     >
       <div
@@ -250,26 +357,36 @@ function handleGroupDelete(groupId: string): void {
           @select-session="handleSelectSession"
           @create-group="openCreateGroupModal"
           @edit-group="openEditGroupModal"
+          @open-settings="toggleSettingsDrawer"
           @logout="emit('logout')"
         />
       </div>
     </aside>
 
     <!-- Mobile Slide-Over Liquid Glass Drawer -->
-    <div
-      v-if="isMobileDrawerOpen"
-      data-testid="mobile-drawer-backdrop"
-      class="fixed inset-0 z-40 bg-black/35 backdrop-blur-xs md:hidden"
-      @click="isMobileDrawerOpen = false"
-    />
+    <Transition name="bots-backdrop">
+      <div
+        v-if="isMobileDrawerOpen"
+        data-testid="mobile-drawer-backdrop"
+        class="fixed inset-0 z-40 bg-black/35 backdrop-blur-xs md:hidden"
+        @click="isMobileDrawerOpen = false"
+      />
+    </Transition>
     <aside
+      ref="mobileDrawerRef"
+      role="dialog"
+      aria-modal="true"
+      aria-label="导航栏"
+      tabindex="-1"
       data-testid="mobile-drawer"
       :data-open="isMobileDrawerOpen ? 'true' : 'false'"
-      class="fixed inset-y-2.5 left-2.5 z-50 w-[280px] max-w-[calc(100vw-1.25rem)] liquid-glass-strong rounded-sheet overflow-hidden transform transition-transform duration-300 ease-liquid md:hidden pt-[env(safe-area-inset-top)]"
+      :inert="!isMobileDrawerOpen ? true : undefined"
+      :aria-hidden="!isMobileDrawerOpen ? 'true' : undefined"
+      class="fixed inset-y-2.5 left-2.5 z-50 w-[280px] max-w-[calc(100vw-1.25rem)] liquid-glass-strong rounded-sheet overflow-hidden transform transition-[transform,visibility] duration-300 ease-liquid md:hidden pt-[env(safe-area-inset-top)] focus:outline-none"
       :class="
         isMobileDrawerOpen
-          ? 'translate-x-0'
-          : '-translate-x-[calc(100%+1.5rem)]'
+          ? 'translate-x-0 visible'
+          : '-translate-x-[calc(100%+1.5rem)] invisible pointer-events-none'
       "
     >
       <SidebarContent
@@ -285,232 +402,31 @@ function handleGroupDelete(groupId: string): void {
         @select-session="handleSelectSession"
         @create-group="openCreateGroupModal"
         @edit-group="openEditGroupModal"
+        @open-settings="toggleSettingsDrawer"
         @logout="emit('logout')"
         @close-drawer="isMobileDrawerOpen = false"
       />
     </aside>
 
     <!-- Main Stage -->
-    <main class="relative z-10 flex-1 min-w-0 flex flex-col h-full stage-veil">
-      <!-- Mobile Floating Top Bar -->
-      <header
-        class="md:hidden grid grid-cols-[auto_1fr_auto] items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 shrink-0"
-      >
-        <button
-          type="button"
-          data-testid="mobile-drawer-toggle"
-          aria-label="Open navigation"
-          class="liquid-glass-pill w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-transform active:scale-95"
-          @click="isMobileDrawerOpen = !isMobileDrawerOpen"
-        >
-          <svg
-            class="w-4 h-4"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M4 6h16M4 12h16M4 18h16"
-            />
-          </svg>
-        </button>
-
-        <div class="flex justify-center min-w-0">
-          <button
-            type="button"
-            data-testid="mobile-open-profile-drawer-btn"
-            class="liquid-glass-strong liquid-interactive max-w-full inline-flex items-center gap-2 px-3 py-1.5 rounded-pill text-xs font-medium text-ink transition-transform active:scale-[0.98]"
-            @click="
-              activeGroup
-                ? openEditGroupModal(activeGroup)
-                : (isProfileDrawerOpen = !isProfileDrawerOpen)
-            "
-          >
-            <GroupAvatar
-              v-if="activeGroup"
-              :name="activeGroup.name"
-              :members="activeGroupMembers"
-              :active-bot-id="activeRun?.botId ?? null"
-              :state="activeSessionVisualState"
-              size="xs"
-            />
-            <BotAvatar
-              v-else-if="activeBot"
-              :bot-id="activeBot.id"
-              :name="activeBot.name"
-              :state="activeSessionVisualState"
-              size="xs"
-            />
-            <span class="truncate">
-              {{ activeGroup?.name ?? activeBot?.name ?? 'Bots' }}
-            </span>
-          </button>
-        </div>
-
-        <button
-          type="button"
-          aria-label="Toggle theme"
-          class="liquid-glass-pill w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-transform active:scale-95"
-          @click="toggleTheme"
-        >
-          <svg
-            v-if="resolvedTheme === 'dark'"
-            class="w-4 h-4"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.9"
-          >
-            <circle cx="12" cy="12" r="4" />
-            <path
-              stroke-linecap="round"
-              d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"
-            />
-          </svg>
-          <svg
-            v-else
-            class="w-4 h-4"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.9"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"
-            />
-          </svg>
-        </button>
-      </header>
-
-      <!-- Desktop Symmetric 3-Column Floating Header (Presence Island) -->
-      <header
-        class="hidden md:grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-5 pt-3.5 pb-2 shrink-0"
-      >
-        <div class="flex items-center justify-start">
-          <button
-            type="button"
-            :aria-label="
-              isDesktopSidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'
-            "
-            :title="isDesktopSidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
-            class="liquid-glass-pill w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-transform duration-200 ease-liquid active:scale-95"
-            @click="isDesktopSidebarCollapsed = !isDesktopSidebarCollapsed"
-          >
-            <svg
-              class="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            >
-              <rect x="3" y="4" width="18" height="16" rx="3" />
-              <path stroke-linecap="round" d="M9 4v16" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- Center Presence Island -->
-        <div class="flex items-center justify-center min-w-0">
-          <button
-            type="button"
-            data-testid="open-profile-drawer-btn"
-            class="liquid-glass-strong liquid-interactive inline-flex items-center gap-2.5 max-w-[460px] pl-2 pr-4 py-1.5 rounded-pill text-left transition-transform duration-200 ease-liquid active:scale-[0.985]"
-            @click="
-              activeGroup
-                ? openEditGroupModal(activeGroup)
-                : (isProfileDrawerOpen = !isProfileDrawerOpen)
-            "
-          >
-            <GroupAvatar
-              v-if="activeGroup"
-              :name="activeGroup.name"
-              :members="activeGroupMembers"
-              :active-bot-id="activeRun?.botId ?? null"
-              :state="activeSessionVisualState"
-              size="sm"
-            />
-            <BotAvatar
-              v-else-if="activeBot"
-              :bot-id="activeBot.id"
-              :name="activeBot.name"
-              :state="activeSessionVisualState"
-              size="sm"
-            />
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="text-sm font-semibold text-ink truncate">
-                {{ activeGroup?.name ?? activeBot?.name ?? 'Bots' }}
-              </span>
-              <span
-                v-if="activeGroup"
-                class="rounded-pill bg-ink/[0.06] px-2 py-0.5 text-[10px] font-medium text-ink-secondary shrink-0"
-              >
-                {{ activeGroupMembers.length }} 位成员
-              </span>
-              <span
-                v-else-if="activeBot?.isDefault"
-                class="rounded-pill bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent shrink-0"
-              >
-                Main Bot
-              </span>
-              <span class="text-xs text-ink-muted truncate">
-                {{ formatBotStateLabel(activeSessionVisualState) }}
-              </span>
-            </div>
-          </button>
-        </div>
-
-        <!-- Right Quick Controls -->
-        <div class="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            data-testid="theme-toggle-btn"
-            :aria-label="
-              resolvedTheme === 'dark'
-                ? 'Switch to light mode'
-                : 'Switch to dark mode'
-            "
-            :title="
-              resolvedTheme === 'dark' ? '切换暖玉亮色' : '切换暖玉暗色'
-            "
-            class="liquid-glass-pill w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-transform duration-200 ease-liquid active:scale-95"
-            @click="toggleTheme"
-          >
-            <svg
-              v-if="resolvedTheme === 'dark'"
-              class="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.9"
-            >
-              <circle cx="12" cy="12" r="4" />
-              <path
-                stroke-linecap="round"
-                d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"
-              />
-            </svg>
-            <svg
-              v-else
-              class="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.9"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"
-              />
-            </svg>
-          </button>
-        </div>
-      </header>
+    <main
+      class="relative z-10 flex-1 min-w-0 flex flex-col h-full stage-veil"
+      :class="isDesktopSidebarCollapsed ? 'md:pl-0' : 'md:pl-[280px]'"
+    >
+      <AppTopBar
+        :active-bot="activeBot"
+        :active-group="activeGroup"
+        :active-group-members="activeGroupMembers"
+        :active-run-bot-id="activeRun?.botId ?? null"
+        :active-session-visual-state="activeSessionVisualState"
+        :is-desktop-sidebar-collapsed="isDesktopSidebarCollapsed"
+        :is-context-drawer-open="isProfileDrawerOpen"
+        @toggle-mobile-drawer="toggleMobileDrawer"
+        @toggle-desktop-sidebar="
+          isDesktopSidebarCollapsed = !isDesktopSidebarCollapsed
+        "
+        @open-presence="toggleProfileDrawer"
+      />
 
       <!-- Streaming Chat Stage -->
       <ChatStage
@@ -519,27 +435,45 @@ function handleGroupDelete(groupId: string): void {
         :group-members="activeGroupMembers"
         :messages="activeMessages"
         :active-run="activeRun"
+        :visual-state="activeSessionVisualState"
         :chat-error="activeChatError"
+        :action-error="activeActionError"
         :ws-status="props.state.wsStatus"
         :pending-approval-ids="props.pendingApprovalIds"
+        :approval-errors="props.approvalErrors"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
         @resolve-approval="handleResolveApproval"
+        @retry-action-error="handleRetryActionError"
+        @dismiss-action-error="handleDismissActionError"
       />
     </main>
 
-    <!-- Read-Only Bot Profile Drawer -->
+    <!-- Session Context Drawer (Single Bot Profile or Group Context) -->
     <ProfileDrawer
       :bot="activeBot"
+      :group="activeGroup"
+      :group-members="activeGroupMembers"
       :open="isProfileDrawerOpen"
       :execution-target-status="props.state.executionTargetStatus"
+      @close="isProfileDrawerOpen = false"
+      @edit-group="openEditGroupModal"
+      @select-session="handleSelectSession"
+    />
+
+    <!-- Global Account, Desktop Machines & Appearance Drawer -->
+    <AccountSettingsDrawer
+      :open="isSettingsDrawerOpen"
+      :user="props.state.user"
+      :ws-status="props.state.wsStatus"
       :machines="props.state.machines"
       :machine-error="props.machineError"
-      @close="isProfileDrawerOpen = false"
+      @close="isSettingsDrawerOpen = false"
       @toggle-machine-remote-use="
         (id, enabled) => emit('toggleMachineRemoteUse', id, enabled)
       "
       @remove-machine="(id) => emit('removeMachine', id)"
+      @logout="emit('logout')"
     />
 
     <!-- Create / Edit Group Modal -->

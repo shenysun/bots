@@ -240,7 +240,7 @@ describe('Machine Bridge UI Seam (ProfileDrawer Desktop Machines)', () => {
     await client.initialize();
     await flushPromises();
 
-    await wrapper.get('[data-testid="open-profile-drawer-btn"]').trigger('click');
+    await wrapper.get('[data-testid="open-settings-drawer-btn"]').trigger('click');
     await flushPromises();
 
     expect(wrapper.get('[data-testid="machine-label-mac-studio-1"]').text()).toBe(
@@ -295,7 +295,7 @@ describe('Machine Bridge UI Seam (ProfileDrawer Desktop Machines)', () => {
     await flushPromises();
     expect(toggle.attributes('aria-checked')).toBe('true');
     expect(wrapper.get('[data-testid="machine-card-mac-studio-1"]').text()).toContain(
-      'Offline',
+      '离线',
     );
     expect(removeBtn.attributes('disabled')).toBeUndefined();
 
@@ -307,6 +307,6 @@ describe('Machine Bridge UI Seam (ProfileDrawer Desktop Machines)', () => {
     );
     expect(
       wrapper.get('[data-testid="profile-drawer-machines-empty"]').text(),
-    ).toContain('No desktop machines registered.');
+    ).toContain('暂未绑定桌面宿主设备');
   });
 });

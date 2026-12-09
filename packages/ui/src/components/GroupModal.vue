@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { BotDto, GroupDto } from '@bots/protocol';
+import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import BotAvatar from './BotAvatar.vue';
 
 const props = defineProps<{
@@ -24,11 +25,26 @@ const emit = defineEmits<{
   delete: [groupId: string];
 }>();
 
+const dialogRef = ref<HTMLElement | null>(null);
 const name = ref('');
 const description = ref('');
 const selectedIds = ref<string[]>([]);
 
 const isEditing = computed(() => Boolean(props.editingGroup));
+const isOpenRef = computed(() => props.open);
+const isCloseDisabled = computed(() => Boolean(props.submitting));
+
+function handleRequestClose(): void {
+  if (props.submitting) return;
+  emit('close');
+}
+
+useDialogFocusTrap({
+  containerRef: dialogRef,
+  isOpen: isOpenRef,
+  onClose: handleRequestClose,
+  closeDisabled: isCloseDisabled,
+});
 
 watch(
   () => [props.open, props.editingGroup] as const,
@@ -80,28 +96,32 @@ function handleDelete(): void {
 
 <template>
   <Teleport to="body">
-    <div
-      v-if="props.open"
-      data-testid="group-modal-backdrop"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 backdrop-blur-xs"
-      @click.self="emit('close')"
-    >
+    <Transition name="bots-modal">
       <div
-        role="dialog"
-        aria-modal="true"
-        :aria-label="isEditing ? '编辑群组' : '新建群组'"
-        data-testid="group-modal"
-        class="liquid-glass-strong rounded-modal w-full max-w-[440px] p-5 space-y-4 text-ink shadow-glass-lg"
+        v-if="props.open"
+        data-testid="group-modal-backdrop"
+        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 backdrop-blur-xs"
+        @click.self="handleRequestClose"
       >
+        <div
+          ref="dialogRef"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="isEditing ? '编辑群组' : '新建群组'"
+          tabindex="-1"
+          data-testid="group-modal"
+          class="bots-modal-panel liquid-glass-strong rounded-modal w-full max-w-[440px] p-5 space-y-4 text-ink shadow-glass-lg focus:outline-none"
+        >
         <div class="flex items-center justify-between gap-2">
           <h2 class="font-editorial text-xl tracking-tight text-ink">
             {{ isEditing ? '编辑群组' : '新建群组' }}
           </h2>
           <button
             type="button"
-            aria-label="Close"
-            class="w-8 h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors"
-            @click="emit('close')"
+            aria-label="关闭"
+            :disabled="props.submitting"
+            class="w-11 h-11 md:w-8 md:h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            @click="handleRequestClose"
           >
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -133,7 +153,7 @@ function handleDelete(): void {
               data-testid="group-description-input"
               type="text"
               maxlength="500"
-              placeholder="描述群组协作场景，帮助未 @ 时路由选择合适成员"
+              placeholder="例如：代码评审与架构讨论"
               class="w-full rounded-control bg-ink/[0.045] ring-1 ring-inset ring-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-accent/50"
             />
           </div>
@@ -189,7 +209,10 @@ function handleDelete(): void {
 
           <div
             v-if="props.error"
-            class="rounded-item bg-danger-soft px-3 py-2 text-xs text-danger-foreground"
+            data-testid="group-modal-error"
+            role="alert"
+            aria-live="assertive"
+            class="rounded-item bg-danger-soft px-3 py-2 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
           >
             {{ props.error }}
           </div>
@@ -200,7 +223,7 @@ function handleDelete(): void {
               type="button"
               data-testid="group-delete-btn"
               :disabled="props.submitting"
-              class="rounded-pill px-3.5 py-2 text-xs font-medium text-danger-foreground bg-danger-soft hover:opacity-90 disabled:opacity-40 transition-opacity"
+              class="min-h-[44px] md:min-h-0 rounded-pill px-3.5 py-2 text-xs font-medium text-danger-foreground bg-danger-soft hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-opacity"
               @click="handleDelete"
             >
               删除群组
@@ -209,8 +232,10 @@ function handleDelete(): void {
             <div class="flex items-center gap-2">
               <button
                 type="button"
-                class="rounded-pill px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] transition-colors"
-                @click="emit('close')"
+                data-testid="group-cancel-btn"
+                :disabled="props.submitting"
+                class="min-h-[44px] md:min-h-0 rounded-pill px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                @click="handleRequestClose"
               >
                 取消
               </button>
@@ -218,14 +243,23 @@ function handleDelete(): void {
                 type="submit"
                 data-testid="group-submit-btn"
                 :disabled="!canSubmit"
-                class="rounded-pill bg-accent text-accent-foreground px-4 py-2 text-xs font-medium shadow-glass-sm hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all"
+                class="min-h-[44px] md:min-h-0 rounded-pill bg-accent text-accent-foreground px-4 py-2 text-xs font-medium shadow-glass-sm hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all"
               >
-                {{ isEditing ? '保存修改' : '创建群组' }}
+                {{
+                  props.submitting
+                    ? isEditing
+                      ? '保存中…'
+                      : '创建中…'
+                    : isEditing
+                      ? '保存修改'
+                      : '创建群组'
+                }}
               </button>
             </div>
           </div>
         </form>
+        </div>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>

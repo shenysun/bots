@@ -74,7 +74,7 @@ function positionClass(index: number, count: number): string {
 
 <template>
   <span
-    class="relative inline-flex items-center justify-center shrink-0 rounded-pill liquid-glass select-none overflow-hidden"
+    class="relative inline-flex items-center justify-center shrink-0 rounded-pill liquid-glass select-none overflow-visible"
     :class="containerClass"
     :data-state="props.state"
     :aria-label="props.name"

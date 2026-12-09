@@ -25,6 +25,7 @@ function makeRun(
     thinking: '',
     content: '',
     toolCalls: [],
+    subagents: [],
     ...overrides,
   };
 }

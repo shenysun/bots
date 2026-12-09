@@ -6,7 +6,11 @@ import { useBotsClient } from '../composables/useBotsClient.js';
 import { useTheme } from '../composables/useTheme.js';
 import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
-import type { SendMessagePayload } from './ChatStage.vue';
+import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
+
+interface StoredChatActionError extends ChatActionError {
+  readonly retry: () => Promise<void>;
+}
 
 const props = defineProps<{
   client: BotsClient;
@@ -18,6 +22,32 @@ const machineError = ref<string | null>(null);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
+const approvalErrorById = ref<Readonly<Record<string, string | undefined>>>({});
+const actionErrorBySessionId = ref<
+  Readonly<Record<string, StoredChatActionError | undefined>>
+>({});
+
+function clearSessionActionError(sessionId: string): void {
+  if (!actionErrorBySessionId.value[sessionId]) return;
+  const { [sessionId]: _removed, ...rest } = actionErrorBySessionId.value;
+  actionErrorBySessionId.value = rest;
+}
+
+function setSessionActionError(
+  sessionId: string,
+  error: StoredChatActionError,
+): void {
+  actionErrorBySessionId.value = {
+    ...actionErrorBySessionId.value,
+    [sessionId]: error,
+  };
+}
+
+function clearApprovalError(approvalId: string): void {
+  if (!approvalErrorById.value[approvalId]) return;
+  const { [approvalId]: _removed, ...rest } = approvalErrorById.value;
+  approvalErrorById.value = rest;
+}
 
 async function handleLogin(payload: {
   email: string;
@@ -46,31 +76,72 @@ async function handleSendMessage(
   sessionId: string,
   payload: SendMessagePayload,
 ): Promise<void> {
-  await props.client
-    .sendMessage(sessionId, payload.content, {
+  clearSessionActionError(sessionId);
+  try {
+    await props.client.sendMessage(sessionId, payload.content, {
       mentionBotIds: payload.mentionBotIds,
       mentionAll: payload.mentionAll,
-    })
-    .catch(() => undefined);
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : '发送消息失败，请重试';
+    setSessionActionError(sessionId, {
+      message,
+      retryLabel: '重试发送',
+      retry: () => handleSendMessage(sessionId, payload),
+    });
+  }
 }
 
 async function handleStopRun(sessionId: string): Promise<void> {
-  await props.client.stopRun(sessionId).catch(() => undefined);
+  clearSessionActionError(sessionId);
+  try {
+    await props.client.stopRun(sessionId);
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : '停止生成失败，请重试';
+    setSessionActionError(sessionId, {
+      message,
+      retryLabel: '重试停止',
+      retry: () => handleStopRun(sessionId),
+    });
+  }
+}
+
+async function handleRetryActionError(sessionId: string): Promise<void> {
+  const current = actionErrorBySessionId.value[sessionId];
+  if (!current) return;
+  await current.retry();
+}
+
+function handleClearGroupError(): void {
+  groupError.value = null;
 }
 
 async function handleCreateGroup(payload: {
   name: string;
   description: string;
   memberBotIds: string[];
+  onSuccess?: () => void;
 }): Promise<void> {
+  if (isSavingGroup.value) return;
   groupError.value = null;
   isSavingGroup.value = true;
   try {
-    const group = await props.client.createGroup(payload);
+    const group = await props.client.createGroup({
+      name: payload.name,
+      description: payload.description,
+      memberBotIds: payload.memberBotIds,
+    });
     await props.client.selectSession(group.id);
+    payload.onSuccess?.();
   } catch (err) {
     groupError.value =
-      err instanceof Error ? err.message : '创建群组失败';
+      err instanceof Error && err.message ? err.message : '创建群组失败';
   } finally {
     isSavingGroup.value = false;
   }
@@ -81,27 +152,40 @@ async function handleUpdateGroup(payload: {
   name: string;
   description: string;
   memberBotIds: string[];
+  onSuccess?: () => void;
 }): Promise<void> {
+  if (isSavingGroup.value) return;
   groupError.value = null;
   isSavingGroup.value = true;
   try {
-    await props.client.updateGroup(payload);
+    await props.client.updateGroup({
+      groupId: payload.groupId,
+      name: payload.name,
+      description: payload.description,
+      memberBotIds: payload.memberBotIds,
+    });
+    payload.onSuccess?.();
   } catch (err) {
     groupError.value =
-      err instanceof Error ? err.message : '更新群组失败';
+      err instanceof Error && err.message ? err.message : '更新群组失败';
   } finally {
     isSavingGroup.value = false;
   }
 }
 
-async function handleDeleteGroup(groupId: string): Promise<void> {
+async function handleDeleteGroup(payload: {
+  groupId: string;
+  onSuccess?: () => void;
+}): Promise<void> {
+  if (isSavingGroup.value) return;
   groupError.value = null;
   isSavingGroup.value = true;
   try {
-    await props.client.deleteGroup(groupId);
+    await props.client.deleteGroup(payload.groupId);
+    payload.onSuccess?.();
   } catch (err) {
     groupError.value =
-      err instanceof Error ? err.message : '删除群组失败';
+      err instanceof Error && err.message ? err.message : '删除群组失败';
   } finally {
     isSavingGroup.value = false;
   }
@@ -116,14 +200,22 @@ async function handleResolveApproval(payload: {
   if (pendingApprovalIds.value[payload.approvalId]) {
     return;
   }
+  clearApprovalError(payload.approvalId);
   pendingApprovalIds.value = {
     ...pendingApprovalIds.value,
     [payload.approvalId]: true,
   };
   try {
     await props.client.resolveExecutionApproval(payload);
-  } catch {
-    // Allow retry by clearing the in-flight lock in finally.
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : '审批提交失败，请重试';
+    approvalErrorById.value = {
+      ...approvalErrorById.value,
+      [payload.approvalId]: message,
+    };
   } finally {
     const { [payload.approvalId]: _removed, ...rest } =
       pendingApprovalIds.value;
@@ -142,7 +234,7 @@ async function handleToggleMachineRemoteUse(
     machineError.value =
       err instanceof Error
         ? err.message
-        : 'Failed to update remote use setting.';
+        : '更新远程使用设置失败，请重试';
   }
 }
 
@@ -152,7 +244,7 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
     await props.client.removeMachine(machineId);
   } catch (err) {
     machineError.value =
-      err instanceof Error ? err.message : 'Failed to remove desktop machine.';
+      err instanceof Error ? err.message : '移除桌面宿主失败，请重试';
   }
 }
 </script>
@@ -162,7 +254,7 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
     v-if="state.authStatus === 'unknown'"
     class="min-h-dvh w-full bg-canvas text-ink-secondary flex items-center justify-center text-sm"
   >
-    Loading workspace...
+    正在加载工作台…
   </div>
 
   <AuthView
@@ -183,13 +275,18 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
     :group-error="groupError"
     :is-saving-group="isSavingGroup"
     :pending-approval-ids="pendingApprovalIds"
+    :approval-errors="approvalErrorById"
+    :action-error-by-session-id="actionErrorBySessionId"
     @select-session="(id) => void props.client.selectSession(id)"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"
     @resolve-approval="handleResolveApproval"
+    @retry-action-error="handleRetryActionError"
+    @dismiss-action-error="clearSessionActionError"
     @create-group="handleCreateGroup"
     @update-group="handleUpdateGroup"
     @delete-group="handleDeleteGroup"
+    @clear-group-error="handleClearGroupError"
     @toggle-machine-remote-use="handleToggleMachineRemoteUse"
     @remove-machine="handleRemoveMachine"
     @logout="handleLogout"

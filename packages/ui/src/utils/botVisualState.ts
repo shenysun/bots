@@ -1,4 +1,4 @@
-import type { ActiveSessionRun } from '@bots/client-core';
+import type { ActiveSessionRun, WsConnectionStatus } from '@bots/client-core';
 
 export type BotVisualState =
   | 'idle'
@@ -66,6 +66,7 @@ export function resolveBotAppearance(botId: string): BotAppearance {
 export function resolveRunVisualState(
   activeRun: ActiveSessionRun | undefined,
   chatError: string | null | undefined,
+  recentlyCompleted = false,
 ): BotVisualState {
   if (activeRun) {
     if (activeRun.toolCalls.some((tc) => tc.status === 'awaiting_approval')) {
@@ -73,6 +74,7 @@ export function resolveRunVisualState(
     }
     if (
       activeRun.toolCalls.some((tc) => tc.status === 'running') ||
+      activeRun.subagents.some((task) => task.status === 'running') ||
       activeRun.status === 'streaming'
     ) {
       return 'working';
@@ -81,6 +83,9 @@ export function resolveRunVisualState(
   }
   if (chatError) {
     return 'error';
+  }
+  if (recentlyCompleted) {
+    return 'done';
   }
   return 'idle';
 }
@@ -111,5 +116,18 @@ export function formatBotStateLabel(state: BotVisualState): string {
       return '异常';
     default:
       return '在线待命';
+  }
+}
+
+export function formatWsStatusLabel(status: WsConnectionStatus): string {
+  switch (status) {
+    case 'connected':
+      return '已连接';
+    case 'connecting':
+      return '连接中';
+    case 'reconnecting':
+      return '重连中';
+    default:
+      return '未连接';
   }
 }

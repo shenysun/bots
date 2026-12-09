@@ -225,7 +225,7 @@ describe('Cloud Sandbox Lifecycle Secondary Seam (Profile Drawer Live Updates)',
     const dotEl = () =>
       wrapper.get('[data-testid="profile-drawer-target-dot"]');
 
-    expect(statusEl().text()).toBe('Uninitialized');
+    expect(statusEl().text()).toBe('待启动');
     expect(dotEl().classes()).toContain('bg-ink-muted');
 
     const transitions: Array<{
@@ -236,43 +236,43 @@ describe('Cloud Sandbox Lifecycle Secondary Seam (Profile Drawer Live Updates)',
     }> = [
       {
         code: 'ready',
-        expectedLabel: 'Ready',
+        expectedLabel: '就绪',
         expectedDotClass: 'bg-ok',
         expectPulse: false,
       },
       {
         code: 'sleeping',
-        expectedLabel: 'Sleeping',
+        expectedLabel: '休眠中',
         expectedDotClass: 'bg-accent',
         expectPulse: false,
       },
       {
         code: 'waking',
-        expectedLabel: 'Waking…',
+        expectedLabel: '唤醒中…',
         expectedDotClass: 'bg-warn',
         expectPulse: true,
       },
       {
         code: 'ready',
-        expectedLabel: 'Ready',
+        expectedLabel: '就绪',
         expectedDotClass: 'bg-ok',
         expectPulse: false,
       },
       {
         code: 'recreating',
-        expectedLabel: 'Recreating…',
+        expectedLabel: '重建中…',
         expectedDotClass: 'bg-accent',
         expectPulse: true,
       },
       {
         code: 'ready',
-        expectedLabel: 'Ready',
+        expectedLabel: '就绪',
         expectedDotClass: 'bg-ok',
         expectPulse: false,
       },
       {
         code: 'unavailable',
-        expectedLabel: 'Unavailable',
+        expectedLabel: '暂不可用',
         expectedDotClass: 'bg-danger',
         expectPulse: false,
       },

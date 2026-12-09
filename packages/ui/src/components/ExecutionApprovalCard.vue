@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import type {
+  ExecutionApprovalDecision,
+  ToolCallProjection,
+} from '@bots/protocol';
+
+const props = defineProps<{
+  toolCalls: readonly ToolCallProjection[];
+  pendingApprovalIds?: Readonly<Record<string, boolean>>;
+  approvalErrors?: Readonly<Record<string, string | undefined>>;
+}>();
+
+const emit = defineEmits<{
+  resolveApproval: [
+    payload: { approvalId: string; decision: ExecutionApprovalDecision },
+  ];
+}>();
+
+function formatPayload(value: unknown): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+function isSubmittingApproval(approvalId: string): boolean {
+  return Boolean(props.pendingApprovalIds?.[approvalId]);
+}
+
+function submitDecision(
+  approvalId: string,
+  decision: ExecutionApprovalDecision,
+): void {
+  if (isSubmittingApproval(approvalId)) {
+    return;
+  }
+  emit('resolveApproval', { approvalId, decision });
+}
+</script>
+
+<template>
+  <div v-if="props.toolCalls.length > 0" class="my-1.5 space-y-2.5">
+    <div
+      v-for="tool in props.toolCalls"
+      :key="`approval-${tool.approval!.approvalId}`"
+      role="region"
+      :aria-label="`等待审批：${tool.approval!.summary}`"
+      data-testid="execution-approval-card"
+      class="liquid-glass-strong rounded-card p-4 space-y-3 text-xs ring-1 ring-inset ring-warn/30"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-2 h-2 rounded-pill bg-warn animate-pulse shrink-0" />
+          <span
+            class="rounded-pill bg-warn-soft px-2 py-0.5 text-[10px] font-semibold text-warn-foreground shrink-0"
+          >
+            {{ tool.approval!.category === 'shell' ? 'Shell' : '写入文件' }}
+          </span>
+          <span class="font-semibold text-ink truncate">
+            {{ tool.approval!.machineLabel }}
+          </span>
+        </div>
+        <span
+          class="rounded-pill bg-warn-soft px-2 py-0.5 text-[10px] font-medium text-warn-foreground shrink-0"
+        >
+          需要审批
+        </span>
+      </div>
+
+      <div class="font-mono text-[12px] text-ink break-all">
+        {{ tool.approval!.summary }}
+      </div>
+
+      <pre
+        v-if="tool.input !== undefined"
+        class="max-h-36 overflow-auto rounded-control border border-code-border bg-code p-2.5 text-[11.5px] leading-relaxed text-ink-secondary font-mono"
+      >{{ formatPayload(tool.input) }}</pre>
+
+      <div
+        v-if="props.approvalErrors?.[tool.approval!.approvalId]"
+        data-testid="execution-approval-error"
+        role="alert"
+        aria-live="assertive"
+        class="rounded-item bg-danger-soft px-3 py-2 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
+      >
+        {{ props.approvalErrors[tool.approval!.approvalId] }}
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 pt-0.5">
+        <button
+          type="button"
+          data-testid="approval-allow-once"
+          :disabled="isSubmittingApproval(tool.approval!.approvalId)"
+          class="min-h-[44px] md:min-h-0 rounded-pill bg-accent px-3.5 py-1.5 text-[11.5px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
+          @click="submitDecision(tool.approval!.approvalId, 'allow_once')"
+        >
+          仅本次允许
+        </button>
+        <button
+          type="button"
+          data-testid="approval-allow-session"
+          :disabled="isSubmittingApproval(tool.approval!.approvalId)"
+          class="min-h-[44px] md:min-h-0 rounded-pill bg-warn-soft px-3.5 py-1.5 text-[11.5px] font-medium text-warn-foreground hover:opacity-85 disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
+          @click="
+            submitDecision(tool.approval!.approvalId, 'allow_for_session')
+          "
+        >
+          本会话均允许
+        </button>
+        <button
+          type="button"
+          data-testid="approval-deny"
+          :disabled="isSubmittingApproval(tool.approval!.approvalId)"
+          class="min-h-[44px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.04] px-3.5 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
+          @click="submitDecision(tool.approval!.approvalId, 'deny')"
+        >
+          拒绝
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

@@ -384,7 +384,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     wrapper.unmount();
   });
 
-  it('switches Bot sessions with isolated messages, renders streaming deltas incrementally, and toggles ToolCallCapsule collapse/expand', async () => {
+  it('switches Bot sessions with isolated messages, renders streaming deltas incrementally, and hides tool calls in chat', async () => {
     const channel = createFakeServerChannel({ devLoginEnabled: true });
     const client = createBotsClient({
       baseUrl: 'http://localhost:3000',
@@ -437,6 +437,16 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
       'Checking tools...',
     );
 
+    ws.emitEvent('chat.progress', {
+      sessionId,
+      runId,
+      statusText: '正在后台并行检索资料…',
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="streaming-thinking"]').text()).toContain(
+      '正在后台并行检索资料…',
+    );
+
     ws.emitEvent('chat.tool.started', {
       sessionId,
       runId,
@@ -447,8 +457,11 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     });
     await flushPromises();
 
-    expect(wrapper.find('[data-testid="tool-capsule"]').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="tool-capsule-toggle"]').text()).toContain(
+    expect(wrapper.find('[data-testid="tool-capsule"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="tool-capsule-toggle"]').exists()).toBe(
+      false,
+    );
+    expect(wrapper.find('[data-testid="streaming-turn"]').text()).not.toContain(
       'sandbox_exec: uname -a',
     );
 
@@ -511,21 +524,17 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
       'Hello world!',
     );
 
-    // 3. ToolCallCapsule is collapsed by default, expands on click, collapses on second click
+    // 3. Tool calls remain hidden in persisted assistant messages; only the result is shown
+    expect(wrapper.find('[data-testid="tool-capsule"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="tool-capsule-toggle"]').exists()).toBe(
+      false,
+    );
     expect(wrapper.find('[data-testid="tool-capsule-details"]').exists()).toBe(
       false,
     );
-    await wrapper.find('[data-testid="tool-capsule-toggle"]').trigger('click');
-    expect(wrapper.find('[data-testid="tool-capsule-details"]').exists()).toBe(
-      true,
-    );
-    expect(wrapper.find('[data-testid="tool-capsule-details"]').text()).toContain(
-      'Darwin 27.2.0',
-    );
-    await wrapper.find('[data-testid="tool-capsule-toggle"]').trigger('click');
-    expect(wrapper.find('[data-testid="tool-capsule-details"]').exists()).toBe(
-      false,
-    );
+    expect(
+      wrapper.find('[data-testid="assistant-message"]').text(),
+    ).not.toContain('Darwin 27.2.0');
 
     // 4. Switch to Coder Bot session and verify messages isolate per Bot
     const botItems = desktopSidebar.findAll('[data-testid="bot-item"]');

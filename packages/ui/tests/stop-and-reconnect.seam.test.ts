@@ -116,7 +116,8 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
     await flushPromises();
     expect(textOf(workspace, 'streaming-thinking')).toBe('Small primes only');
     expect(textOf(workspace, 'streaming-text')).toBe('Three, five');
-    expect(textOf(workspace, 'tool-capsule')).toBe('Sieve to 15');
+    expect(countOf(workspace, 'tool-capsule')).toBe(0);
+    expect(textOf(workspace, 'streaming-turn')).not.toContain('Sieve to 15');
   });
 
   it('keeps what a stopped turn generated, and sends the draft typed meanwhile once it is over', async () => {
@@ -142,9 +143,9 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
     expect(countOf(workspace, 'streaming-turn')).toBe(0);
     expect(countOf(workspace, 'chat-stop-btn')).toBe(0);
     // Everything generated before the stop stays on screen, as a reply of the
-    // Session, with the tool call left unfinished marked so.
+    // Session, without rendering tool call details in chat.
     expect(textOf(workspace, 'assistant-message-text')).toBe('Three, five');
-    expect(textOf(workspace, 'tool-capsule')).toBe('1 tool step stopped');
+    expect(countOf(workspace, 'tool-capsule')).toBe(0);
 
     // The composer takes input again at once, and the kept draft goes out.
     const sendButton = workspace.find(testId('chat-send-btn'));
