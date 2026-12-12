@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import type { BotsClient } from '@bots/client-core';
-import type { ExecutionApprovalDecision } from '@bots/protocol';
+import type {
+  ExecutionApprovalDecision,
+  McpConnectorApprovalMode,
+  McpConnectorTransport,
+} from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
 import { useTheme } from '../composables/useTheme.js';
 import AppShell from './AppShell.vue';
@@ -19,6 +23,7 @@ const props = defineProps<{
 useTheme();
 const state = useBotsClient(props.client);
 const machineError = ref<string | null>(null);
+const connectorError = ref<string | null>(null);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -247,6 +252,59 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
       err instanceof Error ? err.message : '移除桌面宿主失败，请重试';
   }
 }
+
+async function handleCreateConnector(payload: {
+  name: string;
+  transport: McpConnectorTransport;
+  url: string;
+  headers?: Record<string, string>;
+  approvalMode: McpConnectorApprovalMode;
+}): Promise<void> {
+  connectorError.value = null;
+  try {
+    await props.client.createConnector(payload);
+  } catch (err) {
+    connectorError.value =
+      err instanceof Error ? err.message : '添加连接器失败，请重试';
+  }
+}
+
+async function handleUpdateConnector(payload: {
+  connectorId: string;
+  enabled?: boolean;
+  approvalMode?: McpConnectorApprovalMode;
+}): Promise<void> {
+  connectorError.value = null;
+  try {
+    await props.client.updateConnector(payload);
+  } catch (err) {
+    connectorError.value =
+      err instanceof Error ? err.message : '更新连接器失败，请重试';
+  }
+}
+
+async function handleDeleteConnector(connectorId: string): Promise<void> {
+  connectorError.value = null;
+  try {
+    await props.client.deleteConnector(connectorId);
+  } catch (err) {
+    connectorError.value =
+      err instanceof Error ? err.message : '删除连接器失败，请重试';
+  }
+}
+
+async function handleSetBotConnectors(
+  botId: string,
+  connectorIds: string[],
+): Promise<void> {
+  connectorError.value = null;
+  try {
+    await props.client.setBotConnectors(botId, connectorIds);
+  } catch (err) {
+    connectorError.value =
+      err instanceof Error ? err.message : '更新 Bot 连接器失败，请重试';
+  }
+}
 </script>
 
 <template>
@@ -272,6 +330,7 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
     v-else
     :state="state"
     :machine-error="machineError"
+    :connector-error="connectorError"
     :group-error="groupError"
     :is-saving-group="isSavingGroup"
     :pending-approval-ids="pendingApprovalIds"
@@ -289,6 +348,10 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
     @clear-group-error="handleClearGroupError"
     @toggle-machine-remote-use="handleToggleMachineRemoteUse"
     @remove-machine="handleRemoveMachine"
+    @create-connector="handleCreateConnector"
+    @update-connector="handleUpdateConnector"
+    @delete-connector="handleDeleteConnector"
+    @set-bot-connectors="handleSetBotConnectors"
     @logout="handleLogout"
   />
 </template>

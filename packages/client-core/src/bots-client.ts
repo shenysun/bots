@@ -1,9 +1,13 @@
 import type {
+  BotDto,
   ChatMessageDto,
   DesktopHostDto,
   ExecutionApprovalDecision,
   GroupDto,
   LoginRequest,
+  McpConnectorApprovalMode,
+  McpConnectorDto,
+  McpConnectorTransport,
   RegisterRequest,
   UserDto,
   WsMethodMap,
@@ -228,6 +232,68 @@ export class BotsClient {
     });
   }
 
+  async refreshConnectors(): Promise<McpConnectorDto[]> {
+    const { connectors } = await this.ws.call('connectors.list', {});
+    this.updateState({ connectors });
+    return connectors;
+  }
+
+  async createConnector(input: {
+    name: string;
+    slug?: string;
+    transport: McpConnectorTransport;
+    url: string;
+    headers?: Record<string, string>;
+    approvalMode?: McpConnectorApprovalMode;
+    enabled?: boolean;
+  }): Promise<McpConnectorDto> {
+    const { connector } = await this.ws.call('connectors.create', input);
+    const exists = this.state.connectors.some((c) => c.id === connector.id);
+    this.updateState({
+      connectors: exists
+        ? this.state.connectors.map((c) => (c.id === connector.id ? connector : c))
+        : [...this.state.connectors, connector],
+    });
+    return connector;
+  }
+
+  async updateConnector(input: {
+    connectorId: string;
+    name?: string;
+    transport?: McpConnectorTransport;
+    url?: string;
+    headers?: Record<string, string>;
+    approvalMode?: McpConnectorApprovalMode;
+    enabled?: boolean;
+  }): Promise<McpConnectorDto> {
+    const { connector } = await this.ws.call('connectors.update', input);
+    this.updateState({
+      connectors: this.state.connectors.map((c) =>
+        c.id === connector.id ? connector : c,
+      ),
+    });
+    return connector;
+  }
+
+  async deleteConnector(connectorId: string): Promise<void> {
+    await this.ws.call('connectors.delete', { connectorId });
+    this.updateState({
+      connectors: this.state.connectors.filter((c) => c.id !== connectorId),
+    });
+  }
+
+  async setBotConnectors(
+    botId: string,
+    connectorIds: string[],
+  ): Promise<BotDto> {
+    const { bot } = await this.ws.call('bots.setConnectors', {
+      botId,
+      connectorIds,
+    });
+    this.updateState(reduceBotsList(this.state, [bot]));
+    return bot;
+  }
+
   async selectSession(sessionId: string): Promise<void> {
     if (this.state.selectedSessionId === sessionId) {
       return;
@@ -373,6 +439,7 @@ export class BotsClient {
       await this.refreshBots();
       await this.refreshGroups().catch(() => []);
       await this.refreshMachines().catch(() => []);
+      void this.refreshConnectors().catch(() => []);
     } finally {
       if (!this.disposed) {
         this.updateState({ isLoadingWorkspace: false });
@@ -402,6 +469,7 @@ export class BotsClient {
     await this.refreshBots().catch(() => undefined);
     await this.refreshGroups().catch(() => undefined);
     await this.refreshMachines().catch(() => undefined);
+    void this.refreshConnectors().catch(() => undefined);
   }
 
   private applyBotDeleted(botId: string): void {

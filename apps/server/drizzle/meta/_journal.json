@@ -57,6 +57,13 @@
       "when": 1795699554792,
       "tag": "0007_bot_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1796818950676,
+      "tag": "0008_mcp_connectors",
+      "breakpoints": true
     }
   ]
 }

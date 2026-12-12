@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { BotDto, GroupDto } from '@bots/protocol';
+import type { BotDto, GroupDto, McpConnectorDto } from '@bots/protocol';
 import {
   buildResetBotValues,
   DEFAULT_BOT_CAPABILITIES,
@@ -14,6 +14,7 @@ import {
   type FinishChatRunInput,
 } from './chat-runs-store.js';
 import { InMemoryGroupsStore } from './groups-store.js';
+import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
 import { InMemoryTranscriptStore } from './memory-transcript.js';
@@ -29,12 +30,15 @@ import {
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
   type CreateGroupInput,
+  type CreateMcpConnectorInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type DesktopHostRecord,
   type GroupUpdatePatch,
+  type McpConnectorRecord,
   type RemoveBotFromGroupsResult,
   type TranscriptEntryInsert,
+  type UpdateMcpConnectorPatch,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
   type UserRecord,
@@ -60,6 +64,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly sessionsById = new Map<string, AuthSessionRecord>();
   private readonly sandboxes = new InMemorySandboxStore();
   private readonly desktopHosts = new InMemoryDesktopHostStore();
+  private readonly connectors = new InMemoryConnectorStore();
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
@@ -176,7 +181,10 @@ export class InMemoryBotsRepository implements BotsRepository {
     const result: BotDto[] = [];
     for (const bot of this.botsById.values()) {
       if (bot.userId === userId && bot.deletedAt === null) {
-        result.push(toBotDto(bot));
+        result.push({
+          ...toBotDto(bot),
+          connectorIds: this.connectors.getBotConnectorIds(bot.id),
+        });
       }
     }
     return result.sort((a, b) => {
@@ -193,7 +201,10 @@ export class InMemoryBotsRepository implements BotsRepository {
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
       return null;
     }
-    return toBotDto(bot);
+    return {
+      ...toBotDto(bot),
+      connectorIds: this.connectors.getBotConnectorIds(bot.id),
+    };
   }
 
   async findBotRecordByIdForUser(
@@ -204,7 +215,10 @@ export class InMemoryBotsRepository implements BotsRepository {
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
       return null;
     }
-    return toBotRecord(bot);
+    return {
+      ...toBotRecord(bot),
+      connectorIds: this.connectors.getBotConnectorIds(bot.id),
+    };
   }
 
   async updateBotSdkSessionId(
@@ -222,7 +236,10 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return toBotRecord(updated);
+    return {
+      ...toBotRecord(updated),
+      connectorIds: this.connectors.getBotConnectorIds(botId),
+    };
   }
 
   async createDerivedBot(
@@ -290,7 +307,10 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return toBotDto(updated);
+    return {
+      ...toBotDto(updated),
+      connectorIds: this.connectors.getBotConnectorIds(botId),
+    };
   }
 
   async resetBotToDefaults(
@@ -308,7 +328,10 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return toBotDto(updated);
+    return {
+      ...toBotDto(updated),
+      connectorIds: this.connectors.getBotConnectorIds(botId),
+    };
   }
 
   async deleteBot(botId: string, userId: string): Promise<boolean> {
@@ -456,6 +479,53 @@ export class InMemoryBotsRepository implements BotsRepository {
 
   async deleteDesktopHost(userId: string, machineId: string): Promise<boolean> {
     return this.desktopHosts.delete(userId, machineId);
+  }
+
+  async listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]> {
+    return this.connectors.listByUserId(userId);
+  }
+
+  async listConnectorRecordsByIds(
+    userId: string,
+    connectorIds: readonly string[],
+  ): Promise<McpConnectorRecord[]> {
+    return this.connectors.listRecordsByIds(userId, connectorIds);
+  }
+
+  async findConnectorByIdForUser(
+    connectorId: string,
+    userId: string,
+  ): Promise<McpConnectorDto | null> {
+    return this.connectors.findByIdForUser(connectorId, userId);
+  }
+
+  async createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto> {
+    return this.connectors.create(input);
+  }
+
+  async updateConnector(
+    connectorId: string,
+    userId: string,
+    patch: UpdateMcpConnectorPatch,
+  ): Promise<McpConnectorDto | null> {
+    return this.connectors.update(connectorId, userId, patch);
+  }
+
+  async deleteConnector(connectorId: string, userId: string): Promise<boolean> {
+    return this.connectors.delete(connectorId, userId);
+  }
+
+  async setBotConnectors(
+    botId: string,
+    userId: string,
+    connectorIds: readonly string[],
+  ): Promise<BotDto | null> {
+    const bot = this.botsById.get(botId);
+    if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
+      return null;
+    }
+    const nextIds = this.connectors.setBotConnectorIds(botId, userId, connectorIds);
+    return { ...toBotDto(bot), connectorIds: nextIds };
   }
 
   async close(): Promise<void> {

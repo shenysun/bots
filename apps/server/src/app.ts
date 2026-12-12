@@ -4,6 +4,7 @@ import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
 import type { ServerEnv } from './config/env.js';
+import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
 import { ApprovalCoordinator } from './execution/approval-coordinator.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
@@ -54,6 +55,7 @@ export interface BotsServerContext {
   orchestrator: SessionOrchestrator;
   cloudSandboxManager: CloudSandboxManager;
   executionTargetRouter: ExecutionTargetRouter;
+  connectorEncryptionKey: Buffer;
 }
 
 function createExecutionInfra(
@@ -136,6 +138,8 @@ async function registerPluginsAndRoutes(
     orchestrator: ctx.orchestrator,
     cloudSandboxManager: ctx.cloudSandboxManager,
     executionTargetRouter: ctx.executionTargetRouter,
+    connectorEncryptionKey: ctx.connectorEncryptionKey,
+    allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
 
@@ -149,6 +153,7 @@ function createServerOrchestrator(
     executionTargetRouter: ExecutionTargetRouter;
     approvalCoordinator: ApprovalCoordinator;
     machineRegistry: MachineRegistry;
+    connectorEncryptionKey: Buffer;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
@@ -168,6 +173,7 @@ function createServerOrchestrator(
     executionTargetRouter: infra.executionTargetRouter,
     approvalCoordinator: infra.approvalCoordinator,
     machineRegistry: infra.machineRegistry,
+    connectorEncryptionKey: infra.connectorEncryptionKey,
     groupResponderRouter:
       options.groupResponderRouter ??
       new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
@@ -204,6 +210,9 @@ export async function buildServer(
   options: BuildServerOptions,
 ): Promise<BotsServerContext> {
   const core = createServerCoreInfra(options);
+  const connectorEncryptionKey = deriveConnectorEncryptionKey(
+    options.env.CONNECTOR_ENCRYPTION_KEY ?? options.env.SESSION_SECRET,
+  );
   const { cloudSandboxManager, executionTargetRouter } = createExecutionInfra(
     options,
     core.app,
@@ -215,6 +224,7 @@ export async function buildServer(
     ...core,
     cloudSandboxManager,
     executionTargetRouter,
+    connectorEncryptionKey,
   });
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.
@@ -226,6 +236,7 @@ export async function buildServer(
     orchestrator,
     cloudSandboxManager,
     executionTargetRouter,
+    connectorEncryptionKey,
   };
   await registerPluginsAndRoutes(core.app, context, options);
 

@@ -215,3 +215,41 @@ export const botsGroupMembers = botsTable(
     index('idx_bots_group_members_bot_id').on(table.botId),
   ],
 );
+
+export const botsMcpConnectors = botsTable(
+  'mcp_connectors',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    slug: varchar('slug', { length: 64 }).notNull(),
+    transport: varchar('transport', { length: 16 }).notNull(),
+    url: varchar('url', { length: 2048 }).notNull(),
+    encryptedHeaders: text('encrypted_headers').notNull(),
+    headerKeysJson: text('header_keys_json').notNull(),
+    approvalMode: varchar('approval_mode', { length: 32 })
+      .notNull()
+      .default('write_only'),
+    enabled: boolean('enabled').notNull().default(true),
+    deletedAt: timestamp('deleted_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_bots_mcp_connectors_user_id').on(table.userId)],
+);
+
+export const botsBotConnectors = botsTable(
+  'bot_connectors',
+  {
+    botId: varchar('bot_id', { length: 36 }).notNull(),
+    connectorId: varchar('connector_id', { length: 36 }).notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_bot_connectors_bot_connector').on(
+      table.botId,
+      table.connectorId,
+    ),
+    index('idx_bots_bot_connectors_connector_id').on(table.connectorId),
+  ],
+);

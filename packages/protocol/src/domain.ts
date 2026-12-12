@@ -67,6 +67,36 @@ export const ExecutionTargetStatusSchema = z.object({
 
 export type ExecutionTargetStatus = z.infer<typeof ExecutionTargetStatusSchema>;
 
+export const McpConnectorTransportSchema = z.enum(['http', 'sse']);
+export type McpConnectorTransport = z.infer<
+  typeof McpConnectorTransportSchema
+>;
+
+export const McpConnectorApprovalModeSchema = z.enum([
+  'always_ask',
+  'write_only',
+  'auto_allow',
+]);
+export type McpConnectorApprovalMode = z.infer<
+  typeof McpConnectorApprovalModeSchema
+>;
+
+export const McpConnectorDtoSchema = z.object({
+  id: z.string().min(1),
+  userId: z.string().min(1),
+  name: z.string().min(1).max(100),
+  slug: z.string().min(1).max(64),
+  transport: McpConnectorTransportSchema,
+  url: z.string().min(1).max(2048),
+  headerKeys: z.array(z.string().min(1)),
+  approvalMode: McpConnectorApprovalModeSchema,
+  enabled: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export type McpConnectorDto = z.infer<typeof McpConnectorDtoSchema>;
+
 export const BotDtoSchema = z.object({
   id: z.string().min(1),
   userId: z.string().min(1),
@@ -78,6 +108,7 @@ export const BotDtoSchema = z.object({
   executionEnabled: z.boolean(),
   webSearchEnabled: z.boolean(),
   targetPreference: TargetPreferenceSchema,
+  connectorIds: z.array(z.string().min(1)).optional(),
   isDefault: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -100,6 +131,7 @@ export type GroupDto = z.infer<typeof GroupDtoSchema>;
 export const ExecutionApprovalCategorySchema = z.enum([
   'file_write',
   'shell',
+  'external_mcp',
 ]);
 export type ExecutionApprovalCategory = z.infer<
   typeof ExecutionApprovalCategorySchema

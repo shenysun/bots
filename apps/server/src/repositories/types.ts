@@ -3,6 +3,9 @@ import type {
   DesktopHostDto,
   DesktopPlatform,
   GroupDto,
+  McpConnectorApprovalMode,
+  McpConnectorDto,
+  McpConnectorTransport,
   UserDto,
 } from '@bots/protocol';
 import type {
@@ -107,6 +110,39 @@ export class InvalidGroupMembersError extends Error {
     super(message);
     this.name = 'InvalidGroupMembersError';
   }
+}
+
+export class DuplicateConnectorSlugError extends Error {
+  constructor(slug: string) {
+    super(`Connector slug already exists: ${slug}`);
+    this.name = 'DuplicateConnectorSlugError';
+  }
+}
+
+export interface McpConnectorRecord extends McpConnectorDto {
+  encryptedHeaders: string;
+}
+
+export interface CreateMcpConnectorInput {
+  userId: string;
+  name: string;
+  slug: string;
+  transport: McpConnectorTransport;
+  url: string;
+  encryptedHeaders: string;
+  headerKeys: string[];
+  approvalMode: McpConnectorApprovalMode;
+  enabled: boolean;
+}
+
+export interface UpdateMcpConnectorPatch {
+  name?: string;
+  transport?: McpConnectorTransport;
+  url?: string;
+  encryptedHeaders?: string;
+  headerKeys?: string[];
+  approvalMode?: McpConnectorApprovalMode;
+  enabled?: boolean;
 }
 
 export interface CreateGroupInput {
@@ -230,6 +266,28 @@ export interface BotsRepository extends ChatRunStore {
     seenAt?: Date,
   ): Promise<void>;
   deleteDesktopHost(userId: string, machineId: string): Promise<boolean>;
+
+  listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]>;
+  listConnectorRecordsByIds(
+    userId: string,
+    connectorIds: readonly string[],
+  ): Promise<McpConnectorRecord[]>;
+  findConnectorByIdForUser(
+    connectorId: string,
+    userId: string,
+  ): Promise<McpConnectorDto | null>;
+  createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto>;
+  updateConnector(
+    connectorId: string,
+    userId: string,
+    patch: UpdateMcpConnectorPatch,
+  ): Promise<McpConnectorDto | null>;
+  deleteConnector(connectorId: string, userId: string): Promise<boolean>;
+  setBotConnectors(
+    botId: string,
+    userId: string,
+    connectorIds: readonly string[],
+  ): Promise<BotDto | null>;
 
   close(): Promise<void>;
 }

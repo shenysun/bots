@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildExternalMcpRuntimeConfig,
+  createExternalMcpCanUseTool,
+} from '../src/connectors/can-use-tool.js';
+import {
+  decryptConnectorHeaders,
+  deriveConnectorEncryptionKey,
+  encryptConnectorHeaders,
+} from '../src/connectors/crypto.js';
+import {
+  ConnectorValidationError,
+  deriveConnectorSlug,
+  isReadOnlyMcpTool,
+  validateConnectorUrl,
+} from '../src/connectors/validation.js';
+import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
+import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
+import { DuplicateConnectorSlugError } from '../src/repositories/types.js';
+
+describe('MCP Connector Crypto & Validation', () => {
+  it('encrypts and decrypts headers with AES-256-GCM and detects tampering', () => {
+    const key = deriveConnectorEncryptionKey('test-secret-at-least-16-chars');
+    const encrypted = encryptConnectorHeaders(
+      { Authorization: 'Bearer sk-test-123', 'X-Custom': 'val' },
+      key,
+    );
+    expect(encrypted.headerKeys).toEqual(['Authorization', 'X-Custom']);
+    expect(encrypted.ciphertext).not.toContain('sk-test-123');
+
+    const decrypted = decryptConnectorHeaders(encrypted.ciphertext, key);
+    expect(decrypted).toEqual({
+      Authorization: 'Bearer sk-test-123',
+      'X-Custom': 'val',
+    });
+
+    const parts = encrypted.ciphertext.split('.');
+    const tampered = `${parts[0]}.${parts[1]}.AAAA`;
+    expect(() => decryptConnectorHeaders(tampered, key)).toThrow();
+  });
+
+  it('enforces HTTPS and blocks private/loopback SSRF in production', () => {
+    expect(validateConnectorUrl('https://mcp.example.com/sse', false)).toBe(
+      'https://mcp.example.com/sse',
+    );
+    expect(() =>
+      validateConnectorUrl('http://mcp.example.com/sse', false),
+    ).toThrow(ConnectorValidationError);
+    expect(() =>
+      validateConnectorUrl('https://127.0.0.1:8080/mcp', false),
+    ).toThrow(ConnectorValidationError);
+    expect(() =>
+      validateConnectorUrl('https://192.168.1.10/mcp', false),
+    ).toThrow(ConnectorValidationError);
+    expect(() =>
+      validateConnectorUrl('https://user:pass@mcp.example.com/mcp', false),
+    ).toThrow(ConnectorValidationError);
+
+    expect(validateConnectorUrl('http://localhost:8080/mcp', true)).toBe(
+      'http://localhost:8080/mcp',
+    );
+  });
+
+  it('reserves built-in MCP slugs and classifies read-only tool names', () => {
+    expect(() => deriveConnectorSlug('self_config')).toThrow(
+      ConnectorValidationError,
+    );
+    expect(() => deriveConnectorSlug('computer')).toThrow(
+      ConnectorValidationError,
+    );
+    expect(deriveConnectorSlug('GitHub MCP')).toBe('github_mcp');
+
+    expect(isReadOnlyMcpTool('mcp__github__list_issues')).toBe(true);
+    expect(isReadOnlyMcpTool('mcp__github__get_pull_request')).toBe(true);
+    expect(isReadOnlyMcpTool('mcp__github__create_issue')).toBe(false);
+    expect(isReadOnlyMcpTool('mcp__github__delete_branch')).toBe(false);
+  });
+});
+
+describe('MCP Connector Repository & Runtime Approval Gate', () => {
+  it('stores connectors, redacts secrets in DTOs, and cascades delete from Bots', async () => {
+    const repo = new InMemoryBotsRepository();
+    const { user, defaultBot } = await repo.createUserWithDefaultBot({
+      email: 'conn@bots.local',
+      passwordHash: 'hash',
+      displayName: 'Conn User',
+    });
+    const key = deriveConnectorEncryptionKey('test-secret-at-least-16-chars');
+    const encrypted = encryptConnectorHeaders(
+      { Authorization: 'Bearer secret' },
+      key,
+    );
+
+    const created = await repo.createConnector({
+      userId: user.id,
+      name: 'GitHub',
+      slug: 'github',
+      transport: 'http',
+      url: 'https://api.githubcopilot.com/mcp/',
+      encryptedHeaders: encrypted.ciphertext,
+      headerKeys: encrypted.headerKeys,
+      approvalMode: 'write_only',
+      enabled: true,
+    });
+    expect(created.headerKeys).toEqual(['Authorization']);
+    expect('encryptedHeaders' in created).toBe(false);
+
+    await expect(
+      repo.createConnector({
+        userId: user.id,
+        name: 'GitHub Dup',
+        slug: 'github',
+        transport: 'http',
+        url: 'https://api.githubcopilot.com/mcp/',
+        encryptedHeaders: '',
+        headerKeys: [],
+        approvalMode: 'write_only',
+        enabled: true,
+      }),
+    ).rejects.toThrow(DuplicateConnectorSlugError);
+
+    const updatedBot = await repo.setBotConnectors(defaultBot.id, user.id, [
+      created.id,
+    ]);
+    expect(updatedBot?.connectorIds).toEqual([created.id]);
+
+    const deleted = await repo.deleteConnector(created.id, user.id);
+    expect(deleted).toBe(true);
+
+    const refreshedBot = await repo.findBotByIdForUser(defaultBot.id, user.id);
+    expect(refreshedBot?.connectorIds).toEqual([]);
+  });
+
+  it('enforces write_only approval via ApprovalCoordinator and supports allow_once / allow_for_session / deny', async () => {
+    const repo = new InMemoryBotsRepository();
+    const { user, defaultBot } = await repo.createUserWithDefaultBot({
+      email: 'gate@bots.local',
+      passwordHash: 'hash',
+      displayName: 'Gate User',
+    });
+    const key = deriveConnectorEncryptionKey('test-secret-at-least-16-chars');
+    const encrypted = encryptConnectorHeaders(
+      { Authorization: 'Bearer tok' },
+      key,
+    );
+    const created = await repo.createConnector({
+      userId: user.id,
+      name: 'Linear',
+      slug: 'linear',
+      transport: 'sse',
+      url: 'https://mcp.linear.app/sse',
+      encryptedHeaders: encrypted.ciphertext,
+      headerKeys: encrypted.headerKeys,
+      approvalMode: 'write_only',
+      enabled: true,
+    });
+    const records = await repo.listConnectorRecordsByIds(user.id, [created.id]);
+    const runtime = buildExternalMcpRuntimeConfig(records, key);
+    expect(runtime.servers.linear).toEqual({
+      type: 'sse',
+      url: 'https://mcp.linear.app/sse',
+      headers: { Authorization: 'Bearer tok' },
+    });
+
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    const requested: string[] = [];
+    const resolved: string[] = [];
+
+    const canUseTool = createExternalMcpCanUseTool({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      runId: 'run-1',
+      connectorsBySlug: runtime.connectorsBySlug,
+      approvalCoordinator: coordinator,
+      onRequested: (notice) => {
+        requested.push(notice.approvalId);
+      },
+      onResolved: (notice) => {
+        resolved.push(notice.outcome);
+      },
+    });
+
+    const controller = new AbortController();
+    const dummyOpts = (mcpServer?: { name: string; source: string }) => ({
+      signal: controller.signal,
+      toolUseID: 'tu-1',
+      requestId: 'req-1',
+      ...(mcpServer ? { mcpServer } : {}),
+    });
+
+    // 1. Read-only tool auto-allowed without prompt
+    const readRes = await canUseTool(
+      'mcp__linear__list_issues',
+      { team: 'ENG' },
+      dummyOpts({ name: 'linear', source: 'user' }),
+    );
+    expect(readRes?.behavior).toBe('allow');
+    expect(requested).toHaveLength(0);
+
+    // 2. Write tool requires approval -> deny
+    const writeDenyPromise = canUseTool(
+      'mcp__linear__create_issue',
+      { title: 'Bug' },
+      dummyOpts({ name: 'linear', source: 'user' }),
+    );
+    await Promise.resolve();
+    expect(requested).toHaveLength(1);
+    coordinator.resolveApproval({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      runId: 'run-1',
+      approvalId: requested[0]!,
+      decision: 'deny',
+    });
+    const denyRes = await writeDenyPromise;
+    expect(denyRes?.behavior).toBe('deny');
+    expect(resolved).toEqual(['deny']);
+
+    // 3. Write tool with prefix fallback (no mcpServer metadata) -> allow_for_session
+    const writeAllowPromise = canUseTool(
+      'mcp__linear__create_issue',
+      { title: 'Feature' },
+      dummyOpts(),
+    );
+    await Promise.resolve();
+    expect(requested).toHaveLength(2);
+    coordinator.resolveApproval({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      runId: 'run-1',
+      approvalId: requested[1]!,
+      decision: 'allow_for_session',
+    });
+    const allowRes = await writeAllowPromise;
+    expect(allowRes?.behavior).toBe('allow');
+
+    // 4. Subsequent write tool in same session is exempted
+    const exemptedRes = await canUseTool(
+      'mcp__linear__update_issue',
+      { id: '1' },
+      dummyOpts(),
+    );
+    expect(exemptedRes?.behavior).toBe('allow');
+    expect(requested).toHaveLength(2);
+
+    // 5. Unknown tool is denied
+    const unknownRes = await canUseTool(
+      'mcp__unknown__danger',
+      {},
+      dummyOpts({ name: 'unknown', source: 'user' }),
+    );
+    expect(unknownRes?.behavior).toBe('deny');
+  });
+});

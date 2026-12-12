@@ -58,7 +58,13 @@ function submitDecision(
           <span
             class="rounded-pill bg-warn-soft px-2 py-0.5 text-[10px] font-semibold text-warn-foreground shrink-0"
           >
-            {{ tool.approval!.category === 'shell' ? 'Shell' : '写入文件' }}
+            {{
+              tool.approval!.category === 'shell'
+                ? 'Shell'
+                : tool.approval!.category === 'external_mcp'
+                  ? '外部 MCP'
+                  : '写入文件'
+            }}
           </span>
           <span class="font-semibold text-ink truncate">
             {{ tool.approval!.machineLabel }}

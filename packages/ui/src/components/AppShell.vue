@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { ClientState } from '@bots/client-core';
-import type { BotDto, ExecutionApprovalDecision, GroupDto } from '@bots/protocol';
+import type {
+  BotDto,
+  ExecutionApprovalDecision,
+  GroupDto,
+  McpConnectorApprovalMode,
+  McpConnectorTransport,
+} from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
 import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
@@ -22,6 +28,7 @@ import SidebarContent from './SidebarContent.vue';
 const props = defineProps<{
   state: ClientState;
   machineError?: string | null;
+  connectorError?: string | null;
   groupError?: string | null;
   isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
@@ -64,6 +71,24 @@ const emit = defineEmits<{
   clearGroupError: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
+  createConnector: [
+    payload: {
+      name: string;
+      transport: McpConnectorTransport;
+      url: string;
+      headers?: Record<string, string>;
+      approvalMode: McpConnectorApprovalMode;
+    },
+  ];
+  updateConnector: [
+    payload: {
+      connectorId: string;
+      enabled?: boolean;
+      approvalMode?: McpConnectorApprovalMode;
+    },
+  ];
+  deleteConnector: [connectorId: string];
+  setBotConnectors: [botId: string, connectorIds: string[]];
   logout: [];
 }>();
 
@@ -454,11 +479,13 @@ function handleGroupDelete(groupId: string): void {
       :bot="activeBot"
       :group="activeGroup"
       :group-members="activeGroupMembers"
+      :connectors="props.state.connectors"
       :open="isProfileDrawerOpen"
       :execution-target-status="props.state.executionTargetStatus"
       @close="isProfileDrawerOpen = false"
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
+      @set-bot-connectors="(botId, ids) => emit('setBotConnectors', botId, ids)"
     />
 
     <!-- Global Account, Desktop Machines & Appearance Drawer -->
@@ -468,11 +495,16 @@ function handleGroupDelete(groupId: string): void {
       :ws-status="props.state.wsStatus"
       :machines="props.state.machines"
       :machine-error="props.machineError"
+      :connectors="props.state.connectors"
+      :connector-error="props.connectorError"
       @close="isSettingsDrawerOpen = false"
       @toggle-machine-remote-use="
         (id, enabled) => emit('toggleMachineRemoteUse', id, enabled)
       "
       @remove-machine="(id) => emit('removeMachine', id)"
+      @create-connector="(p) => emit('createConnector', p)"
+      @update-connector="(p) => emit('updateConnector', p)"
+      @delete-connector="(id) => emit('deleteConnector', id)"
       @logout="emit('logout')"
     />
 

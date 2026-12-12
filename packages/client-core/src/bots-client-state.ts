@@ -4,6 +4,7 @@ import {
   type DesktopHostDto,
   type ExecutionTargetStatus,
   type GroupDto,
+  type McpConnectorDto,
   type UserDto,
 } from '@bots/protocol';
 import type { PlatformBridge } from './platform-bridge.js';
@@ -26,6 +27,7 @@ export interface ClientState extends RunSyncState {
   cloudSandboxStatus: ExecutionTargetStatus;
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
+  connectors: McpConnectorDto[];
 }
 
 export interface BotsClientOptions {
@@ -60,6 +62,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
+  connectors: [],
 };
 
 export function reduceBotCreated(
@@ -306,5 +309,6 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],
+    connectors: [],
   };
 }

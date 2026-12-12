@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, isNull } from 'drizzle-orm';
 import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import mysql from 'mysql2/promise';
-import type { BotDto, GroupDto } from '@bots/protocol';
+import type { BotDto, GroupDto, McpConnectorDto } from '@bots/protocol';
 import { botsAuthSessions, botsBots, botsUsers } from '../db/schema.js';
 import { MySqlChatRunStore } from './chat-runs-store.js';
 import type {
@@ -19,6 +19,7 @@ import {
   DEFAULT_PRIME_BOT_CONFIG,
 } from './bot-defaults.js';
 import { toBotDto, toBotRecord, toUserRecord } from './mappers.js';
+import { MysqlConnectorStore } from './mysql-connectors.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
@@ -34,12 +35,15 @@ import {
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
   type CreateGroupInput,
+  type CreateMcpConnectorInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type DesktopHostRecord,
   type GroupUpdatePatch,
+  type McpConnectorRecord,
   type RemoveBotFromGroupsResult,
   type TranscriptEntryInsert,
+  type UpdateMcpConnectorPatch,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
   type UserRecord,
@@ -51,6 +55,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly transcript: MySqlTranscriptHelpers;
   private readonly sandboxes: MySqlSandboxHelpers;
   private readonly desktopHosts: MySqlDesktopHostHelpers;
+  private readonly connectors: MysqlConnectorStore;
   private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
 
@@ -60,6 +65,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.transcript = new MySqlTranscriptHelpers(this.db);
     this.sandboxes = new MySqlSandboxHelpers(this.db);
     this.desktopHosts = new MySqlDesktopHostHelpers(this.db);
+    this.connectors = new MysqlConnectorStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
@@ -205,43 +211,30 @@ export class MySqlBotsRepository implements BotsRepository {
       .from(botsBots)
       .where(and(eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
       .orderBy(desc(botsBots.isDefault), asc(botsBots.createdAt));
-    return rows.map(toBotDto);
+    const map = await this.connectors.loadBotConnectorIdsMap(rows.map((r) => r.id));
+    return rows.map((r) => toBotDto(r, map.get(r.id) ?? []));
   }
 
-  async findBotByIdForUser(
-    botId: string,
-    userId: string,
-  ): Promise<BotDto | null> {
+  async findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null> {
     const rows = await this.db
       .select()
       .from(botsBots)
-      .where(
-        and(
-          eq(botsBots.id, botId),
-          eq(botsBots.userId, userId),
-          isNull(botsBots.deletedAt),
-        ),
-      )
+      .where(and(eq(botsBots.id, botId), eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
       .limit(1);
-    return rows[0] ? toBotDto(rows[0]) : null;
+    if (!rows[0]) return null;
+    const map = await this.connectors.loadBotConnectorIdsMap([rows[0].id]);
+    return toBotDto(rows[0], map.get(rows[0].id) ?? []);
   }
 
-  async findBotRecordByIdForUser(
-    botId: string,
-    userId: string,
-  ): Promise<BotRecord | null> {
+  async findBotRecordByIdForUser(botId: string, userId: string): Promise<BotRecord | null> {
     const rows = await this.db
       .select()
       .from(botsBots)
-      .where(
-        and(
-          eq(botsBots.id, botId),
-          eq(botsBots.userId, userId),
-          isNull(botsBots.deletedAt),
-        ),
-      )
+      .where(and(eq(botsBots.id, botId), eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
       .limit(1);
-    return rows[0] ? toBotRecord(rows[0]) : null;
+    if (!rows[0]) return null;
+    const map = await this.connectors.loadBotConnectorIdsMap([rows[0].id]);
+    return toBotRecord(rows[0], map.get(rows[0].id) ?? []);
   }
 
   async updateBotSdkSessionId(
@@ -541,6 +534,31 @@ export class MySqlBotsRepository implements BotsRepository {
 
   deleteDesktopHost(userId: string, machineId: string): Promise<boolean> {
     return this.desktopHosts.delete(userId, machineId);
+  }
+
+  listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]> {
+    return this.connectors.listByUserId(userId);
+  }
+  listConnectorRecordsByIds(userId: string, ids: readonly string[]): Promise<McpConnectorRecord[]> {
+    return this.connectors.listRecordsByIds(userId, ids);
+  }
+  findConnectorByIdForUser(id: string, userId: string): Promise<McpConnectorDto | null> {
+    return this.connectors.findByIdForUser(id, userId);
+  }
+  createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto> {
+    return this.connectors.create(input);
+  }
+  updateConnector(id: string, userId: string, patch: UpdateMcpConnectorPatch): Promise<McpConnectorDto | null> {
+    return this.connectors.update(id, userId, patch);
+  }
+  deleteConnector(id: string, userId: string): Promise<boolean> {
+    return this.connectors.delete(id, userId);
+  }
+  async setBotConnectors(botId: string, userId: string, connectorIds: readonly string[]): Promise<BotDto | null> {
+    const row = await this.connectors.setBotConnectors(botId, userId, connectorIds);
+    if (!row) return null;
+    const map = await this.connectors.loadBotConnectorIdsMap([row.id]);
+    return toBotDto(row, map.get(row.id) ?? []);
   }
 
   async close(): Promise<void> {

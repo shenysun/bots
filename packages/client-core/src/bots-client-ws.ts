@@ -77,6 +77,9 @@ export function bindBotsClientWsEvents(
       setMachinesLoaded(true);
       updateState({ machines: payload.machines });
     }),
+    ws.onEvent('connectors.updated', (payload) => {
+      updateState({ connectors: payload.connectors });
+    }),
     ws.onEvent('bots.created', (payload) => {
       updateState(reduceBotCreated(getState(), payload));
     }),

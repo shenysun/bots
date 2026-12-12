@@ -1,10 +1,19 @@
 import {
+  McpConnectorApprovalModeSchema,
+  McpConnectorTransportSchema,
   TargetPreferenceSchema,
   type BotDto,
+  type McpConnectorApprovalMode,
+  type McpConnectorDto,
+  type McpConnectorTransport,
   type TargetPreference,
 } from '@bots/protocol';
-import type { botsBots, botsUsers } from '../db/schema.js';
-import type { BotRecord, UserRecord } from './types.js';
+import type { botsBots, botsMcpConnectors, botsUsers } from '../db/schema.js';
+import type {
+  BotRecord,
+  McpConnectorRecord,
+  UserRecord,
+} from './types.js';
 
 export function parseTargetPreference(value: string): TargetPreference {
   const parsed = TargetPreferenceSchema.safeParse(value);
@@ -21,7 +30,10 @@ export function toUserRecord(row: typeof botsUsers.$inferSelect): UserRecord {
   };
 }
 
-export function toBotDto(row: typeof botsBots.$inferSelect): BotDto {
+export function toBotDto(
+  row: typeof botsBots.$inferSelect,
+  connectorIds: string[] = [],
+): BotDto {
   return {
     id: row.id,
     userId: row.userId,
@@ -33,15 +45,68 @@ export function toBotDto(row: typeof botsBots.$inferSelect): BotDto {
     executionEnabled: row.executionEnabled,
     webSearchEnabled: row.webSearchEnabled,
     targetPreference: parseTargetPreference(row.targetPreference),
+    connectorIds,
     isDefault: row.isDefault,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-export function toBotRecord(row: typeof botsBots.$inferSelect): BotRecord {
+export function toBotRecord(
+  row: typeof botsBots.$inferSelect,
+  connectorIds: string[] = [],
+): BotRecord {
   return {
-    ...toBotDto(row),
+    ...toBotDto(row, connectorIds),
     sdkSessionId: row.sdkSessionId ?? null,
+  };
+}
+
+function parseTransport(value: string): McpConnectorTransport {
+  const parsed = McpConnectorTransportSchema.safeParse(value);
+  return parsed.success ? parsed.data : 'http';
+}
+
+function parseApprovalMode(value: string): McpConnectorApprovalMode {
+  const parsed = McpConnectorApprovalModeSchema.safeParse(value);
+  return parsed.success ? parsed.data : 'write_only';
+}
+
+function parseHeaderKeys(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string');
+    }
+  } catch {
+    // Ignore malformed JSON and fall back to empty list.
+  }
+  return [];
+}
+
+export function toMcpConnectorDto(
+  row: typeof botsMcpConnectors.$inferSelect,
+): McpConnectorDto {
+  return {
+    id: row.id,
+    userId: row.userId,
+    name: row.name,
+    slug: row.slug,
+    transport: parseTransport(row.transport),
+    url: row.url,
+    headerKeys: parseHeaderKeys(row.headerKeysJson),
+    approvalMode: parseApprovalMode(row.approvalMode),
+    enabled: row.enabled,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toMcpConnectorRecord(
+  row: typeof botsMcpConnectors.$inferSelect,
+): McpConnectorRecord {
+  return {
+    ...toMcpConnectorDto(row),
+    encryptedHeaders: row.encryptedHeaders,
   };
 }

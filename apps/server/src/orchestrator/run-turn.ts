@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
+import {
+  buildExternalMcpRuntimeConfig,
+  createExternalMcpCanUseTool,
+} from '../connectors/can-use-tool.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
@@ -46,6 +50,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
   readonly machineRegistry?: MachineRegistry;
+  readonly connectorEncryptionKey?: Buffer;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -188,6 +193,7 @@ export async function streamRunTurn(
     return await pumpTurn(
       opened,
       deps,
+      liveSink,
       (current, event) => {
         const next = sinks.onEvent(current, event);
         latestRun = next;
@@ -382,9 +388,75 @@ function buildTurnRunnerInput(
   };
 }
 
+async function resolveExternalMcpSetup(
+  run: OpenedRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+) {
+  const connectorIds = run.bot.connectorIds ?? [];
+  if (connectorIds.length === 0 || !deps.connectorEncryptionKey) {
+    return {};
+  }
+  const records = await deps.repository.listConnectorRecordsByIds(
+    run.userId,
+    connectorIds,
+  );
+  const runtime = buildExternalMcpRuntimeConfig(
+    records,
+    deps.connectorEncryptionKey,
+  );
+  if (Object.keys(runtime.servers).length === 0) {
+    return {};
+  }
+  const toolCallIdByApprovalId = new Map<string, string>();
+  const canUseTool = createExternalMcpCanUseTool({
+    userId: run.userId,
+    sessionId: run.sessionId,
+    runId: run.runId,
+    connectorsBySlug: runtime.connectorsBySlug,
+    approvalCoordinator: deps.approvalCoordinator,
+    onRequested: (notice) => {
+      const toolCallId = findMatchingToolCallId(
+        sink.getToolCalls(),
+        notice.toolName,
+        notice.approvalId,
+      );
+      toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
+      sink.emit({
+        type: 'tool_approval_requested',
+        toolCallId,
+        approvalId: notice.approvalId,
+        category: notice.category,
+        machineId: notice.machineId,
+        machineLabel: notice.machineLabel,
+        toolName: notice.toolName,
+        summary: notice.summary,
+        input: notice.input,
+        expiresAt: notice.expiresAt,
+      });
+    },
+    onResolved: (notice) => {
+      const toolCallId =
+        toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
+      toolCallIdByApprovalId.delete(notice.approvalId);
+      sink.emit({
+        type: 'tool_approval_resolved',
+        toolCallId,
+        approvalId: notice.approvalId,
+        outcome: notice.outcome,
+      });
+    },
+  });
+  return {
+    externalMcpServers: runtime.servers,
+    canUseTool,
+  };
+}
+
 async function pumpTurn(
   initial: OpenedRun,
   deps: RunTurnDeps,
+  sink: LiveApprovalSink,
   onEvent: RunTurnSinks['onEvent'],
   onSessionBound: (sdkSessionId: string) => OpenedRun,
   mutatedBotIds: Set<string>,
@@ -394,9 +466,11 @@ async function pumpTurn(
   let completedMessage: ChatMessageDto | null = null;
 
   try {
-    const stream = deps.runner.runTurn(
-      buildTurnRunnerInput(run, deps, mutatedBotIds),
-    );
+    const externalMcp = await resolveExternalMcpSetup(run, deps, sink);
+    const stream = deps.runner.runTurn({
+      ...buildTurnRunnerInput(run, deps, mutatedBotIds),
+      ...externalMcp,
+    });
     for await (const event of stream) {
       run = getLatestRun();
       if (event.type === 'completed') {

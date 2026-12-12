@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { DesktopHostDto, UserDto } from '@bots/protocol';
+import type {
+  DesktopHostDto,
+  McpConnectorApprovalMode,
+  McpConnectorDto,
+  McpConnectorTransport,
+  UserDto,
+} from '@bots/protocol';
 import type { WsConnectionStatus } from '@bots/client-core';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import {
@@ -9,6 +15,7 @@ import {
   type ThemeMode,
 } from '../composables/useTheme.js';
 import { formatWsStatusLabel } from '../utils/botVisualState.js';
+import ConnectorsSection from './ConnectorsSection.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -17,10 +24,14 @@ const props = withDefaults(
     wsStatus: WsConnectionStatus;
     machines?: readonly DesktopHostDto[];
     machineError?: string | null;
+    connectors?: readonly McpConnectorDto[];
+    connectorError?: string | null;
   }>(),
   {
     machines: () => [],
     machineError: null,
+    connectors: () => [],
+    connectorError: null,
   },
 );
 
@@ -28,6 +39,23 @@ const emit = defineEmits<{
   close: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
+  createConnector: [
+    payload: {
+      name: string;
+      transport: McpConnectorTransport;
+      url: string;
+      headers?: Record<string, string>;
+      approvalMode: McpConnectorApprovalMode;
+    },
+  ];
+  updateConnector: [
+    payload: {
+      connectorId: string;
+      enabled?: boolean;
+      approvalMode?: McpConnectorApprovalMode;
+    },
+  ];
+  deleteConnector: [connectorId: string];
   logout: [];
 }>();
 
@@ -239,6 +267,15 @@ const wsStatusDotClass = computed(() => {
           </div>
         </div>
       </section>
+
+      <!-- External MCP Connectors -->
+      <ConnectorsSection
+        :connectors="props.connectors"
+        :connector-error="props.connectorError"
+        @create-connector="(p) => emit('createConnector', p)"
+        @update-connector="(p) => emit('updateConnector', p)"
+        @delete-connector="(id) => emit('deleteConnector', id)"
+      />
 
       <!-- Appearance & Liquid Glass Variant -->
       <section class="space-y-2.5 pt-2 border-t border-hairline" data-testid="settings-drawer-appearance">

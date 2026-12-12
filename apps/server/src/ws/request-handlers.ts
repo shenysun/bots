@@ -32,6 +32,13 @@ import {
   type DesktopHostRecord,
 } from '../repositories/types.js';
 import {
+  handleBotsSetConnectors,
+  handleConnectorsCreate,
+  handleConnectorsDelete,
+  handleConnectorsList,
+  handleConnectorsUpdate,
+} from './connector-handlers.js';
+import {
   sendError,
   sendFrame,
   type ActiveConnection,
@@ -50,6 +57,8 @@ export interface RequestDeps {
   readonly approvalCoordinator?: ApprovalCoordinator;
   readonly machineRegistry?: MachineRegistry;
   readonly machineCallCoordinator?: MachineCallCoordinator;
+  readonly connectorEncryptionKey?: Buffer;
+  readonly allowInsecureLocalhost?: boolean;
 }
 
 /** How the request being handled answers its caller. */
@@ -408,6 +417,11 @@ const handlers: Record<string, RequestHandler> = {
     await executionTargetRouter?.broadcastStatus(conn.userId);
     reply.ok({ removed: true as const, machineId: params.machineId });
   },
+  'connectors.list': (_req, ctx) => handleConnectorsList(ctx),
+  'connectors.create': (_req, ctx) => handleConnectorsCreate(ctx),
+  'connectors.update': (_req, ctx) => handleConnectorsUpdate(ctx),
+  'connectors.delete': (_req, ctx) => handleConnectorsDelete(ctx),
+  'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
 };
 
 /**

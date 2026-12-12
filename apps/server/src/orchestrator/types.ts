@@ -1,4 +1,9 @@
-import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  CanUseTool,
+  McpHttpServerConfig,
+  McpSSEServerConfig,
+  McpSdkServerConfigWithInstance,
+} from '@anthropic-ai/claude-agent-sdk';
 import type {
   BotDto,
   ChatMessageDto,
@@ -66,6 +71,8 @@ export interface InferenceRunRequest {
   selfConfigTools: SelfConfigToolDispatcher;
   computerMcpServer: McpSdkServerConfigWithInstance;
   computerTools: ComputerToolDispatcher;
+  externalMcpServers?: Record<string, McpHttpServerConfig | McpSSEServerConfig>;
+  canUseTool?: CanUseTool;
   signal?: AbortSignal;
 }
 

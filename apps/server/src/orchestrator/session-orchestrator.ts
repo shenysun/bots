@@ -91,6 +91,7 @@ export interface SessionOrchestratorOptions {
   executionTargetRouter?: ExecutionTargetRouter;
   approvalCoordinator?: ApprovalCoordinator;
   machineRegistry?: MachineRegistry;
+  connectorEncryptionKey?: Buffer;
   groupResponderRouter?: GroupResponderRouter;
 }
 
@@ -123,6 +124,7 @@ export class SessionOrchestrator {
       executionTargetRouter: options.executionTargetRouter,
       approvalCoordinator: options.approvalCoordinator,
       machineRegistry: options.machineRegistry,
+      connectorEncryptionKey: options.connectorEncryptionKey,
     };
     this.runSource = {
       repository: options.repository,

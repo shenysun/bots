@@ -30,7 +30,7 @@ export interface ApprovalRequestedNotice {
   readonly runId: string;
   readonly machineId: string;
   readonly machineLabel: string;
-  readonly tool: MachineToolName;
+  readonly tool: string;
   readonly category: ExecutionApprovalCategory;
   readonly summary: string;
   readonly input: Record<string, unknown>;
@@ -53,7 +53,8 @@ export interface RequestApprovalInput {
   readonly runId: string;
   readonly machineId: string;
   readonly machineLabel: string;
-  readonly tool: MachineToolName;
+  readonly tool: string;
+  readonly category?: ExecutionApprovalCategory;
   readonly args: Record<string, unknown>;
   readonly signal?: AbortSignal;
   readonly onRequested?: (notice: ApprovalRequestedNotice) => void;
@@ -107,7 +108,7 @@ interface SettledApprovalRecord {
  * read-only tools that never require interactive approval.
  */
 export function classifyToolApprovalCategory(
-  tool: MachineToolName,
+  tool: string,
 ): ExecutionApprovalCategory | null {
   switch (tool) {
     case 'shell':
@@ -119,6 +120,8 @@ export function classifyToolApprovalCategory(
     case 'list_directory':
     case 'find_files':
     case 'search_content':
+      return null;
+    default:
       return null;
   }
 }
@@ -143,7 +146,7 @@ export function sanitizeApprovalSummaryText(
 
 /** Produces a concise, sanitized summary for an approval prompt. */
 export function summarizeApprovalToolCall(
-  tool: MachineToolName,
+  tool: string,
   args: Record<string, unknown>,
 ): string {
   if (tool === 'shell' && typeof args.command === 'string') {
@@ -155,7 +158,7 @@ export function summarizeApprovalToolCall(
   ) {
     return sanitizeApprovalSummaryText(`${tool} ${args.path}`);
   }
-  return tool;
+  return sanitizeApprovalSummaryText(tool);
 }
 
 function truncatePreviewValue(value: unknown, depth = 0): unknown {
@@ -254,7 +257,7 @@ export class ApprovalCoordinator {
     if (input.signal?.aborted) {
       throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
     }
-    const category = classifyToolApprovalCategory(input.tool);
+    const category = input.category ?? classifyToolApprovalCategory(input.tool);
     if (category === null) {
       return;
     }
