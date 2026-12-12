@@ -1,4 +1,4 @@
-import type { BotDto } from '@bots/protocol';
+import type { BotDto, McpConnectorDto } from '@bots/protocol';
 import type { ExecutionWorkspacePromptContext } from '../execution/execution-target-router.js';
 import {
   getBotWorkspaceDir,
@@ -18,6 +18,7 @@ export function computeBotConfigFingerprint(
     executionEnabled: bot.executionEnabled,
     webSearchEnabled: bot.webSearchEnabled,
     targetPreference: bot.targetPreference,
+    connectorIds: bot.connectorIds ?? [],
     resolvedTargetKey: resolvedTargetKey ?? null,
     updatedAt: bot.updatedAt,
   });
@@ -72,6 +73,7 @@ function buildExecutionWorkspaceSection(
 export function buildBotSystemPrompt(
   bot: BotDto,
   workspaceContext?: ExecutionWorkspacePromptContext,
+  accountConnectors?: readonly McpConnectorDto[],
 ): string {
   const identityLines = [
     '# Identity',
@@ -92,7 +94,9 @@ export function buildBotSystemPrompt(
 
   const selfConfigLines = [
     '# Self-Configuration Guidelines',
-    '- You have in-process MCP tools for Bots (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`, `list_bots`) and multi-Bot Groups (`list_groups`, `create_group`, `update_group`, `delete_group`).',
+    '- You have in-process MCP tools for Bots (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`, `list_bots`), multi-Bot Groups (`list_groups`, `create_group`, `update_group`, `delete_group`), and external MCP Connectors (`list_connectors`, `set_bot_connectors`, `setup_connector`).',
+    '- External MCP Connectors capability facts: Only remote HTTP/SSE MCP servers with optional custom HTTP Header / Bearer Token authentication are supported. Built-in presets are `context7` (no auth), `github` (Personal Access Token), `linear` (Personal API Key), and `supabase` (Access Token). NEVER claim OAuth browser login or local stdio MCP is supported.',
+    '- When a user asks to add, connect, or use an external MCP service (e.g. "add GitHub", "connect Context7"), call `setup_connector` directly instead of telling the user to manually navigate the sidebar. Never ask the user to paste API tokens into chat.',
     '- Always respond naturally in conversation about configuration or group changes; never render raw configuration forms or inline undo cards.',
     '- When creating or updating a Group (`create_group`, `update_group`), call `list_bots` first if you need accurate `botId`s for other Bots. If the user asks to create new specialist Bots and put them in a group, call `create_bot` first and then `create_group` with the resulting `botId`s.',
     '- Before deleting any derived Bot (`delete_bot`) or Group (`delete_group`), you MUST first ask the user for explicit verbal confirmation in conversation. Only pass `userConfirmed: true` after the user explicitly agrees.',
@@ -108,6 +112,22 @@ export function buildBotSystemPrompt(
 
   if (bot.executionEnabled) {
     sections.push(buildExecutionWorkspaceSection(bot.id, workspaceContext));
+  }
+
+  if (accountConnectors && accountConnectors.length > 0) {
+    const mountedIds = new Set(bot.connectorIds ?? []);
+    const lines = accountConnectors.map((c) => {
+      const mountLabel = mountedIds.has(c.id) ? 'mounted' : 'unmounted';
+      const statusLabel = c.enabled ? 'enabled' : 'disabled';
+      return `- ${sanitizeInlineMeta(c.name)} (id: \`${c.id}\`, slug: \`${c.slug}\`, ${mountLabel}, ${statusLabel})`;
+    });
+    sections.push(
+      [
+        '# External MCP Connectors (Account Catalog)',
+        ...lines,
+        '- Call `set_bot_connectors` to mount or unmount connectors for this Bot; newly mounted connectors become callable on the next turn.',
+      ].join('\n'),
+    );
   }
 
   const trimmedNotes = bot.memoryNotes.trim();

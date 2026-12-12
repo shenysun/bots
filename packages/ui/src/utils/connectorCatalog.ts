@@ -1,0 +1,67 @@
+import type { McpConnectorTransport } from '@bots/protocol';
+
+export interface ConnectorCatalogTemplate {
+  readonly id: string;
+  readonly name: string;
+  readonly slug: string;
+  readonly description: string;
+  readonly transport: McpConnectorTransport;
+  readonly url: string;
+  readonly requiresAuth: boolean;
+  readonly defaultHeaderKey?: string;
+  readonly tokenPlaceholder?: string;
+  readonly authHint: string;
+}
+
+/**
+ * Curated official remote MCP templates that work directly via no-auth or
+ * standard Bearer token headers (no vendor OAuth app registration required).
+ */
+export const CONNECTOR_CATALOG: readonly ConnectorCatalogTemplate[] = [
+  {
+    id: 'context7',
+    name: 'Context7',
+    slug: 'context7',
+    description: '实时检索主流开源库与框架的最新版官方文档和代码示例。',
+    transport: 'http',
+    url: 'https://mcp.context7.com/mcp',
+    requiresAuth: false,
+    authHint: '免鉴权，点一下即可直接添加并测试连通性。',
+  },
+  {
+    id: 'github',
+    name: 'GitHub',
+    slug: 'github',
+    description: '读取与操作仓库代码、Issue、Pull Request 与工作流状态。',
+    transport: 'http',
+    url: 'https://api.githubcopilot.com/mcp/',
+    requiresAuth: true,
+    defaultHeaderKey: 'Authorization',
+    tokenPlaceholder: 'Bearer ghp_...',
+    authHint: '填入 GitHub Personal Access Token（以 Bearer 开头）。',
+  },
+  {
+    id: 'linear',
+    name: 'Linear',
+    slug: 'linear',
+    description: '查询与更新 Linear 团队的 Issue、项目进度与周期计划。',
+    transport: 'http',
+    url: 'https://mcp.linear.app/mcp',
+    requiresAuth: true,
+    defaultHeaderKey: 'Authorization',
+    tokenPlaceholder: 'Bearer lin_api_...',
+    authHint: '在 Linear Settings → API 生成 Personal API Key（以 Bearer 开头）。',
+  },
+  {
+    id: 'supabase',
+    name: 'Supabase',
+    slug: 'supabase',
+    description: '检查与管理 Supabase 项目表结构、SQL 查询与边缘函数。',
+    transport: 'http',
+    url: 'https://mcp.supabase.com/mcp',
+    requiresAuth: true,
+    defaultHeaderKey: 'Authorization',
+    tokenPlaceholder: 'Bearer sbp_...',
+    authHint: '在 Supabase Account → Access Tokens 生成令牌（以 Bearer 开头）。',
+  },
+];

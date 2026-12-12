@@ -447,6 +447,8 @@ function handleKeydown(event: KeyboardEvent): void {
         </div>
       </div>
 
+      <slot name="inline-card" />
+
       <!-- Error Notice -->
       <Transition name="bots-status">
         <div

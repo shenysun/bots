@@ -2,11 +2,16 @@ import {
   BotsSetConnectorsParamsSchema,
   ConnectorsCreateParamsSchema,
   ConnectorsDeleteParamsSchema,
+  ConnectorsTestParamsSchema,
   ConnectorsUpdateParamsSchema,
   type ErrorCode,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
-import { encryptConnectorHeaders } from '../connectors/crypto.js';
+import {
+  decryptConnectorHeaders,
+  encryptConnectorHeaders,
+} from '../connectors/crypto.js';
+import { probeMcpConnector } from '../connectors/probe.js';
 import {
   ConnectorValidationError,
   deriveConnectorSlug,
@@ -98,6 +103,27 @@ export async function handleConnectorsCreate(
       approvalMode: params.approvalMode ?? 'write_only',
       enabled: params.enabled ?? true,
     });
+    if (params.mountBotId) {
+      const bot = await ctx.repository.findBotByIdForUser(
+        params.mountBotId,
+        ctx.conn.userId,
+      );
+      if (bot) {
+        const nextIds = Array.from(
+          new Set([...(bot.connectorIds ?? []), connector.id]),
+        );
+        const updatedBot = await ctx.repository.setBotConnectors(
+          bot.id,
+          ctx.conn.userId,
+          nextIds,
+        );
+        if (updatedBot) {
+          ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', {
+            bots: [updatedBot],
+          });
+        }
+      }
+    }
     await broadcastConnectorsUpdated(ctx);
     ctx.reply.ok({ connector });
   } catch (err) {
@@ -219,4 +245,62 @@ export async function handleBotsSetConnectors(
 
   ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots: [bot] });
   ctx.reply.ok({ bot });
+}
+
+export async function handleConnectorsTest(
+  ctx: ConnectorHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    ConnectorsTestParamsSchema,
+    'Invalid connectors.test params',
+  );
+  if (!params) return;
+
+  if ('connectorId' in params) {
+    if (!ctx.connectorEncryptionKey) {
+      ctx.reply.error('INTERNAL_ERROR', 'Connector encryption is not configured');
+      return;
+    }
+    const records = await ctx.repository.listConnectorRecordsByIds(
+      ctx.conn.userId,
+      [params.connectorId],
+    );
+    const record = records[0];
+    if (!record) {
+      ctx.reply.error('NOT_FOUND', 'Connector not found');
+      return;
+    }
+    const headers = decryptConnectorHeaders(
+      record.encryptedHeaders,
+      ctx.connectorEncryptionKey,
+    );
+    const result = await probeMcpConnector({
+      transport: record.transport,
+      url: record.url,
+      headers,
+    });
+    ctx.reply.ok(result);
+    return;
+  }
+
+  let validatedUrl: string;
+  try {
+    validatedUrl = validateConnectorUrl(
+      params.url,
+      ctx.allowInsecureLocalhost ?? false,
+    );
+  } catch (err) {
+    if (err instanceof ConnectorValidationError) {
+      ctx.reply.error('VALIDATION_ERROR', err.message);
+      return;
+    }
+    throw err;
+  }
+
+  const result = await probeMcpConnector({
+    transport: params.transport,
+    url: validatedUrl,
+    headers: params.headers,
+  });
+  ctx.reply.ok(result);
 }

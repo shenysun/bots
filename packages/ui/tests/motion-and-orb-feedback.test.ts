@@ -66,6 +66,7 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     authError: null,
     devLoginEnabled: true,
     connectors: [],
+    pendingConnectorSetup: null,
     cloudSandboxStatus: {
       kind: 'cloud_sandbox',
       status: 'ready',

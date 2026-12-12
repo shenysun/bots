@@ -80,6 +80,9 @@ export function bindBotsClientWsEvents(
     ws.onEvent('connectors.updated', (payload) => {
       updateState({ connectors: payload.connectors });
     }),
+    ws.onEvent('connectors.setup.requested', (payload) => {
+      updateState({ pendingConnectorSetup: payload });
+    }),
     ws.onEvent('bots.created', (payload) => {
       updateState(reduceBotCreated(getState(), payload));
     }),

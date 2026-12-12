@@ -275,9 +275,17 @@ async function openRun(
   const transcript = lease.sdkSessionId
     ? await deps.sessionStore.loadMainTranscript(lease.sdkSessionId)
     : null;
-  const baseSystemPrompt = resolvedExecutionTarget
-    ? buildBotSystemPrompt(run.bot, resolvedExecutionTarget.promptContext)
-    : run.systemPrompt;
+  const accountConnectors = await deps.repository.listConnectorsByUserId(
+    run.userId,
+  );
+  const baseSystemPrompt =
+    resolvedExecutionTarget || accountConnectors.length > 0
+      ? buildBotSystemPrompt(
+          run.bot,
+          resolvedExecutionTarget?.promptContext,
+          accountConnectors,
+        )
+      : run.systemPrompt;
   const systemPrompt = run.systemPromptSuffix
     ? `${baseSystemPrompt}\n\n${run.systemPromptSuffix}`
     : baseSystemPrompt;

@@ -1,9 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { McpConnectorDto, ToolCallProjection } from '@bots/protocol';
-import AccountSettingsDrawer from '../src/components/AccountSettingsDrawer.vue';
+import ConnectorModal from '../src/components/ConnectorModal.vue';
+import ConnectorSetupCard from '../src/components/ConnectorSetupCard.vue';
 import ExecutionApprovalCard from '../src/components/ExecutionApprovalCard.vue';
 import ProfileDrawer from '../src/components/ProfileDrawer.vue';
+import { parseMcpJson } from '../src/utils/parseMcpJson.js';
 
 describe('MCP Connectors UI Seam', () => {
   const sampleConnector: McpConnectorDto = {
@@ -20,51 +22,78 @@ describe('MCP Connectors UI Seam', () => {
     updatedAt: '2026-12-09T00:00:00.000Z',
   };
 
-  it('renders connector form & list in AccountSettingsDrawer and emits create/update/delete', async () => {
-    const wrapper = mount(AccountSettingsDrawer, {
+  it('supports built-in catalog quick-add, real probe testing, custom multi-header form, and toggle/delete in ConnectorModal', async () => {
+    const testConnector = vi.fn(async () => ({
+      ok: true,
+      latencyMs: 42,
+      tools: [
+        { name: 'list_issues', description: 'List issues' },
+        { name: 'create_issue', description: 'Create issue' },
+      ],
+    }));
+
+    const wrapper = mount(ConnectorModal, {
       props: {
         open: true,
-        user: {
-          id: 'user-1',
-          email: 'u@bots.local',
-          displayName: 'Tester',
-          createdAt: '2026-12-09T00:00:00.000Z',
-        },
-        wsStatus: 'connected',
         connectors: [sampleConnector],
+        testConnector,
       },
     });
 
+    // Installed connector card + probe test
     expect(wrapper.find('[data-testid="connector-card-conn-1"]').exists()).toBe(
       true,
     );
-    expect(wrapper.text()).toContain('Authorization');
+    await wrapper.find('[data-testid="connector-test-conn-1"]').trigger('click');
+    await flushPromises();
+    expect(testConnector).toHaveBeenCalledWith({ connectorId: 'conn-1' });
+    expect(
+      wrapper.find('[data-testid="connector-test-result-conn-1"]').text(),
+    ).toContain('发现 2 个工具');
 
+    // Quick-add no-auth catalog template (Context7)
     await wrapper
-      .find('[data-testid="connector-add-toggle-btn"]')
+      .find('[data-testid="connector-template-add-context7"]')
+      .trigger('click');
+    const created = wrapper.emitted('createConnector');
+    expect(created).toHaveLength(1);
+    expect(created![0]![0]).toMatchObject({
+      name: 'Context7',
+      slug: 'context7',
+      url: 'https://mcp.context7.com/mcp',
+    });
+
+    // Custom connector form with multi-header
+    await wrapper
+      .find('[data-testid="connector-custom-add-btn"]')
       .trigger('click');
     await wrapper
       .find('[data-testid="connector-name-input"]')
       .setValue('Linear');
     await wrapper
       .find('[data-testid="connector-url-input"]')
-      .setValue('https://mcp.linear.app/sse');
+      .setValue('https://mcp.linear.app/mcp');
     await wrapper
-      .find('[data-testid="connector-header-value-input"]')
+      .find('[data-testid="connector-add-header-btn"]')
+      .trigger('click');
+    await wrapper
+      .find('[data-testid="connector-header-key-0"]')
+      .setValue('Authorization');
+    await wrapper
+      .find('[data-testid="connector-header-value-0"]')
       .setValue('Bearer lin_123');
     await wrapper
       .find('[data-testid="connector-create-form"]')
       .trigger('submit');
     await flushPromises();
 
-    const created = wrapper.emitted('createConnector');
-    expect(created).toHaveLength(1);
-    expect(created![0]![0]).toMatchObject({
+    expect(wrapper.emitted('createConnector')?.[1]?.[0]).toMatchObject({
       name: 'Linear',
-      url: 'https://mcp.linear.app/sse',
+      url: 'https://mcp.linear.app/mcp',
       headers: { Authorization: 'Bearer lin_123' },
     });
 
+    // Enable toggle & delete
     await wrapper
       .find('[data-testid="connector-enable-toggle-conn-1"]')
       .trigger('click');
@@ -79,7 +108,7 @@ describe('MCP Connectors UI Seam', () => {
     expect(wrapper.emitted('deleteConnector')?.[0]).toEqual(['conn-1']);
   });
 
-  it('toggles Bot connector mounting in ProfileDrawer', async () => {
+  it('renders mounted connectors as read-only badges in ProfileDrawer without manual toggles', () => {
     const wrapper = mount(ProfileDrawer, {
       props: {
         open: true,
@@ -94,7 +123,7 @@ describe('MCP Connectors UI Seam', () => {
           executionEnabled: true,
           webSearchEnabled: true,
           targetPreference: 'auto',
-          connectorIds: [],
+          connectorIds: ['conn-1'],
           isDefault: true,
           createdAt: '2026-12-09T00:00:00.000Z',
           updatedAt: '2026-12-09T00:00:00.000Z',
@@ -108,13 +137,12 @@ describe('MCP Connectors UI Seam', () => {
       },
     });
 
-    await wrapper
-      .find('[data-testid="bot-connector-toggle-conn-1"]')
-      .trigger('click');
-    expect(wrapper.emitted('setBotConnectors')?.[0]).toEqual([
-      'bot-1',
-      ['conn-1'],
-    ]);
+    expect(
+      wrapper.find('[data-testid="bot-connector-badge-conn-1"]').text(),
+    ).toContain('GitHub');
+    expect(
+      wrapper.find('[data-testid="bot-connector-toggle-conn-1"]').exists(),
+    ).toBe(false);
   });
 
   it('renders external_mcp category badge in ExecutionApprovalCard', () => {
@@ -141,5 +169,142 @@ describe('MCP Connectors UI Seam', () => {
     });
     expect(wrapper.text()).toContain('外部 MCP');
     expect(wrapper.text()).toContain('GitHub');
+  });
+
+  it('renders inline ConnectorSetupCard with single token input, auto-Bearer prefix, probe, and settled morph', async () => {
+    const testConnector = vi.fn(async () => ({
+      ok: true,
+      latencyMs: 35,
+      tools: [{ name: 'list_repos' }],
+    }));
+    const onSave = vi.fn(async () => true);
+
+    const wrapper = mount(ConnectorSetupCard, {
+      props: {
+        setup: {
+          requestId: 'req-1',
+          botId: 'bot-prime',
+          templateId: 'github',
+          name: 'GitHub',
+          slug: 'github',
+          transport: 'http',
+          url: 'https://api.githubcopilot.com/mcp/',
+          requiresAuth: true,
+        },
+        testConnector,
+        onSave,
+      },
+    });
+
+    // Details are collapsed by default for known preset
+    expect(
+      wrapper.find('[data-testid="connector-inline-url-input"]').exists(),
+    ).toBe(false);
+
+    // Paste raw token without "Bearer " prefix
+    await wrapper
+      .find('[data-testid="connector-inline-token-input"]')
+      .setValue('ghp_rawtoken123');
+
+    await wrapper
+      .find('[data-testid="connector-inline-test-btn"]')
+      .trigger('click');
+    await flushPromises();
+    expect(testConnector).toHaveBeenCalledWith({
+      transport: 'http',
+      url: 'https://api.githubcopilot.com/mcp/',
+      headers: { Authorization: 'Bearer ghp_rawtoken123' },
+    });
+    expect(
+      wrapper.find('[data-testid="connector-inline-test-result"]').text(),
+    ).toContain('发现 1 个工具');
+
+    await wrapper
+      .find('[data-testid="connector-setup-form"]')
+      .trigger('submit');
+    await flushPromises();
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'GitHub',
+        slug: 'github',
+        headers: { Authorization: 'Bearer ghp_rawtoken123' },
+        mountBotId: 'bot-prime',
+      }),
+    );
+
+    // Morphs into 1-line settled confirmation pill
+    expect(
+      wrapper.find('[data-testid="connector-setup-settled"]').text(),
+    ).toContain('GitHub 已加密保存并挂载');
+  });
+
+  it('parses mcp.json formats (mcpServers, servers, single object, rejects stdio) and imports via ConnectorModal', async () => {
+    const multi = parseMcpJson(
+      JSON.stringify({
+        mcpServers: {
+          github: {
+            url: 'https://api.githubcopilot.com/mcp/',
+            headers: { Authorization: 'Bearer ghp_abc' },
+          },
+          legacySse: {
+            url: 'https://example.com/sse',
+          },
+        },
+      }),
+    );
+    expect(multi.ok).toBe(true);
+    if (multi.ok) {
+      expect(multi.entries).toHaveLength(2);
+      expect(multi.entries[0]).toMatchObject({
+        name: 'github',
+        transport: 'http',
+        headers: { Authorization: 'Bearer ghp_abc' },
+      });
+      expect(multi.entries[1]?.transport).toBe('sse');
+    }
+
+    const stdio = parseMcpJson(
+      JSON.stringify({
+        mcpServers: { local: { command: 'npx', args: ['-y', 'foo'] } },
+      }),
+    );
+    expect(stdio.ok).toBe(false);
+    if (!stdio.ok) {
+      expect(stdio.error).toContain('stdio');
+    }
+
+    const wrapper = mount(ConnectorModal, {
+      props: {
+        open: true,
+        connectors: [],
+      },
+    });
+    await wrapper
+      .find('[data-testid="connector-custom-add-btn"]')
+      .trigger('click');
+    await wrapper.find('[data-testid="connector-tab-json"]').trigger('click');
+    await wrapper
+      .find('[data-testid="connector-json-textarea"]')
+      .setValue(
+        JSON.stringify({
+          mcpServers: {
+            context7: { url: 'https://mcp.context7.com/mcp' },
+          },
+        }),
+      );
+    expect(
+      wrapper.find('[data-testid="connector-json-preview"]').text(),
+    ).toContain('已识别 1 个远程 MCP 连接器');
+    await wrapper
+      .find('[data-testid="connector-json-import-btn"]')
+      .trigger('click');
+
+    const created = wrapper.emitted('createConnector');
+    expect(created).toHaveLength(1);
+    expect(created![0]![0]).toMatchObject({
+      name: 'context7',
+      slug: 'context7',
+      url: 'https://mcp.context7.com/mcp',
+    });
   });
 });

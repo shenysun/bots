@@ -1,6 +1,7 @@
 import type {
   BotDto,
   ChatMessageDto,
+  ConnectorsTestResult,
   DesktopHostDto,
   ExecutionApprovalDecision,
   GroupDto,
@@ -246,6 +247,7 @@ export class BotsClient {
     headers?: Record<string, string>;
     approvalMode?: McpConnectorApprovalMode;
     enabled?: boolean;
+    mountBotId?: string;
   }): Promise<McpConnectorDto> {
     const { connector } = await this.ws.call('connectors.create', input);
     const exists = this.state.connectors.some((c) => c.id === connector.id);
@@ -265,6 +267,7 @@ export class BotsClient {
     headers?: Record<string, string>;
     approvalMode?: McpConnectorApprovalMode;
     enabled?: boolean;
+    mountBotId?: string;
   }): Promise<McpConnectorDto> {
     const { connector } = await this.ws.call('connectors.update', input);
     this.updateState({
@@ -280,6 +283,24 @@ export class BotsClient {
     this.updateState({
       connectors: this.state.connectors.filter((c) => c.id !== connectorId),
     });
+  }
+
+  async testConnector(
+    input:
+      | { connectorId: string }
+      | {
+          transport: McpConnectorTransport;
+          url: string;
+          headers?: Record<string, string>;
+        },
+  ): Promise<ConnectorsTestResult> {
+    return this.ws.call('connectors.test', input);
+  }
+
+  clearPendingConnectorSetup(): void {
+    if (this.state.pendingConnectorSetup !== null) {
+      this.updateState({ pendingConnectorSetup: null });
+    }
   }
 
   async setBotConnectors(

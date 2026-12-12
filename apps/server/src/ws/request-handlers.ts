@@ -36,6 +36,7 @@ import {
   handleConnectorsCreate,
   handleConnectorsDelete,
   handleConnectorsList,
+  handleConnectorsTest,
   handleConnectorsUpdate,
 } from './connector-handlers.js';
 import {
@@ -421,6 +422,7 @@ const handlers: Record<string, RequestHandler> = {
   'connectors.create': (_req, ctx) => handleConnectorsCreate(ctx),
   'connectors.update': (_req, ctx) => handleConnectorsUpdate(ctx),
   'connectors.delete': (_req, ctx) => handleConnectorsDelete(ctx),
+  'connectors.test': (_req, ctx) => handleConnectorsTest(ctx),
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
 };
 

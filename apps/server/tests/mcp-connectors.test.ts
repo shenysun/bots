@@ -15,8 +15,11 @@ import {
   validateConnectorUrl,
 } from '../src/connectors/validation.js';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
+import { createSelfConfigToolDispatcher } from '../src/mcp/self-config-mcp.js';
+import { buildBotSystemPrompt } from '../src/orchestrator/system-prompt.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { DuplicateConnectorSlugError } from '../src/repositories/types.js';
+import { WsConnectionRegistry } from '../src/ws/connection.js';
 
 describe('MCP Connector Crypto & Validation', () => {
   it('encrypts and decrypts headers with AES-256-GCM and detects tampering', () => {
@@ -250,5 +253,103 @@ describe('MCP Connector Repository & Runtime Approval Gate', () => {
       dummyOpts({ name: 'unknown', source: 'user' }),
     );
     expect(unknownRes?.behavior).toBe('deny');
+  });
+
+  it('supports Agent self-configuration via list_connectors, set_bot_connectors, and system prompt catalog', async () => {
+    const repo = new InMemoryBotsRepository();
+    const registry = new WsConnectionRegistry();
+    const { user, defaultBot } = await repo.createUserWithDefaultBot({
+      email: 'selfcfg@bots.local',
+      passwordHash: 'hash',
+      displayName: 'SelfCfg User',
+    });
+
+    const ctx7 = await repo.createConnector({
+      userId: user.id,
+      name: 'Context7',
+      slug: 'context7',
+      transport: 'http',
+      url: 'https://mcp.context7.com/mcp',
+      encryptedHeaders: '',
+      headerKeys: [],
+      approvalMode: 'write_only',
+      enabled: true,
+    });
+
+    const promptBefore = buildBotSystemPrompt(defaultBot, undefined, [ctx7]);
+    expect(promptBefore).toContain('Context7');
+    expect(promptBefore).toContain('unmounted');
+
+    const dispatcher = createSelfConfigToolDispatcher({
+      userId: user.id,
+      currentBotId: defaultBot.id,
+      repository: repo,
+      registry,
+    });
+
+    const listed = await dispatcher.invoke('list_connectors', {});
+    expect(listed.ok).toBe(true);
+
+    const mounted = await dispatcher.invoke('set_bot_connectors', {
+      connectorIds: [ctx7.id],
+    });
+    expect(mounted.ok).toBe(true);
+
+    const refreshedBot = await repo.findBotByIdForUser(defaultBot.id, user.id);
+    expect(refreshedBot?.connectorIds).toEqual([ctx7.id]);
+
+    const promptAfter = buildBotSystemPrompt(refreshedBot!, undefined, [ctx7]);
+    expect(promptAfter).toContain('mounted');
+  });
+
+  it('setup_connector auto-creates no-auth Context7 and prompts UI dialog for credentialed GitHub', async () => {
+    const repo = new InMemoryBotsRepository();
+    const registry = new WsConnectionRegistry();
+    const { user, defaultBot } = await repo.createUserWithDefaultBot({
+      email: 'setup@bots.local',
+      passwordHash: 'hash',
+      displayName: 'Setup User',
+    });
+
+    const events: Array<{ event: string; payload: unknown }> = [];
+    const origBroadcast = registry.broadcastToUser.bind(registry);
+    registry.broadcastToUser = ((userId, event, payload) => {
+      events.push({ event, payload });
+      return origBroadcast(userId, event, payload);
+    }) as typeof registry.broadcastToUser;
+
+    const dispatcher = createSelfConfigToolDispatcher({
+      userId: user.id,
+      currentBotId: defaultBot.id,
+      repository: repo,
+      registry,
+    });
+
+    // 1. No-auth preset (context7) registers & mounts immediately
+    const ctx7Res = await dispatcher.invoke('setup_connector', {
+      templateId: 'context7',
+    });
+    expect(ctx7Res.ok).toBe(true);
+    expect(ctx7Res.code).toBe('CONNECTOR_CREATED_AND_MOUNTED');
+    const connectors = await repo.listConnectorsByUserId(user.id);
+    expect(connectors).toHaveLength(1);
+    expect(connectors[0]?.slug).toBe('context7');
+    const botAfterCtx7 = await repo.findBotByIdForUser(defaultBot.id, user.id);
+    expect(botAfterCtx7?.connectorIds).toEqual([connectors[0]!.id]);
+
+    // 2. Credentialed preset (github) emits connectors.setup.requested for UI dialog
+    const ghRes = await dispatcher.invoke('setup_connector', {
+      templateId: 'github',
+    });
+    expect(ghRes.ok).toBe(true);
+    expect(ghRes.code).toBe('CONNECTOR_SETUP_PROMPTED');
+    const setupEvent = events.find(
+      (e) => e.event === 'connectors.setup.requested',
+    );
+    expect(setupEvent?.payload).toMatchObject({
+      templateId: 'github',
+      botId: defaultBot.id,
+      requiresAuth: true,
+    });
   });
 });

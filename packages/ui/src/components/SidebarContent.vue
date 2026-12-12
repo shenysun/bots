@@ -19,10 +19,12 @@ const props = withDefaults(
     wsStatus: WsConnectionStatus;
     botStates?: Readonly<Record<string, BotVisualState>>;
     activeBotIdBySessionId?: Readonly<Record<string, string | undefined>>;
+    connectorCount?: number;
     showCloseButton?: boolean;
   }>(),
   {
     groups: () => [],
+    connectorCount: 0,
   },
 );
 
@@ -30,6 +32,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   createGroup: [];
   editGroup: [group: GroupDto];
+  openConnectors: [];
   openSettings: [];
   logout: [];
   closeDrawer: [];
@@ -428,8 +431,31 @@ function stateBadgeClass(state: BotVisualState): string {
 
     <!-- Bottom User & Connection Footer -->
     <div
-      class="border-t border-hairline px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2.5 shrink-0"
+      class="border-t border-hairline px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-1.5 shrink-0"
     >
+      <button
+        type="button"
+        data-testid="open-connectors-modal-btn"
+        aria-label="打开外部连接器"
+        title="连接外部 MCP 服务与凭据"
+        class="liquid-interactive w-full min-h-[40px] flex items-center justify-between gap-2 rounded-item px-2.5 py-1.5 text-left hover:bg-[var(--glass-item-hover)] transition-colors duration-200 ease-liquid"
+        @click="emit('openConnectors')"
+      >
+        <span class="inline-flex items-center gap-2 text-xs font-medium text-ink">
+          <svg class="w-4 h-4 text-ink-secondary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+          </svg>
+          <span>连接器</span>
+        </span>
+        <span
+          v-if="props.connectorCount > 0"
+          data-testid="sidebar-connector-count"
+          class="rounded-pill bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent"
+        >
+          {{ props.connectorCount }}
+        </span>
+      </button>
+
       <button
         type="button"
         data-testid="open-settings-drawer-btn"

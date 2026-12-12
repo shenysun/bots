@@ -11,6 +11,14 @@ import {
 } from '../repositories/types.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
 import {
+  ListConnectorsShape,
+  SetBotConnectorsShape,
+  SetupConnectorShape,
+  handleListConnectors,
+  handleSetBotConnectors,
+  handleSetupConnector,
+} from './self-config-connector-tools.js';
+import {
   CreateGroupShape,
   DeleteGroupShape,
   ListBotsShape,
@@ -35,6 +43,9 @@ export const SELF_CONFIG_TOOL_NAMES = [
   'create_group',
   'update_group',
   'delete_group',
+  'list_connectors',
+  'set_bot_connectors',
+  'setup_connector',
 ] as const;
 
 export type SelfConfigToolName = (typeof SELF_CONFIG_TOOL_NAMES)[number];
@@ -52,6 +63,7 @@ export const UpdateSelfBotShape = {
   executionEnabled: z.boolean().optional(),
   webSearchEnabled: z.boolean().optional(),
   targetPreference: TargetPreferenceSchema.optional(),
+  connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
 };
 
 export const CreateBotShape = {
@@ -63,6 +75,7 @@ export const CreateBotShape = {
   executionEnabled: z.boolean().optional(),
   webSearchEnabled: z.boolean().optional(),
   targetPreference: TargetPreferenceSchema.optional(),
+  connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
 };
 
 export const ResetSelfBotShape = {
@@ -170,18 +183,30 @@ async function handleCreateBot(
       message: parsed.error.issues.map((i) => i.message).join('; '),
     };
   }
+  const { connectorIds, ...createFields } = parsed.data;
   const created = await ctx.repository.createDerivedBot({
     userId: ctx.userId,
-    ...parsed.data,
+    ...createFields,
   });
+  let finalBot = created.bot;
+  if (connectorIds && connectorIds.length > 0) {
+    const withConnectors = await ctx.repository.setBotConnectors(
+      created.bot.id,
+      ctx.userId,
+      connectorIds,
+    );
+    if (withConnectors) {
+      finalBot = withConnectors;
+    }
+  }
   ctx.registry.broadcastToUser(ctx.userId, 'bots.created', {
-    bot: created.bot,
+    bot: finalBot,
   });
   return {
     ok: true,
     code: 'BOT_CREATED',
-    message: `Created derived Bot "${created.bot.name}".`,
-    data: created,
+    message: `Created derived Bot "${finalBot.name}".`,
+    data: { bot: finalBot },
   };
 }
 
@@ -318,6 +343,12 @@ export function createSelfConfigToolDispatcher(
           return handleUpdateGroup(rawArgs, ctx);
         case 'delete_group':
           return handleDeleteGroup(rawArgs, ctx);
+        case 'list_connectors':
+          return handleListConnectors(ctx);
+        case 'set_bot_connectors':
+          return handleSetBotConnectors(rawArgs, ctx);
+        case 'setup_connector':
+          return handleSetupConnector(rawArgs, ctx);
       }
     },
   };
@@ -386,6 +417,26 @@ export function createSelfConfigMcpServer(
         'Delete a multi-Bot group and its chat history. IMPORTANT: You MUST ask the user for explicit verbal confirmation in conversation first before calling this tool with userConfirmed: true.',
         DeleteGroupShape,
         async (args) => toMcpResult(await dispatcher.invoke('delete_group', args)),
+      ),
+      tool(
+        'list_connectors',
+        'List all external MCP connectors configured on the user account (including id, name, slug, enabled status, and whether mounted on the current Bot).',
+        ListConnectorsShape,
+        async () => toMcpResult(await dispatcher.invoke('list_connectors', {})),
+      ),
+      tool(
+        'set_bot_connectors',
+        'Mount or unmount external MCP connectors for a Bot (defaults to the current Bot). Call list_connectors first if you need exact connectorIds. Newly mounted connectors take effect on the next turn.',
+        SetBotConnectorsShape,
+        async (args) =>
+          toMcpResult(await dispatcher.invoke('set_bot_connectors', args)),
+      ),
+      tool(
+        'setup_connector',
+        'Add or set up an external remote MCP connector for the user and mount it to a Bot. For built-in no-auth templates (context7) or no-auth URLs, this registers and mounts immediately. For credentialed templates (github, linear, supabase) or custom MCPs requiring a Bearer token/header, this opens a prefilled secure setup dialog directly in the user UI so the user only enters their token and clicks Save (auto-mounted upon save).',
+        SetupConnectorShape,
+        async (args) =>
+          toMcpResult(await dispatcher.invoke('setup_connector', args)),
       ),
     ],
   });

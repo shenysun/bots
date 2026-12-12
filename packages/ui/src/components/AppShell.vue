@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import type { ClientState } from '@bots/client-core';
 import type {
   BotDto,
+  ConnectorsTestResult,
   ExecutionApprovalDecision,
   GroupDto,
   McpConnectorApprovalMode,
@@ -21,6 +22,10 @@ import ChatStage, {
   type ChatActionError,
   type SendMessagePayload,
 } from './ChatStage.vue';
+import ConnectorModal from './ConnectorModal.vue';
+import ConnectorSetupCard, {
+  type InlineConnectorSavePayload,
+} from './ConnectorSetupCard.vue';
 import GroupModal from './GroupModal.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
 import SidebarContent from './SidebarContent.vue';
@@ -29,6 +34,18 @@ const props = defineProps<{
   state: ClientState;
   machineError?: string | null;
   connectorError?: string | null;
+  testConnector?: (
+    input:
+      | { connectorId: string }
+      | {
+          transport: McpConnectorTransport;
+          url: string;
+          headers?: Record<string, string>;
+        },
+  ) => Promise<ConnectorsTestResult>;
+  saveInlineConnector?: (
+    payload: InlineConnectorSavePayload,
+  ) => Promise<boolean>;
   groupError?: string | null;
   isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
@@ -74,21 +91,27 @@ const emit = defineEmits<{
   createConnector: [
     payload: {
       name: string;
+      slug?: string;
       transport: McpConnectorTransport;
       url: string;
       headers?: Record<string, string>;
       approvalMode: McpConnectorApprovalMode;
+      mountBotId?: string;
     },
   ];
   updateConnector: [
     payload: {
       connectorId: string;
-      enabled?: boolean;
+      name?: string;
+      transport?: McpConnectorTransport;
+      url?: string;
+      headers?: Record<string, string>;
       approvalMode?: McpConnectorApprovalMode;
+      enabled?: boolean;
     },
   ];
   deleteConnector: [connectorId: string];
-  setBotConnectors: [botId: string, connectorIds: string[]];
+  clearPendingConnectorSetup: [];
   logout: [];
 }>();
 
@@ -98,8 +121,13 @@ const isMobileDrawerOpen = ref(false);
 const isDesktopSidebarCollapsed = ref(false);
 const isProfileDrawerOpen = ref(false);
 const isSettingsDrawerOpen = ref(false);
+const isConnectorModalOpen = ref(false);
 const isGroupModalOpen = ref(false);
 const editingGroup = ref<GroupDto | null>(null);
+
+const enabledConnectorCount = computed(
+  () => props.state.connectors.filter((c) => c.enabled).length,
+);
 
 usePointerSheen(shellRootRef);
 
@@ -259,6 +287,7 @@ function closeAllOverlays(): void {
   isMobileDrawerOpen.value = false;
   isProfileDrawerOpen.value = false;
   isSettingsDrawerOpen.value = false;
+  isConnectorModalOpen.value = false;
   if (!props.isSavingGroup) {
     isGroupModalOpen.value = false;
     editingGroup.value = null;
@@ -281,6 +310,28 @@ function toggleSettingsDrawer(): void {
   const nextOpen = !isSettingsDrawerOpen.value;
   closeAllOverlays();
   isSettingsDrawerOpen.value = nextOpen;
+}
+
+function openConnectorsModal(): void {
+  closeAllOverlays();
+  isConnectorModalOpen.value = true;
+}
+
+const activeInlineConnectorSetup = computed(() => {
+  const setup = props.state.pendingConnectorSetup;
+  if (!setup) return null;
+  if (activeGroup.value) return setup;
+  return activeBot.value?.id === setup.botId ? setup : null;
+});
+
+async function handleInlineConnectorSave(
+  payload: InlineConnectorSavePayload,
+): Promise<boolean> {
+  if (props.saveInlineConnector) {
+    return props.saveInlineConnector(payload);
+  }
+  emit('createConnector', payload);
+  return true;
 }
 
 function openCreateGroupModal(): void {
@@ -379,9 +430,11 @@ function handleGroupDelete(groupId: string): void {
           :ws-status="props.state.wsStatus"
           :bot-states="sessionVisualStatesById"
           :active-bot-id-by-session-id="activeBotIdBySessionId"
+          :connector-count="enabledConnectorCount"
           @select-session="handleSelectSession"
           @create-group="openCreateGroupModal"
           @edit-group="openEditGroupModal"
+          @open-connectors="openConnectorsModal"
           @open-settings="toggleSettingsDrawer"
           @logout="emit('logout')"
         />
@@ -423,10 +476,12 @@ function handleGroupDelete(groupId: string): void {
         :ws-status="props.state.wsStatus"
         :bot-states="sessionVisualStatesById"
         :active-bot-id-by-session-id="activeBotIdBySessionId"
+        :connector-count="enabledConnectorCount"
         :show-close-button="true"
         @select-session="handleSelectSession"
         @create-group="openCreateGroupModal"
         @edit-group="openEditGroupModal"
+        @open-connectors="openConnectorsModal"
         @open-settings="toggleSettingsDrawer"
         @logout="emit('logout')"
         @close-drawer="isMobileDrawerOpen = false"
@@ -471,7 +526,18 @@ function handleGroupDelete(groupId: string): void {
         @resolve-approval="handleResolveApproval"
         @retry-action-error="handleRetryActionError"
         @dismiss-action-error="handleDismissActionError"
-      />
+      >
+        <template #inline-card>
+          <ConnectorSetupCard
+            v-if="activeInlineConnectorSetup"
+            :setup="activeInlineConnectorSetup"
+            :error="props.connectorError"
+            :test-connector="props.testConnector"
+            :on-save="handleInlineConnectorSave"
+            @dismiss="emit('clearPendingConnectorSetup')"
+          />
+        </template>
+      </ChatStage>
     </main>
 
     <!-- Session Context Drawer (Single Bot Profile or Group Context) -->
@@ -485,7 +551,6 @@ function handleGroupDelete(groupId: string): void {
       @close="isProfileDrawerOpen = false"
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
-      @set-bot-connectors="(botId, ids) => emit('setBotConnectors', botId, ids)"
     />
 
     <!-- Global Account, Desktop Machines & Appearance Drawer -->
@@ -495,17 +560,24 @@ function handleGroupDelete(groupId: string): void {
       :ws-status="props.state.wsStatus"
       :machines="props.state.machines"
       :machine-error="props.machineError"
-      :connectors="props.state.connectors"
-      :connector-error="props.connectorError"
       @close="isSettingsDrawerOpen = false"
       @toggle-machine-remote-use="
         (id, enabled) => emit('toggleMachineRemoteUse', id, enabled)
       "
       @remove-machine="(id) => emit('removeMachine', id)"
+      @logout="emit('logout')"
+    />
+
+    <!-- External MCP Connectors Modal -->
+    <ConnectorModal
+      :open="isConnectorModalOpen"
+      :connectors="props.state.connectors"
+      :error="props.connectorError"
+      :test-connector="props.testConnector"
+      @close="isConnectorModalOpen = false"
       @create-connector="(p) => emit('createConnector', p)"
       @update-connector="(p) => emit('updateConnector', p)"
       @delete-connector="(id) => emit('deleteConnector', id)"
-      @logout="emit('logout')"
     />
 
     <!-- Create / Edit Group Modal -->

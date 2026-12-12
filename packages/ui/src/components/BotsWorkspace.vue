@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import type { BotsClient } from '@bots/client-core';
 import type {
+  ConnectorsTestResult,
   ExecutionApprovalDecision,
   McpConnectorApprovalMode,
   McpConnectorTransport,
@@ -255,24 +256,32 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
 
 async function handleCreateConnector(payload: {
   name: string;
+  slug?: string;
   transport: McpConnectorTransport;
   url: string;
   headers?: Record<string, string>;
   approvalMode: McpConnectorApprovalMode;
-}): Promise<void> {
+  mountBotId?: string;
+}): Promise<boolean> {
   connectorError.value = null;
   try {
     await props.client.createConnector(payload);
+    return true;
   } catch (err) {
     connectorError.value =
       err instanceof Error ? err.message : '添加连接器失败，请重试';
+    return false;
   }
 }
 
 async function handleUpdateConnector(payload: {
   connectorId: string;
-  enabled?: boolean;
+  name?: string;
+  transport?: McpConnectorTransport;
+  url?: string;
+  headers?: Record<string, string>;
   approvalMode?: McpConnectorApprovalMode;
+  enabled?: boolean;
 }): Promise<void> {
   connectorError.value = null;
   try {
@@ -293,17 +302,16 @@ async function handleDeleteConnector(connectorId: string): Promise<void> {
   }
 }
 
-async function handleSetBotConnectors(
-  botId: string,
-  connectorIds: string[],
-): Promise<void> {
-  connectorError.value = null;
-  try {
-    await props.client.setBotConnectors(botId, connectorIds);
-  } catch (err) {
-    connectorError.value =
-      err instanceof Error ? err.message : '更新 Bot 连接器失败，请重试';
-  }
+function handleTestConnector(
+  input:
+    | { connectorId: string }
+    | {
+        transport: McpConnectorTransport;
+        url: string;
+        headers?: Record<string, string>;
+      },
+): Promise<ConnectorsTestResult> {
+  return props.client.testConnector(input);
 }
 </script>
 
@@ -331,6 +339,8 @@ async function handleSetBotConnectors(
     :state="state"
     :machine-error="machineError"
     :connector-error="connectorError"
+    :test-connector="handleTestConnector"
+    :save-inline-connector="handleCreateConnector"
     :group-error="groupError"
     :is-saving-group="isSavingGroup"
     :pending-approval-ids="pendingApprovalIds"
@@ -351,7 +361,7 @@ async function handleSetBotConnectors(
     @create-connector="handleCreateConnector"
     @update-connector="handleUpdateConnector"
     @delete-connector="handleDeleteConnector"
-    @set-bot-connectors="handleSetBotConnectors"
+    @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
     @logout="handleLogout"
   />
 </template>

@@ -1,6 +1,7 @@
 import {
   resolveExecutionTargetStatus,
   type BotDto,
+  type ConnectorsSetupRequestedPayload,
   type DesktopHostDto,
   type ExecutionTargetStatus,
   type GroupDto,
@@ -28,6 +29,7 @@ export interface ClientState extends RunSyncState {
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
   connectors: McpConnectorDto[];
+  pendingConnectorSetup: ConnectorsSetupRequestedPayload | null;
 }
 
 export interface BotsClientOptions {
@@ -63,6 +65,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
   connectors: [],
+  pendingConnectorSetup: null,
 };
 
 export function reduceBotCreated(
@@ -310,5 +313,6 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],
     connectors: [],
+    pendingConnectorSetup: null,
   };
 }

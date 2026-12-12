@@ -34,7 +34,6 @@ const emit = defineEmits<{
   close: [];
   editGroup: [group: GroupDto];
   selectSession: [sessionId: string];
-  setBotConnectors: [botId: string, connectorIds: string[]];
 }>();
 
 const drawerRef = ref<HTMLElement | null>(null);
@@ -85,18 +84,10 @@ function formatTargetPreference(pref: TargetPreference): string {
   }
 }
 
-function isConnectorMounted(connectorId: string): boolean {
-  return Boolean(props.bot?.connectorIds?.includes(connectorId));
-}
-
-function toggleConnectorMount(connectorId: string): void {
-  if (!props.bot) return;
-  const current = props.bot.connectorIds ?? [];
-  const next = current.includes(connectorId)
-    ? current.filter((id) => id !== connectorId)
-    : [...current, connectorId];
-  emit('setBotConnectors', props.bot.id, next);
-}
+const mountedConnectors = computed(() => {
+  const ids = new Set(props.bot?.connectorIds ?? []);
+  return props.connectors.filter((c) => ids.has(c.id));
+});
 
 const targetStatusDotClass = computed(() => {
   switch (props.executionTargetStatus.status) {
@@ -377,48 +368,28 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
-      <!-- External MCP Connectors -->
-      <section class="space-y-2" data-testid="profile-drawer-connectors">
+      <!-- Mounted External MCP Connectors (Read-only) -->
+      <section
+        v-if="mountedConnectors.length > 0"
+        class="space-y-2"
+        data-testid="profile-drawer-connectors"
+      >
         <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-          外部连接器 (MCP)
+          已挂载连接器
         </div>
-        <div
-          v-if="props.connectors.length === 0"
-          class="rounded-item border border-hairline bg-code p-3 text-xs text-ink-muted"
-        >
-          暂无可用连接器，可在右上角「账号设置」中添加远程 MCP 服务。
-        </div>
-        <div v-else class="space-y-1.5">
-          <div
-            v-for="connector in props.connectors"
+        <div class="flex flex-wrap gap-1.5">
+          <span
+            v-for="connector in mountedConnectors"
             :key="connector.id"
-            :data-testid="`bot-connector-item-${connector.id}`"
-            class="rounded-item border border-hairline bg-code px-3 py-2 flex items-center justify-between gap-2"
+            :data-testid="`bot-connector-badge-${connector.id}`"
+            class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-code px-2.5 py-1 text-[11px] font-medium text-ink"
           >
-            <div class="min-w-0">
-              <div class="text-xs font-medium text-ink truncate">
-                {{ connector.name }}
-              </div>
-              <div class="text-[10.5px] text-ink-muted truncate font-mono">
-                {{ connector.transport.toUpperCase() }} · {{ connector.slug }}
-                <span v-if="!connector.enabled"> · 已停用</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="isConnectorMounted(connector.id)"
-              :data-testid="`bot-connector-toggle-${connector.id}`"
-              class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-pill border-2 border-transparent transition-colors duration-200 ease-liquid"
-              :class="isConnectorMounted(connector.id) ? 'bg-accent' : 'bg-ink/20'"
-              @click="toggleConnectorMount(connector.id)"
-            >
-              <span
-                class="pointer-events-none inline-block h-4 w-4 transform rounded-pill bg-white shadow-xs transition-transform duration-200 ease-out-expo"
-                :class="isConnectorMounted(connector.id) ? 'translate-x-4' : 'translate-x-0'"
-              />
-            </button>
-          </div>
+            <span
+              class="w-1.5 h-1.5 rounded-pill"
+              :class="connector.enabled ? 'bg-ok' : 'bg-ink-muted'"
+            />
+            {{ connector.name }}
+          </span>
         </div>
       </section>
 
