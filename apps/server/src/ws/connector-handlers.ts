@@ -2,6 +2,8 @@ import {
   BotsSetConnectorsParamsSchema,
   ConnectorsCreateParamsSchema,
   ConnectorsDeleteParamsSchema,
+  ConnectorsOAuthRevokeParamsSchema,
+  ConnectorsOAuthStartParamsSchema,
   ConnectorsTestParamsSchema,
   ConnectorsUpdateParamsSchema,
   type ErrorCode,
@@ -11,6 +13,10 @@ import {
   decryptConnectorHeaders,
   encryptConnectorHeaders,
 } from '../connectors/crypto.js';
+import {
+  ConnectorOAuthError,
+  type ConnectorOAuthService,
+} from '../connectors/oauth-service.js';
 import { probeMcpConnector } from '../connectors/probe.js';
 import {
   ConnectorValidationError,
@@ -28,6 +34,7 @@ export interface ConnectorHandlerContext {
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
   readonly connectorEncryptionKey?: Buffer;
+  readonly connectorOAuthService?: ConnectorOAuthService;
   readonly allowInsecureLocalhost?: boolean;
   readonly reply: {
     ok(data: unknown): void;
@@ -91,6 +98,16 @@ export async function handleConnectorsCreate(
     ctx.connectorEncryptionKey,
   );
 
+  let authType: 'headers' | 'oauth2' = 'headers';
+  let oauthStatus: 'none' | 'pending' = 'none';
+  if (encrypted.headerKeys.length === 0 && ctx.connectorOAuthService) {
+    const detected = await ctx.connectorOAuthService.detectAuthType(validatedUrl);
+    if (detected === 'oauth2') {
+      authType = 'oauth2';
+      oauthStatus = 'pending';
+    }
+  }
+
   try {
     const connector = await ctx.repository.createConnector({
       userId: ctx.conn.userId,
@@ -98,6 +115,8 @@ export async function handleConnectorsCreate(
       slug,
       transport: params.transport,
       url: validatedUrl,
+      authType,
+      oauthStatus,
       encryptedHeaders: encrypted.ciphertext,
       headerKeys: encrypted.headerKeys,
       approvalMode: params.approvalMode ?? 'write_only',
@@ -270,10 +289,28 @@ export async function handleConnectorsTest(
       ctx.reply.error('NOT_FOUND', 'Connector not found');
       return;
     }
-    const headers = decryptConnectorHeaders(
-      record.encryptedHeaders,
-      ctx.connectorEncryptionKey,
-    );
+    let headers: Record<string, string>;
+    if (record.authType === 'oauth2' && ctx.connectorOAuthService) {
+      try {
+        headers = await ctx.connectorOAuthService.resolveConnectorHeaders(record);
+      } catch (err) {
+        ctx.reply.ok({
+          ok: false,
+          latencyMs: 0,
+          tools: [],
+          error:
+            err instanceof Error
+              ? err.message
+              : 'OAuth 授权无效，请先重新授权。',
+        });
+        return;
+      }
+    } else {
+      headers = decryptConnectorHeaders(
+        record.encryptedHeaders,
+        ctx.connectorEncryptionKey,
+      );
+    }
     const result = await probeMcpConnector({
       transport: record.transport,
       url: record.url,
@@ -303,4 +340,129 @@ export async function handleConnectorsTest(
     headers: params.headers,
   });
   ctx.reply.ok(result);
+}
+
+export async function handleConnectorsOAuthStart(
+  ctx: ConnectorHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    ConnectorsOAuthStartParamsSchema,
+    'Invalid connectors.oauth.start params',
+  );
+  if (!params) return;
+
+  if (!ctx.connectorOAuthService) {
+    ctx.reply.error('INTERNAL_ERROR', 'Connector OAuth service is not configured');
+    return;
+  }
+
+  let connectorId: string;
+  if ('connectorId' in params) {
+    connectorId = params.connectorId;
+  } else {
+    let validatedUrl: string;
+    let slug: string;
+    try {
+      validatedUrl = validateConnectorUrl(
+        params.url,
+        ctx.allowInsecureLocalhost ?? false,
+      );
+      slug = deriveConnectorSlug(params.name, params.slug);
+    } catch (err) {
+      if (err instanceof ConnectorValidationError) {
+        ctx.reply.error('VALIDATION_ERROR', err.message);
+        return;
+      }
+      throw err;
+    }
+
+    const existingList = await ctx.repository.listConnectorsByUserId(
+      ctx.conn.userId,
+    );
+    const existing = existingList.find((c) => c.slug === slug);
+    if (existing) {
+      await ctx.repository.updateConnector(existing.id, ctx.conn.userId, {
+        name: params.name,
+        transport: params.transport,
+        url: validatedUrl,
+        authType: 'oauth2',
+        ...(params.approvalMode !== undefined
+          ? { approvalMode: params.approvalMode }
+          : {}),
+      });
+      connectorId = existing.id;
+    } else {
+      const created = await ctx.repository.createConnector({
+        userId: ctx.conn.userId,
+        name: params.name,
+        slug,
+        transport: params.transport,
+        url: validatedUrl,
+        authType: 'oauth2',
+        oauthStatus: 'pending',
+        encryptedHeaders: '',
+        headerKeys: [],
+        approvalMode: params.approvalMode ?? 'write_only',
+        enabled: true,
+      });
+      connectorId = created.id;
+    }
+  }
+
+  const records = await ctx.repository.listConnectorRecordsByIds(
+    ctx.conn.userId,
+    [connectorId],
+  );
+  const record = records[0];
+  if (!record) {
+    ctx.reply.error('NOT_FOUND', 'Connector not found');
+    return;
+  }
+
+  try {
+    const result = await ctx.connectorOAuthService.startAuthorizationFlow({
+      userId: ctx.conn.userId,
+      connector: record,
+      mountBotId: params.mountBotId,
+      clientOrigin: params.clientOrigin,
+      scope: params.scope,
+      clientId: params.clientId,
+      clientSecret: params.clientSecret,
+    });
+    ctx.reply.ok(result);
+  } catch (err) {
+    if (
+      err instanceof ConnectorOAuthError ||
+      err instanceof ConnectorValidationError
+    ) {
+      ctx.reply.error('VALIDATION_ERROR', err.message);
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function handleConnectorsOAuthRevoke(
+  ctx: ConnectorHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    ConnectorsOAuthRevokeParamsSchema,
+    'Invalid connectors.oauth.revoke params',
+  );
+  if (!params) return;
+
+  if (!ctx.connectorOAuthService) {
+    ctx.reply.error('INTERNAL_ERROR', 'Connector OAuth service is not configured');
+    return;
+  }
+
+  const connector = await ctx.connectorOAuthService.revokeAuthorization(
+    ctx.conn.userId,
+    params.connectorId,
+  );
+  if (!connector) {
+    ctx.reply.error('NOT_FOUND', 'Connector not found');
+    return;
+  }
+  ctx.reply.ok({ connector });
 }

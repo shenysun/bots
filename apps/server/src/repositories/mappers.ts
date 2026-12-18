@@ -84,6 +84,24 @@ function parseHeaderKeys(raw: string): string[] {
   return [];
 }
 
+function parseAuthType(raw: string): 'headers' | 'oauth2' {
+  return raw === 'oauth2' ? 'oauth2' : 'headers';
+}
+
+function parseOAuthStatus(
+  raw: string,
+): 'none' | 'pending' | 'connected' | 'expired' | 'error' {
+  if (
+    raw === 'pending' ||
+    raw === 'connected' ||
+    raw === 'expired' ||
+    raw === 'error'
+  ) {
+    return raw;
+  }
+  return 'none';
+}
+
 export function toMcpConnectorDto(
   row: typeof botsMcpConnectors.$inferSelect,
 ): McpConnectorDto {
@@ -94,6 +112,11 @@ export function toMcpConnectorDto(
     slug: row.slug,
     transport: parseTransport(row.transport),
     url: row.url,
+    authType: parseAuthType(row.authType),
+    oauthStatus: parseOAuthStatus(row.oauthStatus),
+    ...(row.oauthExpiresAt
+      ? { oauthExpiresAt: row.oauthExpiresAt.toISOString() }
+      : {}),
     headerKeys: parseHeaderKeys(row.headerKeysJson),
     approvalMode: parseApprovalMode(row.approvalMode),
     enabled: row.enabled,
@@ -108,5 +131,6 @@ export function toMcpConnectorRecord(
   return {
     ...toMcpConnectorDto(row),
     encryptedHeaders: row.encryptedHeaders,
+    encryptedOAuthState: row.encryptedOAuthState ?? '',
   };
 }

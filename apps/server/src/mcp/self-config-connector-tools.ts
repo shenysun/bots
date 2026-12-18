@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { McpConnectorTransportSchema } from '@bots/protocol';
+import {
+  McpConnectorAuthTypeSchema,
+  McpConnectorTransportSchema,
+  type McpConnectorAuthType,
+} from '@bots/protocol';
 import { z } from 'zod';
+import { detectRemoteMcpAuthType } from '../connectors/oauth-helpers.js';
 import {
   ConnectorValidationError,
   deriveConnectorSlug,
@@ -17,6 +22,7 @@ interface BuiltinConnectorPreset {
   readonly slug: string;
   readonly transport: 'http' | 'sse';
   readonly url: string;
+  readonly authType: McpConnectorAuthType;
   readonly requiresAuth: boolean;
 }
 
@@ -27,14 +33,25 @@ const BUILTIN_PRESETS: Readonly<Record<string, BuiltinConnectorPreset>> = {
     slug: 'context7',
     transport: 'http',
     url: 'https://mcp.context7.com/mcp',
+    authType: 'headers',
     requiresAuth: false,
   },
-  github: {
-    id: 'github',
-    name: 'GitHub',
-    slug: 'github',
+  notion: {
+    id: 'notion',
+    name: 'Notion',
+    slug: 'notion',
     transport: 'http',
-    url: 'https://api.githubcopilot.com/mcp/',
+    url: 'https://mcp.notion.com/mcp',
+    authType: 'oauth2',
+    requiresAuth: true,
+  },
+  sentry: {
+    id: 'sentry',
+    name: 'Sentry',
+    slug: 'sentry',
+    transport: 'http',
+    url: 'https://mcp.sentry.dev/mcp',
+    authType: 'oauth2',
     requiresAuth: true,
   },
   linear: {
@@ -43,6 +60,16 @@ const BUILTIN_PRESETS: Readonly<Record<string, BuiltinConnectorPreset>> = {
     slug: 'linear',
     transport: 'http',
     url: 'https://mcp.linear.app/mcp',
+    authType: 'oauth2',
+    requiresAuth: true,
+  },
+  github: {
+    id: 'github',
+    name: 'GitHub',
+    slug: 'github',
+    transport: 'http',
+    url: 'https://api.githubcopilot.com/mcp/',
+    authType: 'headers',
     requiresAuth: true,
   },
   supabase: {
@@ -51,6 +78,7 @@ const BUILTIN_PRESETS: Readonly<Record<string, BuiltinConnectorPreset>> = {
     slug: 'supabase',
     transport: 'http',
     url: 'https://mcp.supabase.com/mcp',
+    authType: 'headers',
     requiresAuth: true,
   },
 };
@@ -63,11 +91,14 @@ export const SetBotConnectorsShape = {
 };
 
 export const SetupConnectorShape = {
-  templateId: z.enum(['context7', 'github', 'linear', 'supabase']).optional(),
+  templateId: z
+    .enum(['context7', 'notion', 'sentry', 'linear', 'github', 'supabase'])
+    .optional(),
   name: z.string().trim().min(1).max(100).optional(),
   slug: z.string().trim().min(1).max(64).optional(),
   transport: McpConnectorTransportSchema.optional(),
   url: z.string().trim().min(1).max(2048).optional(),
+  authType: McpConnectorAuthTypeSchema.optional(),
   requiresAuth: z.boolean().optional(),
   botId: z.string().trim().min(1).optional(),
   reason: z.string().trim().max(300).optional(),
@@ -94,6 +125,8 @@ export async function handleListConnectors(
         name: c.name,
         slug: c.slug,
         transport: c.transport,
+        authType: c.authType,
+        oauthStatus: c.oauthStatus,
         enabled: c.enabled,
         approvalMode: c.approvalMode,
         mountedOnCurrentBot: mountedSet.has(c.id),
@@ -178,7 +211,37 @@ export async function handleSetupConnector(
   const name = parsed.data.name ?? preset?.name;
   const transport = parsed.data.transport ?? preset?.transport ?? 'http';
   const rawUrl = parsed.data.url ?? preset?.url;
-  const requiresAuth = parsed.data.requiresAuth ?? preset?.requiresAuth ?? true;
+  let authType = parsed.data.authType ?? preset?.authType ?? 'headers';
+  let requiresAuth = parsed.data.requiresAuth ?? preset?.requiresAuth ?? true;
+
+  // Auto-detect auth requirement for custom remote MCP URLs when not specified.
+  if (
+    !preset &&
+    rawUrl &&
+    parsed.data.authType === undefined &&
+    parsed.data.requiresAuth === undefined &&
+    process.env.NODE_ENV !== 'test'
+  ) {
+    try {
+      const validated = validateConnectorUrl(
+        rawUrl,
+        process.env.NODE_ENV !== 'production',
+      );
+      const detected = await detectRemoteMcpAuthType(
+        validated,
+        process.env.NODE_ENV !== 'production',
+      );
+      if (detected === 'none') {
+        authType = 'headers';
+        requiresAuth = false;
+      } else if (detected === 'oauth2') {
+        authType = 'oauth2';
+        requiresAuth = true;
+      }
+    } catch {
+      // Let downstream URL validation handle invalid URLs.
+    }
+  }
 
   let slug: string | undefined;
   if (preset) {
@@ -257,14 +320,20 @@ export async function handleSetupConnector(
     ...(slug ? { slug } : {}),
     transport,
     ...(rawUrl ? { url: rawUrl } : {}),
+    authType,
     requiresAuth,
     ...(parsed.data.reason ? { reason: parsed.data.reason } : {}),
   });
 
+  const authSummary =
+    authType === 'oauth2'
+      ? 'Once the user clicks Authorize in the inline card and completes browser OAuth 2.1 login, tokens will be encrypted and automatically mounted to this Bot.'
+      : 'Once the user enters their API token and clicks Save on that card, credentials will be encrypted and automatically mounted to this Bot.';
+
   return {
     ok: true,
     code: 'CONNECTOR_SETUP_PROMPTED',
-    message: `Displayed an inline connector setup card directly below this message in the chat stream${name ? ` prefilled for "${name}"` : ''}. Once the user enters their API token and clicks Save on that card, credentials will be encrypted and automatically mounted to this Bot. Remember: only remote HTTP/SSE + API Token/Header auth is supported (do NOT mention OAuth login or a popup modal).`,
-    data: { requestId, templateId: preset?.id, name, botId: targetBotId },
+    message: `Displayed an inline connector setup card directly above the composer${name ? ` prefilled for "${name}"` : ''}. ${authSummary} Remember: remote HTTP/SSE MCP supports OAuth 2.1 (PKCE + DCR) and API Token/Header auth; local stdio MCP is not supported.`,
+    data: { requestId, templateId: preset?.id, name, botId: targetBotId, authType },
   };
 }

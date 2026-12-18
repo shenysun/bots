@@ -25,6 +25,7 @@ const BaseEnvSchema = z.object({
     .optional(),
   ENABLE_DEV_LOGIN: BooleanFlagSchema,
   CORS_ORIGIN: z.string().trim().min(1).optional(),
+  PUBLIC_BASE_URL: z.string().trim().min(1).optional(),
   WS_TICKET_TTL_MS: z.coerce.number().int().positive().default(60_000),
   SESSION_TTL_MS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60 * 1000),
   BOTS_LLM_MODEL: z.string().trim().min(1).default('claude-sonnet-4-6'),

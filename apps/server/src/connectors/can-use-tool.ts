@@ -6,6 +6,7 @@ import type {
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { McpConnectorRecord } from '../repositories/types.js';
 import { decryptConnectorHeaders } from './crypto.js';
+import type { ConnectorOAuthService } from './oauth-service.js';
 import { isReadOnlyMcpTool } from './validation.js';
 
 export type ExternalMcpServerConfig = McpHttpServerConfig | McpSSEServerConfig;
@@ -55,6 +56,51 @@ export function buildExternalMcpRuntimeConfig(
       record.encryptedHeaders,
       encryptionKey,
     );
+    const hasHeaders = Object.keys(headers).length > 0;
+    const base = {
+      url: record.url,
+      ...(hasHeaders ? { headers } : {}),
+    };
+    servers[record.slug] =
+      record.transport === 'sse'
+        ? { type: 'sse', ...base }
+        : { type: 'http', ...base };
+    connectorsBySlug.set(record.slug, record);
+  }
+
+  return { servers, connectorsBySlug };
+}
+
+/**
+ * Async variant of `buildExternalMcpRuntimeConfig` that resolves and refreshes
+ * OAuth 2.1 access tokens for `authType === 'oauth2'` connectors. Unauthorized
+ * or expired OAuth connectors are skipped so healthy connectors remain usable.
+ */
+export async function resolveExternalMcpRuntimeConfig(
+  records: readonly McpConnectorRecord[],
+  encryptionKey: Buffer,
+  oauthService?: ConnectorOAuthService,
+): Promise<ExternalMcpRuntimeConfig> {
+  const servers: Record<string, ExternalMcpServerConfig> = {};
+  const connectorsBySlug = new Map<string, McpConnectorRecord>();
+
+  for (const record of records) {
+    if (!record.enabled) {
+      continue;
+    }
+    let headers: Record<string, string>;
+    if (record.authType === 'oauth2') {
+      if (!oauthService) {
+        continue;
+      }
+      try {
+        headers = await oauthService.resolveConnectorHeaders(record);
+      } catch {
+        continue;
+      }
+    } else {
+      headers = decryptConnectorHeaders(record.encryptedHeaders, encryptionKey);
+    }
     const hasHeaders = Object.keys(headers).length > 0;
     const base = {
       url: record.url,

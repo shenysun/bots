@@ -78,6 +78,7 @@ function createFixtureState(options?: {
     devLoginEnabled: true,
     connectors: [],
     pendingConnectorSetup: null,
+    lastConnectorOAuthResult: null,
     cloudSandboxStatus: {
       kind: 'cloud_sandbox',
       status: 'ready',

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   BotDtoSchema,
   McpConnectorApprovalModeSchema,
+  McpConnectorAuthTypeSchema,
   McpConnectorDtoSchema,
   McpConnectorTransportSchema,
 } from './domain.js';
@@ -102,6 +103,70 @@ export const ConnectorsUpdatedPayloadSchema = z.object({
   connectors: z.array(McpConnectorDtoSchema),
 });
 
+export const ConnectorsOAuthStartParamsSchema = z.union([
+  z.object({
+    connectorId: z.string().trim().min(1),
+    mountBotId: z.string().trim().min(1).optional(),
+    clientOrigin: z.string().trim().min(1).max(256).optional(),
+    scope: z.string().trim().max(512).optional(),
+    clientId: z.string().trim().min(1).max(512).optional(),
+    clientSecret: z.string().trim().max(512).optional(),
+  }),
+  z.object({
+    name: z.string().trim().min(1).max(100),
+    slug: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .regex(
+        /^[a-z0-9][a-z0-9_-]*$/,
+        'slug must be lowercase alphanumeric with - or _',
+      )
+      .optional(),
+    transport: McpConnectorTransportSchema,
+    url: z.string().trim().min(1).max(2048),
+    approvalMode: McpConnectorApprovalModeSchema.optional(),
+    mountBotId: z.string().trim().min(1).optional(),
+    clientOrigin: z.string().trim().min(1).max(256).optional(),
+    scope: z.string().trim().max(512).optional(),
+    clientId: z.string().trim().min(1).max(512).optional(),
+    clientSecret: z.string().trim().max(512).optional(),
+  }),
+]);
+
+export type ConnectorsOAuthStartParams = z.infer<
+  typeof ConnectorsOAuthStartParamsSchema
+>;
+
+export const ConnectorsOAuthStartResultSchema = z.object({
+  connector: McpConnectorDtoSchema,
+  authorizationUrl: z.string().url(),
+  state: z.string().min(1),
+});
+
+export type ConnectorsOAuthStartResult = z.infer<
+  typeof ConnectorsOAuthStartResultSchema
+>;
+
+export const ConnectorsOAuthRevokeParamsSchema = z.object({
+  connectorId: z.string().trim().min(1),
+});
+
+export const ConnectorsOAuthRevokeResultSchema = z.object({
+  connector: McpConnectorDtoSchema,
+});
+
+export const ConnectorsOAuthCompletedPayloadSchema = z.object({
+  connectorId: z.string().min(1),
+  ok: z.boolean(),
+  error: z.string().optional(),
+});
+
+export type ConnectorsOAuthCompletedPayload = z.infer<
+  typeof ConnectorsOAuthCompletedPayloadSchema
+>;
+
 export const ConnectorsSetupRequestedPayloadSchema = z.object({
   requestId: z.string().min(1),
   botId: z.string().min(1),
@@ -110,6 +175,7 @@ export const ConnectorsSetupRequestedPayloadSchema = z.object({
   slug: z.string().min(1).max(64).optional(),
   transport: McpConnectorTransportSchema.optional(),
   url: z.string().min(1).max(2048).optional(),
+  authType: McpConnectorAuthTypeSchema.optional(),
   requiresAuth: z.boolean(),
   reason: z.string().max(300).optional(),
 });

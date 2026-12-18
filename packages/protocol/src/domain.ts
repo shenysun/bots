@@ -81,6 +81,20 @@ export type McpConnectorApprovalMode = z.infer<
   typeof McpConnectorApprovalModeSchema
 >;
 
+export const McpConnectorAuthTypeSchema = z.enum(['headers', 'oauth2']);
+export type McpConnectorAuthType = z.infer<typeof McpConnectorAuthTypeSchema>;
+
+export const McpConnectorOAuthStatusSchema = z.enum([
+  'none',
+  'pending',
+  'connected',
+  'expired',
+  'error',
+]);
+export type McpConnectorOAuthStatus = z.infer<
+  typeof McpConnectorOAuthStatusSchema
+>;
+
 export const McpConnectorDtoSchema = z.object({
   id: z.string().min(1),
   userId: z.string().min(1),
@@ -88,6 +102,9 @@ export const McpConnectorDtoSchema = z.object({
   slug: z.string().min(1).max(64),
   transport: McpConnectorTransportSchema,
   url: z.string().min(1).max(2048),
+  authType: McpConnectorAuthTypeSchema,
+  oauthStatus: McpConnectorOAuthStatusSchema,
+  oauthExpiresAt: z.string().optional(),
   headerKeys: z.array(z.string().min(1)),
   approvalMode: McpConnectorApprovalModeSchema,
   enabled: z.boolean(),

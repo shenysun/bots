@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import type {
+  ConnectorsOAuthCompletedPayload,
+  ConnectorsOAuthStartParams,
+  ConnectorsOAuthStartResult,
   ConnectorsSetupRequestedPayload,
   ConnectorsTestResult,
   McpConnectorApprovalMode,
+  McpConnectorAuthType,
   McpConnectorTransport,
 } from '@bots/protocol';
 import { CONNECTOR_CATALOG } from '../utils/connectorCatalog.js';
@@ -22,16 +26,22 @@ const props = withDefaults(
   defineProps<{
     setup: ConnectorsSetupRequestedPayload;
     error?: string | null;
+    oauthResult?: ConnectorsOAuthCompletedPayload | null;
     testConnector?: (input: {
       transport: McpConnectorTransport;
       url: string;
       headers?: Record<string, string>;
     }) => Promise<ConnectorsTestResult>;
+    startOAuth?: (
+      input: ConnectorsOAuthStartParams,
+    ) => Promise<ConnectorsOAuthStartResult>;
     onSave: (payload: InlineConnectorSavePayload) => Promise<boolean>;
   }>(),
   {
     error: null,
+    oauthResult: null,
     testConnector: undefined,
+    startOAuth: undefined,
   },
 );
 
@@ -55,12 +65,16 @@ const url = ref('');
 const headerKey = ref('Authorization');
 const tokenValue = ref('');
 const approvalMode = ref<McpConnectorApprovalMode>('write_only');
+const authMode = ref<McpConnectorAuthType>('headers');
 const showDetails = ref(false);
 
 const localError = ref<string | null>(null);
 const isTesting = ref(false);
 const testResult = ref<ConnectorsTestResult | null>(null);
 const isSaving = ref(false);
+const isStartingOAuth = ref(false);
+const isWaitingOAuth = ref(false);
+const oauthConnectorId = ref<string | null>(null);
 const settledName = ref<string | null>(null);
 
 const hasPrefilledEndpoint = computed(() =>
@@ -87,15 +101,36 @@ watch(
     headerKey.value = tpl?.defaultHeaderKey ?? 'Authorization';
     tokenValue.value = '';
     approvalMode.value = 'write_only';
+    authMode.value = props.setup.authType ?? tpl?.authType ?? 'headers';
     showDetails.value = !hasPrefilledEndpoint.value;
     localError.value = null;
     testResult.value = null;
+    isStartingOAuth.value = false;
+    isWaitingOAuth.value = false;
+    oauthConnectorId.value = null;
     settledName.value = null;
     void nextTick(() => {
-      tokenInputRef.value?.focus();
+      if (authMode.value === 'headers') {
+        tokenInputRef.value?.focus();
+      }
     });
   },
   { immediate: true },
+);
+
+watch(
+  () => props.oauthResult,
+  (result) => {
+    if (!result || !oauthConnectorId.value) return;
+    if (result.connectorId !== oauthConnectorId.value) return;
+    isWaitingOAuth.value = false;
+    if (result.ok) {
+      localError.value = null;
+      settledName.value = name.value.trim() || '连接器';
+    } else {
+      localError.value = result.error ?? 'OAuth 授权未完成，请重试';
+    }
+  },
 );
 
 onMounted(() => {
@@ -149,7 +184,49 @@ async function handleTest(): Promise<void> {
   }
 }
 
+async function handleStartOAuth(): Promise<void> {
+  if (!props.startOAuth || isStartingOAuth.value) return;
+  const trimmedName = name.value.trim();
+  const trimmedUrl = url.value.trim();
+  if (!trimmedName || !trimmedUrl) {
+    localError.value = '请填写连接器名称与远程 MCP 地址';
+    showDetails.value = true;
+    return;
+  }
+  localError.value = null;
+  isStartingOAuth.value = true;
+  try {
+    const clientOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : undefined;
+    const res = await props.startOAuth({
+      name: trimmedName,
+      ...(slug.value.trim() ? { slug: slug.value.trim() } : {}),
+      transport: transport.value,
+      url: trimmedUrl,
+      approvalMode: approvalMode.value,
+      mountBotId: props.setup.botId,
+      ...(clientOrigin ? { clientOrigin } : {}),
+    });
+    oauthConnectorId.value = res.connector.id;
+    isWaitingOAuth.value = true;
+    if (typeof window !== 'undefined') {
+      window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
+    }
+  } catch (err) {
+    localError.value =
+      err instanceof Error ? err.message : '发起 OAuth 授权失败，可尝试手动粘贴 Token';
+  } finally {
+    isStartingOAuth.value = false;
+  }
+}
+
 async function handleSubmit(): Promise<void> {
+  if (authMode.value === 'oauth2') {
+    await handleStartOAuth();
+    return;
+  }
   if (isSaving.value) return;
   const trimmedName = name.value.trim();
   const trimmedUrl = url.value.trim();
@@ -251,8 +328,30 @@ async function handleSubmit(): Promise<void> {
         </button>
       </div>
 
+      <!-- OAuth 2.1 Mode -->
+      <div
+        v-if="authMode === 'oauth2' && props.startOAuth"
+        data-testid="connector-inline-oauth-panel"
+        class="rounded-item bg-accent-soft/45 px-3 py-2.5 text-[11.5px] text-ink-secondary flex items-center justify-between gap-3"
+      >
+        <span v-if="isWaitingOAuth" data-testid="connector-inline-oauth-waiting">
+          已打开浏览器授权页，完成授权后将自动加密保存并挂载…
+        </span>
+        <span v-else>
+          使用 OAuth 2.1（PKCE）安全登录，无需手动复制 API Token。
+        </span>
+        <button
+          type="button"
+          data-testid="connector-inline-switch-token"
+          class="shrink-0 text-[11px] text-ink-muted hover:text-ink underline"
+          @click="authMode = 'headers'"
+        >
+          改用 Token
+        </button>
+      </div>
+
       <!-- Focused Single Token Input -->
-      <div class="space-y-1.5">
+      <div v-else class="space-y-1.5">
         <input
           ref="tokenInputRef"
           v-model="tokenValue"
@@ -355,7 +454,7 @@ async function handleSubmit(): Promise<void> {
 
         <div class="flex items-center gap-2">
           <button
-            v-if="props.testConnector"
+            v-if="authMode === 'headers' && props.testConnector"
             type="button"
             :disabled="isTesting || isSaving"
             data-testid="connector-inline-test-btn"
@@ -365,6 +464,22 @@ async function handleSubmit(): Promise<void> {
             {{ isTesting ? '探测中…' : '测试连接' }}
           </button>
           <button
+            v-if="authMode === 'oauth2' && props.startOAuth"
+            type="submit"
+            :disabled="isStartingOAuth"
+            data-testid="connector-inline-oauth-btn"
+            class="min-h-[34px] md:min-h-0 rounded-pill bg-accent px-3.5 py-1.5 text-[11.5px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-transform duration-150 ease-out active:scale-[0.97]"
+          >
+            {{
+              isStartingOAuth
+                ? '正在发起授权…'
+                : isWaitingOAuth
+                  ? '重新打开授权页'
+                  : `前往 ${name || '服务商'} 授权并挂载`
+            }}
+          </button>
+          <button
+            v-else
             type="submit"
             :disabled="isSaving"
             data-testid="connector-inline-save-btn"

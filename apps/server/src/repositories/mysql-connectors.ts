@@ -95,6 +95,12 @@ export class MysqlConnectorStore {
         slug: input.slug,
         transport: input.transport,
         url: input.url,
+        authType: input.authType ?? 'headers',
+        oauthStatus: input.oauthStatus ?? 'none',
+        oauthExpiresAt: input.oauthExpiresAt
+          ? new Date(input.oauthExpiresAt)
+          : null,
+        encryptedOAuthState: input.encryptedOAuthState ?? '',
         encryptedHeaders: input.encryptedHeaders,
         headerKeysJson: JSON.stringify(input.headerKeys),
         approvalMode: input.approvalMode,
@@ -137,6 +143,20 @@ export class MysqlConnectorStore {
           ? { transport: patch.transport }
           : {}),
         ...(patch.url !== undefined ? { url: patch.url } : {}),
+        ...(patch.authType !== undefined ? { authType: patch.authType } : {}),
+        ...(patch.oauthStatus !== undefined
+          ? { oauthStatus: patch.oauthStatus }
+          : {}),
+        ...(patch.oauthExpiresAt !== undefined
+          ? {
+              oauthExpiresAt: patch.oauthExpiresAt
+                ? new Date(patch.oauthExpiresAt)
+                : null,
+            }
+          : {}),
+        ...(patch.encryptedOAuthState !== undefined
+          ? { encryptedOAuthState: patch.encryptedOAuthState }
+          : {}),
         ...(patch.encryptedHeaders !== undefined
           ? { encryptedHeaders: patch.encryptedHeaders }
           : {}),

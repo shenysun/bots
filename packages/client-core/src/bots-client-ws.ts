@@ -80,6 +80,9 @@ export function bindBotsClientWsEvents(
     ws.onEvent('connectors.updated', (payload) => {
       updateState({ connectors: payload.connectors });
     }),
+    ws.onEvent('connectors.oauth.completed', (payload) => {
+      updateState({ lastConnectorOAuthResult: payload });
+    }),
     ws.onEvent('connectors.setup.requested', (payload) => {
       updateState({ pendingConnectorSetup: payload });
     }),

@@ -1,6 +1,7 @@
 import {
   resolveExecutionTargetStatus,
   type BotDto,
+  type ConnectorsOAuthCompletedPayload,
   type ConnectorsSetupRequestedPayload,
   type DesktopHostDto,
   type ExecutionTargetStatus,
@@ -30,6 +31,7 @@ export interface ClientState extends RunSyncState {
   machines: DesktopHostDto[];
   connectors: McpConnectorDto[];
   pendingConnectorSetup: ConnectorsSetupRequestedPayload | null;
+  lastConnectorOAuthResult: ConnectorsOAuthCompletedPayload | null;
 }
 
 export interface BotsClientOptions {
@@ -66,6 +68,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   machines: [],
   connectors: [],
   pendingConnectorSetup: null,
+  lastConnectorOAuthResult: null,
 };
 
 export function reduceBotCreated(

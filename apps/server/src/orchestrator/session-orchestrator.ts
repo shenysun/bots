@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessageDto, WsMethodMap } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
+import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
@@ -92,6 +93,7 @@ export interface SessionOrchestratorOptions {
   approvalCoordinator?: ApprovalCoordinator;
   machineRegistry?: MachineRegistry;
   connectorEncryptionKey?: Buffer;
+  connectorOAuthService?: ConnectorOAuthService;
   groupResponderRouter?: GroupResponderRouter;
 }
 
@@ -125,6 +127,7 @@ export class SessionOrchestrator {
       approvalCoordinator: options.approvalCoordinator,
       machineRegistry: options.machineRegistry,
       connectorEncryptionKey: options.connectorEncryptionKey,
+      connectorOAuthService: options.connectorOAuthService,
     };
     this.runSource = {
       repository: options.repository,

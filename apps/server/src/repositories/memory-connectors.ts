@@ -12,7 +12,12 @@ interface StoredConnector extends McpConnectorRecord {
 }
 
 function toDto(stored: StoredConnector): McpConnectorDto {
-  const { deletedAt: _del, encryptedHeaders: _enc, ...dto } = stored;
+  const {
+    deletedAt: _del,
+    encryptedHeaders: _enc,
+    encryptedOAuthState: _oauth,
+    ...dto
+  } = stored;
   return { ...dto, headerKeys: [...dto.headerKeys] };
 }
 
@@ -83,6 +88,10 @@ export class InMemoryConnectorStore {
       slug: input.slug,
       transport: input.transport,
       url: input.url,
+      authType: input.authType ?? 'headers',
+      oauthStatus: input.oauthStatus ?? 'none',
+      ...(input.oauthExpiresAt ? { oauthExpiresAt: input.oauthExpiresAt } : {}),
+      encryptedOAuthState: input.encryptedOAuthState ?? '',
       encryptedHeaders: input.encryptedHeaders,
       headerKeys: [...input.headerKeys],
       approvalMode: input.approvalMode,
@@ -109,6 +118,18 @@ export class InMemoryConnectorStore {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.transport !== undefined ? { transport: patch.transport } : {}),
       ...(patch.url !== undefined ? { url: patch.url } : {}),
+      ...(patch.authType !== undefined ? { authType: patch.authType } : {}),
+      ...(patch.oauthStatus !== undefined
+        ? { oauthStatus: patch.oauthStatus }
+        : {}),
+      ...(patch.oauthExpiresAt !== undefined
+        ? patch.oauthExpiresAt === null
+          ? { oauthExpiresAt: undefined }
+          : { oauthExpiresAt: patch.oauthExpiresAt }
+        : {}),
+      ...(patch.encryptedOAuthState !== undefined
+        ? { encryptedOAuthState: patch.encryptedOAuthState }
+        : {}),
       ...(patch.encryptedHeaders !== undefined
         ? { encryptedHeaders: patch.encryptedHeaders }
         : {}),

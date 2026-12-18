@@ -15,6 +15,8 @@ describe('MCP Connectors UI Seam', () => {
     slug: 'github',
     transport: 'http',
     url: 'https://api.githubcopilot.com/mcp/',
+    authType: 'headers',
+    oauthStatus: 'none',
     headerKeys: ['Authorization'],
     approvalMode: 'write_only',
     enabled: true,
@@ -306,5 +308,104 @@ describe('MCP Connectors UI Seam', () => {
       slug: 'context7',
       url: 'https://mcp.context7.com/mcp',
     });
+  });
+
+  it('supports OAuth 2.1 one-click authorize and settled morph in ConnectorSetupCard and ConnectorModal', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const oauthConnector: McpConnectorDto = {
+      id: 'conn-notion',
+      userId: 'user-1',
+      name: 'Notion',
+      slug: 'notion',
+      transport: 'http',
+      url: 'https://mcp.notion.com/mcp',
+      authType: 'oauth2',
+      oauthStatus: 'pending',
+      headerKeys: [],
+      approvalMode: 'write_only',
+      enabled: true,
+      createdAt: '2026-12-12T00:00:00.000Z',
+      updatedAt: '2026-12-12T00:00:00.000Z',
+    };
+    const startOAuth = vi.fn(async () => ({
+      connector: oauthConnector,
+      authorizationUrl: 'https://mcp.notion.com/oauth/authorize?state=st1',
+      state: 'st1',
+    }));
+
+    const card = mount(ConnectorSetupCard, {
+      props: {
+        setup: {
+          requestId: 'req-oauth-1',
+          botId: 'bot-prime',
+          templateId: 'notion',
+          name: 'Notion',
+          slug: 'notion',
+          transport: 'http',
+          url: 'https://mcp.notion.com/mcp',
+          authType: 'oauth2',
+          requiresAuth: true,
+        },
+        startOAuth,
+        onSave: vi.fn(async () => true),
+      },
+    });
+
+    expect(
+      card.find('[data-testid="connector-inline-oauth-panel"]').exists(),
+    ).toBe(true);
+    await card.find('[data-testid="connector-setup-form"]').trigger('submit');
+    await flushPromises();
+
+    expect(startOAuth).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Notion',
+        slug: 'notion',
+        mountBotId: 'bot-prime',
+      }),
+    );
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://mcp.notion.com/oauth/authorize?state=st1',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    expect(
+      card.find('[data-testid="connector-inline-oauth-waiting"]').exists(),
+    ).toBe(true);
+
+    // Simulate WS connectors.oauth.completed push
+    await card.setProps({
+      oauthResult: { connectorId: 'conn-notion', ok: true },
+    });
+    expect(
+      card.find('[data-testid="connector-setup-settled"]').text(),
+    ).toContain('Notion 已加密保存并挂载');
+
+    // ConnectorModal shows OAuth badge + reauthorize + revoke buttons
+    const revokeOAuth = vi.fn(async () => undefined);
+    const modal = mount(ConnectorModal, {
+      props: {
+        open: true,
+        connectors: [{ ...oauthConnector, oauthStatus: 'expired' }],
+        startOAuth,
+        revokeOAuth,
+      },
+    });
+    expect(
+      modal.find('[data-testid="connector-oauth-badge-conn-notion"]').text(),
+    ).toContain('OAuth 已过期');
+    await modal
+      .find('[data-testid="connector-reauth-conn-notion"]')
+      .trigger('click');
+    await flushPromises();
+    expect(startOAuth).toHaveBeenCalledWith(
+      expect.objectContaining({ connectorId: 'conn-notion' }),
+    );
+    await modal
+      .find('[data-testid="connector-revoke-conn-notion"]')
+      .trigger('click');
+    await flushPromises();
+    expect(revokeOAuth).toHaveBeenCalledWith('conn-notion');
+    openSpy.mockRestore();
   });
 });

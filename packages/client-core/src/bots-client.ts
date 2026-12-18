@@ -1,6 +1,8 @@
 import type {
   BotDto,
   ChatMessageDto,
+  ConnectorsOAuthStartParams,
+  ConnectorsOAuthStartResult,
   ConnectorsTestResult,
   DesktopHostDto,
   ExecutionApprovalDecision,
@@ -295,6 +297,33 @@ export class BotsClient {
         },
   ): Promise<ConnectorsTestResult> {
     return this.ws.call('connectors.test', input);
+  }
+
+  async startConnectorOAuth(
+    input: ConnectorsOAuthStartParams,
+  ): Promise<ConnectorsOAuthStartResult> {
+    const result = await this.ws.call('connectors.oauth.start', input);
+    const exists = this.state.connectors.some((c) => c.id === result.connector.id);
+    this.updateState({
+      connectors: exists
+        ? this.state.connectors.map((c) =>
+            c.id === result.connector.id ? result.connector : c,
+          )
+        : [...this.state.connectors, result.connector],
+    });
+    return result;
+  }
+
+  async revokeConnectorOAuth(connectorId: string): Promise<McpConnectorDto> {
+    const { connector } = await this.ws.call('connectors.oauth.revoke', {
+      connectorId,
+    });
+    this.updateState({
+      connectors: this.state.connectors.map((c) =>
+        c.id === connector.id ? connector : c,
+      ),
+    });
+    return connector;
   }
 
   clearPendingConnectorSetup(): void {

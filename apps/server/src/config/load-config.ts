@@ -25,6 +25,7 @@ const BotsYamlConfigSchema = z
         host: OptionalNonEmptyStringSchema,
         port: z.number().int().min(0).max(65535).optional(),
         corsOrigin: OptionalNonEmptyStringSchema,
+        publicBaseUrl: OptionalNonEmptyStringSchema,
       })
       .strict()
       .optional(),
@@ -149,6 +150,7 @@ function yamlConfigToEnvMap(
     HOST: config.server?.host,
     PORT: config.server?.port !== undefined ? String(config.server.port) : undefined,
     CORS_ORIGIN: config.server?.corsOrigin,
+    PUBLIC_BASE_URL: config.server?.publicBaseUrl,
     SESSION_SECRET: config.auth?.sessionSecret,
     ENABLE_DEV_LOGIN:
       config.auth?.enableDevLogin !== undefined

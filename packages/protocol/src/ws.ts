@@ -20,6 +20,11 @@ import type {
   ConnectorsDeleteParamsSchema,
   ConnectorsDeleteResultSchema,
   ConnectorsListResultSchema,
+  ConnectorsOAuthCompletedPayloadSchema,
+  ConnectorsOAuthRevokeParamsSchema,
+  ConnectorsOAuthRevokeResultSchema,
+  ConnectorsOAuthStartParamsSchema,
+  ConnectorsOAuthStartResultSchema,
   ConnectorsTestParamsSchema,
   ConnectorsTestResultSchema,
   ConnectorsSetupRequestedPayloadSchema,
@@ -493,6 +498,14 @@ export interface WsMethodMap {
     params: z.infer<typeof ConnectorsTestParamsSchema>;
     result: z.infer<typeof ConnectorsTestResultSchema>;
   };
+  'connectors.oauth.start': {
+    params: z.infer<typeof ConnectorsOAuthStartParamsSchema>;
+    result: z.infer<typeof ConnectorsOAuthStartResultSchema>;
+  };
+  'connectors.oauth.revoke': {
+    params: z.infer<typeof ConnectorsOAuthRevokeParamsSchema>;
+    result: z.infer<typeof ConnectorsOAuthRevokeResultSchema>;
+  };
   'bots.setConnectors': {
     params: z.infer<typeof BotsSetConnectorsParamsSchema>;
     result: z.infer<typeof BotsSetConnectorsResultSchema>;
@@ -524,6 +537,9 @@ export interface WsEventMap {
   'groups.deleted': z.infer<typeof GroupsDeletedPayloadSchema>;
   'machines.updated': z.infer<typeof MachinesUpdatedPayloadSchema>;
   'connectors.updated': z.infer<typeof ConnectorsUpdatedPayloadSchema>;
+  'connectors.oauth.completed': z.infer<
+    typeof ConnectorsOAuthCompletedPayloadSchema
+  >;
   'connectors.setup.requested': z.infer<
     typeof ConnectorsSetupRequestedPayloadSchema
   >;

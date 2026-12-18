@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
 import {
-  buildExternalMcpRuntimeConfig,
   createExternalMcpCanUseTool,
+  resolveExternalMcpRuntimeConfig,
 } from '../connectors/can-use-tool.js';
+import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
@@ -51,6 +52,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly approvalCoordinator?: ApprovalCoordinator;
   readonly machineRegistry?: MachineRegistry;
   readonly connectorEncryptionKey?: Buffer;
+  readonly connectorOAuthService?: ConnectorOAuthService;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -409,9 +411,10 @@ async function resolveExternalMcpSetup(
     run.userId,
     connectorIds,
   );
-  const runtime = buildExternalMcpRuntimeConfig(
+  const runtime = await resolveExternalMcpRuntimeConfig(
     records,
     deps.connectorEncryptionKey,
+    deps.connectorOAuthService,
   );
   if (Object.keys(runtime.servers).length === 0) {
     return {};

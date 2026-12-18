@@ -4,7 +4,9 @@ import type {
   DesktopPlatform,
   GroupDto,
   McpConnectorApprovalMode,
+  McpConnectorAuthType,
   McpConnectorDto,
+  McpConnectorOAuthStatus,
   McpConnectorTransport,
   UserDto,
 } from '@bots/protocol';
@@ -121,6 +123,7 @@ export class DuplicateConnectorSlugError extends Error {
 
 export interface McpConnectorRecord extends McpConnectorDto {
   encryptedHeaders: string;
+  encryptedOAuthState: string;
 }
 
 export interface CreateMcpConnectorInput {
@@ -129,6 +132,10 @@ export interface CreateMcpConnectorInput {
   slug: string;
   transport: McpConnectorTransport;
   url: string;
+  authType?: McpConnectorAuthType;
+  oauthStatus?: McpConnectorOAuthStatus;
+  oauthExpiresAt?: string | null;
+  encryptedOAuthState?: string;
   encryptedHeaders: string;
   headerKeys: string[];
   approvalMode: McpConnectorApprovalMode;
@@ -139,6 +146,10 @@ export interface UpdateMcpConnectorPatch {
   name?: string;
   transport?: McpConnectorTransport;
   url?: string;
+  authType?: McpConnectorAuthType;
+  oauthStatus?: McpConnectorOAuthStatus;
+  oauthExpiresAt?: string | null;
+  encryptedOAuthState?: string;
   encryptedHeaders?: string;
   headerKeys?: string[];
   approvalMode?: McpConnectorApprovalMode;

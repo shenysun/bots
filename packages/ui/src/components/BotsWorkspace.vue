@@ -2,6 +2,8 @@
 import { ref } from 'vue';
 import type { BotsClient } from '@bots/client-core';
 import type {
+  ConnectorsOAuthStartParams,
+  ConnectorsOAuthStartResult,
   ConnectorsTestResult,
   ExecutionApprovalDecision,
   McpConnectorApprovalMode,
@@ -265,7 +267,21 @@ async function handleCreateConnector(payload: {
 }): Promise<boolean> {
   connectorError.value = null;
   try {
-    await props.client.createConnector(payload);
+    const created = await props.client.createConnector(payload);
+    if (created.authType === 'oauth2' && created.oauthStatus !== 'connected') {
+      const clientOrigin =
+        typeof window !== 'undefined' && window.location?.origin
+          ? window.location.origin
+          : undefined;
+      const started = await props.client.startConnectorOAuth({
+        connectorId: created.id,
+        ...(payload.mountBotId ? { mountBotId: payload.mountBotId } : {}),
+        ...(clientOrigin ? { clientOrigin } : {}),
+      });
+      if (typeof window !== 'undefined') {
+        window.open(started.authorizationUrl, '_blank', 'noopener,noreferrer');
+      }
+    }
     return true;
   } catch (err) {
     connectorError.value =
@@ -313,6 +329,23 @@ function handleTestConnector(
 ): Promise<ConnectorsTestResult> {
   return props.client.testConnector(input);
 }
+
+function handleStartConnectorOAuth(
+  input: ConnectorsOAuthStartParams,
+): Promise<ConnectorsOAuthStartResult> {
+  connectorError.value = null;
+  return props.client.startConnectorOAuth(input);
+}
+
+async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
+  connectorError.value = null;
+  try {
+    await props.client.revokeConnectorOAuth(connectorId);
+  } catch (err) {
+    connectorError.value =
+      err instanceof Error ? err.message : '取消授权失败，请重试';
+  }
+}
 </script>
 
 <template>
@@ -340,6 +373,8 @@ function handleTestConnector(
     :machine-error="machineError"
     :connector-error="connectorError"
     :test-connector="handleTestConnector"
+    :startConnectorOAuth="handleStartConnectorOAuth"
+    :revokeConnectorOAuth="handleRevokeConnectorOAuth"
     :save-inline-connector="handleCreateConnector"
     :group-error="groupError"
     :is-saving-group="isSavingGroup"

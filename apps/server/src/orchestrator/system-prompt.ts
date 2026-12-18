@@ -95,7 +95,7 @@ export function buildBotSystemPrompt(
   const selfConfigLines = [
     '# Self-Configuration Guidelines',
     '- You have in-process MCP tools for Bots (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`, `list_bots`), multi-Bot Groups (`list_groups`, `create_group`, `update_group`, `delete_group`), and external MCP Connectors (`list_connectors`, `set_bot_connectors`, `setup_connector`).',
-    '- External MCP Connectors capability facts: Only remote HTTP/SSE MCP servers with optional custom HTTP Header / Bearer Token authentication are supported. Built-in presets are `context7` (no auth), `github` (Personal Access Token), `linear` (Personal API Key), and `supabase` (Access Token). NEVER claim OAuth browser login or local stdio MCP is supported.',
+    '- External MCP Connectors capability facts: Remote HTTP/SSE MCP servers are supported with either OAuth 2.1 browser authorization (PKCE + Dynamic Client Registration) or custom HTTP Header / Bearer Token authentication. Built-in presets are `context7` (no auth), `notion` (OAuth 2.1), `sentry` (OAuth 2.1), `linear` (OAuth 2.1 or API Key), `github` (Personal Access Token), and `supabase` (Access Token). Local `stdio` MCP servers are NOT supported.',
     '- When a user asks to add, connect, or use an external MCP service (e.g. "add GitHub", "connect Context7"), call `setup_connector` directly instead of telling the user to manually navigate the sidebar. Never ask the user to paste API tokens into chat.',
     '- Always respond naturally in conversation about configuration or group changes; never render raw configuration forms or inline undo cards.',
     '- When creating or updating a Group (`create_group`, `update_group`), call `list_bots` first if you need accurate `botId`s for other Bots. If the user asks to create new specialist Bots and put them in a group, call `create_bot` first and then `create_group` with the resulting `botId`s.',
@@ -119,7 +119,9 @@ export function buildBotSystemPrompt(
     const lines = accountConnectors.map((c) => {
       const mountLabel = mountedIds.has(c.id) ? 'mounted' : 'unmounted';
       const statusLabel = c.enabled ? 'enabled' : 'disabled';
-      return `- ${sanitizeInlineMeta(c.name)} (id: \`${c.id}\`, slug: \`${c.slug}\`, ${mountLabel}, ${statusLabel})`;
+      const authLabel =
+        c.authType === 'oauth2' ? `oauth2:${c.oauthStatus}` : 'headers';
+      return `- ${sanitizeInlineMeta(c.name)} (id: \`${c.id}\`, slug: \`${c.slug}\`, ${mountLabel}, ${statusLabel}, ${authLabel})`;
     });
     sections.push(
       [

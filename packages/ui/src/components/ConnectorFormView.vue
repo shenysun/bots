@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type {
+  ConnectorsOAuthStartParams,
+  ConnectorsOAuthStartResult,
   ConnectorsTestResult,
   McpConnectorApprovalMode,
+  McpConnectorAuthType,
   McpConnectorDto,
   McpConnectorTransport,
 } from '@bots/protocol';
 import type { ConnectorCatalogTemplate } from '../utils/connectorCatalog.js';
-import {
-  parseMcpJson,
-  type ParsedMcpConnectorEntry,
-} from '../utils/parseMcpJson.js';
+import type { ParsedMcpConnectorEntry } from '../utils/parseMcpJson.js';
+import ConnectorJsonImport from './ConnectorJsonImport.vue';
 
 interface HeaderRow {
   key: string;
@@ -27,6 +28,9 @@ const props = defineProps<{
       headers?: Record<string, string>;
     },
   ) => Promise<ConnectorsTestResult>;
+  startOAuth?: (
+    input: ConnectorsOAuthStartParams,
+  ) => Promise<ConnectorsOAuthStartResult>;
 }>();
 
 const emit = defineEmits<{
@@ -41,34 +45,24 @@ const emit = defineEmits<{
       approvalMode: McpConnectorApprovalMode;
     },
   ];
+  oauthStarted: [connector: McpConnectorDto];
   importJson: [entries: ParsedMcpConnectorEntry[]];
 }>();
 
 const inputTab = ref<'form' | 'json'>('form');
-const jsonDraft = ref('');
 const canUseJsonTab = computed(
   () => !props.editingConnector && !props.template,
 );
-const parsedJsonPreview = computed(() =>
-  jsonDraft.value.trim() ? parseMcpJson(jsonDraft.value) : null,
-);
-
-const JSON_PLACEHOLDER = `{
-  "mcpServers": {
-    "github": {
-      "url": "https://api.githubcopilot.com/mcp/",
-      "headers": {
-        "Authorization": "Bearer ghp_..."
-      }
-    }
-  }
-}`;
 
 const name = ref('');
 const slug = ref('');
 const transport = ref<McpConnectorTransport>('http');
 const url = ref('');
 const approvalMode = ref<McpConnectorApprovalMode>('write_only');
+const authType = ref<McpConnectorAuthType>('headers');
+const oauthClientId = ref('');
+const oauthClientSecret = ref('');
+const isStartingOAuth = ref(false);
 const showAdvanced = ref(false);
 const headerRows = ref<HeaderRow[]>([]);
 const formError = ref<string | null>(null);
@@ -79,7 +73,6 @@ watch(
   () => [props.editingConnector, props.template] as const,
   ([editing, tpl]) => {
     inputTab.value = 'form';
-    jsonDraft.value = '';
     formError.value = null;
     testResult.value = null;
     if (editing) {
@@ -87,6 +80,7 @@ watch(
       slug.value = editing.slug;
       transport.value = editing.transport;
       url.value = editing.url;
+      authType.value = editing.authType;
       approvalMode.value = editing.approvalMode;
       showAdvanced.value = editing.approvalMode !== 'write_only';
       headerRows.value = [];
@@ -95,12 +89,17 @@ watch(
       slug.value = tpl?.slug ?? '';
       transport.value = tpl?.transport ?? 'http';
       url.value = tpl?.url ?? '';
+      authType.value = tpl?.authType ?? 'headers';
       approvalMode.value = 'write_only';
       showAdvanced.value = false;
-      headerRows.value = tpl?.requiresAuth
-        ? [{ key: tpl.defaultHeaderKey ?? 'Authorization', value: '' }]
-        : [];
+      headerRows.value =
+        tpl?.requiresAuth && tpl.authType !== 'oauth2'
+          ? [{ key: tpl.defaultHeaderKey ?? 'Authorization', value: '' }]
+          : [];
     }
+    oauthClientId.value = '';
+    oauthClientSecret.value = '';
+    isStartingOAuth.value = false;
   },
   { immediate: true },
 );
@@ -123,7 +122,65 @@ function removeHeaderRow(index: number): void {
   headerRows.value = headerRows.value.filter((_, i) => i !== index);
 }
 
+async function handleOAuthStart(): Promise<void> {
+  if (!props.startOAuth || isStartingOAuth.value) return;
+  const trimmedName = name.value.trim();
+  const trimmedUrl = url.value.trim();
+  if (!trimmedName || !trimmedUrl) {
+    formError.value = '请填写连接器名称与远程 MCP 地址';
+    return;
+  }
+  formError.value = null;
+  isStartingOAuth.value = true;
+  try {
+    const clientOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : undefined;
+    const res = await props.startOAuth(
+      props.editingConnector
+        ? {
+            connectorId: props.editingConnector.id,
+            ...(clientOrigin ? { clientOrigin } : {}),
+            ...(oauthClientId.value.trim()
+              ? { clientId: oauthClientId.value.trim() }
+              : {}),
+            ...(oauthClientSecret.value.trim()
+              ? { clientSecret: oauthClientSecret.value.trim() }
+              : {}),
+          }
+        : {
+            name: trimmedName,
+            ...(slug.value.trim() ? { slug: slug.value.trim() } : {}),
+            transport: transport.value,
+            url: trimmedUrl,
+            approvalMode: approvalMode.value,
+            ...(clientOrigin ? { clientOrigin } : {}),
+            ...(oauthClientId.value.trim()
+              ? { clientId: oauthClientId.value.trim() }
+              : {}),
+            ...(oauthClientSecret.value.trim()
+              ? { clientSecret: oauthClientSecret.value.trim() }
+              : {}),
+          },
+    );
+    if (typeof window !== 'undefined') {
+      window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
+    }
+    emit('oauthStarted', res.connector);
+  } catch (err) {
+    formError.value =
+      err instanceof Error ? err.message : '发起 OAuth 授权失败，请重试';
+  } finally {
+    isStartingOAuth.value = false;
+  }
+}
+
 function handleSubmit(): void {
+  if (authType.value === 'oauth2' && props.startOAuth) {
+    void handleOAuthStart();
+    return;
+  }
   const trimmedName = name.value.trim();
   const trimmedUrl = url.value.trim();
   if (!trimmedName || !trimmedUrl) {
@@ -145,32 +202,17 @@ function handleSubmit(): void {
   });
 }
 
-function applySingleJsonToForm(): void {
-  const res = parseMcpJson(jsonDraft.value);
-  if (!res.ok || res.entries.length === 0) {
-    formError.value = res.ok ? '未解析到配置' : res.error;
-    return;
-  }
-  const first = res.entries[0]!;
+function applyJsonEntryToForm(first: ParsedMcpConnectorEntry): void {
   name.value = first.name;
   slug.value = first.slug;
   transport.value = first.transport;
   url.value = first.url;
+  authType.value = 'headers';
   headerRows.value = first.headers
     ? Object.entries(first.headers).map(([key, value]) => ({ key, value }))
     : [];
   formError.value = null;
   inputTab.value = 'form';
-}
-
-function handleImportJson(): void {
-  const res = parseMcpJson(jsonDraft.value);
-  if (!res.ok) {
-    formError.value = res.error;
-    return;
-  }
-  formError.value = null;
-  emit('importJson', res.entries);
 }
 
 async function handleTest(): Promise<void> {
@@ -239,76 +281,11 @@ async function handleTest(): Promise<void> {
     </div>
 
     <!-- mcp.json Import View -->
-    <div
+    <ConnectorJsonImport
       v-if="canUseJsonTab && inputTab === 'json'"
-      data-testid="connector-json-view"
-      class="space-y-3"
-    >
-      <p class="text-[11px] text-ink-secondary leading-relaxed">
-        支持粘贴 Cursor / Claude Desktop / VS Code 的 <code class="font-mono text-ink">mcp.json</code>（<code class="font-mono text-ink">mcpServers</code> / <code class="font-mono text-ink">servers</code> 或单条对象），支持一次导入多个远程 HTTP/SSE 连接器。
-      </p>
-      <textarea
-        v-model="jsonDraft"
-        data-testid="connector-json-textarea"
-        rows="8"
-        :placeholder="JSON_PLACEHOLDER"
-        class="w-full rounded-control border border-hairline bg-panel p-3 text-xs text-ink placeholder:text-ink-muted font-mono leading-relaxed focus:outline-none focus:ring-1 focus:ring-accent"
-      />
-      <div
-        v-if="parsedJsonPreview && !parsedJsonPreview.ok"
-        data-testid="connector-json-error"
-        class="rounded-item bg-danger-soft px-3 py-2 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
-      >
-        {{ parsedJsonPreview.error }}
-      </div>
-      <div
-        v-else-if="parsedJsonPreview && parsedJsonPreview.ok"
-        data-testid="connector-json-preview"
-        class="rounded-item border border-hairline bg-code p-2.5 space-y-1.5 text-[11px]"
-      >
-        <div class="text-ok-foreground font-medium">
-          已识别 {{ parsedJsonPreview.entries.length }} 个远程 MCP 连接器：
-        </div>
-        <div
-          v-for="entry in parsedJsonPreview.entries"
-          :key="entry.slug"
-          class="flex items-center justify-between gap-2 text-ink-secondary"
-        >
-          <span class="font-medium text-ink truncate">
-            {{ entry.name }}
-            <span class="font-mono text-[10px] text-ink-muted">({{ entry.transport.toUpperCase() }})</span>
-          </span>
-          <span class="font-mono text-[10.5px] truncate max-w-[240px]">
-            {{ entry.url }}
-          </span>
-        </div>
-      </div>
-
-      <div class="flex items-center justify-end gap-2 pt-2 border-t border-hairline">
-        <button
-          v-if="parsedJsonPreview?.ok && parsedJsonPreview.entries.length === 1"
-          type="button"
-          data-testid="connector-json-fill-form-btn"
-          class="rounded-pill border border-hairline px-3.5 py-1.5 text-xs text-ink-secondary hover:text-ink transition-transform duration-150 ease-out active:scale-[0.97]"
-          @click="applySingleJsonToForm"
-        >
-          填入表单测试
-        </button>
-        <button
-          type="button"
-          :disabled="!parsedJsonPreview?.ok"
-          data-testid="connector-json-import-btn"
-          class="rounded-pill bg-accent px-4 py-1.5 text-xs font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-transform duration-150 ease-out active:scale-[0.97]"
-          @click="handleImportJson"
-        >
-          {{
-            parsedJsonPreview?.ok && parsedJsonPreview.entries.length > 1
-              ? `批量导入 (${parsedJsonPreview.entries.length})`
-              : '导入连接器'
-          }}
-        </button>
-      </div>
-    </div>
+      @fill-form="applyJsonEntryToForm"
+      @import-json="(entries) => emit('importJson', entries)"
+    />
 
     <form
       v-else
@@ -366,10 +343,44 @@ async function handleTest(): Promise<void> {
       </div>
     </div>
 
-    <div class="space-y-1.5">
+    <div
+      v-if="authType === 'oauth2' && props.startOAuth"
+      data-testid="connector-oauth-hint"
+      class="rounded-item border border-hairline bg-code p-3 space-y-2 text-[11px] text-ink-secondary"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <span>将通过 OAuth 2.1（PKCE）自动跳转浏览器授权并续期令牌。</span>
+        <button
+          type="button"
+          data-testid="connector-auth-mode-headers"
+          class="shrink-0 text-[11px] text-ink-muted hover:text-ink underline"
+          @click="authType = 'headers'"
+        >
+          改用 Token
+        </button>
+      </div>
+      <div v-if="showAdvanced" class="grid grid-cols-2 gap-2 pt-1">
+        <input
+          v-model="oauthClientId"
+          data-testid="connector-oauth-client-id"
+          type="text"
+          placeholder="可选 Client ID（非 DCR 服务）"
+          class="rounded-control border border-hairline bg-panel px-2.5 py-1.5 text-xs text-ink font-mono focus:outline-none"
+        />
+        <input
+          v-model="oauthClientSecret"
+          data-testid="connector-oauth-client-secret"
+          type="password"
+          placeholder="可选 Client Secret"
+          class="rounded-control border border-hairline bg-panel px-2.5 py-1.5 text-xs text-ink font-mono focus:outline-none"
+        />
+      </div>
+    </div>
+
+    <div v-else class="space-y-1.5">
       <div class="flex items-center justify-between">
         <label class="text-[11px] font-medium text-ink-muted">
-          鉴权 Headers（可选，AES-256-GCM 加密保存）
+          鉴权 Headers（留空自动识别免鉴权或 OAuth 2.1）
         </label>
         <button
           type="button"
@@ -458,7 +469,7 @@ async function handleTest(): Promise<void> {
 
     <div class="flex items-center justify-end gap-2 pt-2 border-t border-hairline">
       <button
-        v-if="props.testConnector"
+        v-if="props.testConnector && authType !== 'oauth2'"
         type="button"
         :disabled="isTesting"
         data-testid="connector-form-test-btn"
@@ -469,10 +480,19 @@ async function handleTest(): Promise<void> {
       </button>
       <button
         type="submit"
-        data-testid="connector-submit-btn"
-        class="rounded-pill bg-accent px-4 py-1.5 text-xs font-medium text-accent-foreground hover:opacity-90 transition-opacity"
+        :disabled="isStartingOAuth"
+        :data-testid="authType === 'oauth2' && props.startOAuth ? 'connector-oauth-start-btn' : 'connector-submit-btn'"
+        class="rounded-pill bg-accent px-4 py-1.5 text-xs font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
       >
-        {{ props.editingConnector ? '保存修改' : '保存连接器' }}
+        {{
+          authType === 'oauth2' && props.startOAuth
+            ? isStartingOAuth
+              ? '正在发起授权…'
+              : '前往浏览器授权'
+            : props.editingConnector
+              ? '保存修改'
+              : '保存连接器'
+        }}
       </button>
     </div>
   </form>

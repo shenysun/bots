@@ -225,6 +225,12 @@ export const botsMcpConnectors = botsTable(
     slug: varchar('slug', { length: 64 }).notNull(),
     transport: varchar('transport', { length: 16 }).notNull(),
     url: varchar('url', { length: 2048 }).notNull(),
+    authType: varchar('auth_type', { length: 16 }).notNull().default('headers'),
+    oauthStatus: varchar('oauth_status', { length: 24 })
+      .notNull()
+      .default('none'),
+    oauthExpiresAt: timestamp('oauth_expires_at', { fsp: 3 }),
+    encryptedOAuthState: text('encrypted_oauth_state'),
     encryptedHeaders: text('encrypted_headers').notNull(),
     headerKeysJson: text('header_keys_json').notNull(),
     approvalMode: varchar('approval_mode', { length: 32 })

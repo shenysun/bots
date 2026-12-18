@@ -1,0 +1,249 @@
+import type { McpConnectorDto } from '@bots/protocol';
+import {
+  discoverOAuthServerInfo,
+  extractWWWAuthenticateParams,
+} from '@modelcontextprotocol/sdk/client/auth.js';
+import type {
+  AuthorizationServerMetadata,
+  OAuthClientInformationMixed,
+  OAuthProtectedResourceMetadata,
+  OAuthTokens,
+} from '@modelcontextprotocol/sdk/shared/auth.js';
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type {
+  BotsRepository,
+  McpConnectorRecord,
+} from '../repositories/types.js';
+import type { WsConnectionRegistry } from '../ws/connection.js';
+import type { PendingOAuthFlowStore } from './oauth-flow-store.js';
+import { validateConnectorUrl } from './validation.js';
+
+export const OAUTH_CALLBACK_PATH = '/api/connectors/oauth/callback';
+
+export type ConnectorOAuthErrorCode =
+  | 'DCR_UNSUPPORTED'
+  | 'DISCOVERY_FAILED'
+  | 'NOT_AUTHORIZED'
+  | 'TOKEN_EXPIRED'
+  | 'REFRESH_FAILED'
+  | 'INVALID_REDIRECT_ORIGIN';
+
+export class ConnectorOAuthError extends Error {
+  constructor(
+    public readonly code: ConnectorOAuthErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ConnectorOAuthError';
+  }
+}
+
+export interface StoredOAuthTokens extends OAuthTokens {
+  expires_at?: number;
+}
+
+export interface StoredConnectorOAuthState {
+  authorizationServerUrl?: string;
+  authorizationServerMetadata?: AuthorizationServerMetadata;
+  resourceMetadata?: OAuthProtectedResourceMetadata;
+  clientInformation?: OAuthClientInformationMixed;
+  clientRedirectUri?: string;
+  tokens?: StoredOAuthTokens;
+  lastError?: string;
+}
+
+export interface ConnectorOAuthServiceOptions {
+  readonly repository: BotsRepository;
+  readonly registry: WsConnectionRegistry;
+  readonly encryptionKey: Buffer;
+  readonly allowInsecureLocalhost: boolean;
+  readonly publicBaseUrl?: string;
+  readonly fallbackPort?: number;
+  readonly flowStore?: PendingOAuthFlowStore;
+  readonly fetchFn?: FetchLike;
+}
+
+export interface StartConnectorOAuthInput {
+  readonly userId: string;
+  readonly connector: McpConnectorRecord;
+  readonly mountBotId?: string;
+  readonly clientOrigin?: string;
+  readonly scope?: string;
+  readonly clientId?: string;
+  readonly clientSecret?: string;
+}
+
+export interface StartConnectorOAuthResult {
+  readonly connector: McpConnectorDto;
+  readonly authorizationUrl: string;
+  readonly state: string;
+}
+
+export interface OAuthCallbackParams {
+  readonly state?: string;
+  readonly code?: string;
+  readonly error?: string;
+  readonly errorDescription?: string;
+}
+
+export interface OAuthCallbackResult {
+  readonly ok: boolean;
+  readonly connectorName?: string;
+  readonly error?: string;
+}
+
+/**
+ * Wraps `fetch` with `validateConnectorUrl` so OAuth metadata cannot redirect
+ * server-side discovery, registration, or token requests to private networks.
+ */
+export function createSafeOAuthFetch(
+  allowInsecureLocalhost: boolean,
+  baseFetch: FetchLike = fetch,
+): FetchLike {
+  return async (input, init) => {
+    const rawUrl = typeof input === 'string' ? input : input.toString();
+    validateConnectorUrl(rawUrl, allowInsecureLocalhost);
+    return baseFetch(input, init);
+  };
+}
+
+export function resolveOAuthRedirectUri(options: {
+  publicBaseUrl?: string;
+  clientOrigin?: string;
+  fallbackPort?: number;
+  allowInsecureLocalhost: boolean;
+}): string {
+  if (options.publicBaseUrl) {
+    const validated = validateConnectorUrl(
+      options.publicBaseUrl,
+      options.allowInsecureLocalhost,
+    );
+    return new URL(OAUTH_CALLBACK_PATH, validated).toString();
+  }
+  if (options.clientOrigin) {
+    try {
+      const validated = validateConnectorUrl(
+        options.clientOrigin,
+        options.allowInsecureLocalhost,
+      );
+      const origin = new URL(validated).origin;
+      return new URL(OAUTH_CALLBACK_PATH, origin).toString();
+    } catch {
+      throw new ConnectorOAuthError(
+        'INVALID_REDIRECT_ORIGIN',
+        'Invalid clientOrigin for OAuth callback',
+      );
+    }
+  }
+  const port = options.fallbackPort ?? 3000;
+  return `http://127.0.0.1:${port}${OAUTH_CALLBACK_PATH}`;
+}
+
+export function computeExpiresAtMs(tokens: OAuthTokens): number | undefined {
+  if (typeof tokens.expires_in === 'number' && tokens.expires_in > 0) {
+    return Date.now() + tokens.expires_in * 1000;
+  }
+  return undefined;
+}
+
+export function formatOAuthErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message.trim().slice(0, 300);
+  }
+  return fallback;
+}
+
+export type DetectedMcpAuthType = 'none' | 'oauth2' | 'token';
+
+/**
+ * Probes a remote MCP endpoint without credentials to auto-detect whether it
+ * is open (`none`), advertises OAuth 2.1 metadata (`oauth2`), or requires a
+ * static Bearer/Header token (`token`). Never throws on network errors.
+ */
+export async function detectRemoteMcpAuthType(
+  url: string,
+  allowInsecureLocalhost: boolean,
+  baseFetch: FetchLike = fetch,
+  timeoutMs = 3_000,
+): Promise<DetectedMcpAuthType> {
+  const safeFetch = createSafeOAuthFetch(allowInsecureLocalhost, baseFetch);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timedFetch: FetchLike = (input, init) =>
+    safeFetch(input, { ...init, signal: init?.signal ?? controller.signal });
+
+  try {
+    const res = await timedFetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'bots-auth-probe', version: '0.1.0' },
+        },
+      }),
+    });
+
+    if (res.ok) {
+      return 'none';
+    }
+    if (res.status === 401) {
+      const www = extractWWWAuthenticateParams(res);
+      const info = await discoverOAuthServerInfo(url, {
+        ...(www.resourceMetadataUrl
+          ? { resourceMetadataUrl: www.resourceMetadataUrl }
+          : {}),
+        fetchFn: timedFetch,
+      });
+      if (info.authorizationServerMetadata?.authorization_endpoint) {
+        return 'oauth2';
+      }
+    }
+    return 'token';
+  } catch {
+    return 'token';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Best-effort RFC 7009 token revocation against `revocation_endpoint`.
+ * Never throws so local token wiping always succeeds.
+ */
+export async function revokeRemoteOAuthToken(options: {
+  revocationEndpoint?: string;
+  token?: string;
+  clientId?: string;
+  clientSecret?: string;
+  fetchFn: FetchLike;
+  timeoutMs?: number;
+}): Promise<void> {
+  if (!options.revocationEndpoint || !options.token) {
+    return;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 3_000);
+  try {
+    const params = new URLSearchParams({ token: options.token });
+    if (options.clientId) params.set('client_id', options.clientId);
+    if (options.clientSecret) params.set('client_secret', options.clientSecret);
+    await options.fetchFn(options.revocationEndpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+      signal: controller.signal,
+    });
+  } catch {
+    // Local token wipe proceeds even if remote revocation is unavailable.
+  } finally {
+    clearTimeout(timer);
+  }
+}

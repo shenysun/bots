@@ -3,6 +3,8 @@ import { computed, ref } from 'vue';
 import type { ClientState } from '@bots/client-core';
 import type {
   BotDto,
+  ConnectorsOAuthStartParams,
+  ConnectorsOAuthStartResult,
   ConnectorsTestResult,
   ExecutionApprovalDecision,
   GroupDto,
@@ -34,18 +36,10 @@ const props = defineProps<{
   state: ClientState;
   machineError?: string | null;
   connectorError?: string | null;
-  testConnector?: (
-    input:
-      | { connectorId: string }
-      | {
-          transport: McpConnectorTransport;
-          url: string;
-          headers?: Record<string, string>;
-        },
-  ) => Promise<ConnectorsTestResult>;
-  saveInlineConnector?: (
-    payload: InlineConnectorSavePayload,
-  ) => Promise<boolean>;
+  testConnector?: (input: { connectorId: string } | { transport: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
+  startConnectorOAuth?: (input: ConnectorsOAuthStartParams) => Promise<ConnectorsOAuthStartResult>;
+  revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
+  saveInlineConnector?: (payload: InlineConnectorSavePayload) => Promise<boolean>;
   groupError?: string | null;
   isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
@@ -532,7 +526,9 @@ function handleGroupDelete(groupId: string): void {
             v-if="activeInlineConnectorSetup"
             :setup="activeInlineConnectorSetup"
             :error="props.connectorError"
+            :oauth-result="props.state.lastConnectorOAuthResult"
             :test-connector="props.testConnector"
+            :startOAuth="props.startConnectorOAuth"
             :on-save="handleInlineConnectorSave"
             @dismiss="emit('clearPendingConnectorSetup')"
           />
@@ -574,6 +570,8 @@ function handleGroupDelete(groupId: string): void {
       :connectors="props.state.connectors"
       :error="props.connectorError"
       :test-connector="props.testConnector"
+      :startOAuth="props.startConnectorOAuth"
+      :revokeOAuth="props.revokeConnectorOAuth"
       @close="isConnectorModalOpen = false"
       @create-connector="(p) => emit('createConnector', p)"
       @update-connector="(p) => emit('updateConnector', p)"

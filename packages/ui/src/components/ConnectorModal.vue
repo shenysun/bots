@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type {
+  ConnectorsOAuthStartParams,
+  ConnectorsOAuthStartResult,
   ConnectorsSetupRequestedPayload,
   ConnectorsTestResult,
   McpConnectorApprovalMode,
@@ -30,11 +32,17 @@ const props = withDefaults(
             headers?: Record<string, string>;
           },
     ) => Promise<ConnectorsTestResult>;
+    startOAuth?: (
+      input: ConnectorsOAuthStartParams,
+    ) => Promise<ConnectorsOAuthStartResult>;
+    revokeOAuth?: (connectorId: string) => Promise<void>;
   }>(),
   {
     pendingSetup: null,
     error: null,
     testConnector: undefined,
+    startOAuth: undefined,
+    revokeOAuth: undefined,
   },
 );
 
@@ -101,6 +109,7 @@ function resolveSetupTemplate(
     description: setup.reason ?? '',
     transport: setup.transport ?? 'http',
     url: setup.url ?? '',
+    authType: setup.authType ?? 'headers',
     requiresAuth: setup.requiresAuth,
     defaultHeaderKey: setup.requiresAuth ? 'Authorization' : undefined,
     authHint: setup.requiresAuth
@@ -228,6 +237,21 @@ function handleQuickTemplate(template: ConnectorCatalogTemplate): void {
   }
   openCreateForm(template);
 }
+
+async function handleReauthorize(connectorId: string): Promise<void> {
+  if (!props.startOAuth) return;
+  const clientOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : undefined;
+  const res = await props.startOAuth({
+    connectorId,
+    ...(clientOrigin ? { clientOrigin } : {}),
+  });
+  if (typeof window !== 'undefined') {
+    window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
+  }
+}
 </script>
 
 <template>
@@ -335,7 +359,15 @@ function handleQuickTemplate(template: ConnectorCatalogTemplate): void {
                           {{ connector.transport.toUpperCase() }}
                         </span>
                         <span
-                          v-if="connector.headerKeys.length > 0"
+                          v-if="connector.authType === 'oauth2'"
+                          :data-testid="`connector-oauth-badge-${connector.id}`"
+                          class="rounded-pill px-1.5 py-0.5 text-[10px]"
+                          :class="connector.oauthStatus === 'connected' ? 'bg-ok-soft text-ok-foreground' : connector.oauthStatus === 'pending' ? 'bg-accent-soft text-accent' : connector.oauthStatus === 'none' ? 'bg-ink/[0.06] text-ink-muted' : 'bg-danger-soft text-danger-foreground'"
+                        >
+                          {{ connector.oauthStatus === 'connected' ? 'OAuth 已授权' : connector.oauthStatus === 'pending' ? '等待授权' : connector.oauthStatus === 'none' ? '未授权' : connector.oauthStatus === 'expired' ? 'OAuth 已过期' : '授权失败' }}
+                        </span>
+                        <span
+                          v-else-if="connector.headerKeys.length > 0"
                           class="rounded-pill bg-ink/[0.05] px-1.5 py-0.5 text-[10px] text-ink-muted"
                         >
                           已加密凭据 ({{ connector.headerKeys.join(', ') }})
@@ -393,6 +425,30 @@ function handleQuickTemplate(template: ConnectorCatalogTemplate): void {
                         删除
                       </button>
                     </div>
+                  </div>
+
+                  <div
+                    v-if="connector.authType === 'oauth2' && (props.startOAuth || props.revokeOAuth)"
+                    class="flex items-center gap-2 pt-1.5 border-t border-hairline"
+                  >
+                    <button
+                      v-if="props.startOAuth"
+                      type="button"
+                      :data-testid="`connector-reauth-${connector.id}`"
+                      class="rounded-pill border border-hairline px-2.5 py-1 text-[11px] text-accent hover:bg-accent-soft transition-colors"
+                      @click="void handleReauthorize(connector.id)"
+                    >
+                      {{ connector.oauthStatus === 'connected' ? '重新授权' : '去授权' }}
+                    </button>
+                    <button
+                      v-if="props.revokeOAuth && (connector.oauthStatus === 'connected' || connector.oauthStatus === 'expired')"
+                      type="button"
+                      :data-testid="`connector-revoke-${connector.id}`"
+                      class="rounded-pill px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground transition-colors"
+                      @click="void props.revokeOAuth(connector.id)"
+                    >
+                      取消授权
+                    </button>
                   </div>
 
                   <div
@@ -467,12 +523,20 @@ function handleQuickTemplate(template: ConnectorCatalogTemplate): void {
                       <span
                         class="rounded-pill px-1.5 py-0.5 text-[10px]"
                         :class="
-                          tpl.requiresAuth
-                            ? 'bg-ink/[0.06] text-ink-secondary'
-                            : 'bg-ok-soft text-ok-foreground'
+                          !tpl.requiresAuth
+                            ? 'bg-ok-soft text-ok-foreground'
+                            : tpl.authType === 'oauth2'
+                              ? 'bg-accent-soft text-accent'
+                              : 'bg-ink/[0.06] text-ink-secondary'
                         "
                       >
-                        {{ tpl.requiresAuth ? '需 Token' : '免鉴权' }}
+                        {{
+                          !tpl.requiresAuth
+                            ? '免鉴权'
+                            : tpl.authType === 'oauth2'
+                              ? 'OAuth 登录'
+                              : '需 Token'
+                        }}
                       </span>
                     </div>
                     <p class="text-[11px] text-ink-secondary leading-relaxed">
@@ -494,9 +558,11 @@ function handleQuickTemplate(template: ConnectorCatalogTemplate): void {
                     {{
                       installedSlugs.has(tpl.slug)
                         ? '已添加'
-                        : tpl.requiresAuth
-                          ? '配置连接'
-                          : '一键添加'
+                        : !tpl.requiresAuth
+                          ? '一键添加'
+                          : tpl.authType === 'oauth2'
+                            ? '授权登录'
+                            : '配置连接'
                     }}
                   </button>
                 </div>
@@ -517,7 +583,9 @@ function handleQuickTemplate(template: ConnectorCatalogTemplate): void {
             :editing-connector="editingConnector"
             :template="activeTemplate"
             :test-connector="props.testConnector"
+            :startOAuth="props.startOAuth"
             @submit="handleFormSubmit"
+            @oauth-started="mode = 'overview'"
             @import-json="handleImportJson"
           />
         </div>

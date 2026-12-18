@@ -31,11 +31,14 @@ import {
   type BotsRepository,
   type DesktopHostRecord,
 } from '../repositories/types.js';
+import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import {
   handleBotsSetConnectors,
   handleConnectorsCreate,
   handleConnectorsDelete,
   handleConnectorsList,
+  handleConnectorsOAuthRevoke,
+  handleConnectorsOAuthStart,
   handleConnectorsTest,
   handleConnectorsUpdate,
 } from './connector-handlers.js';
@@ -59,6 +62,7 @@ export interface RequestDeps {
   readonly machineRegistry?: MachineRegistry;
   readonly machineCallCoordinator?: MachineCallCoordinator;
   readonly connectorEncryptionKey?: Buffer;
+  readonly connectorOAuthService?: ConnectorOAuthService;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -423,6 +427,8 @@ const handlers: Record<string, RequestHandler> = {
   'connectors.update': (_req, ctx) => handleConnectorsUpdate(ctx),
   'connectors.delete': (_req, ctx) => handleConnectorsDelete(ctx),
   'connectors.test': (_req, ctx) => handleConnectorsTest(ctx),
+  'connectors.oauth.start': (_req, ctx) => handleConnectorsOAuthStart(ctx),
+  'connectors.oauth.revoke': (_req, ctx) => handleConnectorsOAuthRevoke(ctx),
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
 };
 

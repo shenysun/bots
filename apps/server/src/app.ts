@@ -3,8 +3,10 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { ServerEnv } from './config/env.js';
 import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
+import { ConnectorOAuthService } from './connectors/oauth-service.js';
 import { ApprovalCoordinator } from './execution/approval-coordinator.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
@@ -20,6 +22,7 @@ import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import type { BotsRepository } from './repositories/types.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
 import { registerWsGateway } from './ws/gateway.js';
@@ -41,6 +44,7 @@ export interface BuildServerOptions {
   sandboxIdleTimeoutMs?: number;
   approvalCoordinator?: ApprovalCoordinator;
   groupResponderRouter?: GroupResponderRouter;
+  connectorOAuthFetchFn?: FetchLike;
 }
 
 export interface BotsServerContext {
@@ -56,6 +60,7 @@ export interface BotsServerContext {
   cloudSandboxManager: CloudSandboxManager;
   executionTargetRouter: ExecutionTargetRouter;
   connectorEncryptionKey: Buffer;
+  connectorOAuthService: ConnectorOAuthService;
 }
 
 function createExecutionInfra(
@@ -127,6 +132,7 @@ async function registerPluginsAndRoutes(
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
   });
+  registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
   registerWsGateway(app, {
     repository,
     wsTicketStore: ctx.wsTicketStore,
@@ -139,6 +145,7 @@ async function registerPluginsAndRoutes(
     cloudSandboxManager: ctx.cloudSandboxManager,
     executionTargetRouter: ctx.executionTargetRouter,
     connectorEncryptionKey: ctx.connectorEncryptionKey,
+    connectorOAuthService: ctx.connectorOAuthService,
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -154,6 +161,7 @@ function createServerOrchestrator(
     approvalCoordinator: ApprovalCoordinator;
     machineRegistry: MachineRegistry;
     connectorEncryptionKey: Buffer;
+    connectorOAuthService: ConnectorOAuthService;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
@@ -174,6 +182,7 @@ function createServerOrchestrator(
     approvalCoordinator: infra.approvalCoordinator,
     machineRegistry: infra.machineRegistry,
     connectorEncryptionKey: infra.connectorEncryptionKey,
+    connectorOAuthService: infra.connectorOAuthService,
     groupResponderRouter:
       options.groupResponderRouter ??
       new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
@@ -213,6 +222,15 @@ export async function buildServer(
   const connectorEncryptionKey = deriveConnectorEncryptionKey(
     options.env.CONNECTOR_ENCRYPTION_KEY ?? options.env.SESSION_SECRET,
   );
+  const connectorOAuthService = new ConnectorOAuthService({
+    repository: options.repository,
+    registry: core.registry,
+    encryptionKey: connectorEncryptionKey,
+    allowInsecureLocalhost: options.env.NODE_ENV !== 'production',
+    publicBaseUrl: options.env.PUBLIC_BASE_URL,
+    fallbackPort: options.env.PORT,
+    fetchFn: options.connectorOAuthFetchFn,
+  });
   const { cloudSandboxManager, executionTargetRouter } = createExecutionInfra(
     options,
     core.app,
@@ -225,6 +243,7 @@ export async function buildServer(
     cloudSandboxManager,
     executionTargetRouter,
     connectorEncryptionKey,
+    connectorOAuthService,
   });
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.
@@ -237,6 +256,7 @@ export async function buildServer(
     cloudSandboxManager,
     executionTargetRouter,
     connectorEncryptionKey,
+    connectorOAuthService,
   };
   await registerPluginsAndRoutes(core.app, context, options);
 
