@@ -37,6 +37,13 @@ sandbox:
     # template: ""
     # timeoutMs: 300000
 
+# 分层记忆配置（可选；填了 mem0.apiKey 自动启用 Mem0 Cloud，未填默认使用内存模式）
+memory:
+  # provider: auto # auto | mem0_cloud | in_memory | disabled
+  mem0:
+    # apiKey: "" # 在 app.mem0.ai 获取
+    # host: ""   # 可选，自定义 Mem0 API 地址
+
 # 编排与运行租约调优（可选，默认即可）
 # orchestrator:
 #   leaseTtlMs: 300000

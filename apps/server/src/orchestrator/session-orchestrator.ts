@@ -6,6 +6,7 @@ import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
+import type { MemoryProvider } from '../memory/types.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import type { BotsRepository } from '../repositories/types.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
@@ -94,6 +95,7 @@ export interface SessionOrchestratorOptions {
   machineRegistry?: MachineRegistry;
   connectorEncryptionKey?: Buffer;
   connectorOAuthService?: ConnectorOAuthService;
+  memoryProvider?: MemoryProvider;
   groupResponderRouter?: GroupResponderRouter;
 }
 
@@ -110,7 +112,6 @@ export class SessionOrchestrator {
   private readonly sweeper: ChatRunSweeper;
   private readonly runDeps: RunTurnDeps;
   private readonly runSource: RunSubscriptionSource;
-
   constructor(private readonly deps: SessionOrchestratorOptions) {
     const options = this.deps;
     this.instanceId = options.instanceId ?? randomUUID();
@@ -128,6 +129,7 @@ export class SessionOrchestrator {
       machineRegistry: options.machineRegistry,
       connectorEncryptionKey: options.connectorEncryptionKey,
       connectorOAuthService: options.connectorOAuthService,
+      memoryProvider: options.memoryProvider,
     };
     this.runSource = {
       repository: options.repository,

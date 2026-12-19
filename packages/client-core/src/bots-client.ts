@@ -11,11 +11,17 @@ import type {
   McpConnectorApprovalMode,
   McpConnectorDto,
   McpConnectorTransport,
+  MemoryDto,
+  MemoryScope,
   RegisterRequest,
   UserDto,
   WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
+import {
+  deleteMemoryInClient,
+  refreshMemoriesInClient,
+} from './bots-client-memories.js';
 import {
   INITIAL_CLIENT_STATE,
   applyClientStatePatch,
@@ -344,6 +350,14 @@ export class BotsClient {
     return bot;
   }
 
+  refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
+    return refreshMemoriesInClient(this.sessionContext(), params);
+  }
+
+  deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> {
+    return deleteMemoryInClient(this.sessionContext(), input);
+  }
+
   async selectSession(sessionId: string): Promise<void> {
     if (this.state.selectedSessionId === sessionId) {
       return;
@@ -490,6 +504,7 @@ export class BotsClient {
       await this.refreshGroups().catch(() => []);
       await this.refreshMachines().catch(() => []);
       void this.refreshConnectors().catch(() => []);
+      void this.refreshMemories({ scope: 'user' }).catch(() => []);
     } finally {
       if (!this.disposed) {
         this.updateState({ isLoadingWorkspace: false });
@@ -520,6 +535,7 @@ export class BotsClient {
     await this.refreshGroups().catch(() => undefined);
     await this.refreshMachines().catch(() => undefined);
     void this.refreshConnectors().catch(() => undefined);
+    void this.refreshMemories({ scope: 'user' }).catch(() => undefined);
   }
 
   private applyBotDeleted(botId: string): void {

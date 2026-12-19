@@ -72,6 +72,21 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    memory: z
+      .object({
+        provider: z
+          .enum(['auto', 'mem0_cloud', 'in_memory', 'disabled'])
+          .optional(),
+        mem0: z
+          .object({
+            apiKey: OptionalNonEmptyStringSchema,
+            host: OptionalNonEmptyStringSchema,
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
     orchestrator: z
       .object({
         leaseTtlMs: z.number().int().positive().optional(),
@@ -179,6 +194,9 @@ function yamlConfigToEnvMap(
       config.sandbox?.idleTimeoutMs !== undefined
         ? String(config.sandbox.idleTimeoutMs)
         : undefined,
+    MEMORY_PROVIDER: config.memory?.provider,
+    MEM0_API_KEY: config.memory?.mem0?.apiKey,
+    MEM0_HOST: config.memory?.mem0?.host,
     BOTS_SESSION_LEASE_TTL_MS:
       config.orchestrator?.leaseTtlMs !== undefined
         ? String(config.orchestrator.leaseTtlMs)

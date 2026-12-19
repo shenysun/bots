@@ -61,6 +61,46 @@ export async function settleCompletedRun(
     event: 'chat.run.completed',
     payload: { sessionId: run.sessionId, runId: run.runId, message },
   });
+  schedulePostTurnMemoryExtraction(host, run, message);
+}
+
+function schedulePostTurnMemoryExtraction(
+  host: RunSettlementHost,
+  run: OpenedRun,
+  message: ChatMessageDto,
+): void {
+  const provider = host.runDeps.memoryProvider;
+  if (!provider || provider.kind === 'disabled' || provider.kind === 'in_memory') {
+    return;
+  }
+  const scope = run.bot.isDefault ? ('user' as const) : ('bot' as const);
+  const target = {
+    userId: run.userId,
+    scope,
+    ...(scope === 'bot' ? { botId: run.bot.id } : {}),
+  };
+  void provider
+    .extractFromTurn(target, [
+      { role: 'user', content: run.prompt },
+      { role: 'assistant', content: message.content },
+    ])
+    .then(async (extracted) => {
+      if (extracted.length === 0) {
+        return;
+      }
+      const memories = await provider.list(target);
+      host.registry.broadcastToUser(run.userId, 'memories.updated', {
+        scope,
+        botId: scope === 'bot' ? run.bot.id : null,
+        memories,
+      });
+    })
+    .catch((err: unknown) => {
+      host.logger.warn(
+        { err, userId: run.userId, botId: run.bot.id, scope },
+        'Post-turn memory extraction failed',
+      );
+    });
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { ChatRunEventName } from '@bots/protocol';
+import { reduceMemoriesUpdated } from './bots-client-memories.js';
 import {
   reduceBotCreated,
   reduceBotsList,
@@ -85,6 +86,9 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('connectors.setup.requested', (payload) => {
       updateState({ pendingConnectorSetup: payload });
+    }),
+    ws.onEvent('memories.updated', (payload) => {
+      updateState(reduceMemoriesUpdated(getState(), payload));
     }),
     ws.onEvent('bots.created', (payload) => {
       updateState(reduceBotCreated(getState(), payload));

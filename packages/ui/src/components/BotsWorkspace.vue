@@ -8,6 +8,7 @@ import type {
   ExecutionApprovalDecision,
   McpConnectorApprovalMode,
   McpConnectorTransport,
+  MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
 import { useTheme } from '../composables/useTheme.js';
@@ -27,6 +28,8 @@ useTheme();
 const state = useBotsClient(props.client);
 const machineError = ref<string | null>(null);
 const connectorError = ref<string | null>(null);
+const memoryError = ref<string | null>(null);
+const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -346,6 +349,40 @@ async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
       err instanceof Error ? err.message : '取消授权失败，请重试';
   }
 }
+
+async function handleRefreshMemories(payload: {
+  scope: MemoryScope;
+  botId?: string;
+}): Promise<void> {
+  memoryError.value = null;
+  try {
+    await props.client.refreshMemories(payload);
+  } catch (err) {
+    memoryError.value =
+      err instanceof Error ? err.message : '加载记忆失败，请稍后重试';
+  }
+}
+
+async function handleDeleteMemory(payload: {
+  scope: MemoryScope;
+  memoryId: string;
+  botId?: string;
+}): Promise<void> {
+  memoryError.value = null;
+  deletingMemoryIds.value = {
+    ...deletingMemoryIds.value,
+    [payload.memoryId]: true,
+  };
+  try {
+    await props.client.deleteMemory(payload);
+  } catch (err) {
+    memoryError.value =
+      err instanceof Error ? err.message : '删除记忆失败，请重试';
+  } finally {
+    const { [payload.memoryId]: _removed, ...rest } = deletingMemoryIds.value;
+    deletingMemoryIds.value = rest;
+  }
+}
 </script>
 
 <template>
@@ -372,6 +409,8 @@ async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
     :state="state"
     :machine-error="machineError"
     :connector-error="connectorError"
+    :memory-error="memoryError"
+    :deleting-memory-ids="deletingMemoryIds"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
@@ -397,6 +436,8 @@ async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
     @update-connector="handleUpdateConnector"
     @delete-connector="handleDeleteConnector"
     @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
+    @refresh-memories="handleRefreshMemories"
+    @delete-memory="handleDeleteMemory"
     @logout="handleLogout"
   />
 </template>

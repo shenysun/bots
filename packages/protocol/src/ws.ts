@@ -13,6 +13,13 @@ import {
   UserDtoSchema,
 } from './domain.js';
 import type {
+  MemoriesDeleteParamsSchema,
+  MemoriesDeleteResultSchema,
+  MemoriesListParamsSchema,
+  MemoriesListResultSchema,
+  MemoriesUpdatedPayloadSchema,
+} from './memories.js';
+import type {
   BotsSetConnectorsParamsSchema,
   BotsSetConnectorsResultSchema,
   ConnectorsCreateParamsSchema,
@@ -510,6 +517,14 @@ export interface WsMethodMap {
     params: z.infer<typeof BotsSetConnectorsParamsSchema>;
     result: z.infer<typeof BotsSetConnectorsResultSchema>;
   };
+  'memories.list': {
+    params: z.infer<typeof MemoriesListParamsSchema>;
+    result: z.infer<typeof MemoriesListResultSchema>;
+  };
+  'memories.delete': {
+    params: z.infer<typeof MemoriesDeleteParamsSchema>;
+    result: z.infer<typeof MemoriesDeleteResultSchema>;
+  };
   'chat.stop': {
     params: z.infer<typeof ChatStopParamsSchema>;
     result: z.infer<typeof ChatStopResultSchema>;
@@ -543,6 +558,7 @@ export interface WsEventMap {
   'connectors.setup.requested': z.infer<
     typeof ConnectorsSetupRequestedPayloadSchema
   >;
+  'memories.updated': z.infer<typeof MemoriesUpdatedPayloadSchema>;
   'session.revoked': z.infer<typeof SessionRevokedPayloadSchema>;
   'chat.run.started': z.infer<typeof ChatRunStartedPayloadSchema>;
   'chat.thinking.delta': z.infer<typeof ChatThinkingDeltaPayloadSchema>;

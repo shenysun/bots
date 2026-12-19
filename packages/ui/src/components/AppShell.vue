@@ -10,6 +10,7 @@ import type {
   GroupDto,
   McpConnectorApprovalMode,
   McpConnectorTransport,
+  MemoryScope,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
@@ -36,6 +37,8 @@ const props = defineProps<{
   state: ClientState;
   machineError?: string | null;
   connectorError?: string | null;
+  memoryError?: string | null;
+  deletingMemoryIds?: Readonly<Record<string, boolean>>;
   testConnector?: (input: { connectorId: string } | { transport: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
   startConnectorOAuth?: (input: ConnectorsOAuthStartParams) => Promise<ConnectorsOAuthStartResult>;
   revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
@@ -61,51 +64,18 @@ const emit = defineEmits<{
   ];
   retryActionError: [sessionId: string];
   dismissActionError: [sessionId: string];
-  createGroup: [
-    payload: {
-      name: string;
-      description: string;
-      memberBotIds: string[];
-      onSuccess?: () => void;
-    },
-  ];
-  updateGroup: [
-    payload: {
-      groupId: string;
-      name: string;
-      description: string;
-      memberBotIds: string[];
-      onSuccess?: () => void;
-    },
-  ];
+  createGroup: [payload: { name: string; description: string; memberBotIds: string[]; onSuccess?: () => void }];
+  updateGroup: [payload: { groupId: string; name: string; description: string; memberBotIds: string[]; onSuccess?: () => void }];
   deleteGroup: [payload: { groupId: string; onSuccess?: () => void }];
   clearGroupError: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
-  createConnector: [
-    payload: {
-      name: string;
-      slug?: string;
-      transport: McpConnectorTransport;
-      url: string;
-      headers?: Record<string, string>;
-      approvalMode: McpConnectorApprovalMode;
-      mountBotId?: string;
-    },
-  ];
-  updateConnector: [
-    payload: {
-      connectorId: string;
-      name?: string;
-      transport?: McpConnectorTransport;
-      url?: string;
-      headers?: Record<string, string>;
-      approvalMode?: McpConnectorApprovalMode;
-      enabled?: boolean;
-    },
-  ];
+  createConnector: [payload: { name: string; slug?: string; transport: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
+  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }];
   deleteConnector: [connectorId: string];
   clearPendingConnectorSetup: [];
+  refreshMemories: [payload: { scope: MemoryScope; botId?: string }];
+  deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
   logout: [];
 }>();
 
@@ -298,12 +268,18 @@ function toggleProfileDrawer(): void {
   const nextOpen = !isProfileDrawerOpen.value;
   closeAllOverlays();
   isProfileDrawerOpen.value = nextOpen;
+  if (nextOpen && activeBot.value) {
+    emit('refreshMemories', { scope: 'bot', botId: activeBot.value.id });
+  }
 }
 
 function toggleSettingsDrawer(): void {
   const nextOpen = !isSettingsDrawerOpen.value;
   closeAllOverlays();
   isSettingsDrawerOpen.value = nextOpen;
+  if (nextOpen) {
+    emit('refreshMemories', { scope: 'user' });
+  }
 }
 
 function openConnectorsModal(): void {
@@ -542,11 +518,15 @@ function handleGroupDelete(groupId: string): void {
       :group="activeGroup"
       :group-members="activeGroupMembers"
       :connectors="props.state.connectors"
+      :bot-memories="activeBot ? (props.state.botMemoriesByBotId[activeBot.id] ?? []) : []"
+      :memory-error="props.memoryError"
+      :deleting-memory-ids="props.deletingMemoryIds"
       :open="isProfileDrawerOpen"
       :execution-target-status="props.state.executionTargetStatus"
       @close="isProfileDrawerOpen = false"
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
+      @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
     />
 
     <!-- Global Account, Desktop Machines & Appearance Drawer -->
@@ -556,11 +536,13 @@ function handleGroupDelete(groupId: string): void {
       :ws-status="props.state.wsStatus"
       :machines="props.state.machines"
       :machine-error="props.machineError"
+      :user-memories="props.state.userMemories"
+      :memory-error="props.memoryError"
+      :deleting-memory-ids="props.deletingMemoryIds"
       @close="isSettingsDrawerOpen = false"
-      @toggle-machine-remote-use="
-        (id, enabled) => emit('toggleMachineRemoteUse', id, enabled)
-      "
+      @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
       @remove-machine="(id) => emit('removeMachine', id)"
+      @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
       @logout="emit('logout')"
     />
 

@@ -5,6 +5,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { TargetPreferenceSchema } from '@bots/protocol';
 import { z } from 'zod';
+import type { MemoryProvider } from '../memory/types.js';
 import {
   DefaultBotProtectedError,
   type BotsRepository,
@@ -31,6 +32,15 @@ import {
   handleUpdateGroup,
 } from './self-config-group-tools.js';
 
+import {
+  MemoryDeleteShape,
+  MemorySaveShape,
+  MemorySearchShape,
+  handleMemoryDelete,
+  handleMemorySave,
+  handleMemorySearch,
+} from './self-config-memory-tools.js';
+
 export const SELF_CONFIG_MCP_SERVER_NAME = 'self_config';
 
 export const SELF_CONFIG_TOOL_NAMES = [
@@ -46,6 +56,9 @@ export const SELF_CONFIG_TOOL_NAMES = [
   'list_connectors',
   'set_bot_connectors',
   'setup_connector',
+  'memory_search',
+  'memory_save',
+  'memory_delete',
 ] as const;
 
 export type SelfConfigToolName = (typeof SELF_CONFIG_TOOL_NAMES)[number];
@@ -111,6 +124,7 @@ export interface SelfConfigToolContext {
   currentBotId: string;
   repository: BotsRepository;
   registry: WsConnectionRegistry;
+  memoryProvider?: MemoryProvider;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
 }
@@ -233,9 +247,15 @@ async function handleResetSelfBot(
       message: `Bot not found: ${ctx.currentBotId}`,
     };
   }
+  await ctx.memoryProvider?.clearBotMemories(ctx.userId, reset.id);
   await ctx.onBotMutated?.(reset.id);
   const bots = await ctx.repository.listBotsByUserId(ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
+  ctx.registry.broadcastToUser(ctx.userId, 'memories.updated', {
+    scope: 'bot',
+    botId: reset.id,
+    memories: [],
+  });
   return {
     ok: true,
     code: 'BOT_RESET',
@@ -299,11 +319,17 @@ async function handleDeleteBot(
     throw err;
   }
 
+  await ctx.memoryProvider?.clearBotMemories(ctx.userId, target.id);
   await ctx.onBotMutated?.(target.id);
   const { updatedGroups, deletedGroupIds } =
     await ctx.repository.removeBotFromGroups(target.id, ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.deleted', {
     botId: target.id,
+  });
+  ctx.registry.broadcastToUser(ctx.userId, 'memories.updated', {
+    scope: 'bot',
+    botId: target.id,
+    memories: [],
   });
   for (const group of updatedGroups) {
     ctx.registry.broadcastToUser(ctx.userId, 'groups.updated', { group });
@@ -349,6 +375,12 @@ export function createSelfConfigToolDispatcher(
           return handleSetBotConnectors(rawArgs, ctx);
         case 'setup_connector':
           return handleSetupConnector(rawArgs, ctx);
+        case 'memory_search':
+          return handleMemorySearch(rawArgs, ctx);
+        case 'memory_save':
+          return handleMemorySave(rawArgs, ctx);
+        case 'memory_delete':
+          return handleMemoryDelete(rawArgs, ctx);
       }
     },
   };
@@ -437,6 +469,27 @@ export function createSelfConfigMcpServer(
         SetupConnectorShape,
         async (args) =>
           toMcpResult(await dispatcher.invoke('setup_connector', args)),
+      ),
+      tool(
+        'memory_search',
+        'Search or list long-term memories across User Memory (shared across all of the user’s Bots) and Bot Memory (private to the current Bot).',
+        MemorySearchShape,
+        async (args) =>
+          toMcpResult(await dispatcher.invoke('memory_search', args)),
+      ),
+      tool(
+        'memory_save',
+        'Save a durable structured memory. Use scope="user" for cross-Bot personal preferences, profile, terminology, or communication style; use scope="bot" for this Bot’s private project conventions or decisions.',
+        MemorySaveShape,
+        async (args) =>
+          toMcpResult(await dispatcher.invoke('memory_save', args)),
+      ),
+      tool(
+        'memory_delete',
+        'Delete a specific User Memory or Bot Memory entry by memoryId (call memory_search first if you need exact memoryIds).',
+        MemoryDeleteShape,
+        async (args) =>
+          toMcpResult(await dispatcher.invoke('memory_delete', args)),
       ),
     ],
   });

@@ -24,6 +24,8 @@ import {
   createSelfConfigMcpServer,
   createSelfConfigToolDispatcher,
 } from '../mcp/self-config-mcp.js';
+import { recallTurnMemoriesWithTimeout } from '../memory/memory-prompt.js';
+import type { MemoryProvider } from '../memory/types.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import {
   computeAllowedTools,
@@ -53,6 +55,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly machineRegistry?: MachineRegistry;
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
+  readonly memoryProvider?: MemoryProvider;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -277,15 +280,24 @@ async function openRun(
   const transcript = lease.sdkSessionId
     ? await deps.sessionStore.loadMainTranscript(lease.sdkSessionId)
     : null;
-  const accountConnectors = await deps.repository.listConnectorsByUserId(
-    run.userId,
-  );
+  const [accountConnectors, recalledMemories] = await Promise.all([
+    deps.repository.listConnectorsByUserId(run.userId),
+    recallTurnMemoriesWithTimeout(deps.memoryProvider, {
+      userId: run.userId,
+      botId: run.bot.id,
+      query: run.prompt,
+    }),
+  ]);
+  const hasRecalledMemories =
+    recalledMemories.userMemories.length > 0 ||
+    recalledMemories.botMemories.length > 0;
   const baseSystemPrompt =
-    resolvedExecutionTarget || accountConnectors.length > 0
+    resolvedExecutionTarget || accountConnectors.length > 0 || hasRecalledMemories
       ? buildBotSystemPrompt(
           run.bot,
           resolvedExecutionTarget?.promptContext,
           accountConnectors,
+          recalledMemories,
         )
       : run.systemPrompt;
   const systemPrompt = run.systemPromptSuffix
@@ -357,6 +369,7 @@ function buildTurnRunnerInput(
     currentBotId: run.bot.id,
     repository: deps.repository,
     registry: deps.registry,
+    memoryProvider: deps.memoryProvider,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.executionTargetRouter?.broadcastStatus(run.userId);

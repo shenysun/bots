@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { DesktopHostDto, UserDto } from '@bots/protocol';
+import type { DesktopHostDto, MemoryDto, UserDto } from '@bots/protocol';
 import type { WsConnectionStatus } from '@bots/client-core';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import MemoryListSection from './MemoryListSection.vue';
 import {
   useTheme,
   type GlassVariant,
@@ -17,10 +18,16 @@ const props = withDefaults(
     wsStatus: WsConnectionStatus;
     machines?: readonly DesktopHostDto[];
     machineError?: string | null;
+    userMemories?: readonly MemoryDto[];
+    memoryError?: string | null;
+    deletingMemoryIds?: Readonly<Record<string, boolean>>;
   }>(),
   {
     machines: () => [],
     machineError: null,
+    userMemories: () => [],
+    memoryError: null,
+    deletingMemoryIds: () => ({}),
   },
 );
 
@@ -28,6 +35,7 @@ const emit = defineEmits<{
   close: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
+  deleteUserMemory: [memoryId: string];
   logout: [];
 }>();
 
@@ -239,6 +247,19 @@ const wsStatusDotClass = computed(() => {
           </div>
         </div>
       </section>
+
+      <!-- User Memory (Shared across all Bots) -->
+      <div class="pt-2 border-t border-hairline">
+        <MemoryListSection
+          title="用户记忆（跨 Bot 共享）"
+          empty-text="暂无用户记忆，在对话中告诉任意 Bot 你的偏好或背景即可自动沉淀。"
+          :memories="props.userMemories"
+          :deleting-ids="props.deletingMemoryIds"
+          :error="props.memoryError"
+          test-id-prefix="user-memory"
+          @delete-memory="(id) => emit('deleteUserMemory', id)"
+        />
+      </div>
 
       <!-- Appearance & Liquid Glass Variant -->
       <section class="space-y-2.5 pt-2 border-t border-hairline" data-testid="settings-drawer-appearance">

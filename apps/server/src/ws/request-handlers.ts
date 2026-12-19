@@ -26,6 +26,7 @@ import {
   SessionBusyError,
   SessionNotFoundError,
 } from '../orchestrator/session-errors.js';
+import type { MemoryProvider } from '../memory/types.js';
 import {
   InvalidGroupMembersError,
   type BotsRepository,
@@ -42,6 +43,10 @@ import {
   handleConnectorsTest,
   handleConnectorsUpdate,
 } from './connector-handlers.js';
+import {
+  handleMemoriesDelete,
+  handleMemoriesList,
+} from './memory-handlers.js';
 import {
   sendError,
   sendFrame,
@@ -63,6 +68,7 @@ export interface RequestDeps {
   readonly machineCallCoordinator?: MachineCallCoordinator;
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
+  readonly memoryProvider?: MemoryProvider;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -430,6 +436,8 @@ const handlers: Record<string, RequestHandler> = {
   'connectors.oauth.start': (_req, ctx) => handleConnectorsOAuthStart(ctx),
   'connectors.oauth.revoke': (_req, ctx) => handleConnectorsOAuthRevoke(ctx),
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
+  'memories.list': (_req, ctx) => handleMemoriesList(ctx),
+  'memories.delete': (_req, ctx) => handleMemoriesDelete(ctx),
 };
 
 /**

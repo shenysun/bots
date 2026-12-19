@@ -49,6 +49,11 @@ const BaseEnvSchema = z.object({
     .int()
     .positive()
     .default(10 * 60 * 1000),
+  MEMORY_PROVIDER: z
+    .enum(['auto', 'mem0_cloud', 'in_memory', 'disabled'])
+    .default('auto'),
+  MEM0_API_KEY: z.string().trim().min(1).optional(),
+  MEM0_HOST: z.string().trim().min(1).optional(),
 });
 
 export type ServerEnv = z.infer<typeof BaseEnvSchema>;

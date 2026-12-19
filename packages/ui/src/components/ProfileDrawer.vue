@@ -5,11 +5,13 @@ import type {
   ExecutionTargetStatus,
   GroupDto,
   McpConnectorDto,
+  MemoryDto,
   TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
+import MemoryListSection from './MemoryListSection.vue';
 
 const COLLAPSE_CHAR_LIMIT = 220;
 const COLLAPSE_LINE_LIMIT = 4;
@@ -20,6 +22,9 @@ const props = withDefaults(
     group?: GroupDto | null;
     groupMembers?: readonly BotDto[];
     connectors?: readonly McpConnectorDto[];
+    botMemories?: readonly MemoryDto[];
+    memoryError?: string | null;
+    deletingMemoryIds?: Readonly<Record<string, boolean>>;
     open: boolean;
     executionTargetStatus: ExecutionTargetStatus;
   }>(),
@@ -27,6 +32,9 @@ const props = withDefaults(
     group: null,
     groupMembers: () => [],
     connectors: () => [],
+    botMemories: () => [],
+    memoryError: null,
+    deletingMemoryIds: () => ({}),
   },
 );
 
@@ -34,6 +42,7 @@ const emit = defineEmits<{
   close: [];
   editGroup: [group: GroupDto];
   selectSession: [sessionId: string];
+  deleteBotMemory: [memoryId: string];
 }>();
 
 const drawerRef = ref<HTMLElement | null>(null);
@@ -419,8 +428,22 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
-      <!-- Memory Notes (Progressive Disclosure) -->
-      <section class="space-y-2">
+      <!-- Bot Memory (Private to this Bot) -->
+      <MemoryListSection
+        title="Bot 记忆"
+        empty-text="暂无专属记忆，可在对话中让该 Bot 记住项目约定或偏好。"
+        :memories="props.botMemories"
+        :deleting-ids="props.deletingMemoryIds"
+        :error="props.memoryError"
+        test-id-prefix="bot-memory"
+        @delete-memory="(id) => emit('deleteBotMemory', id)"
+      />
+
+      <!-- Legacy Memory Notes (Shown when populated or before structured memories exist) -->
+      <section
+        v-if="props.bot.memoryNotes.trim() || props.botMemories.length === 0"
+        class="space-y-2"
+      >
         <div class="flex items-center justify-between gap-2">
           <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
             记忆笔记

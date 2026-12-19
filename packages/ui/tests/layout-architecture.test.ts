@@ -77,6 +77,8 @@ function createFixtureState(options?: {
     authError: null,
     devLoginEnabled: true,
     connectors: [],
+    userMemories: [],
+    botMemoriesByBotId: {},
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,
     cloudSandboxStatus: {

@@ -13,6 +13,8 @@ import { E2bSandboxDriver } from './execution/e2b-driver.js';
 import { ExecutionTargetRouter } from './execution/execution-target-router.js';
 import type { SandboxClock } from './execution/sandbox-idle-scheduler.js';
 import type { SandboxDriver } from './execution/types.js';
+import { createMemoryProviderFromEnv } from './memory/memory-prompt.js';
+import type { MemoryProvider } from './memory/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
 import {
   ClaudeSdkGroupResponderRouter,
@@ -45,6 +47,7 @@ export interface BuildServerOptions {
   approvalCoordinator?: ApprovalCoordinator;
   groupResponderRouter?: GroupResponderRouter;
   connectorOAuthFetchFn?: FetchLike;
+  memoryProvider?: MemoryProvider;
 }
 
 export interface BotsServerContext {
@@ -61,6 +64,7 @@ export interface BotsServerContext {
   executionTargetRouter: ExecutionTargetRouter;
   connectorEncryptionKey: Buffer;
   connectorOAuthService: ConnectorOAuthService;
+  memoryProvider: MemoryProvider;
 }
 
 function createExecutionInfra(
@@ -146,6 +150,7 @@ async function registerPluginsAndRoutes(
     executionTargetRouter: ctx.executionTargetRouter,
     connectorEncryptionKey: ctx.connectorEncryptionKey,
     connectorOAuthService: ctx.connectorOAuthService,
+    memoryProvider: ctx.memoryProvider,
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -162,6 +167,7 @@ function createServerOrchestrator(
     machineRegistry: MachineRegistry;
     connectorEncryptionKey: Buffer;
     connectorOAuthService: ConnectorOAuthService;
+    memoryProvider: MemoryProvider;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
@@ -183,6 +189,7 @@ function createServerOrchestrator(
     machineRegistry: infra.machineRegistry,
     connectorEncryptionKey: infra.connectorEncryptionKey,
     connectorOAuthService: infra.connectorOAuthService,
+    memoryProvider: infra.memoryProvider,
     groupResponderRouter:
       options.groupResponderRouter ??
       new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
@@ -238,12 +245,15 @@ export async function buildServer(
     core.machineRegistry,
     core.machineCallCoordinator,
   );
+  const memoryProvider =
+    options.memoryProvider ?? createMemoryProviderFromEnv(options.env);
   const orchestrator = createServerOrchestrator(options, {
     ...core,
     cloudSandboxManager,
     executionTargetRouter,
     connectorEncryptionKey,
     connectorOAuthService,
+    memoryProvider,
   });
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.
@@ -257,6 +267,7 @@ export async function buildServer(
     executionTargetRouter,
     connectorEncryptionKey,
     connectorOAuthService,
+    memoryProvider,
   };
   await registerPluginsAndRoutes(core.app, context, options);
 
