@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { BotsClient } from '@bots/client-core';
 import type {
+  BotsClient,
+  FetchAttachmentBlobResult,
+  UploadAttachmentOptions,
+} from '@bots/client-core';
+import type {
+  AttachmentDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
@@ -90,6 +95,7 @@ async function handleSendMessage(
   clearSessionActionError(sessionId);
   try {
     await props.client.sendMessage(sessionId, payload.content, {
+      attachmentIds: payload.attachmentIds,
       mentionBotIds: payload.mentionBotIds,
       mentionAll: payload.mentionAll,
     });
@@ -104,6 +110,20 @@ async function handleSendMessage(
       retry: () => handleSendMessage(sessionId, payload),
     });
   }
+}
+
+function handleUploadAttachment(
+  file: Blob,
+  options?: UploadAttachmentOptions,
+): Promise<AttachmentDto> {
+  return props.client.uploadAttachment(file, options);
+}
+
+function handleFetchAttachmentBlob(
+  urlOrId: string,
+  options?: { signal?: AbortSignal },
+): Promise<FetchAttachmentBlobResult> {
+  return props.client.fetchAttachmentBlob(urlOrId, options);
 }
 
 async function handleStopRun(sessionId: string): Promise<void> {
@@ -420,6 +440,8 @@ async function handleDeleteMemory(payload: {
     :pending-approval-ids="pendingApprovalIds"
     :approval-errors="approvalErrorById"
     :action-error-by-session-id="actionErrorBySessionId"
+    :upload-attachment="handleUploadAttachment"
+    :fetch-attachment-blob="handleFetchAttachmentBlob"
     @select-session="(id) => void props.client.selectSession(id)"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"

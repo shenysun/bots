@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import type { ActiveSessionRun, WsConnectionStatus } from '@bots/client-core';
 import type {
+  ActiveSessionRun,
+  FetchAttachmentBlobResult,
+  UploadAttachmentOptions,
+  WsConnectionStatus,
+} from '@bots/client-core';
+import type {
+  AttachmentDto,
   BotDto,
   ChatMessageDto,
   ExecutionApprovalDecision,
@@ -12,16 +18,15 @@ import {
   type BotVisualState,
 } from '../utils/botVisualState.js';
 import BotAvatar from './BotAvatar.vue';
+import ChatComposer, { type ComposerSendPayload } from './ChatComposer.vue';
 import ExecutionApprovalCard from './ExecutionApprovalCard.vue';
 import GroupAvatar from './GroupAvatar.vue';
+import ImageLightbox from './ImageLightbox.vue';
 import MarkdownContent from './MarkdownContent.vue';
+import MessageAttachments from './MessageAttachments.vue';
 import SubagentActivityCard from './SubagentActivityCard.vue';
 
-export interface SendMessagePayload {
-  readonly content: string;
-  readonly mentionBotIds?: string[];
-  readonly mentionAll?: boolean;
-}
+export type SendMessagePayload = ComposerSendPayload;
 
 export interface ChatActionError {
   readonly message: string;
@@ -41,6 +46,14 @@ const props = withDefaults(
     wsStatus: WsConnectionStatus;
     pendingApprovalIds?: Readonly<Record<string, boolean>>;
     approvalErrors?: Readonly<Record<string, string | undefined>>;
+    uploadAttachment?: (
+      file: Blob,
+      options?: UploadAttachmentOptions,
+    ) => Promise<AttachmentDto>;
+    fetchAttachmentBlob?: (
+      urlOrId: string,
+      options?: { signal?: AbortSignal },
+    ) => Promise<FetchAttachmentBlobResult>;
   }>(),
   {
     group: null,
@@ -63,13 +76,11 @@ const emit = defineEmits<{
   dismissActionError: [];
 }>();
 
-const MAX_TEXTAREA_HEIGHT = 160;
-
-const draft = ref('');
-const mentionAll = ref(false);
-const selectedMentionBotIds = ref<string[]>([]);
 const scrollContainer = ref<HTMLElement | null>(null);
-const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const lightboxState = ref<{
+  attachment: AttachmentDto;
+  previewUrl: string | null;
+} | null>(null);
 
 const isGroupSession = computed(() => Boolean(props.group));
 const activeSessionId = computed(
@@ -128,29 +139,6 @@ function scrollToBottom(): void {
   el.scrollTop = el.scrollHeight;
 }
 
-function syncTextareaHeight(): void {
-  const el = textareaRef.value;
-  if (!el) return;
-  el.style.height = 'auto';
-  const scrollHeight = el.scrollHeight;
-  if (scrollHeight > 0) {
-    el.style.height = `${Math.min(scrollHeight, MAX_TEXTAREA_HEIGHT)}px`;
-  }
-  el.style.overflowY = scrollHeight > MAX_TEXTAREA_HEIGHT ? 'auto' : 'hidden';
-}
-
-watch(draft, async () => {
-  await nextTick();
-  syncTextareaHeight();
-});
-
-watch(activeSessionId, async () => {
-  mentionAll.value = false;
-  selectedMentionBotIds.value = [];
-  await nextTick();
-  syncTextareaHeight();
-});
-
 watch(
   () => [
     activeSessionId.value,
@@ -167,52 +155,6 @@ watch(
     scrollToBottom();
   },
 );
-
-function toggleMentionAll(): void {
-  mentionAll.value = !mentionAll.value;
-  if (mentionAll.value) {
-    selectedMentionBotIds.value = [];
-  }
-}
-
-function toggleMentionBot(botId: string): void {
-  mentionAll.value = false;
-  if (selectedMentionBotIds.value.includes(botId)) {
-    selectedMentionBotIds.value = selectedMentionBotIds.value.filter(
-      (id) => id !== botId,
-    );
-  } else {
-    selectedMentionBotIds.value = [...selectedMentionBotIds.value, botId];
-  }
-}
-
-function submitDraft(): void {
-  const text = draft.value.trim();
-  const canSend = props.wsStatus === 'connected' && !props.activeRun;
-  if (!text || !activeSessionId.value || !canSend) {
-    return;
-  }
-  const payload: SendMessagePayload = {
-    content: text,
-    ...(isGroupSession.value && mentionAll.value ? { mentionAll: true } : {}),
-    ...(isGroupSession.value &&
-    !mentionAll.value &&
-    selectedMentionBotIds.value.length > 0
-      ? { mentionBotIds: [...selectedMentionBotIds.value] }
-      : {}),
-  };
-  draft.value = '';
-  mentionAll.value = false;
-  selectedMentionBotIds.value = [];
-  emit('sendMessage', payload);
-}
-
-function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault();
-    submitDraft();
-  }
-}
 </script>
 
 <template>
@@ -322,9 +264,17 @@ function handleKeydown(event: KeyboardEvent): void {
             >
               <div
                 v-if="msg.role === 'user'"
-                class="max-w-[78%] rounded-[22px_22px_6px_22px] bg-[image:var(--user-bubble-bg)] text-[var(--user-bubble-text)] shadow-glass-sm backdrop-blur-md px-4 py-3 text-[14.5px] whitespace-pre-wrap leading-[1.64] ring-1 ring-inset ring-white/45 dark:ring-white/10"
+                class="max-w-[78%] rounded-[22px_22px_6px_22px] bg-[image:var(--user-bubble-bg)] text-[var(--user-bubble-text)] shadow-glass-sm backdrop-blur-md px-4 py-3 text-[14.5px] leading-[1.64] ring-1 ring-inset ring-white/45 dark:ring-white/10 space-y-2.5"
               >
-                {{ msg.content }}
+                <MessageAttachments
+                  v-if="msg.attachments && msg.attachments.length > 0"
+                  :attachments="msg.attachments"
+                  :fetch-attachment-blob="props.fetchAttachmentBlob"
+                  @open-lightbox="(payload) => (lightboxState = payload)"
+                />
+                <div v-if="msg.content" class="whitespace-pre-wrap break-words">
+                  {{ msg.content }}
+                </div>
               </div>
 
               <div v-else class="w-full space-y-2.5">
@@ -494,97 +444,25 @@ function handleKeydown(event: KeyboardEvent): void {
         />
       </div>
 
-      <!-- Floating Liquid Glass Composer (+ Group @Mention Pill Bar) -->
-      <div
-        class="shrink-0 px-4 md:px-8 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2"
-      >
-        <!-- Group @Mention Capsule Bar -->
-        <div
-          v-if="isGroupSession && props.groupMembers.length > 0"
-          data-testid="mention-bar"
-          class="mx-auto max-w-[660px] flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar"
-        >
-          <button
-            type="button"
-            data-testid="mention-all-pill"
-            :aria-pressed="mentionAll"
-            class="liquid-interactive shrink-0 min-h-[36px] md:min-h-[32px] px-3 rounded-pill text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-150 ease-liquid active:scale-95"
-            :class="
-              mentionAll
-                ? 'bg-accent text-accent-foreground shadow-glass-sm'
-                : 'liquid-glass-pill text-ink-secondary hover:text-ink'
-            "
-            @click="toggleMentionAll"
-          >
-            <span>@全员</span>
-          </button>
+      <!-- Floating Liquid Glass Composer (+ Attachments & Group @Mention Pill Bar) -->
+      <ChatComposer
+        :session-id="activeSessionId"
+        :is-group-session="isGroupSession"
+        :group-members="props.groupMembers"
+        :active-run="props.activeRun"
+        :ws-status="props.wsStatus"
+        :upload-attachment="props.uploadAttachment"
+        @send-message="(payload) => emit('sendMessage', payload)"
+        @stop-run="emit('stopRun')"
+      />
 
-          <button
-            v-for="member in props.groupMembers"
-            :key="member.id"
-            type="button"
-            data-testid="mention-member-pill"
-            :aria-pressed="selectedMentionBotIds.includes(member.id)"
-            class="liquid-interactive shrink-0 min-h-[36px] md:min-h-[32px] pl-1.5 pr-3 rounded-pill text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-150 ease-liquid active:scale-95"
-            :class="
-              selectedMentionBotIds.includes(member.id)
-                ? 'bg-accent text-accent-foreground shadow-glass-sm'
-                : 'liquid-glass-pill text-ink-secondary hover:text-ink'
-            "
-            @click="toggleMentionBot(member.id)"
-          >
-            <BotAvatar
-              :bot-id="member.id"
-              :name="member.name"
-              class="!w-4 !h-4"
-            />
-            <span>@{{ member.name }}</span>
-          </button>
-        </div>
-
-        <form
-          class="liquid-glass-strong liquid-interactive mx-auto max-w-[660px] rounded-modal flex items-end gap-2.5 pl-4 pr-2.5 py-2 transition-shadow duration-200 ease-liquid focus-within:ring-1 focus-within:ring-accent/40"
-          @submit.prevent="submitDraft"
-        >
-          <textarea
-            ref="textareaRef"
-            v-model="draft"
-            data-testid="chat-input"
-            rows="1"
-            :placeholder="
-              isGroupSession
-                ? mentionAll
-                  ? '@全员 提问…'
-                  : selectedMentionBotIds.length > 0
-                    ? `向已选 ${selectedMentionBotIds.length} 位成员提问…`
-                    : '在群组中提问，或点上方 @提及 指定成员…'
-                : '输入消息，按 Enter 发送…'
-            "
-            class="flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-snug text-ink placeholder:text-ink-muted focus:outline-none max-h-[160px] overflow-y-hidden"
-            @input="syncTextareaHeight"
-            @keydown="handleKeydown"
-          />
-          <button
-            v-if="props.activeRun"
-            type="button"
-            data-testid="chat-stop-btn"
-            :disabled="props.wsStatus !== 'connected'"
-            class="shrink-0 min-h-[44px] md:min-h-0 rounded-pill bg-ink text-canvas px-4 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all duration-200 ease-liquid active:scale-95"
-            @click="emit('stopRun')"
-          >
-            停止
-          </button>
-          <button
-            v-else
-            type="submit"
-            data-testid="chat-send-btn"
-            :disabled="!draft.trim() || props.wsStatus !== 'connected'"
-            class="shrink-0 min-h-[44px] md:min-h-0 rounded-pill bg-accent text-accent-foreground px-4 py-2 text-xs font-medium shadow-glass-sm hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-all duration-200 ease-liquid active:scale-95"
-          >
-            发送
-          </button>
-        </form>
-      </div>
+      <!-- Fullscreen Image Lightbox -->
+      <ImageLightbox
+        :attachment="lightboxState?.attachment ?? null"
+        :preview-url="lightboxState?.previewUrl ?? null"
+        :fetch-attachment-blob="props.fetchAttachmentBlob"
+        @close="lightboxState = null"
+      />
     </template>
   </div>
 </template>

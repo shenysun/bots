@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { ClientState } from '@bots/client-core';
 import type {
+  ClientState,
+  FetchAttachmentBlobResult,
+  UploadAttachmentOptions,
+} from '@bots/client-core';
+import type {
+  AttachmentDto,
   BotDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
@@ -48,6 +53,8 @@ const props = defineProps<{
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
   approvalErrors?: Readonly<Record<string, string | undefined>>;
   actionErrorBySessionId?: Readonly<Record<string, ChatActionError | undefined>>;
+  uploadAttachment?: (file: Blob, options?: UploadAttachmentOptions) => Promise<AttachmentDto>;
+  fetchAttachmentBlob?: (urlOrId: string, options?: { signal?: AbortSignal }) => Promise<FetchAttachmentBlobResult>;
 }>();
 
 const emit = defineEmits<{
@@ -491,6 +498,8 @@ function handleGroupDelete(groupId: string): void {
         :ws-status="props.state.wsStatus"
         :pending-approval-ids="props.pendingApprovalIds"
         :approval-errors="props.approvalErrors"
+        :upload-attachment="props.uploadAttachment"
+        :fetch-attachment-blob="props.fetchAttachmentBlob"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
         @resolve-approval="handleResolveApproval"
