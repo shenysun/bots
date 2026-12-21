@@ -11,6 +11,7 @@ export const ErrorCodeSchema = z.enum([
   'NOT_FOUND',
   'VALIDATION_ERROR',
   'BAD_REQUEST',
+  'PAYLOAD_TOO_LARGE',
   'CONFLICT',
   'SESSION_BUSY',
   'INTERNAL_ERROR',

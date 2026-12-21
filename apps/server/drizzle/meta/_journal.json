@@ -71,6 +71,13 @@
       "when": 1797059539641,
       "tag": "0009_mcp_connector_oauth",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1797825325706,
+      "tag": "0010_attachments",
+      "breakpoints": true
     }
   ]
 }

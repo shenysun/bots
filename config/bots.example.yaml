@@ -51,3 +51,21 @@ memory:
 #   staleThresholdMs: 30000
 #   sweepIntervalMs: 15000
 #   bufferRetentionMs: 60000
+
+# 附件存储与配额配置（可选；auto 在配置 s3.bucket 时自动选 s3，配置 MySQL 时选 local，内存开发模式选 memory）
+# attachments:
+#   driver: auto # auto | s3 | local | memory
+#   localDir: ./data/attachments
+#   publicBaseUrl: http://127.0.0.1:3000
+#   signedUrlTtlSec: 3600
+#   orphanTtlMs: 86400000
+#   maxImageBytes: 20971520
+#   maxFileBytes: 104857600
+#   maxPerMessage: 10
+#   s3:
+#     endpoint: ""        # 阿里云 OSS / Cloudflare R2 / MinIO 端点；AWS S3 可留空
+#     region: us-east-1
+#     bucket: ""
+#     accessKeyId: ""
+#     secretAccessKey: ""
+#     forcePathStyle: false # MinIO 通常设为 true

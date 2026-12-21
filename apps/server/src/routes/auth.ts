@@ -30,7 +30,7 @@ function toUserDto(user: UserRecord): UserDto {
   };
 }
 
-function sendHttpError(
+export function sendHttpError(
   reply: FastifyReply,
   status: number,
   code: ErrorCode,
@@ -72,7 +72,7 @@ function extractBearerToken(request: FastifyRequest): {
   return { isBearerScheme: true, token: match?.[1] ?? null };
 }
 
-async function resolveSession(
+export async function resolveSession(
   request: FastifyRequest,
   repository: BotsRepository,
   secret: string,

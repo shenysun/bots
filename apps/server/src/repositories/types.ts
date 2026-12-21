@@ -15,13 +15,28 @@ import type {
   CreateDerivedBotInput,
   CreateDerivedBotResult,
 } from './bot-defaults.js';
+import type {
+  AttachmentRecord,
+  AttachmentScopeType,
+  AttachmentStatus,
+  AttachmentStore,
+  BindAttachmentsInput,
+  CreateAttachmentInput,
+} from './attachment-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
 
 export type {
+  AttachmentRecord,
+  AttachmentScopeType,
+  AttachmentStatus,
+  AttachmentStore,
+  BindAttachmentsInput,
   BotUpdatePatch,
+  CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
 };
+export { toAttachmentDto } from './attachment-types.js';
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
@@ -174,7 +189,7 @@ export interface RemoveBotFromGroupsResult {
   deletedGroupIds: string[];
 }
 
-export interface BotsRepository extends ChatRunStore {
+export interface BotsRepository extends ChatRunStore, AttachmentStore {
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

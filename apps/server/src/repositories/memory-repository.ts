@@ -14,6 +14,7 @@ import {
   type FinishChatRunInput,
 } from './chat-runs-store.js';
 import { InMemoryGroupsStore } from './groups-store.js';
+import { InMemoryAttachmentStore } from './memory-attachments.js';
 import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
@@ -21,12 +22,16 @@ import { InMemoryTranscriptStore } from './memory-transcript.js';
 import {
   DefaultBotProtectedError,
   EmailAlreadyExistsError,
+  type AttachmentRecord,
+  type AttachmentScopeType,
   type AuthSessionRecord,
+  type BindAttachmentsInput,
   type BotRecord,
   type BotsRepository,
   type BotUpdatePatch,
   type CloudSandboxRecord,
   type CloudSandboxStatus,
+  type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
   type CreateGroupInput,
@@ -65,6 +70,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly sandboxes = new InMemorySandboxStore();
   private readonly desktopHosts = new InMemoryDesktopHostStore();
   private readonly connectors = new InMemoryConnectorStore();
+  private readonly attachments = new InMemoryAttachmentStore();
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
@@ -559,5 +565,30 @@ export class InMemoryBotsRepository implements BotsRepository {
 
   failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> {
     return this.chatRuns.failStaleChatRuns(input);
+  }
+
+  createAttachment(input: CreateAttachmentInput): Promise<AttachmentRecord> {
+    return this.attachments.createAttachment(input);
+  }
+  findAttachmentById(id: string): Promise<AttachmentRecord | null> {
+    return this.attachments.findAttachmentById(id);
+  }
+  findAttachmentsByIdsForUser(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> {
+    return this.attachments.findAttachmentsByIdsForUser(userId, ids);
+  }
+  bindAttachmentsToMessage(input: BindAttachmentsInput): Promise<AttachmentRecord[]> {
+    return this.attachments.bindAttachmentsToMessage(input);
+  }
+  listAttachmentsByMessageIds(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> {
+    return this.attachments.listAttachmentsByMessageIds(userId, ids);
+  }
+  listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> {
+    return this.attachments.listAttachmentsByScope(scopeType, scopeId);
+  }
+  listExpiredPendingAttachments(olderThan: Date, limit?: number): Promise<AttachmentRecord[]> {
+    return this.attachments.listExpiredPendingAttachments(olderThan, limit);
+  }
+  deleteAttachmentsByIds(ids: readonly string[]): Promise<number> {
+    return this.attachments.deleteAttachmentsByIds(ids);
   }
 }

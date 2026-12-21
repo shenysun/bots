@@ -259,3 +259,32 @@ export const botsBotConnectors = botsTable(
     index('idx_bots_bot_connectors_connector_id').on(table.connectorId),
   ],
 );
+
+export const botsAttachments = botsTable(
+  'attachments',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    scopeType: varchar('scope_type', { length: 16 }),
+    scopeId: varchar('scope_id', { length: 36 }),
+    messageId: varchar('message_id', { length: 128 }),
+    filename: varchar('filename', { length: 255 }).notNull(),
+    mimeType: varchar('mime_type', { length: 255 }).notNull(),
+    kind: varchar('kind', { length: 16 }).notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number', unsigned: true }).notNull(),
+    storageDriver: varchar('storage_driver', { length: 16 }).notNull(),
+    storageKey: varchar('storage_key', { length: 512 }).notNull(),
+    status: varchar('status', { length: 16 }).notNull().default('pending'),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    boundAt: timestamp('bound_at', { fsp: 3 }),
+  },
+  (table) => [
+    index('idx_bots_attachments_user_id').on(table.userId),
+    index('idx_bots_attachments_scope').on(table.scopeType, table.scopeId),
+    index('idx_bots_attachments_message_id').on(table.messageId),
+    index('idx_bots_attachments_status_created').on(
+      table.status,
+      table.createdAt,
+    ),
+  ],
+);

@@ -97,6 +97,30 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    attachments: z
+      .object({
+        driver: z.enum(['auto', 's3', 'local', 'memory']).optional(),
+        localDir: OptionalNonEmptyStringSchema,
+        publicBaseUrl: OptionalNonEmptyStringSchema,
+        signedUrlTtlSec: z.number().int().positive().optional(),
+        orphanTtlMs: z.number().int().positive().optional(),
+        maxImageBytes: z.number().int().positive().optional(),
+        maxFileBytes: z.number().int().positive().optional(),
+        maxPerMessage: z.number().int().positive().optional(),
+        s3: z
+          .object({
+            endpoint: OptionalNonEmptyStringSchema,
+            region: OptionalNonEmptyStringSchema,
+            bucket: OptionalNonEmptyStringSchema,
+            accessKeyId: OptionalNonEmptyStringSchema,
+            secretAccessKey: OptionalNonEmptyStringSchema,
+            forcePathStyle: z.boolean().optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -216,6 +240,38 @@ function yamlConfigToEnvMap(
     BOTS_RUN_BUFFER_RETENTION_MS:
       config.orchestrator?.bufferRetentionMs !== undefined
         ? String(config.orchestrator.bufferRetentionMs)
+        : undefined,
+    ATTACHMENT_STORAGE_DRIVER: config.attachments?.driver,
+    ATTACHMENT_LOCAL_DIR: config.attachments?.localDir,
+    ATTACHMENT_PUBLIC_BASE_URL: config.attachments?.publicBaseUrl,
+    ATTACHMENT_SIGNED_URL_TTL_SEC:
+      config.attachments?.signedUrlTtlSec !== undefined
+        ? String(config.attachments.signedUrlTtlSec)
+        : undefined,
+    ATTACHMENT_ORPHAN_TTL_MS:
+      config.attachments?.orphanTtlMs !== undefined
+        ? String(config.attachments.orphanTtlMs)
+        : undefined,
+    ATTACHMENT_MAX_IMAGE_BYTES:
+      config.attachments?.maxImageBytes !== undefined
+        ? String(config.attachments.maxImageBytes)
+        : undefined,
+    ATTACHMENT_MAX_FILE_BYTES:
+      config.attachments?.maxFileBytes !== undefined
+        ? String(config.attachments.maxFileBytes)
+        : undefined,
+    ATTACHMENT_MAX_PER_MESSAGE:
+      config.attachments?.maxPerMessage !== undefined
+        ? String(config.attachments.maxPerMessage)
+        : undefined,
+    ATTACHMENT_S3_ENDPOINT: config.attachments?.s3?.endpoint,
+    ATTACHMENT_S3_REGION: config.attachments?.s3?.region,
+    ATTACHMENT_S3_BUCKET: config.attachments?.s3?.bucket,
+    ATTACHMENT_S3_ACCESS_KEY_ID: config.attachments?.s3?.accessKeyId,
+    ATTACHMENT_S3_SECRET_ACCESS_KEY: config.attachments?.s3?.secretAccessKey,
+    ATTACHMENT_S3_FORCE_PATH_STYLE:
+      config.attachments?.s3?.forcePathStyle !== undefined
+        ? String(config.attachments.s3.forcePathStyle)
         : undefined,
   };
 }

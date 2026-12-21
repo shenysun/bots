@@ -1,4 +1,5 @@
 import type {
+  AttachmentDto,
   BotDto,
   ChatMessageDto,
   ConnectorsOAuthStartParams,
@@ -18,6 +19,13 @@ import type {
   WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
+import {
+  fetchAttachmentBlobViaBridge,
+  uploadAttachmentViaBridge,
+  type FetchAttachmentBlobResult,
+  type UploadAttachmentOptions,
+  type UploadAttachmentProgress,
+} from './bots-client-attachments.js';
 import {
   deleteMemoryInClient,
   refreshMemoriesInClient,
@@ -50,9 +58,17 @@ import {
 import { SessionResynchronizer } from './session-sync.js';
 import { WsClient, WsRpcError, type WsConnectionStatus } from './ws-client.js';
 
-export type { AuthStatus, BotsClientOptions, ClientState };
+export type {
+  AuthStatus,
+  BotsClientOptions,
+  ClientState,
+  FetchAttachmentBlobResult,
+  UploadAttachmentOptions,
+  UploadAttachmentProgress,
+};
 
 export class BotsClient {
+  private readonly baseUrl: string;
   private readonly bridge: PlatformBridge;
   private readonly auth: AuthClient;
   readonly ws: WsClient;
@@ -67,6 +83,7 @@ export class BotsClient {
 
   constructor(options: BotsClientOptions) {
     const bridge = options.bridge ?? createBrowserPlatformBridge();
+    this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.bridge = bridge;
     this.auth = new AuthClient(options.baseUrl, bridge);
     this.ws = new WsClient({
@@ -178,67 +195,41 @@ export class BotsClient {
       await showSessionInClient(this.sessionContext(), activeSessionId, false);
     }
   }
-
   async refreshGroups(): Promise<GroupDto[]> {
     const { groups } = await this.ws.call('groups.list', {});
     this.updateState(reduceGroupsList(this.state, groups));
     return groups;
   }
-
-  async createGroup(input: {
-    name: string;
-    description?: string;
-    memberBotIds: string[];
-  }): Promise<GroupDto> {
+  async createGroup(input: { name: string; description?: string; memberBotIds: string[] }): Promise<GroupDto> {
     const { group } = await this.ws.call('groups.create', input);
     this.updateState(reduceGroupUpserted(this.state, group));
     return group;
   }
-
-  async updateGroup(input: {
-    groupId: string;
-    name?: string;
-    description?: string;
-    memberBotIds?: string[];
-  }): Promise<GroupDto> {
+  async updateGroup(input: { groupId: string; name?: string; description?: string; memberBotIds?: string[] }): Promise<GroupDto> {
     const { group } = await this.ws.call('groups.update', input);
     this.updateState(reduceGroupUpserted(this.state, group));
     return group;
   }
-
   async deleteGroup(groupId: string): Promise<void> {
     await this.ws.call('groups.delete', { groupId });
     this.applyGroupDeleted(groupId);
   }
-
   async refreshMachines(): Promise<DesktopHostDto[]> {
     const { machines } = await this.ws.call('machines.list', {});
     this.machinesLoaded = true;
     this.updateState({ machines });
     return machines;
   }
-
-  async toggleMachineRemoteUse(
-    machineId: string,
-    enabled: boolean,
-  ): Promise<DesktopHostDto> {
-    const { machine } = await this.ws.call('machines.toggleRemoteUse', {
-      machineId,
-      enabled,
-    });
+  async toggleMachineRemoteUse(machineId: string, enabled: boolean): Promise<DesktopHostDto> {
+    const { machine } = await this.ws.call('machines.toggleRemoteUse', { machineId, enabled });
     this.machinesLoaded = true;
-    this.updateState({
-      machines: reduceMachineUpserted(this.state.machines, machine),
-    });
+    this.updateState({ machines: reduceMachineUpserted(this.state.machines, machine) });
     return machine;
   }
-
   async removeMachine(machineId: string): Promise<void> {
     await this.ws.call('machines.remove', { machineId });
     this.machinesLoaded = true;
-    this.updateState({
-      machines: this.state.machines.filter((m) => m.machineId !== machineId),
-    });
+    this.updateState({ machines: this.state.machines.filter((m) => m.machineId !== machineId) });
   }
 
   async refreshConnectors(): Promise<McpConnectorDto[]> {
@@ -353,9 +344,14 @@ export class BotsClient {
   refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
     return refreshMemoriesInClient(this.sessionContext(), params);
   }
-
   deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> {
     return deleteMemoryInClient(this.sessionContext(), input);
+  }
+  uploadAttachment(file: Blob, options?: UploadAttachmentOptions): Promise<AttachmentDto> {
+    return uploadAttachmentViaBridge(this.baseUrl, this.bridge, file, options);
+  }
+  fetchAttachmentBlob(urlOrId: string, options?: { signal?: AbortSignal }): Promise<FetchAttachmentBlobResult> {
+    return fetchAttachmentBlobViaBridge(this.baseUrl, this.bridge, urlOrId, options);
   }
 
   async selectSession(sessionId: string): Promise<void> {

@@ -19,6 +19,7 @@ import {
   DEFAULT_PRIME_BOT_CONFIG,
 } from './bot-defaults.js';
 import { toBotDto, toBotRecord, toUserRecord } from './mappers.js';
+import { MysqlAttachmentStore } from './mysql-attachments.js';
 import { MysqlConnectorStore } from './mysql-connectors.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
@@ -26,12 +27,16 @@ import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
   DefaultBotProtectedError,
   EmailAlreadyExistsError,
+  type AttachmentRecord,
+  type AttachmentScopeType,
   type AuthSessionRecord,
+  type BindAttachmentsInput,
   type BotRecord,
   type BotsRepository,
   type BotUpdatePatch,
   type CloudSandboxRecord,
   type CloudSandboxStatus,
+  type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
   type CreateGroupInput,
@@ -56,6 +61,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly sandboxes: MySqlSandboxHelpers;
   private readonly desktopHosts: MySqlDesktopHostHelpers;
   private readonly connectors: MysqlConnectorStore;
+  private readonly attachments: MysqlAttachmentStore;
   private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
 
@@ -66,6 +72,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.sandboxes = new MySqlSandboxHelpers(this.db);
     this.desktopHosts = new MySqlDesktopHostHelpers(this.db);
     this.connectors = new MysqlConnectorStore(this.db);
+    this.attachments = new MysqlAttachmentStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
@@ -407,153 +414,38 @@ export class MySqlBotsRepository implements BotsRepository {
     });
   }
 
-  listGroupsByUserId(userId: string): Promise<GroupDto[]> {
-    return this.groups.listByUserId(userId);
-  }
+  listGroupsByUserId(userId: string): Promise<GroupDto[]> { return this.groups.listByUserId(userId); }
+  findGroupByIdForUser(groupId: string, userId: string): Promise<GroupDto | null> { return this.groups.findByIdForUser(groupId, userId); }
+  createGroup(input: CreateGroupInput): Promise<GroupDto> { return this.groups.create(input); }
+  updateGroup(groupId: string, userId: string, patch: GroupUpdatePatch): Promise<GroupDto | null> { return this.groups.update(groupId, userId, patch); }
+  deleteGroup(groupId: string, userId: string): Promise<boolean> { return this.groups.delete(groupId, userId); }
+  removeBotFromGroups(botId: string, userId: string): Promise<RemoveBotFromGroupsResult> { return this.groups.removeBotFromGroups(botId, userId); }
 
-  findGroupByIdForUser(
-    groupId: string,
-    userId: string,
-  ): Promise<GroupDto | null> {
-    return this.groups.findByIdForUser(groupId, userId);
-  }
+  appendTranscriptEntries(input: { projectKey: string; sessionId: string; subpath: string; entries: TranscriptEntryInsert[] }): Promise<void> { return this.transcript.appendEntries(input); }
+  loadTranscriptEntries(input: { sessionId: string; subpath: string }): Promise<string[] | null> { return this.transcript.loadEntries(input); }
+  listTranscriptSubkeys(sessionId: string): Promise<string[]> { return this.transcript.listSubkeys(sessionId); }
+  listTranscriptSessions(projectKey: string): Promise<Array<{ sessionId: string; mtime: number }>> { return this.transcript.listSessions(projectKey); }
+  deleteTranscriptEntries(input: { sessionId: string; subpath: string }): Promise<void> { return this.transcript.deleteEntries(input); }
 
-  createGroup(input: CreateGroupInput): Promise<GroupDto> {
-    return this.groups.create(input);
-  }
+  findCloudSandboxByUserId(userId: string): Promise<CloudSandboxRecord | null> { return this.sandboxes.findByUserId(userId); }
+  upsertCloudSandbox(input: UpsertCloudSandboxInput): Promise<CloudSandboxRecord> { return this.sandboxes.upsert(input); }
+  updateCloudSandboxStatus(userId: string, status: CloudSandboxStatus): Promise<CloudSandboxRecord | null> { return this.sandboxes.updateStatus(userId, status); }
+  touchCloudSandboxActivity(userId: string): Promise<void> { return this.sandboxes.touchActivity(userId); }
+  deleteCloudSandboxByUserId(userId: string): Promise<void> { return this.sandboxes.deleteByUserId(userId); }
 
-  updateGroup(
-    groupId: string,
-    userId: string,
-    patch: GroupUpdatePatch,
-  ): Promise<GroupDto | null> {
-    return this.groups.update(groupId, userId, patch);
-  }
+  listDesktopHostsByUserId(userId: string): Promise<DesktopHostRecord[]> { return this.desktopHosts.listByUserId(userId); }
+  findDesktopHost(userId: string, machineId: string): Promise<DesktopHostRecord | null> { return this.desktopHosts.find(userId, machineId); }
+  upsertDesktopHost(input: UpsertDesktopHostInput): Promise<DesktopHostRecord> { return this.desktopHosts.upsert(input); }
+  updateDesktopHostRemoteUse(userId: string, machineId: string, enabled: boolean): Promise<DesktopHostRecord | null> { return this.desktopHosts.updateRemoteUse(userId, machineId, enabled); }
+  touchDesktopHostLastSeen(userId: string, machineId: string, seenAt?: Date): Promise<void> { return this.desktopHosts.touchLastSeen(userId, machineId, seenAt); }
+  deleteDesktopHost(userId: string, machineId: string): Promise<boolean> { return this.desktopHosts.delete(userId, machineId); }
 
-  deleteGroup(groupId: string, userId: string): Promise<boolean> {
-    return this.groups.delete(groupId, userId);
-  }
-
-  removeBotFromGroups(
-    botId: string,
-    userId: string,
-  ): Promise<RemoveBotFromGroupsResult> {
-    return this.groups.removeBotFromGroups(botId, userId);
-  }
-
-  async appendTranscriptEntries(input: {
-    projectKey: string;
-    sessionId: string;
-    subpath: string;
-    entries: TranscriptEntryInsert[];
-  }): Promise<void> {
-    return this.transcript.appendEntries(input);
-  }
-
-  async loadTranscriptEntries(input: {
-    sessionId: string;
-    subpath: string;
-  }): Promise<string[] | null> {
-    return this.transcript.loadEntries(input);
-  }
-
-  async listTranscriptSubkeys(sessionId: string): Promise<string[]> {
-    return this.transcript.listSubkeys(sessionId);
-  }
-
-  async listTranscriptSessions(
-    projectKey: string,
-  ): Promise<Array<{ sessionId: string; mtime: number }>> {
-    return this.transcript.listSessions(projectKey);
-  }
-
-  async deleteTranscriptEntries(input: {
-    sessionId: string;
-    subpath: string;
-  }): Promise<void> {
-    return this.transcript.deleteEntries(input);
-  }
-
-  async findCloudSandboxByUserId(
-    userId: string,
-  ): Promise<CloudSandboxRecord | null> {
-    return this.sandboxes.findByUserId(userId);
-  }
-
-  async upsertCloudSandbox(
-    input: UpsertCloudSandboxInput,
-  ): Promise<CloudSandboxRecord> {
-    return this.sandboxes.upsert(input);
-  }
-
-  async updateCloudSandboxStatus(
-    userId: string,
-    status: CloudSandboxStatus,
-  ): Promise<CloudSandboxRecord | null> {
-    return this.sandboxes.updateStatus(userId, status);
-  }
-
-  async touchCloudSandboxActivity(userId: string): Promise<void> {
-    return this.sandboxes.touchActivity(userId);
-  }
-
-  async deleteCloudSandboxByUserId(userId: string): Promise<void> {
-    return this.sandboxes.deleteByUserId(userId);
-  }
-
-  listDesktopHostsByUserId(userId: string): Promise<DesktopHostRecord[]> {
-    return this.desktopHosts.listByUserId(userId);
-  }
-
-  findDesktopHost(
-    userId: string,
-    machineId: string,
-  ): Promise<DesktopHostRecord | null> {
-    return this.desktopHosts.find(userId, machineId);
-  }
-
-  upsertDesktopHost(input: UpsertDesktopHostInput): Promise<DesktopHostRecord> {
-    return this.desktopHosts.upsert(input);
-  }
-
-  updateDesktopHostRemoteUse(
-    userId: string,
-    machineId: string,
-    enabled: boolean,
-  ): Promise<DesktopHostRecord | null> {
-    return this.desktopHosts.updateRemoteUse(userId, machineId, enabled);
-  }
-
-  touchDesktopHostLastSeen(
-    userId: string,
-    machineId: string,
-    seenAt?: Date,
-  ): Promise<void> {
-    return this.desktopHosts.touchLastSeen(userId, machineId, seenAt);
-  }
-
-  deleteDesktopHost(userId: string, machineId: string): Promise<boolean> {
-    return this.desktopHosts.delete(userId, machineId);
-  }
-
-  listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]> {
-    return this.connectors.listByUserId(userId);
-  }
-  listConnectorRecordsByIds(userId: string, ids: readonly string[]): Promise<McpConnectorRecord[]> {
-    return this.connectors.listRecordsByIds(userId, ids);
-  }
-  findConnectorByIdForUser(id: string, userId: string): Promise<McpConnectorDto | null> {
-    return this.connectors.findByIdForUser(id, userId);
-  }
-  createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto> {
-    return this.connectors.create(input);
-  }
-  updateConnector(id: string, userId: string, patch: UpdateMcpConnectorPatch): Promise<McpConnectorDto | null> {
-    return this.connectors.update(id, userId, patch);
-  }
-  deleteConnector(id: string, userId: string): Promise<boolean> {
-    return this.connectors.delete(id, userId);
-  }
+  listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]> { return this.connectors.listByUserId(userId); }
+  listConnectorRecordsByIds(userId: string, ids: readonly string[]): Promise<McpConnectorRecord[]> { return this.connectors.listRecordsByIds(userId, ids); }
+  findConnectorByIdForUser(id: string, userId: string): Promise<McpConnectorDto | null> { return this.connectors.findByIdForUser(id, userId); }
+  createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto> { return this.connectors.create(input); }
+  updateConnector(id: string, userId: string, patch: UpdateMcpConnectorPatch): Promise<McpConnectorDto | null> { return this.connectors.update(id, userId, patch); }
+  deleteConnector(id: string, userId: string): Promise<boolean> { return this.connectors.delete(id, userId); }
   async setBotConnectors(botId: string, userId: string, connectorIds: readonly string[]): Promise<BotDto | null> {
     const row = await this.connectors.setBotConnectors(botId, userId, connectorIds);
     if (!row) return null;
@@ -561,36 +453,21 @@ export class MySqlBotsRepository implements BotsRepository {
     return toBotDto(row, map.get(row.id) ?? []);
   }
 
-  async close(): Promise<void> {
-    await this.pool.end();
-  }
+  async close(): Promise<void> { await this.pool.end(); }
 
-  claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> {
-    return this.chatRuns.claimChatRun(input);
-  }
+  claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> { return this.chatRuns.claimChatRun(input); }
+  findChatRunById(runId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findChatRunById(runId); }
+  findRunningChatRunBySessionId(sessionId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findRunningChatRunBySessionId(sessionId); }
+  finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> { return this.chatRuns.finishChatRun(runId, input); }
+  touchChatRunHeartbeats(runIds: readonly string[], heartbeatAt: Date): Promise<void> { return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt); }
+  failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> { return this.chatRuns.failStaleChatRuns(input); }
 
-  findChatRunById(runId: string): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findChatRunById(runId);
-  }
-
-  findRunningChatRunBySessionId(
-    sessionId: string,
-  ): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findRunningChatRunBySessionId(sessionId);
-  }
-
-  finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> {
-    return this.chatRuns.finishChatRun(runId, input);
-  }
-
-  touchChatRunHeartbeats(
-    runIds: readonly string[],
-    heartbeatAt: Date,
-  ): Promise<void> {
-    return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt);
-  }
-
-  failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> {
-    return this.chatRuns.failStaleChatRuns(input);
-  }
+  createAttachment(input: CreateAttachmentInput): Promise<AttachmentRecord> { return this.attachments.createAttachment(input); }
+  findAttachmentById(id: string): Promise<AttachmentRecord | null> { return this.attachments.findAttachmentById(id); }
+  findAttachmentsByIdsForUser(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> { return this.attachments.findAttachmentsByIdsForUser(userId, ids); }
+  bindAttachmentsToMessage(input: BindAttachmentsInput): Promise<AttachmentRecord[]> { return this.attachments.bindAttachmentsToMessage(input); }
+  listAttachmentsByMessageIds(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> { return this.attachments.listAttachmentsByMessageIds(userId, ids); }
+  listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> { return this.attachments.listAttachmentsByScope(scopeType, scopeId); }
+  listExpiredPendingAttachments(olderThan: Date, limit?: number): Promise<AttachmentRecord[]> { return this.attachments.listExpiredPendingAttachments(olderThan, limit); }
+  deleteAttachmentsByIds(ids: readonly string[]): Promise<number> { return this.attachments.deleteAttachmentsByIds(ids); }
 }

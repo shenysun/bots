@@ -2,6 +2,9 @@ import type { ExecutionTargetStatus } from '@bots/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
+import fastifyMultipart from '@fastify/multipart';
+import { createAttachmentStorageFromEnv } from './attachments/factory.js';
+import type { AttachmentStorage } from './attachments/types.js';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { ServerEnv } from './config/env.js';
@@ -23,6 +26,7 @@ import {
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import type { BotsRepository } from './repositories/types.js';
+import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
 import { BotsSessionStore } from './transcript/session-store.js';
@@ -48,6 +52,8 @@ export interface BuildServerOptions {
   groupResponderRouter?: GroupResponderRouter;
   connectorOAuthFetchFn?: FetchLike;
   memoryProvider?: MemoryProvider;
+  attachmentStorage?: AttachmentStorage;
+  attachmentNowMs?: () => number;
 }
 
 export interface BotsServerContext {
@@ -65,6 +71,7 @@ export interface BotsServerContext {
   connectorEncryptionKey: Buffer;
   connectorOAuthService: ConnectorOAuthService;
   memoryProvider: MemoryProvider;
+  attachmentStorage: AttachmentStorage;
 }
 
 function createExecutionInfra(
@@ -117,6 +124,14 @@ async function registerPluginsAndRoutes(
 ): Promise<void> {
   const { env, repository } = options;
   await app.register(fastifyCookie);
+  await app.register(fastifyMultipart, {
+    limits: {
+      files: 1,
+      fileSize:
+        Math.max(env.ATTACHMENT_MAX_IMAGE_BYTES, env.ATTACHMENT_MAX_FILE_BYTES) +
+        1,
+    },
+  });
   await app.register(fastifyCors, {
     origin:
       env.CORS_ORIGIN ??
@@ -135,6 +150,12 @@ async function registerPluginsAndRoutes(
     repository,
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
+  });
+  registerAttachmentRoutes(app, {
+    env,
+    repository,
+    attachmentStorage: ctx.attachmentStorage,
+    nowMs: options.attachmentNowMs,
   });
   registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
   registerWsGateway(app, {
@@ -247,6 +268,11 @@ export async function buildServer(
   );
   const memoryProvider =
     options.memoryProvider ?? createMemoryProviderFromEnv(options.env);
+  const attachmentStorage =
+    options.attachmentStorage ??
+    createAttachmentStorageFromEnv(options.env, {
+      nowMs: options.attachmentNowMs,
+    });
   const orchestrator = createServerOrchestrator(options, {
     ...core,
     cloudSandboxManager,
@@ -268,6 +294,7 @@ export async function buildServer(
     connectorEncryptionKey,
     connectorOAuthService,
     memoryProvider,
+    attachmentStorage,
   };
   await registerPluginsAndRoutes(core.app, context, options);
 

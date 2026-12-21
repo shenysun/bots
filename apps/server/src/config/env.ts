@@ -54,6 +54,34 @@ const BaseEnvSchema = z.object({
     .default('auto'),
   MEM0_API_KEY: z.string().trim().min(1).optional(),
   MEM0_HOST: z.string().trim().min(1).optional(),
+  ATTACHMENT_STORAGE_DRIVER: z
+    .enum(['auto', 's3', 'local', 'memory'])
+    .default('auto'),
+  ATTACHMENT_LOCAL_DIR: z.string().trim().min(1).default('./data/attachments'),
+  ATTACHMENT_PUBLIC_BASE_URL: z.string().trim().min(1).optional(),
+  ATTACHMENT_SIGNED_URL_TTL_SEC: z.coerce.number().int().positive().default(3600),
+  ATTACHMENT_ORPHAN_TTL_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(24 * 60 * 60 * 1000),
+  ATTACHMENT_MAX_IMAGE_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(20 * 1024 * 1024),
+  ATTACHMENT_MAX_FILE_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(100 * 1024 * 1024),
+  ATTACHMENT_MAX_PER_MESSAGE: z.coerce.number().int().positive().default(10),
+  ATTACHMENT_S3_ENDPOINT: z.string().trim().min(1).optional(),
+  ATTACHMENT_S3_REGION: z.string().trim().min(1).default('us-east-1'),
+  ATTACHMENT_S3_BUCKET: z.string().trim().min(1).optional(),
+  ATTACHMENT_S3_ACCESS_KEY_ID: z.string().trim().min(1).optional(),
+  ATTACHMENT_S3_SECRET_ACCESS_KEY: z.string().trim().min(1).optional(),
+  ATTACHMENT_S3_FORCE_PATH_STYLE: BooleanFlagSchema,
 });
 
 export type ServerEnv = z.infer<typeof BaseEnvSchema>;
@@ -87,6 +115,14 @@ export function parseServerEnv(
         path: ['BOTS_RUN_STALE_THRESHOLD_MS'],
         message:
           'BOTS_RUN_STALE_THRESHOLD_MS must be greater than BOTS_RUN_HEARTBEAT_INTERVAL_MS',
+      });
+    }
+    if (env.ATTACHMENT_STORAGE_DRIVER === 's3' && !env.ATTACHMENT_S3_BUCKET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ATTACHMENT_S3_BUCKET'],
+        message:
+          'ATTACHMENT_S3_BUCKET is required when ATTACHMENT_STORAGE_DRIVER is "s3"',
       });
     }
   }).safeParse(rawEnv);

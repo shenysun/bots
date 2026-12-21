@@ -232,6 +232,20 @@ export type SubagentTaskProjection = z.infer<
   typeof SubagentTaskProjectionSchema
 >;
 
+export const AttachmentKindSchema = z.enum(['image', 'file']);
+export type AttachmentKind = z.infer<typeof AttachmentKindSchema>;
+
+export const AttachmentDtoSchema = z.object({
+  id: z.string().min(1),
+  filename: z.string().min(1).max(255),
+  mimeType: z.string().min(1).max(255),
+  kind: AttachmentKindSchema,
+  sizeBytes: z.number().int().nonnegative(),
+  url: z.string().min(1),
+  createdAt: z.string(),
+});
+export type AttachmentDto = z.infer<typeof AttachmentDtoSchema>;
+
 export const ChatMessageRoleSchema = z.enum(['user', 'assistant']);
 export type ChatMessageRole = z.infer<typeof ChatMessageRoleSchema>;
 
