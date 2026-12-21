@@ -5,7 +5,10 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { TargetPreferenceSchema } from '@bots/protocol';
 import { z } from 'zod';
+import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
+import type { AttachmentStorage } from '../attachments/types.js';
 import type { MemoryProvider } from '../memory/types.js';
+import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import {
   DefaultBotProtectedError,
   type BotsRepository,
@@ -125,6 +128,7 @@ export interface SelfConfigToolContext {
   repository: BotsRepository;
   registry: WsConnectionRegistry;
   memoryProvider?: MemoryProvider;
+  attachmentStorage?: AttachmentStorage;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
 }
@@ -323,6 +327,21 @@ async function handleDeleteBot(
   await ctx.onBotMutated?.(target.id);
   const { updatedGroups, deletedGroupIds } =
     await ctx.repository.removeBotFromGroups(target.id, ctx.userId);
+  if (ctx.attachmentStorage) {
+    await purgeAttachmentsForScope('thread', target.id, {
+      repository: ctx.repository,
+      attachmentStorage: ctx.attachmentStorage,
+    });
+  }
+  for (const groupId of deletedGroupIds) {
+    await deleteGroupMessages(ctx.repository, groupId);
+    if (ctx.attachmentStorage) {
+      await purgeAttachmentsForScope('group', groupId, {
+        repository: ctx.repository,
+        attachmentStorage: ctx.attachmentStorage,
+      });
+    }
+  }
   ctx.registry.broadcastToUser(ctx.userId, 'bots.deleted', {
     botId: target.id,
   });

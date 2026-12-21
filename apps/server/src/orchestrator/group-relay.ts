@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import type { BotDto, ChatMessageDto, GroupDto } from '@bots/protocol';
+import type {
+  AttachmentDto,
+  BotDto,
+  ChatMessageDto,
+  GroupDto,
+} from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
+import {
+  toAttachmentDto,
+  type AttachmentRecord,
+} from '../repositories/attachment-types.js';
 import type { BotsRepository } from '../repositories/types.js';
 import {
   appendGroupMessage,
@@ -49,6 +58,7 @@ export async function prepareGroupRelay(input: {
   readonly group: GroupDto;
   readonly members: readonly BotDto[];
   readonly userContent: string;
+  readonly attachments?: readonly AttachmentDto[];
   readonly mentionBotIds?: string[];
   readonly mentionAll?: boolean;
   readonly router?: GroupResponderRouter;
@@ -67,6 +77,7 @@ export async function prepareGroupRelay(input: {
     members: input.members,
     recentMessages: history,
     userMessage: input.userContent,
+    attachments: input.attachments,
     mentionBotIds: input.mentionBotIds,
     mentionAll: input.mentionAll,
     router: input.router,
@@ -85,16 +96,22 @@ export interface CreateInitialGroupRunInput {
   readonly firstBot: BotDto;
   readonly history: readonly ChatMessageDto[];
   readonly userContent: string;
+  readonly userMessageId?: string;
+  readonly attachments?: readonly AttachmentRecord[];
   readonly buffer: RunBuffer;
 }
 
 export function createInitialGroupRun(
   input: CreateInitialGroupRunInput,
 ): ActiveRun {
+  const attachmentDtos = input.attachments?.map(toAttachmentDto);
   const userMessage: ChatMessageDto = {
-    id: randomUUID(),
+    id: input.userMessageId ?? randomUUID(),
     role: 'user',
     content: input.userContent,
+    ...(attachmentDtos && attachmentDtos.length > 0
+      ? { attachments: attachmentDtos }
+      : {}),
     createdAt: new Date().toISOString(),
   };
   return {
@@ -115,6 +132,9 @@ export function createInitialGroupRun(
       history: input.history,
       userContent: input.userContent,
     }),
+    ...(input.attachments && input.attachments.length > 0
+      ? { attachments: input.attachments }
+      : {}),
     sdkSessionId: null,
     userMessage,
     controller: new AbortController(),

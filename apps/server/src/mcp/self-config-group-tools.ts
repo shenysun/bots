@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import { InvalidGroupMembersError } from '../repositories/types.js';
 import type {
@@ -188,6 +189,12 @@ export async function handleDeleteGroup(
     };
   }
   await deleteGroupMessages(ctx.repository, existing.id);
+  if (ctx.attachmentStorage) {
+    await purgeAttachmentsForScope('group', existing.id, {
+      repository: ctx.repository,
+      attachmentStorage: ctx.attachmentStorage,
+    });
+  }
   await ctx.onGroupDeleted?.(existing.id);
   ctx.registry.broadcastToUser(ctx.userId, 'groups.deleted', {
     groupId: existing.id,

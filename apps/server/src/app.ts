@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
 import fastifyMultipart from '@fastify/multipart';
+import { AttachmentCleanupSweeper } from './attachments/cleanup.js';
 import { createAttachmentStorageFromEnv } from './attachments/factory.js';
 import type { AttachmentStorage } from './attachments/types.js';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
@@ -72,6 +73,7 @@ export interface BotsServerContext {
   connectorOAuthService: ConnectorOAuthService;
   memoryProvider: MemoryProvider;
   attachmentStorage: AttachmentStorage;
+  attachmentCleanupSweeper: AttachmentCleanupSweeper;
 }
 
 function createExecutionInfra(
@@ -172,6 +174,7 @@ async function registerPluginsAndRoutes(
     connectorEncryptionKey: ctx.connectorEncryptionKey,
     connectorOAuthService: ctx.connectorOAuthService,
     memoryProvider: ctx.memoryProvider,
+    attachmentStorage: ctx.attachmentStorage,
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -277,6 +280,13 @@ export async function buildServer(
     createAttachmentStorageFromEnv(options.env, {
       nowMs: options.attachmentNowMs,
     });
+  const attachmentCleanupSweeper = new AttachmentCleanupSweeper({
+    repository: options.repository,
+    attachmentStorage,
+    orphanTtlMs: options.env.ATTACHMENT_ORPHAN_TTL_MS,
+    nowMs: options.attachmentNowMs,
+    logger: core.app.log,
+  });
   const orchestrator = createServerOrchestrator(options, {
     ...core,
     cloudSandboxManager,
@@ -289,6 +299,7 @@ export async function buildServer(
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.
   await orchestrator.start();
+  attachmentCleanupSweeper.start();
 
   const context: BotsServerContext = {
     ...core,
@@ -300,12 +311,14 @@ export async function buildServer(
     connectorOAuthService,
     memoryProvider,
     attachmentStorage,
+    attachmentCleanupSweeper,
   };
   await registerPluginsAndRoutes(core.app, context, options);
 
   core.app.addHook('onClose', async () => {
     core.approvalCoordinator.dispose();
     core.machineCallCoordinator.dispose();
+    await attachmentCleanupSweeper.stop();
     await cloudSandboxManager.dispose();
     await orchestrator.dispose();
     await options.repository.close();

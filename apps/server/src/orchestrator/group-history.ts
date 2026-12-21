@@ -1,4 +1,11 @@
-import { ChatMessageDtoSchema, type BotDto, type ChatMessageDto, type GroupDto } from '@bots/protocol';
+import {
+  ChatMessageDtoSchema,
+  type AttachmentDto,
+  type BotDto,
+  type ChatMessageDto,
+  type GroupDto,
+} from '@bots/protocol';
+import { formatAttachmentSize } from '../attachments/multimodal-prompt.js';
 import type { BotsRepository } from '../repositories/types.js';
 
 const GROUP_PROJECT_KEY = 'group-chat';
@@ -81,6 +88,18 @@ export function buildGroupSystemPromptAddon(
   ].join('\n');
 }
 
+function formatHistoryAttachments(
+  attachments: readonly AttachmentDto[] | undefined,
+): string {
+  if (!attachments || attachments.length === 0) {
+    return '';
+  }
+  const items = attachments.map(
+    (a) => `${a.filename} (${a.mimeType}, ${formatAttachmentSize(a.sizeBytes)})`,
+  );
+  return `[Attachments: ${items.join(', ')}]`;
+}
+
 export function buildGroupTurnPrompt(input: {
   members: readonly BotDto[];
   history: readonly ChatMessageDto[];
@@ -96,13 +115,16 @@ export function buildGroupTurnPrompt(input: {
       msg.role === 'user'
         ? 'User'
         : (nameById.get(msg.senderBotId ?? '') ?? 'Teammate');
-    return `[${speaker}]: ${msg.content}`;
+    const attSummary = formatHistoryAttachments(msg.attachments);
+    const body = [msg.content.trim(), attSummary].filter(Boolean).join(' ');
+    return `[${speaker}]: ${body}`;
   });
+  const latest = input.userContent.trim();
   return [
     'Recent group conversation (for shared context):',
     ...transcriptLines,
     '',
     'Respond to the latest user message above as yourself:',
-    input.userContent,
+    ...(latest.length > 0 ? [latest] : []),
   ].join('\n');
 }

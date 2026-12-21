@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessageDto, WsMethodMap } from '@bots/protocol';
-import { toAttachmentDto } from '../repositories/attachment-types.js';
+import {
+  toAttachmentDto,
+  type AttachmentRecord,
+} from '../repositories/attachment-types.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import {
   createInitialGroupRun,
@@ -44,10 +47,8 @@ import type {
 import { resolveSessionScope, type SessionScope } from './session-scope.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
 import {
-  DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE,
-  bindThreadTurnAttachments,
-  normalizeAttachmentIds,
-  prevalidatePendingAttachments,
+  bindTurnAttachments,
+  prepareTurnAttachments,
 } from './turn-attachments.js';
 import type { InferenceStreamEvent } from './types.js';
 import { ChatRunSweeper } from './zombie-sweeper.js';
@@ -174,18 +175,16 @@ export class SessionOrchestrator {
       throw new SessionNotFoundError(sessionId);
     }
 
-    if (scope.kind === 'group') {
-      return this.startGroupChatTurn(scope, input);
-    }
-
-    const maxPerMsg =
-      this.deps.attachmentMaxPerMessage ?? DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE;
-    const uniqueAttIds = normalizeAttachmentIds(input.attachmentIds, maxPerMsg);
-    await prevalidatePendingAttachments(
+    const { uniqueIds, pendingRecords } = await prepareTurnAttachments(
       this.deps.repository,
       userId,
-      uniqueAttIds,
+      input.attachmentIds,
+      this.deps.attachmentMaxPerMessage,
     );
+
+    if (scope.kind === 'group') {
+      return this.startGroupChatTurn(scope, input, uniqueIds, pendingRecords);
+    }
 
     const claimed = await this.claimRun(
       sessionId,
@@ -198,16 +197,14 @@ export class SessionOrchestrator {
     }
 
     const userMessageId = randomUUID();
-    const boundAttachments = await bindThreadTurnAttachments(
-      this.deps.repository,
-      {
-        runId: claimed.runId,
-        userId,
-        sessionId,
-        messageId: userMessageId,
-        attachmentIds: uniqueAttIds,
-      },
-    );
+    const boundAttachments = await bindTurnAttachments(this.deps.repository, {
+      runId: claimed.runId,
+      userId,
+      scopeType: 'thread',
+      sessionId,
+      messageId: userMessageId,
+      attachmentIds: uniqueIds,
+    });
 
     this.launchRun({
       runId: claimed.runId,
@@ -227,6 +224,8 @@ export class SessionOrchestrator {
   private async startGroupChatTurn(
     scope: Extract<SessionScope, { kind: 'group' }>,
     input: ChatSendInput,
+    uniqueAttIds: readonly string[],
+    pendingAttachments: readonly AttachmentRecord[],
   ): Promise<ChatSendResult> {
     const { sessionId, userId } = input;
     const prepared = await prepareGroupRelay({
@@ -234,6 +233,9 @@ export class SessionOrchestrator {
       group: scope.group,
       members: scope.members,
       userContent: input.content,
+      ...(pendingAttachments.length > 0
+        ? { attachments: pendingAttachments.map(toAttachmentDto) }
+        : {}),
       mentionBotIds: input.mentionBotIds,
       mentionAll: input.mentionAll,
       router: this.deps.groupResponderRouter,
@@ -244,26 +246,26 @@ export class SessionOrchestrator {
     }
 
     const claimed = await this.claimRun(
-      sessionId,
-      prepared.firstBot.id,
-      userId,
-      input.clientMessageId,
+      sessionId, prepared.firstBot.id, userId, input.clientMessageId,
     );
     if (claimed.deduplicated) {
       return claimed;
     }
-
+    const userMessageId = randomUUID();
+    const boundAttachments = await bindTurnAttachments(this.deps.repository, {
+      runId: claimed.runId,
+      userId,
+      scopeType: 'group',
+      sessionId,
+      messageId: userMessageId,
+      attachmentIds: uniqueAttIds,
+    });
     const buffer = this.runLog.begin(sessionId, claimed.runId);
     const run = createInitialGroupRun({
-      runId: claimed.runId,
-      sessionId,
-      userId,
-      group: scope.group,
-      members: scope.members,
-      firstBot: prepared.firstBot,
-      history: prepared.history,
-      userContent: input.content,
-      buffer,
+      runId: claimed.runId, sessionId, userId,
+      group: scope.group, members: scope.members, firstBot: prepared.firstBot,
+      history: prepared.history, userContent: input.content,
+      userMessageId, attachments: boundAttachments, buffer,
     });
     const done = executeGroupRelayRun({
       group: scope.group,

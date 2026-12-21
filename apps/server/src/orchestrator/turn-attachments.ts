@@ -36,9 +36,9 @@ export async function prevalidatePendingAttachments(
   repository: BotsRepository,
   userId: string,
   uniqueIds: readonly string[],
-): Promise<void> {
+): Promise<AttachmentRecord[]> {
   if (uniqueIds.length === 0) {
-    return;
+    return [];
   }
   const records = await repository.findAttachmentsByIdsForUser(
     userId,
@@ -54,6 +54,7 @@ export async function prevalidatePendingAttachments(
       );
     }
   }
+  return records;
 }
 
 /**
@@ -82,14 +83,36 @@ export async function bindAttachmentsOrThrow(
 }
 
 /**
- * Binds `attachmentIds` to a claimed 1v1 Thread run, failing the run record if
- * binding fails (e.g. due to a concurrent bind race).
+ * Normalizes and pre-validates `attachmentIds` before claiming a chat run.
  */
-export async function bindThreadTurnAttachments(
+export async function prepareTurnAttachments(
+  repository: BotsRepository,
+  userId: string,
+  attachmentIds: readonly string[] | undefined,
+  maxPerMessage = DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE,
+): Promise<{
+  readonly uniqueIds: string[];
+  readonly pendingRecords: AttachmentRecord[];
+}> {
+  const uniqueIds = normalizeAttachmentIds(attachmentIds, maxPerMessage);
+  const pendingRecords = await prevalidatePendingAttachments(
+    repository,
+    userId,
+    uniqueIds,
+  );
+  return { uniqueIds, pendingRecords };
+}
+
+/**
+ * Binds `attachmentIds` to a claimed Thread or Group run, failing the run
+ * record if binding fails (e.g. due to a concurrent bind race).
+ */
+export async function bindTurnAttachments(
   repository: BotsRepository,
   input: {
     runId: string;
     userId: string;
+    scopeType: AttachmentScopeType;
     sessionId: string;
     messageId: string;
     attachmentIds: readonly string[];
@@ -102,7 +125,7 @@ export async function bindThreadTurnAttachments(
     return await bindAttachmentsOrThrow(repository, {
       userId: input.userId,
       attachmentIds: input.attachmentIds,
-      scopeType: 'thread',
+      scopeType: input.scopeType,
       scopeId: input.sessionId,
       messageId: input.messageId,
     });

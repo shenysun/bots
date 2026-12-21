@@ -1,5 +1,6 @@
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import type { AttachmentDto, ChatMessageDto } from '@bots/protocol';
+import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
 import { toAttachmentDto } from '../repositories/attachment-types.js';
 import type { BotsRepository } from '../repositories/types.js';
 import { projectTranscriptToMessages } from '../transcript/projection.js';
@@ -31,15 +32,35 @@ export async function deliverSettledSessionMessages(
   if (scope.kind === 'group') {
     for (;;) {
       const runs = reader.runLog.get(sessionId)?.latest;
-      const messages = await loadGroupMessages(reader.repository, sessionId);
+      const [messages, attachmentRecords] = await Promise.all([
+        loadGroupMessages(reader.repository, sessionId),
+        reader.repository.listAttachmentsByScope('group', sessionId),
+      ]);
       if (reader.runLog.get(sessionId)?.latest !== runs) {
         continue;
       }
+      const attachmentsByMessageId = new Map<string, AttachmentDto[]>();
+      for (const rec of attachmentRecords) {
+        if (!rec.messageId) continue;
+        const list = attachmentsByMessageId.get(rec.messageId) ?? [];
+        list.push(toAttachmentDto(rec));
+        attachmentsByMessageId.set(rec.messageId, list);
+      }
+      const hydrated = messages.map((msg) => {
+        const cleanContent = stripAttachmentManifest(msg.content).cleanText;
+        const bound = attachmentsByMessageId.get(msg.id);
+        const { attachments: _stale, ...rest } = msg;
+        return {
+          ...rest,
+          content: cleanContent,
+          ...(bound && bound.length > 0 ? { attachments: bound } : {}),
+        };
+      });
       const tracked = reader.activeRunOf(sessionId);
       deliver(
         tracked?.groupBaselineCount !== undefined
-          ? messages.slice(0, tracked.groupBaselineCount)
-          : messages,
+          ? hydrated.slice(0, tracked.groupBaselineCount)
+          : hydrated,
       );
       return;
     }

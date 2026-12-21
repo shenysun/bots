@@ -378,6 +378,7 @@ function buildTurnRunnerInput(
     repository: deps.repository,
     registry: deps.registry,
     memoryProvider: deps.memoryProvider,
+    attachmentStorage: deps.attachmentStorage,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.executionTargetRouter?.broadcastStatus(run.userId);

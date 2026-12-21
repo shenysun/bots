@@ -15,6 +15,8 @@ import {
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
 import type { WebSocket } from 'ws';
+import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
+import type { AttachmentStorage } from '../attachments/types.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
@@ -70,6 +72,7 @@ export interface RequestDeps {
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
   readonly memoryProvider?: MemoryProvider;
+  readonly attachmentStorage?: AttachmentStorage;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -168,7 +171,10 @@ const handlers: Record<string, RequestHandler> = {
     }
   },
 
-  async 'groups.delete'(_, { conn, repository, registry, orchestrator, reply }) {
+  async 'groups.delete'(
+    _,
+    { conn, repository, registry, orchestrator, attachmentStorage, reply },
+  ) {
     const params = reply.params(
       GroupsDeleteParamsSchema,
       'Invalid groups.delete params',
@@ -191,6 +197,12 @@ const handlers: Record<string, RequestHandler> = {
       return;
     }
     await deleteGroupMessages(repository, params.groupId);
+    if (attachmentStorage) {
+      await purgeAttachmentsForScope('group', params.groupId, {
+        repository,
+        attachmentStorage,
+      });
+    }
     registry.broadcastToUser(conn.userId, 'groups.deleted', {
       groupId: params.groupId,
     });

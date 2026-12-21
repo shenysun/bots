@@ -1,6 +1,12 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import type { BotDto, ChatMessageDto, GroupDto } from '@bots/protocol';
+import type {
+  AttachmentDto,
+  BotDto,
+  ChatMessageDto,
+  GroupDto,
+} from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
+import { formatAttachmentSize } from '../attachments/multimodal-prompt.js';
 
 export const DEFAULT_GROUP_ROUTER_TIMEOUT_MS = 3_000;
 export const MAX_AUTO_GROUP_RESPONDERS = 2;
@@ -11,6 +17,7 @@ export interface GroupResponderRoutingInput {
   readonly members: readonly BotDto[];
   readonly recentMessages: readonly ChatMessageDto[];
   readonly userMessage: string;
+  readonly attachments?: readonly AttachmentDto[];
   readonly signal?: AbortSignal;
 }
 
@@ -101,6 +108,7 @@ export async function resolveGroupResponders(input: {
   members: readonly BotDto[];
   recentMessages: readonly ChatMessageDto[];
   userMessage: string;
+  attachments?: readonly AttachmentDto[];
   mentionBotIds?: readonly string[];
   mentionAll?: boolean;
   router?: GroupResponderRouter;
@@ -160,6 +168,9 @@ export async function resolveGroupResponders(input: {
         members,
         recentMessages: recentMessages.slice(-RECENT_CONTEXT_LIMIT),
         userMessage,
+        ...(input.attachments && input.attachments.length > 0
+          ? { attachments: input.attachments }
+          : {}),
         signal: controller.signal,
       }),
       timeoutPromise,
@@ -203,6 +214,18 @@ export function parseRouterBotIdsJson(rawText: string): string[] {
   }
 }
 
+function summarizeRouterAttachments(
+  attachments: readonly AttachmentDto[] | undefined,
+): string {
+  if (!attachments || attachments.length === 0) {
+    return '';
+  }
+  const items = attachments.map(
+    (a) => `${a.filename} (${a.mimeType}, ${formatAttachmentSize(a.sizeBytes)})`,
+  );
+  return `[Attachments: ${items.join(', ')}]`;
+}
+
 function buildRouterPrompt(input: GroupResponderRoutingInput): string {
   const memberLines = input.members.map(
     (bot) =>
@@ -218,8 +241,15 @@ function buildRouterPrompt(input: GroupResponderRoutingInput): string {
           : (memberNameById.get(msg.senderBotId ?? '') ?? 'Assistant');
       const snippet =
         msg.content.length > 240 ? `${msg.content.slice(0, 240)}…` : msg.content;
-      return `${speaker}: ${snippet}`;
+      const attSummary = summarizeRouterAttachments(msg.attachments);
+      const body = [snippet, attSummary].filter(Boolean).join(' ');
+      return `${speaker}: ${body}`;
     });
+
+  const latestAttSummary = summarizeRouterAttachments(input.attachments);
+  const latestBody = [input.userMessage, latestAttSummary]
+    .filter(Boolean)
+    .join(' ');
 
   return [
     `Group: "${input.group.name}"${input.group.description ? ` (${input.group.description})` : ''}`,
@@ -229,7 +259,7 @@ function buildRouterPrompt(input: GroupResponderRoutingInput): string {
       ? ['', 'Recent conversation:', ...historyLines]
       : []),
     '',
-    `Latest user message: ${input.userMessage}`,
+    `Latest user message: ${latestBody}`,
     '',
     'Choose the single best Bot id to answer. Only choose 2 Bot ids if the request clearly spans two distinct specialties. Respond ONLY with JSON: {"botIds":["<id>"]}.',
   ].join('\n');
