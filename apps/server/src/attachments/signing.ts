@@ -75,6 +75,21 @@ export function buildLocalSignedUrl(
   return `${base}/api/attachments/${encodeURIComponent(attachmentId)}?token=${encodeURIComponent(token)}`;
 }
 
+export function createLocalSignedDownloadUrl(input: {
+  publicBaseUrl: string;
+  signingSecret: string;
+  attachmentId: string;
+  expiresInSec: number;
+  nowMs: number;
+}): string {
+  const token = signAttachmentToken({
+    attachmentId: input.attachmentId,
+    expiresAtMs: input.nowMs + input.expiresInSec * 1000,
+    secret: input.signingSecret,
+  });
+  return buildLocalSignedUrl(input.publicBaseUrl, input.attachmentId, token);
+}
+
 export function buildContentDisposition(
   filename: string,
   dispositionType: 'inline' | 'attachment',

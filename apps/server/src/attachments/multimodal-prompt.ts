@@ -143,6 +143,9 @@ export async function buildMultimodalUserContent(
       expiresInSec: ttlSec,
       filename: record.filename,
       mimeType: record.mimeType,
+      forceDownload: !(
+        record.kind === 'image' && isSupportedVisionMime(record.mimeType)
+      ),
     });
 
     let note = '';

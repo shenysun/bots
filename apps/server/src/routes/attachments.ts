@@ -21,10 +21,11 @@ class AttachmentSizeLimitError extends Error {
     readonly kind: AttachmentKind,
     readonly maxBytes: number,
   ) {
+    const maxMiB = Math.round(maxBytes / (1024 * 1024));
     super(
       kind === 'image'
-        ? `Image exceeds maximum size of ${Math.round(maxBytes / (1024 * 1024))} MiB`
-        : `File exceeds maximum size of ${Math.round(maxBytes / (1024 * 1024))} MiB`,
+        ? `图片大小超过上限（最大 ${maxMiB} MiB）`
+        : `文件大小超过上限（最大 ${maxMiB} MiB）`,
     );
     this.name = 'AttachmentSizeLimitError';
   }
@@ -173,7 +174,6 @@ function applyDownloadSecurityHeaders(
   reply: FastifyReply,
   options: {
     filename: string;
-    mimeType: string;
     isSafeInline: boolean;
     cacheControl: string;
   },
@@ -363,7 +363,6 @@ export function registerAttachmentRoutes(
 
       applyDownloadSecurityHeaders(reply, {
         filename: record.filename,
-        mimeType: record.mimeType,
         isSafeInline,
         cacheControl,
       });

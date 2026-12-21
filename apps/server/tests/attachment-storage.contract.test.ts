@@ -309,5 +309,15 @@ describe('S3AttachmentStorage presigned URL disposition', () => {
     expect(url).toContain('X-Amz-Expires=900');
     expect(capturedDisposition).toContain('attachment');
     expect(capturedDisposition).toContain('evil.svg');
+
+    capturedDisposition = undefined;
+    await storage.getSignedUrl({
+      attachmentId: 'att-svg-2',
+      key: 'user-1/default.svg',
+      expiresInSec: 900,
+      filename: 'default.svg',
+      mimeType: 'image/svg+xml',
+    });
+    expect(capturedDisposition).toContain('attachment');
   });
 });

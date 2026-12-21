@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import { buildLocalSignedUrl, signAttachmentToken } from './signing.js';
+import { createLocalSignedDownloadUrl } from './signing.js';
 import {
   readBodyToBuffer,
   type AttachmentGetResult,
@@ -58,12 +58,12 @@ export class MemoryAttachmentStorage implements AttachmentStorage {
   }
 
   async getSignedUrl(options: AttachmentSignedUrlOptions): Promise<string> {
-    const expiresAtMs = this.nowMs() + options.expiresInSec * 1000;
-    const token = signAttachmentToken({
+    return createLocalSignedDownloadUrl({
+      publicBaseUrl: this.publicBaseUrl,
+      signingSecret: this.signingSecret,
       attachmentId: options.attachmentId,
-      expiresAtMs,
-      secret: this.signingSecret,
+      expiresInSec: options.expiresInSec,
+      nowMs: this.nowMs(),
     });
-    return buildLocalSignedUrl(this.publicBaseUrl, options.attachmentId, token);
   }
 }

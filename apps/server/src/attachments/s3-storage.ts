@@ -178,7 +178,7 @@ export class S3AttachmentStorage implements AttachmentStorage {
     const disposition = options.filename
       ? buildContentDisposition(
           options.filename,
-          options.forceDownload ? 'attachment' : 'inline',
+          options.forceDownload === false ? 'inline' : 'attachment',
         )
       : undefined;
     const command = new GetObjectCommand({

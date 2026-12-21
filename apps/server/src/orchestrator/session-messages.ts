@@ -1,7 +1,10 @@
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import type { AttachmentDto, ChatMessageDto } from '@bots/protocol';
 import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
-import { toAttachmentDto } from '../repositories/attachment-types.js';
+import {
+  toAttachmentDto,
+  type AttachmentRecord,
+} from '../repositories/attachment-types.js';
 import type { BotsRepository } from '../repositories/types.js';
 import { projectTranscriptToMessages } from '../transcript/projection.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
@@ -17,6 +20,24 @@ export interface SettledMessageReader {
   readonly activeRunOf: (
     sessionId: string,
   ) => { readonly run: ActiveRun; readonly groupBaselineCount?: number } | undefined;
+}
+
+function indexAttachments(records: readonly AttachmentRecord[]): {
+  attachmentsById: Map<string, AttachmentDto>;
+  attachmentsByMessageId: Map<string, AttachmentDto[]>;
+} {
+  const attachmentsById = new Map<string, AttachmentDto>();
+  const attachmentsByMessageId = new Map<string, AttachmentDto[]>();
+  for (const rec of records) {
+    const dto = toAttachmentDto(rec);
+    attachmentsById.set(rec.id, dto);
+    if (rec.messageId) {
+      const list = attachmentsByMessageId.get(rec.messageId) ?? [];
+      list.push(dto);
+      attachmentsByMessageId.set(rec.messageId, list);
+    }
+  }
+  return { attachmentsById, attachmentsByMessageId };
 }
 
 /**
@@ -39,13 +60,7 @@ export async function deliverSettledSessionMessages(
       if (reader.runLog.get(sessionId)?.latest !== runs) {
         continue;
       }
-      const attachmentsByMessageId = new Map<string, AttachmentDto[]>();
-      for (const rec of attachmentRecords) {
-        if (!rec.messageId) continue;
-        const list = attachmentsByMessageId.get(rec.messageId) ?? [];
-        list.push(toAttachmentDto(rec));
-        attachmentsByMessageId.set(rec.messageId, list);
-      }
+      const { attachmentsByMessageId } = indexAttachments(attachmentRecords);
       const hydrated = messages.map((msg) => {
         const cleanContent = stripAttachmentManifest(msg.content).cleanText;
         const bound = attachmentsByMessageId.get(msg.id);
@@ -85,17 +100,8 @@ export async function deliverSettledSessionMessages(
       entries !== null && run !== undefined && isOpenedRun(run)
         ? entries.slice(0, run.baselineEntryCount)
         : entries;
-    const attachmentsById = new Map<string, AttachmentDto>();
-    const attachmentsByMessageId = new Map<string, AttachmentDto[]>();
-    for (const rec of attachmentRecords) {
-      const dto = toAttachmentDto(rec);
-      attachmentsById.set(rec.id, dto);
-      if (rec.messageId) {
-        const list = attachmentsByMessageId.get(rec.messageId) ?? [];
-        list.push(dto);
-        attachmentsByMessageId.set(rec.messageId, list);
-      }
-    }
+    const { attachmentsById, attachmentsByMessageId } =
+      indexAttachments(attachmentRecords);
     deliver(
       settled
         ? projectTranscriptToMessages(settled, {

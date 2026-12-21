@@ -16,7 +16,7 @@ export function normalizeAttachmentIds(
   }
   if (attachmentIds.length > maxPerMessage) {
     throw new InvalidAttachmentError(
-      `Too many attachments: maximum ${maxPerMessage} per message`,
+      `单条消息最多支持 ${maxPerMessage} 个附件`,
     );
   }
   return [...new Set(attachmentIds)];
