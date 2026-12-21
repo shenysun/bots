@@ -3,6 +3,7 @@ import { extname } from 'node:path';
 import { PassThrough, Readable, Transform } from 'node:stream';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { AttachmentKind } from '@bots/protocol';
+import { SUPPORTED_VISION_IMAGE_MIMES } from '../attachments/multimodal-prompt.js';
 import {
   buildContentDisposition,
   verifyAttachmentToken,
@@ -14,13 +15,6 @@ import {
   type BotsRepository,
 } from '../repositories/types.js';
 import { resolveSession, sendHttpError } from './auth.js';
-
-const SAFE_INLINE_IMAGE_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-]);
 
 class AttachmentSizeLimitError extends Error {
   constructor(
@@ -99,7 +93,7 @@ function classifyUpload(
     declared === 'application/octet-stream'
       ? (sniffRasterImageMime(headBytes) ?? declared)
       : declared;
-  const kind: AttachmentKind = SAFE_INLINE_IMAGE_MIMES.has(effectiveMime)
+  const kind: AttachmentKind = SUPPORTED_VISION_IMAGE_MIMES.has(effectiveMime)
     ? 'image'
     : 'file';
   return { mimeType: effectiveMime, kind };
@@ -361,7 +355,8 @@ export function registerAttachmentRoutes(
       }
 
       const isSafeInline =
-        record.kind === 'image' && SAFE_INLINE_IMAGE_MIMES.has(record.mimeType);
+        record.kind === 'image' &&
+        SUPPORTED_VISION_IMAGE_MIMES.has(record.mimeType);
       const cacheControl = signedToken
         ? 'private, no-store'
         : 'private, max-age=3600';
@@ -372,18 +367,6 @@ export function registerAttachmentRoutes(
         isSafeInline,
         cacheControl,
       });
-
-      if (attachmentStorage.driver === 's3') {
-        const signedUrl = await attachmentStorage.getSignedUrl({
-          attachmentId: record.id,
-          key: record.storageKey,
-          expiresInSec: env.ATTACHMENT_SIGNED_URL_TTL_SEC,
-          filename: record.filename,
-          mimeType: record.mimeType,
-          forceDownload: !isSafeInline,
-        });
-        return reply.redirect(signedUrl, 302);
-      }
 
       const stored = await attachmentStorage.getObject(record.storageKey);
       if (!stored) {

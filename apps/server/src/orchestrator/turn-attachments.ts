@@ -19,13 +19,7 @@ export function normalizeAttachmentIds(
       `Too many attachments: maximum ${maxPerMessage} per message`,
     );
   }
-  const uniqueIds = [...new Set(attachmentIds)];
-  if (uniqueIds.length > maxPerMessage) {
-    throw new InvalidAttachmentError(
-      `Too many attachments: maximum ${maxPerMessage} per message`,
-    );
-  }
-  return uniqueIds;
+  return [...new Set(attachmentIds)];
 }
 
 /**

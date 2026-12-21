@@ -568,4 +568,91 @@ describe('Primary Seam: 1v1 Thread Multimodal Chat & Base64-Free SessionStore', 
     expect(interrupted.some((e) => e.type === 'user')).toBe(false);
     expect(interrupted.some((e) => e.type === 'assistant')).toBe(true);
   });
+
+  it('deduplicates idempotent clientMessageId retries with attachmentIds without throwing InvalidAttachmentError', async () => {
+    const { baseUrl, wsUrl, repository, runner } = await startServer();
+    const client = await registerClient(baseUrl, wsUrl, 'retry@example.com');
+    const botId = client.getState().bots[0]!.id;
+    const userId = client.getState().user!.id;
+
+    const pngBytes = await createValidPng(32, 32);
+    const att = await client.uploadAttachment(
+      new Blob([new Uint8Array(pngBytes)], { type: 'image/png' }),
+      { filename: 'retry.png' },
+    );
+
+    const clientMessageId = `retry-msg-${randomUUID()}`;
+    await client.sendMessage(botId, '幂等重试测试', {
+      attachmentIds: [att.id],
+      clientMessageId,
+    });
+    await waitFor(() => runner.requests.length >= 1);
+
+    const originalRun = await repository.findChatRunByClientMessageId(
+      botId,
+      clientMessageId,
+    );
+    expect(originalRun).not.toBeNull();
+
+    // Retry via WS client with the exact same clientMessageId and already-bound attachmentIds
+    await expect(
+      client.sendMessage(botId, '幂等重试测试', {
+        attachmentIds: [att.id],
+        clientMessageId,
+      }),
+    ).resolves.toBeUndefined();
+
+    // Orchestrator directly returns deduplicated: true with the original runId
+    const dedup = await serverCtx!.orchestrator.startChatTurn({
+      sessionId: botId,
+      userId,
+      content: '幂等重试测试',
+      attachmentIds: [att.id],
+      clientMessageId,
+    });
+    expect(dedup).toEqual({
+      runId: originalRun!.id,
+      sessionId: botId,
+      deduplicated: true,
+    });
+    expect(runner.requests).toHaveLength(1);
+  });
+
+  it('resizes small-byte-size images exceeding 2048px vision dimensions while preserving the original in storage', async () => {
+    const { baseUrl, wsUrl, runner } = await startServer();
+    const client = await registerClient(baseUrl, wsUrl, 'dim@example.com');
+    const botId = client.getState().bots[0]!.id;
+
+    // Solid-color 3000x1500 PNG is tiny in bytes (<< 5 MiB) but exceeds 2048px dimension limit
+    const widePng = await createValidPng(3000, 1500);
+    expect(widePng.byteLength).toBeLessThan(5 * 1024 * 1024);
+
+    const wideAtt = await client.uploadAttachment(
+      new Blob([new Uint8Array(widePng)], { type: 'image/png' }),
+      { filename: 'wide-canvas.png' },
+    );
+
+    await client.sendMessage(botId, '检查超宽图', {
+      attachmentIds: [wideAtt.id],
+    });
+    await waitFor(() => runner.requests.length >= 1);
+
+    const imageBlocks = (runner.requests[0]!.userContentBlocks ?? []).filter(
+      (b) => b.type === 'image',
+    );
+    expect(imageBlocks).toHaveLength(1);
+    const sentBytes = Buffer.from(imageBlocks[0]!.source.data, 'base64');
+    const sentMeta = await sharp(sentBytes).metadata();
+    expect(sentMeta.width).toBeLessThanOrEqual(2048);
+    expect(sentMeta.height).toBeLessThanOrEqual(2048);
+    expect(sentMeta.width).toBe(2048);
+    expect(sentMeta.height).toBe(1024);
+
+    // Original in storage remains untouched at 3000x1500
+    const downloadedOriginal = await client.fetchAttachmentBlob(wideAtt.url);
+    const originalBuf = Buffer.from(
+      await downloadedOriginal.blob.arrayBuffer(),
+    );
+    expect(originalBuf.equals(widePng)).toBe(true);
+  });
 });

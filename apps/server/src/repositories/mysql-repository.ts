@@ -457,6 +457,7 @@ export class MySqlBotsRepository implements BotsRepository {
 
   claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> { return this.chatRuns.claimChatRun(input); }
   findChatRunById(runId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findChatRunById(runId); }
+  findChatRunByClientMessageId(sessionId: string, clientMessageId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findChatRunByClientMessageId(sessionId, clientMessageId); }
   findRunningChatRunBySessionId(sessionId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findRunningChatRunBySessionId(sessionId); }
   finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> { return this.chatRuns.finishChatRun(runId, input); }
   touchChatRunHeartbeats(runIds: readonly string[], heartbeatAt: Date): Promise<void> { return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt); }
@@ -466,7 +467,6 @@ export class MySqlBotsRepository implements BotsRepository {
   findAttachmentById(id: string): Promise<AttachmentRecord | null> { return this.attachments.findAttachmentById(id); }
   findAttachmentsByIdsForUser(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> { return this.attachments.findAttachmentsByIdsForUser(userId, ids); }
   bindAttachmentsToMessage(input: BindAttachmentsInput): Promise<AttachmentRecord[]> { return this.attachments.bindAttachmentsToMessage(input); }
-  listAttachmentsByMessageIds(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> { return this.attachments.listAttachmentsByMessageIds(userId, ids); }
   listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> { return this.attachments.listAttachmentsByScope(scopeType, scopeId); }
   listExpiredPendingAttachments(olderThan: Date, limit?: number): Promise<AttachmentRecord[]> { return this.attachments.listExpiredPendingAttachments(olderThan, limit); }
   deleteAttachmentsByIds(ids: readonly string[]): Promise<number> { return this.attachments.deleteAttachmentsByIds(ids); }

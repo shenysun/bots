@@ -150,7 +150,7 @@ export const ChatSendParamsSchema = z
   .object({
     sessionId: z.string().min(1),
     content: z.string().trim().max(32_000),
-    attachmentIds: z.array(z.string().trim().min(1)).max(10).optional(),
+    attachmentIds: z.array(z.string().trim().min(1)).max(100).optional(),
     clientMessageId: z.string().trim().min(1).max(128).optional(),
     mentionBotIds: z.array(z.string().trim().min(1)).max(20).optional(),
     mentionAll: z.boolean().optional(),

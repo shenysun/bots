@@ -109,7 +109,7 @@ export class S3AttachmentStorage implements AttachmentStorage {
   }
 
   async putObject(input: AttachmentPutInput): Promise<{ sizeBytes: number }> {
-    // Buffer streams when contentLength is unknown so S3/OSS/R2/MinIO always receive ContentLength.
+    // shortcut: omitting contentLength buffers up to maxFileBytes in Node RAM, upgrade to @aws-sdk/lib-storage Upload when maxFileBytes grows beyond ~50 MiB or upload concurrency is high.
     const body =
       input.contentLength !== undefined && input.body instanceof Readable
         ? input.body

@@ -61,6 +61,10 @@ export interface ChatRunStore {
    */
   claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult>;
   findChatRunById(runId: string): Promise<ChatRunRecord | null>;
+  findChatRunByClientMessageId(
+    sessionId: string,
+    clientMessageId: string,
+  ): Promise<ChatRunRecord | null>;
   findRunningChatRunBySessionId(
     sessionId: string,
   ): Promise<ChatRunRecord | null>;
@@ -239,6 +243,23 @@ export class MySqlChatRunStore implements ChatRunStore {
     return rows[0] ? toChatRunRecord(rows[0]) : null;
   }
 
+  async findChatRunByClientMessageId(
+    sessionId: string,
+    clientMessageId: string,
+  ): Promise<ChatRunRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(botsChatRuns)
+      .where(
+        and(
+          eq(botsChatRuns.sessionId, sessionId),
+          eq(botsChatRuns.clientMessageId, clientMessageId),
+        ),
+      )
+      .limit(1);
+    return rows[0] ? toChatRunRecord(rows[0]) : null;
+  }
+
   async findRunningChatRunBySessionId(
     sessionId: string,
   ): Promise<ChatRunRecord | null> {
@@ -363,6 +384,21 @@ export class InMemoryChatRunStore implements ChatRunStore {
   async findChatRunById(runId: string): Promise<ChatRunRecord | null> {
     const record = this.recordsById.get(runId);
     return record ? { ...record } : null;
+  }
+
+  async findChatRunByClientMessageId(
+    sessionId: string,
+    clientMessageId: string,
+  ): Promise<ChatRunRecord | null> {
+    for (const record of this.recordsById.values()) {
+      if (
+        record.sessionId === sessionId &&
+        record.clientMessageId === clientMessageId
+      ) {
+        return { ...record };
+      }
+    }
+    return null;
   }
 
   async findRunningChatRunBySessionId(

@@ -6,7 +6,7 @@ import type {
   GroupDto,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
-import { formatAttachmentSize } from '../attachments/multimodal-prompt.js';
+import { formatAttachmentsSummary } from '../attachments/multimodal-prompt.js';
 
 export const DEFAULT_GROUP_ROUTER_TIMEOUT_MS = 3_000;
 export const MAX_AUTO_GROUP_RESPONDERS = 2;
@@ -214,18 +214,6 @@ export function parseRouterBotIdsJson(rawText: string): string[] {
   }
 }
 
-function summarizeRouterAttachments(
-  attachments: readonly AttachmentDto[] | undefined,
-): string {
-  if (!attachments || attachments.length === 0) {
-    return '';
-  }
-  const items = attachments.map(
-    (a) => `${a.filename} (${a.mimeType}, ${formatAttachmentSize(a.sizeBytes)})`,
-  );
-  return `[Attachments: ${items.join(', ')}]`;
-}
-
 function buildRouterPrompt(input: GroupResponderRoutingInput): string {
   const memberLines = input.members.map(
     (bot) =>
@@ -241,12 +229,12 @@ function buildRouterPrompt(input: GroupResponderRoutingInput): string {
           : (memberNameById.get(msg.senderBotId ?? '') ?? 'Assistant');
       const snippet =
         msg.content.length > 240 ? `${msg.content.slice(0, 240)}…` : msg.content;
-      const attSummary = summarizeRouterAttachments(msg.attachments);
+      const attSummary = formatAttachmentsSummary(msg.attachments);
       const body = [snippet, attSummary].filter(Boolean).join(' ');
       return `${speaker}: ${body}`;
     });
 
-  const latestAttSummary = summarizeRouterAttachments(input.attachments);
+  const latestAttSummary = formatAttachmentsSummary(input.attachments);
   const latestBody = [input.userMessage, latestAttSummary]
     .filter(Boolean)
     .join(' ');

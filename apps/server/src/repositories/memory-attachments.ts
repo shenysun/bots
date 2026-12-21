@@ -96,27 +96,6 @@ export class InMemoryAttachmentStore implements AttachmentStore {
     return updated;
   }
 
-  async listAttachmentsByMessageIds(
-    userId: string,
-    messageIds: readonly string[],
-  ): Promise<AttachmentRecord[]> {
-    if (messageIds.length === 0) {
-      return [];
-    }
-    const idSet = new Set(messageIds);
-    const results: AttachmentRecord[] = [];
-    for (const record of this.recordsById.values()) {
-      if (
-        record.userId === userId &&
-        record.messageId !== null &&
-        idSet.has(record.messageId)
-      ) {
-        results.push({ ...record });
-      }
-    }
-    return results.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  }
-
   async listAttachmentsByScope(
     scopeType: AttachmentScopeType,
     scopeId: string,

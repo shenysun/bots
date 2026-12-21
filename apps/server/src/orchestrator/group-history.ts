@@ -1,11 +1,10 @@
 import {
   ChatMessageDtoSchema,
-  type AttachmentDto,
   type BotDto,
   type ChatMessageDto,
   type GroupDto,
 } from '@bots/protocol';
-import { formatAttachmentSize } from '../attachments/multimodal-prompt.js';
+import { formatAttachmentsSummary } from '../attachments/multimodal-prompt.js';
 import type { BotsRepository } from '../repositories/types.js';
 
 const GROUP_PROJECT_KEY = 'group-chat';
@@ -88,18 +87,6 @@ export function buildGroupSystemPromptAddon(
   ].join('\n');
 }
 
-function formatHistoryAttachments(
-  attachments: readonly AttachmentDto[] | undefined,
-): string {
-  if (!attachments || attachments.length === 0) {
-    return '';
-  }
-  const items = attachments.map(
-    (a) => `${a.filename} (${a.mimeType}, ${formatAttachmentSize(a.sizeBytes)})`,
-  );
-  return `[Attachments: ${items.join(', ')}]`;
-}
-
 export function buildGroupTurnPrompt(input: {
   members: readonly BotDto[];
   history: readonly ChatMessageDto[];
@@ -115,7 +102,7 @@ export function buildGroupTurnPrompt(input: {
       msg.role === 'user'
         ? 'User'
         : (nameById.get(msg.senderBotId ?? '') ?? 'Teammate');
-    const attSummary = formatHistoryAttachments(msg.attachments);
+    const attSummary = formatAttachmentsSummary(msg.attachments);
     const body = [msg.content.trim(), attSummary].filter(Boolean).join(' ');
     return `[${speaker}]: ${body}`;
   });

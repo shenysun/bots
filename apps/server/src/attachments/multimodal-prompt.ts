@@ -1,3 +1,4 @@
+import type { AttachmentDto } from '@bots/protocol';
 import sharp from 'sharp';
 import type { AttachmentRecord } from '../repositories/attachment-types.js';
 import type { ImageMediaType, UserContentBlock } from '../orchestrator/types.js';
@@ -5,13 +6,15 @@ import { readBodyToBuffer, type AttachmentStorage } from './types.js';
 
 export const DEFAULT_MODEL_VISION_MAX_BYTES = 5 * 1024 * 1024;
 export const DEFAULT_SIGNED_URL_TTL_SEC = 3600;
+const MAX_VISION_DIMENSION = 2048;
 
-const SUPPORTED_VISION_MIMES = new Set<ImageMediaType>([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-]);
+export const SUPPORTED_VISION_IMAGE_MIMES: ReadonlySet<string> =
+  new Set<ImageMediaType>([
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+  ]);
 
 const MANIFEST_BLOCK_RE =
   /<bots_attachments\s+ids="([^"]*)">[\s\S]*?<\/bots_attachments>/g;
@@ -50,8 +53,22 @@ export function formatAttachmentSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+export function formatAttachmentsSummary(
+  attachments:
+    | readonly Pick<AttachmentDto, 'filename' | 'mimeType' | 'sizeBytes'>[]
+    | undefined,
+): string {
+  if (!attachments || attachments.length === 0) {
+    return '';
+  }
+  const items = attachments.map(
+    (a) => `${a.filename} (${a.mimeType}, ${formatAttachmentSize(a.sizeBytes)})`,
+  );
+  return `[Attachments: ${items.join(', ')}]`;
+}
+
 function isSupportedVisionMime(mime: string): mime is ImageMediaType {
-  return SUPPORTED_VISION_MIMES.has(mime as ImageMediaType);
+  return SUPPORTED_VISION_IMAGE_MIMES.has(mime);
 }
 
 async function prepareImageForVision(
@@ -64,11 +81,14 @@ async function prepareImageForVision(
     if (!metadata.format || !metadata.width || !metadata.height) {
       return null;
     }
-    if (rawBytes.byteLength <= maxVisionBytes) {
+    const withinDimensions =
+      metadata.width <= MAX_VISION_DIMENSION &&
+      metadata.height <= MAX_VISION_DIMENSION;
+    if (rawBytes.byteLength <= maxVisionBytes && withinDimensions) {
       return { data: rawBytes, mediaType: mimeType };
     }
     const attempts: ReadonlyArray<{ maxDim: number; quality: number }> = [
-      { maxDim: 2048, quality: 82 },
+      { maxDim: MAX_VISION_DIMENSION, quality: 82 },
       { maxDim: 1600, quality: 72 },
       { maxDim: 1280, quality: 60 },
       { maxDim: 1024, quality: 48 },

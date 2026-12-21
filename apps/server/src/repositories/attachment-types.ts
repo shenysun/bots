@@ -64,10 +64,6 @@ export interface AttachmentStore {
   bindAttachmentsToMessage(
     input: BindAttachmentsInput,
   ): Promise<AttachmentRecord[]>;
-  listAttachmentsByMessageIds(
-    userId: string,
-    messageIds: readonly string[],
-  ): Promise<AttachmentRecord[]>;
   listAttachmentsByScope(
     scopeType: AttachmentScopeType,
     scopeId: string,

@@ -354,7 +354,7 @@ describe('Primary Seam: Attachment HTTP Streaming Upload, Auth & Signed Download
     expect(expiredRes.status).toBe(401);
   });
 
-  it('redirects GET /api/attachments/:id to presigned URL when using S3AttachmentStorage', async () => {
+  it('streams GET /api/attachments/:id directly with security headers (CORS-safe) while getSignedUrl returns presigned S3 URL', async () => {
     const objects = new Map<string, Buffer>();
     const fakeClient: S3ClientLike = {
       async send(command: unknown): Promise<unknown> {
@@ -388,7 +388,7 @@ describe('Primary Seam: Attachment HTTP Streaming Upload, Auth & Signed Download
         `https://s3.example.test/${cmd.input.Bucket}/${cmd.input.Key}?X-Amz-Expires=${opts?.expiresIn ?? 3600}`,
     });
 
-    const { baseUrl, wsUrl } = await startServer({
+    const { baseUrl, wsUrl, ctx } = await startServer({
       attachmentStorage: s3Storage,
     });
 
@@ -401,30 +401,48 @@ describe('Primary Seam: Attachment HTTP Streaming Upload, Auth & Signed Download
     cleanupClients.push(client);
     await client.devQuickLogin();
 
+    const htmlPayload = '<html><script>x</script></html>';
     const uploaded = await client.uploadAttachment(
-      new Blob([Buffer.from('<html><script>x</script></html>')], {
+      new Blob([Buffer.from(htmlPayload)], {
         type: 'text/html',
       }),
       { filename: 'page.html' },
     );
     expect(objects.size).toBe(1);
 
-    // Raw fetch with redirect: 'manual' to inspect 302 and security headers
+    // Raw fetch with redirect: 'manual' confirms 200 direct stream (no 302 CORS redirect) + security headers
+    const loginRes = (await fetch(`${baseUrl}/api/auth/dev-login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }).then((r) => r.json())) as { sessionToken: string };
     const rawRes = await fetch(`${baseUrl}${uploaded.url}`, {
-      headers: {
-        authorization: `Bearer ${await (
-          await fetch(`${baseUrl}/api/auth/dev-login`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: '{}',
-          }).then((r) => r.json() as Promise<{ sessionToken: string }>)
-        ).sessionToken}`,
-      },
+      headers: { authorization: `Bearer ${loginRes.sessionToken}` },
       redirect: 'manual',
     });
-    expect(rawRes.status).toBe(302);
-    expect(rawRes.headers.get('location')).toContain('https://s3.example.test/bots-prod-bucket/');
+    expect(rawRes.status).toBe(200);
+    expect(rawRes.headers.get('location')).toBeNull();
     expect(rawRes.headers.get('x-content-type-options')).toBe('nosniff');
     expect(rawRes.headers.get('content-disposition')).toContain('attachment');
+    expect(await rawRes.text()).toBe(htmlPayload);
+
+    // Client bridge fetch succeeds directly against same-origin API
+    const downloaded = await client.fetchAttachmentBlob(uploaded.url);
+    expect(await downloaded.blob.text()).toBe(htmlPayload);
+    expect(downloaded.contentDisposition).toContain('attachment');
+
+    // Agent/Execution Target signed download URL still returns the S3 Presigned GET URL
+    const record = await ctx.repository.findAttachmentById(uploaded.id);
+    expect(record).not.toBeNull();
+    const presigned = await s3Storage.getSignedUrl({
+      attachmentId: record!.id,
+      key: record!.storageKey,
+      expiresInSec: 600,
+      filename: record!.filename,
+      mimeType: record!.mimeType,
+      forceDownload: true,
+    });
+    expect(presigned).toContain('https://s3.example.test/bots-prod-bucket/');
+    expect(presigned).toContain('X-Amz-Expires=600');
   });
 });

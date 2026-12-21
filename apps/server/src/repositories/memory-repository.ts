@@ -546,6 +546,13 @@ export class InMemoryBotsRepository implements BotsRepository {
     return this.chatRuns.findChatRunById(runId);
   }
 
+  findChatRunByClientMessageId(
+    sessionId: string,
+    clientMessageId: string,
+  ): Promise<ChatRunRecord | null> {
+    return this.chatRuns.findChatRunByClientMessageId(sessionId, clientMessageId);
+  }
+
   findRunningChatRunBySessionId(
     sessionId: string,
   ): Promise<ChatRunRecord | null> {
@@ -578,9 +585,6 @@ export class InMemoryBotsRepository implements BotsRepository {
   }
   bindAttachmentsToMessage(input: BindAttachmentsInput): Promise<AttachmentRecord[]> {
     return this.attachments.bindAttachmentsToMessage(input);
-  }
-  listAttachmentsByMessageIds(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> {
-    return this.attachments.listAttachmentsByMessageIds(userId, ids);
   }
   listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> {
     return this.attachments.listAttachmentsByScope(scopeType, scopeId);

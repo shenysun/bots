@@ -175,26 +175,24 @@ export class SessionOrchestrator {
       throw new SessionNotFoundError(sessionId);
     }
 
+    if (input.clientMessageId) {
+      const existing = await this.deps.repository.findChatRunByClientMessageId(
+        sessionId,
+        input.clientMessageId,
+      );
+      if (existing) return { runId: existing.id, sessionId, deduplicated: true };
+    }
+
     const { uniqueIds, pendingRecords } = await prepareTurnAttachments(
-      this.deps.repository,
-      userId,
-      input.attachmentIds,
-      this.deps.attachmentMaxPerMessage,
+      this.deps.repository, userId, input.attachmentIds, this.deps.attachmentMaxPerMessage,
     );
 
     if (scope.kind === 'group') {
       return this.startGroupChatTurn(scope, input, uniqueIds, pendingRecords);
     }
 
-    const claimed = await this.claimRun(
-      sessionId,
-      scope.bot.id,
-      userId,
-      input.clientMessageId,
-    );
-    if (claimed.deduplicated) {
-      return claimed;
-    }
+    const claimed = await this.claimRun(sessionId, scope.bot.id, userId, input.clientMessageId);
+    if (claimed.deduplicated) return claimed;
 
     const userMessageId = randomUUID();
     const boundAttachments = await bindTurnAttachments(this.deps.repository, {
@@ -450,21 +448,11 @@ export class SessionOrchestrator {
         onEvent: (streamed, event) => this.publishRunEvent(streamed, event),
       });
       if (result.kind === 'completed') {
-        await settleCompletedRun(
-          host,
-          result.run,
-          result.message,
-          result.mutatedBotIds,
-        );
+        await settleCompletedRun(host, result.run, result.message, result.mutatedBotIds);
       } else if (result.kind === 'cancelled') {
         await settleCancelledRun(host, result.run);
       } else {
-        await settleFailedRun(
-          host,
-          result.run,
-          result.error,
-          result.mutatedBotIds,
-        );
+        await settleFailedRun(host, result.run, result.error, result.mutatedBotIds);
       }
     } catch (err) {
       await settleFailedRun(host, run, err, new Set());

@@ -32,6 +32,13 @@ function mapRow(row: typeof botsAttachments.$inferSelect): AttachmentRecord {
   };
 }
 
+class AttachmentBindError extends Error {
+  constructor() {
+    super('One or more attachments are unavailable or already bound');
+    this.name = 'AttachmentBindError';
+  }
+}
+
 export class MysqlAttachmentStore implements AttachmentStore {
   constructor(private readonly db: MySql2Database) {}
 
@@ -101,75 +108,70 @@ export class MysqlAttachmentStore implements AttachmentStore {
     if (uniqueIds.length === 0) {
       return [];
     }
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(botsAttachments)
-        .where(
-          and(
-            eq(botsAttachments.userId, input.userId),
-            inArray(botsAttachments.id, uniqueIds),
-          ),
-        );
-      if (rows.length !== uniqueIds.length) {
-        return [];
-      }
-      for (const row of rows) {
-        const alreadyBoundHere =
-          row.status === 'bound' &&
-          row.scopeType === input.scopeType &&
-          row.scopeId === input.scopeId &&
-          row.messageId === input.messageId;
-        if (row.status !== 'pending' && !alreadyBoundHere) {
+    try {
+      return await this.db.transaction(async (tx) => {
+        const rows = await tx
+          .select()
+          .from(botsAttachments)
+          .where(
+            and(
+              eq(botsAttachments.userId, input.userId),
+              inArray(botsAttachments.id, uniqueIds),
+            ),
+          );
+        if (rows.length !== uniqueIds.length) {
           return [];
         }
+        for (const row of rows) {
+          const alreadyBoundHere =
+            row.status === 'bound' &&
+            row.scopeType === input.scopeType &&
+            row.scopeId === input.scopeId &&
+            row.messageId === input.messageId;
+          if (row.status !== 'pending' && !alreadyBoundHere) {
+            return [];
+          }
+        }
+        const boundAt = input.boundAt ?? new Date();
+        const pendingIds = rows
+          .filter((r) => r.status === 'pending')
+          .map((r) => r.id);
+        if (pendingIds.length > 0) {
+          const [updateResult] = await tx
+            .update(botsAttachments)
+            .set({
+              scopeType: input.scopeType,
+              scopeId: input.scopeId,
+              messageId: input.messageId,
+              status: 'bound',
+              boundAt,
+            })
+            .where(
+              and(
+                eq(botsAttachments.userId, input.userId),
+                eq(botsAttachments.status, 'pending'),
+                inArray(botsAttachments.id, pendingIds),
+              ),
+            );
+          if (updateResult.affectedRows !== pendingIds.length) {
+            throw new AttachmentBindError();
+          }
+        }
+        const updated = await tx
+          .select()
+          .from(botsAttachments)
+          .where(inArray(botsAttachments.id, uniqueIds));
+        const byId = new Map(updated.map((r) => [r.id, mapRow(r)]));
+        return uniqueIds
+          .map((id) => byId.get(id))
+          .filter((r): r is AttachmentRecord => r !== undefined);
+      });
+    } catch (err) {
+      if (err instanceof AttachmentBindError) {
+        return [];
       }
-      const boundAt = input.boundAt ?? new Date();
-      const pendingIds = rows
-        .filter((r) => r.status === 'pending')
-        .map((r) => r.id);
-      if (pendingIds.length > 0) {
-        await tx
-          .update(botsAttachments)
-          .set({
-            scopeType: input.scopeType,
-            scopeId: input.scopeId,
-            messageId: input.messageId,
-            status: 'bound',
-            boundAt,
-          })
-          .where(inArray(botsAttachments.id, pendingIds));
-      }
-      const updated = await tx
-        .select()
-        .from(botsAttachments)
-        .where(inArray(botsAttachments.id, uniqueIds));
-      const byId = new Map(updated.map((r) => [r.id, mapRow(r)]));
-      return uniqueIds
-        .map((id) => byId.get(id))
-        .filter((r): r is AttachmentRecord => r !== undefined);
-    });
-  }
-
-  async listAttachmentsByMessageIds(
-    userId: string,
-    messageIds: readonly string[],
-  ): Promise<AttachmentRecord[]> {
-    const uniqueIds = [...new Set(messageIds)];
-    if (uniqueIds.length === 0) {
-      return [];
+      throw err;
     }
-    const rows = await this.db
-      .select()
-      .from(botsAttachments)
-      .where(
-        and(
-          eq(botsAttachments.userId, userId),
-          inArray(botsAttachments.messageId, uniqueIds),
-        ),
-      )
-      .orderBy(asc(botsAttachments.createdAt));
-    return rows.map(mapRow);
   }
 
   async listAttachmentsByScope(
