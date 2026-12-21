@@ -1,5 +1,18 @@
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
+import type {
+  AttachmentDto,
+  ChatMessageDto,
+  ToolCallProjection,
+} from '@bots/protocol';
+import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
+
+export interface ProjectTranscriptOptions {
+  readonly attachmentsById?: ReadonlyMap<string, AttachmentDto>;
+  readonly attachmentsByMessageId?: ReadonlyMap<
+    string,
+    readonly AttachmentDto[]
+  >;
+}
 
 interface ContentBlockLike {
   type?: unknown;
@@ -78,12 +91,34 @@ function isSubagentTranscriptEntry(entry: SessionStoreEntry): boolean {
   );
 }
 
+function resolveProjectedAttachments(
+  entryId: string,
+  attachmentIds: readonly string[],
+  options?: ProjectTranscriptOptions,
+): AttachmentDto[] {
+  if (attachmentIds.length > 0 && options?.attachmentsById) {
+    const resolved: AttachmentDto[] = [];
+    for (const id of attachmentIds) {
+      const dto = options.attachmentsById.get(id);
+      if (dto) {
+        resolved.push(dto);
+      }
+    }
+    if (resolved.length > 0) {
+      return resolved;
+    }
+  }
+  const byMsg = options?.attachmentsByMessageId?.get(entryId);
+  return byMsg ? [...byMsg] : [];
+}
+
 /**
  * Projects raw SDK `SessionStoreEntry[]` transcript lines into UI-ready
  * `ChatMessageDto[]` without maintaining a redundant message body table.
  */
 export function projectTranscriptToMessages(
   entries: SessionStoreEntry[],
+  options?: ProjectTranscriptOptions,
 ): ChatMessageDto[] {
   const messages: ChatMessageDto[] = [];
 
@@ -102,13 +137,23 @@ export function projectTranscriptToMessages(
 
     if (entry.type === 'user') {
       const content = rawMessage.content;
+      const entryId = resolveEntryId(entry, i);
       if (typeof content === 'string') {
-        messages.push({
-          id: resolveEntryId(entry, i),
-          role: 'user',
-          content,
-          createdAt: resolveEntryTimestamp(entry, i),
-        });
+        const { cleanText, attachmentIds } = stripAttachmentManifest(content);
+        const attachments = resolveProjectedAttachments(
+          entryId,
+          attachmentIds,
+          options,
+        );
+        if (cleanText.length > 0 || attachments.length > 0) {
+          messages.push({
+            id: entryId,
+            role: 'user',
+            content: cleanText,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            createdAt: resolveEntryTimestamp(entry, i),
+          });
+        }
         continue;
       }
 
@@ -163,12 +208,20 @@ export function projectTranscriptToMessages(
           }
         }
 
-        const joined = textParts.join('\n').trim();
-        if (joined.length > 0) {
+        const { cleanText, attachmentIds } = stripAttachmentManifest(
+          textParts.join('\n'),
+        );
+        const attachments = resolveProjectedAttachments(
+          entryId,
+          attachmentIds,
+          options,
+        );
+        if (cleanText.length > 0 || attachments.length > 0) {
           messages.push({
-            id: resolveEntryId(entry, i),
+            id: entryId,
             role: 'user',
-            content: joined,
+            content: cleanText,
+            ...(attachments.length > 0 ? { attachments } : {}),
             createdAt: resolveEntryTimestamp(entry, i),
           });
         }

@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
 import {
+  buildMultimodalUserContent,
+  type MultimodalUserContent,
+} from '../attachments/multimodal-prompt.js';
+import type { AttachmentStorage } from '../attachments/types.js';
+import {
   createExternalMcpCanUseTool,
   resolveExternalMcpRuntimeConfig,
 } from '../connectors/can-use-tool.js';
@@ -56,6 +61,8 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
   readonly memoryProvider?: MemoryProvider;
+  readonly attachmentStorage?: AttachmentStorage;
+  readonly attachmentSignedUrlTtlSec?: number;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -363,6 +370,7 @@ function buildTurnRunnerInput(
   run: OpenedRun,
   deps: RunTurnDeps,
   mutatedBotIds: Set<string>,
+  multimodal?: MultimodalUserContent,
 ) {
   const selfConfigCtx = {
     userId: run.userId,
@@ -389,7 +397,8 @@ function buildTurnRunnerInput(
   return {
     sessionId: run.sessionId,
     bot: run.bot,
-    userMessage: run.prompt,
+    userMessage: multimodal ? multimodal.textPrompt : run.prompt,
+    ...(multimodal ? { userContentBlocks: multimodal.contentBlocks } : {}),
     systemPrompt: run.systemPrompt,
     model: deps.model,
     resumeSessionId: run.sdkSessionId,
@@ -490,9 +499,19 @@ async function pumpTurn(
   let completedMessage: ChatMessageDto | null = null;
 
   try {
-    const externalMcp = await resolveExternalMcpSetup(run, deps, sink);
+    const [externalMcp, multimodal] = await Promise.all([
+      resolveExternalMcpSetup(run, deps, sink),
+      run.attachments && run.attachments.length > 0 && deps.attachmentStorage
+        ? buildMultimodalUserContent({
+            userText: run.prompt,
+            attachments: run.attachments,
+            attachmentStorage: deps.attachmentStorage,
+            signedUrlTtlSec: deps.attachmentSignedUrlTtlSec,
+          })
+        : Promise.resolve(undefined),
+    ]);
     const stream = deps.runner.runTurn({
-      ...buildTurnRunnerInput(run, deps, mutatedBotIds),
+      ...buildTurnRunnerInput(run, deps, mutatedBotIds, multimodal),
       ...externalMcp,
     });
     for await (const event of stream) {

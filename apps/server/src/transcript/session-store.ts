@@ -9,18 +9,85 @@ function normalizeSubpath(subpath: string | undefined): string {
   return subpath ?? '';
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function sanitizeContentBlock(block: unknown): unknown {
+  if (!isRecord(block)) {
+    return block;
+  }
+  if (block.type === 'image' && isRecord(block.source)) {
+    if (
+      block.source.type === 'base64' &&
+      typeof block.source.data === 'string'
+    ) {
+      const mediaType =
+        typeof block.source.media_type === 'string'
+          ? block.source.media_type
+          : 'image/unknown';
+      return {
+        type: 'text',
+        text: `<bots_image_omitted media_type="${mediaType}" />`,
+      };
+    }
+  }
+  if (block.type === 'tool_result' && Array.isArray(block.content)) {
+    let changed = false;
+    const nextContent = block.content.map((inner) => {
+      const sanitized = sanitizeContentBlock(inner);
+      if (sanitized !== inner) {
+        changed = true;
+      }
+      return sanitized;
+    });
+    return changed ? { ...block, content: nextContent } : block;
+  }
+  return block;
+}
+
+function sanitizeEntryForPersistence(
+  entry: SessionStoreEntry,
+): SessionStoreEntry {
+  const message = entry.message;
+  if (!isRecord(message) || !Array.isArray(message.content)) {
+    return entry;
+  }
+  let changed = false;
+  const nextContent = message.content.map((block) => {
+    const sanitized = sanitizeContentBlock(block);
+    if (sanitized !== block) {
+      changed = true;
+    }
+    return sanitized;
+  });
+  if (!changed) {
+    return entry;
+  }
+  return {
+    ...entry,
+    message: {
+      ...message,
+      content: nextContent,
+    },
+  };
+}
+
 function toTranscriptInsert(entry: SessionStoreEntry): TranscriptEntryInsert {
+  const sanitized = sanitizeEntryForPersistence(entry);
   const entryType =
-    typeof entry.type === 'string' && entry.type.length > 0
-      ? entry.type
+    typeof sanitized.type === 'string' && sanitized.type.length > 0
+      ? sanitized.type
       : 'unknown';
   const entryKey =
-    typeof entry.uuid === 'string' && entry.uuid.length > 0 ? entry.uuid : null;
+    typeof sanitized.uuid === 'string' && sanitized.uuid.length > 0
+      ? sanitized.uuid
+      : null;
 
   return {
     entryType,
     entryKey,
-    entryJson: JSON.stringify(entry),
+    entryJson: JSON.stringify(sanitized),
   };
 }
 

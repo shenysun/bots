@@ -56,10 +56,28 @@ export type InferenceStreamEvent =
     }
   | { type: 'completed'; message: ChatMessageDto };
 
+export type ImageMediaType =
+  | 'image/jpeg'
+  | 'image/png'
+  | 'image/gif'
+  | 'image/webp';
+
+export type UserContentBlock =
+  | { readonly type: 'text'; readonly text: string }
+  | {
+      readonly type: 'image';
+      readonly source: {
+        readonly type: 'base64';
+        readonly media_type: ImageMediaType;
+        readonly data: string;
+      };
+    };
+
 export interface InferenceRunRequest {
   sessionId: string;
   bot: BotDto;
   userMessage: string;
+  userContentBlocks?: readonly UserContentBlock[];
   systemPrompt: string;
   model: string;
   resumeSessionId: string | null;

@@ -1,5 +1,6 @@
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import type { ChatMessageDto } from '@bots/protocol';
+import type { AttachmentDto, ChatMessageDto } from '@bots/protocol';
+import { toAttachmentDto } from '../repositories/attachment-types.js';
 import type { BotsRepository } from '../repositories/types.js';
 import { projectTranscriptToMessages } from '../transcript/projection.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
@@ -51,17 +52,37 @@ export async function deliverSettledSessionMessages(
   }
   for (;;) {
     const runs = reader.runLog.get(sessionId)?.latest;
-    const entries: SessionStoreEntry[] | null =
-      await reader.sessionStore.loadMainTranscript(sdkSessionId);
+    const [entries, attachmentRecords] = await Promise.all([
+      reader.sessionStore.loadMainTranscript(sdkSessionId),
+      reader.repository.listAttachmentsByScope('thread', sessionId),
+    ]);
     if (reader.runLog.get(sessionId)?.latest !== runs) {
       continue;
     }
     const run = reader.activeRunOf(sessionId)?.run;
-    const settled =
+    const settled: SessionStoreEntry[] | null =
       entries !== null && run !== undefined && isOpenedRun(run)
         ? entries.slice(0, run.baselineEntryCount)
         : entries;
-    deliver(settled ? projectTranscriptToMessages(settled) : []);
+    const attachmentsById = new Map<string, AttachmentDto>();
+    const attachmentsByMessageId = new Map<string, AttachmentDto[]>();
+    for (const rec of attachmentRecords) {
+      const dto = toAttachmentDto(rec);
+      attachmentsById.set(rec.id, dto);
+      if (rec.messageId) {
+        const list = attachmentsByMessageId.get(rec.messageId) ?? [];
+        list.push(dto);
+        attachmentsByMessageId.set(rec.messageId, list);
+      }
+    }
+    deliver(
+      settled
+        ? projectTranscriptToMessages(settled, {
+            attachmentsById,
+            attachmentsByMessageId,
+          })
+        : [],
+    );
     return;
   }
 }

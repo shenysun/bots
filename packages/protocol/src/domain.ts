@@ -256,6 +256,7 @@ export const ChatMessageDtoSchema = z.object({
   senderBotId: z.string().min(1).optional(),
   thinking: z.string().optional(),
   toolCalls: z.array(ToolCallProjectionSchema).optional(),
+  attachments: z.array(AttachmentDtoSchema).optional(),
   createdAt: z.string(),
 });
 

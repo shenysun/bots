@@ -378,12 +378,16 @@ export class BotsClient {
     content: string,
     options?: {
       clientMessageId?: string;
+      attachmentIds?: string[];
       mentionBotIds?: string[];
       mentionAll?: boolean;
     },
   ): Promise<void> {
     const trimmed = content.trim();
-    if (!trimmed) {
+    const attachmentIds = options?.attachmentIds
+      ?.map((id) => id.trim())
+      .filter((id) => id.length > 0);
+    if (!trimmed && (!attachmentIds || attachmentIds.length === 0)) {
       return;
     }
     const clientMessageId =
@@ -392,6 +396,9 @@ export class BotsClient {
       const result = await this.ws.call('chat.send', {
         sessionId,
         content: trimmed,
+        ...(attachmentIds && attachmentIds.length > 0
+          ? { attachmentIds }
+          : {}),
         clientMessageId,
         ...(options?.mentionBotIds && options.mentionBotIds.length > 0
           ? { mentionBotIds: options.mentionBotIds }

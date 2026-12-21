@@ -23,6 +23,7 @@ import type {
   SessionOrchestrator,
 } from '../orchestrator/session-orchestrator.js';
 import {
+  InvalidAttachmentError,
   SessionBusyError,
   SessionNotFoundError,
 } from '../orchestrator/session-errors.js';
@@ -459,6 +460,8 @@ export async function handleReqFrame(
   } catch (err) {
     if (err instanceof SessionNotFoundError) {
       reply.error('NOT_FOUND', 'Session not found');
+    } else if (err instanceof InvalidAttachmentError) {
+      reply.error('VALIDATION_ERROR', err.message);
     } else if (err instanceof SessionBusyError) {
       reply.error(
         'SESSION_BUSY',

@@ -16,3 +16,11 @@ export class SessionBusyError extends Error {
     this.name = 'SessionBusyError';
   }
 }
+
+/** One or more attachmentIds on `chat.send` are invalid, unauthorized, over-limit, or already bound. */
+export class InvalidAttachmentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidAttachmentError';
+  }
+}

@@ -5,6 +5,7 @@ import type {
   ToolCallProjection,
 } from '@bots/protocol';
 import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
+import type { AttachmentRecord } from '../repositories/attachment-types.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import type { InferenceStreamEvent } from './types.js';
 
@@ -25,6 +26,8 @@ export interface ActiveRun {
   readonly persistBotSdkSession?: boolean;
   /** The turn's prompt, as sent to the model. */
   readonly prompt: string;
+  /** Bound attachments for this turn, if any. */
+  readonly attachments?: readonly AttachmentRecord[];
   readonly userMessage: ChatMessageDto;
   readonly controller: AbortController;
   /** Buffer of the run's published events, numbered by `seq`. */

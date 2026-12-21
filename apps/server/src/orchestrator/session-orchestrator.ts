@@ -1,22 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessageDto, WsMethodMap } from '@bots/protocol';
-import type { FastifyBaseLogger } from 'fastify';
-import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
-import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
-import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
-import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
-import type { MachineRegistry } from '../ws/machine-registry.js';
-import type { MemoryProvider } from '../memory/types.js';
+import { toAttachmentDto } from '../repositories/attachment-types.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
-import type { BotsRepository } from '../repositories/types.js';
-import type { BotsSessionStore } from '../transcript/session-store.js';
-import type { WsConnectionRegistry } from '../ws/connection.js';
 import {
   createInitialGroupRun,
   executeGroupRelayRun,
   prepareGroupRelay,
 } from './group-relay.js';
-import type { GroupResponderRouter } from './group-router.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
   settleCancelledRun,
@@ -39,15 +29,31 @@ import {
   type RunSubscriptionSource,
 } from './run-subscription.js';
 import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
-import { SessionBusyError, SessionNotFoundError } from './session-errors.js';
+import {
+  InvalidAttachmentError,
+  SessionBusyError,
+  SessionNotFoundError,
+} from './session-errors.js';
 import { SessionLeaseManager } from './session-leases.js';
 import { deliverSettledSessionMessages } from './session-messages.js';
+import type {
+  RunSeed,
+  SessionOrchestratorOptions,
+  TrackedRun,
+} from './session-orchestrator-types.js';
 import { resolveSessionScope, type SessionScope } from './session-scope.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
-import type { InferenceRunner, InferenceStreamEvent } from './types.js';
+import {
+  DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE,
+  bindThreadTurnAttachments,
+  normalizeAttachmentIds,
+  prevalidatePendingAttachments,
+} from './turn-attachments.js';
+import type { InferenceStreamEvent } from './types.js';
 import { ChatRunSweeper } from './zombie-sweeper.js';
 
-export { SessionBusyError, SessionNotFoundError };
+export { InvalidAttachmentError, SessionBusyError, SessionNotFoundError };
+export type { SessionOrchestratorOptions };
 
 type ChatSendParams = WsMethodMap['chat.send']['params'];
 type ChatSendInput = ChatSendParams & { readonly userId: string };
@@ -57,47 +63,6 @@ type ChatSubscribeParams = WsMethodMap['chat.subscribe']['params'];
 
 /** Run events kept in memory for subscribers that reconnect mid-stream. */
 const RUN_BUFFER_CAPACITY = 10_000;
-
-/**
- * What a claimed run is launched with; the rest of its state is created at
- * launch.
- */
-type RunSeed = Omit<
-  ActiveRun,
-  'userMessage' | 'controller' | 'buffer' | 'projection'
->;
-
-interface TrackedRun {
-  readonly run: ActiveRun;
-  /** Settles once the run's outcome is recorded. It never rejects. */
-  readonly done: Promise<void>;
-  /** For group runs, message count settled before this run started. */
-  readonly groupBaselineCount?: number;
-}
-
-export interface SessionOrchestratorOptions {
-  repository: BotsRepository;
-  sessionStore: BotsSessionStore;
-  runner: InferenceRunner;
-  registry: WsConnectionRegistry;
-  model: string;
-  logger: FastifyBaseLogger;
-  /** Identity of this process, recorded as the owner of each run. */
-  instanceId?: string;
-  leaseTtlMs: number;
-  heartbeatIntervalMs: number;
-  staleThresholdMs: number;
-  sweepIntervalMs: number;
-  bufferRetentionMs: number;
-  cloudSandboxManager?: CloudSandboxManager;
-  executionTargetRouter?: ExecutionTargetRouter;
-  approvalCoordinator?: ApprovalCoordinator;
-  machineRegistry?: MachineRegistry;
-  connectorEncryptionKey?: Buffer;
-  connectorOAuthService?: ConnectorOAuthService;
-  memoryProvider?: MemoryProvider;
-  groupResponderRouter?: GroupResponderRouter;
-}
 
 /**
  * Runs the turns of every Session. A turn's lifecycle is decoupled from the
@@ -130,6 +95,8 @@ export class SessionOrchestrator {
       connectorEncryptionKey: options.connectorEncryptionKey,
       connectorOAuthService: options.connectorOAuthService,
       memoryProvider: options.memoryProvider,
+      attachmentStorage: options.attachmentStorage,
+      attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
     };
     this.runSource = {
       repository: options.repository,
@@ -211,6 +178,15 @@ export class SessionOrchestrator {
       return this.startGroupChatTurn(scope, input);
     }
 
+    const maxPerMsg =
+      this.deps.attachmentMaxPerMessage ?? DEFAULT_MAX_ATTACHMENTS_PER_MESSAGE;
+    const uniqueAttIds = normalizeAttachmentIds(input.attachmentIds, maxPerMsg);
+    await prevalidatePendingAttachments(
+      this.deps.repository,
+      userId,
+      uniqueAttIds,
+    );
+
     const claimed = await this.claimRun(
       sessionId,
       scope.bot.id,
@@ -221,6 +197,18 @@ export class SessionOrchestrator {
       return claimed;
     }
 
+    const userMessageId = randomUUID();
+    const boundAttachments = await bindThreadTurnAttachments(
+      this.deps.repository,
+      {
+        runId: claimed.runId,
+        userId,
+        sessionId,
+        messageId: userMessageId,
+        attachmentIds: uniqueAttIds,
+      },
+    );
+
     this.launchRun({
       runId: claimed.runId,
       sessionId,
@@ -229,6 +217,8 @@ export class SessionOrchestrator {
       bot: scope.bot,
       systemPrompt: buildBotSystemPrompt(scope.bot),
       prompt: input.content,
+      userMessageId,
+      ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
       sdkSessionId: scope.botRecord.sdkSessionId,
     });
     return claimed;
@@ -401,12 +391,17 @@ export class SessionOrchestrator {
 
   private launchRun(seed: RunSeed): void {
     const buffer = this.runLog.begin(seed.sessionId, seed.runId);
+    const { userMessageId, ...rest } = seed;
+    const attachmentDtos = seed.attachments?.map(toAttachmentDto);
     const run: ActiveRun = {
-      ...seed,
+      ...rest,
       userMessage: {
-        id: randomUUID(),
+        id: userMessageId ?? randomUUID(),
         role: 'user',
         content: seed.prompt,
+        ...(attachmentDtos && attachmentDtos.length > 0
+          ? { attachments: attachmentDtos }
+          : {}),
         createdAt: new Date().toISOString(),
       },
       controller: new AbortController(),

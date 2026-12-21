@@ -202,7 +202,9 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       this.queryFn ?? (await import('@anthropic-ai/claude-agent-sdk')).query;
     const abortController = new AbortController();
     const promptStream = createSingleTurnPromptStream(
-      request.userMessage,
+      request.userContentBlocks && request.userContentBlocks.length > 0
+        ? request.userContentBlocks
+        : request.userMessage,
       request.resumeSessionId ?? '',
     );
     const onAbort = () => {

@@ -189,6 +189,7 @@ function createServerOrchestrator(
     connectorEncryptionKey: Buffer;
     connectorOAuthService: ConnectorOAuthService;
     memoryProvider: MemoryProvider;
+    attachmentStorage: AttachmentStorage;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
@@ -211,6 +212,9 @@ function createServerOrchestrator(
     connectorEncryptionKey: infra.connectorEncryptionKey,
     connectorOAuthService: infra.connectorOAuthService,
     memoryProvider: infra.memoryProvider,
+    attachmentStorage: infra.attachmentStorage,
+    attachmentSignedUrlTtlSec: env.ATTACHMENT_SIGNED_URL_TTL_SEC,
+    attachmentMaxPerMessage: env.ATTACHMENT_MAX_PER_MESSAGE,
     groupResponderRouter:
       options.groupResponderRouter ??
       new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
@@ -280,6 +284,7 @@ export async function buildServer(
     connectorEncryptionKey,
     connectorOAuthService,
     memoryProvider,
+    attachmentStorage,
   });
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.

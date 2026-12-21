@@ -3,6 +3,7 @@ import type {
   SubagentTaskProjection,
   SubagentTaskStatus,
 } from '@bots/protocol';
+import type { UserContentBlock } from './types.js';
 
 export interface BackgroundTaskState {
   readonly taskId: string;
@@ -233,9 +234,10 @@ export interface SingleTurnPromptStream {
  * still in flight.
  */
 export function createSingleTurnPromptStream(
-  content: string,
+  content: string | readonly UserContentBlock[],
   sessionId = '',
 ): SingleTurnPromptStream {
+  const messageContent = typeof content === 'string' ? content : [...content];
   let closed = false;
   let resolveWait: (() => void) | null = null;
 
@@ -262,7 +264,7 @@ export function createSingleTurnPromptStream(
                 type: 'user',
                 message: {
                   role: 'user',
-                  content,
+                  content: messageContent,
                 },
                 parent_tool_use_id: null,
                 session_id: sessionId,

@@ -23,6 +23,8 @@ interface TurnSummary {
 interface InterruptedTurnInput {
   /** The prompt the interrupted run was answering. */
   readonly content: string;
+  /** Optional message id for the user prompt entry if the SDK has not persisted it yet. */
+  readonly userMessageId?: string;
   /** The Session's transcript, as the session store holds it. */
   readonly transcript: readonly SessionStoreEntry[];
   /** Transcript length when the run opened: the turn's entries follow. */
@@ -57,7 +59,13 @@ function isUserPrompt(entry: SessionStoreEntry): boolean {
   }
   return (
     Array.isArray(content) &&
-    content.some((block) => isRecord(block) && block.type === 'text')
+    content.some(
+      (block) =>
+        isRecord(block) &&
+        (block.type === 'text' ||
+          block.type === 'image' ||
+          block.type === 'document'),
+    )
   );
 }
 
@@ -198,10 +206,16 @@ export function buildInterruptedTurnEntries(
   const entries: SessionStoreEntry[] = [];
   if (!turn.hasUserPrompt) {
     entries.push(
-      toEntry('user', randomUUID(), timestamp, parentUuid, {
-        role: 'user',
-        content: input.content,
-      }),
+      toEntry(
+        'user',
+        input.userMessageId ?? randomUUID(),
+        timestamp,
+        parentUuid,
+        {
+          role: 'user',
+          content: input.content,
+        },
+      ),
     );
   }
 
@@ -258,6 +272,7 @@ export async function persistInterruptedTurn(
   const transcript = await deps.sessionStore.loadMainTranscript(sdkSessionId);
   const entries = buildInterruptedTurnEntries({
     content: run.prompt,
+    userMessageId: run.userMessage.id,
     transcript: transcript ?? [],
     baselineEntryCount: run.baselineEntryCount,
     projection: run.projection,
