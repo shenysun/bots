@@ -6,6 +6,7 @@ import type {
   WsConnectionStatus,
 } from '@bots/client-core';
 import type { AttachmentDto, BotDto } from '@bots/protocol';
+import { useGroupMentionAutocomplete } from '../composables/useGroupMentionAutocomplete.js';
 import {
   formatAttachmentUploadError,
   inferAttachmentKind,
@@ -16,6 +17,7 @@ import AttachmentPreviewStrip, {
   type PendingAttachmentItem,
 } from './AttachmentPreviewStrip.vue';
 import BotAvatar from './BotAvatar.vue';
+import MentionAutocomplete from './MentionAutocomplete.vue';
 
 export interface ComposerSendPayload {
   readonly content: string;
@@ -49,10 +51,28 @@ const emit = defineEmits<{
 const MAX_TEXTAREA_HEIGHT = 160;
 
 const draft = ref('');
-const mentionAll = ref(false);
-const selectedMentionBotIds = ref<string[]>([]);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+
+const {
+  mentionAll,
+  selectedMentionBotIds,
+  mentionCandidates,
+  mentionActiveIndex,
+  resetMentions,
+  toggleMentionAll,
+  toggleMentionBot,
+  refreshMentionQuery,
+  selectMentionCandidate,
+  handleMentionKeydown,
+  resolveSubmitMentions,
+} = useGroupMentionAutocomplete({
+  isGroupSession: () => props.isGroupSession,
+  groupMembers: () => props.groupMembers,
+  draft,
+  textareaRef,
+  onTextUpdated: syncTextareaHeight,
+});
 
 const pendingItems = ref<PendingAttachmentItem[]>([]);
 const limitNotice = ref<string | null>(null);
@@ -78,6 +98,11 @@ const canSend = computed(() => {
   }
   return draft.value.trim().length > 0 || readyAttachmentIds.value.length > 0;
 });
+
+function handleTextareaInput(): void {
+  syncTextareaHeight();
+  refreshMentionQuery();
+}
 
 function syncTextareaHeight(): void {
   const el = textareaRef.value;
@@ -118,8 +143,7 @@ watch(draft, async () => {
 watch(
   () => props.sessionId,
   async () => {
-    mentionAll.value = false;
-    selectedMentionBotIds.value = [];
+    resetMentions();
     clearPendingAttachments(true);
     await nextTick();
     syncTextareaHeight();
@@ -129,24 +153,6 @@ watch(
 onBeforeUnmount(() => {
   clearPendingAttachments(true);
 });
-
-function toggleMentionAll(): void {
-  mentionAll.value = !mentionAll.value;
-  if (mentionAll.value) {
-    selectedMentionBotIds.value = [];
-  }
-}
-
-function toggleMentionBot(botId: string): void {
-  mentionAll.value = false;
-  if (selectedMentionBotIds.value.includes(botId)) {
-    selectedMentionBotIds.value = selectedMentionBotIds.value.filter(
-      (id) => id !== botId,
-    );
-  } else {
-    selectedMentionBotIds.value = [...selectedMentionBotIds.value, botId];
-  }
-}
 
 function updateItem(
   localId: string,
@@ -382,21 +388,18 @@ function submitDraft(): void {
   const payload: ComposerSendPayload = {
     content: text,
     ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-    ...(props.isGroupSession && mentionAll.value ? { mentionAll: true } : {}),
-    ...(props.isGroupSession &&
-    !mentionAll.value &&
-    selectedMentionBotIds.value.length > 0
-      ? { mentionBotIds: [...selectedMentionBotIds.value] }
-      : {}),
+    ...resolveSubmitMentions(text),
   };
   draft.value = '';
-  mentionAll.value = false;
-  selectedMentionBotIds.value = [];
+  resetMentions();
   clearPendingAttachments(false);
   emit('sendMessage', payload);
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+  if (handleMentionKeydown(event)) {
+    return;
+  }
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     submitDraft();
@@ -466,6 +469,13 @@ function handleKeydown(event: KeyboardEvent): void {
       </button>
     </div>
 
+    <!-- Inline @Mention Autocomplete Popover -->
+    <MentionAutocomplete
+      :candidates="mentionCandidates"
+      :active-index="mentionActiveIndex"
+      @select="(candidate) => void selectMentionCandidate(candidate)"
+    />
+
     <!-- Pending Attachments Preview Strip -->
     <AttachmentPreviewStrip
       :items="pendingItems"
@@ -528,7 +538,8 @@ function handleKeydown(event: KeyboardEvent): void {
             : '输入消息，按 Enter 发送，支持粘贴截图或拖入文件…'
         "
         class="flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-snug text-ink placeholder:text-ink-muted focus:outline-none max-h-[160px] overflow-y-hidden"
-        @input="syncTextareaHeight"
+        @input="handleTextareaInput"
+        @click="refreshMentionQuery"
         @keydown="handleKeydown"
         @paste="handlePaste"
       />

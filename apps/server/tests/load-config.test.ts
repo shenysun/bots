@@ -49,6 +49,7 @@ describe('loadServerConfig (YAML)', () => {
       join(dir, 'config/bots.local.yaml'),
       [
         'llm:',
+        '  routerModel: claude-haiku-4-5',
         '  anthropic:',
         '    authToken: local-secret-token',
         'orchestrator:',
@@ -72,6 +73,7 @@ describe('loadServerConfig (YAML)', () => {
     expect(env.SESSION_SECRET).toBe('dev-secret-0123456789');
     expect(env.ENABLE_DEV_LOGIN).toBe(true);
     expect(env.BOTS_LLM_MODEL).toBe('agy-cli/claude-sonnet-5-5');
+    expect(env.BOTS_GROUP_ROUTER_MODEL).toBe('claude-haiku-4-5');
     expect(env.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:3425');
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.ANTHROPIC_AUTH_TOKEN).toBe('local-secret-token');

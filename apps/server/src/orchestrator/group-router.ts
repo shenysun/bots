@@ -1,4 +1,3 @@
-import { query } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AttachmentDto,
   BotDto,
@@ -8,9 +7,11 @@ import type {
 import type { FastifyBaseLogger } from 'fastify';
 import { formatAttachmentsSummary } from '../attachments/multimodal-prompt.js';
 
-export const DEFAULT_GROUP_ROUTER_TIMEOUT_MS = 3_000;
+export const DEFAULT_GROUP_ROUTER_TIMEOUT_MS = 8_000;
 export const MAX_AUTO_GROUP_RESPONDERS = 2;
 const RECENT_CONTEXT_LIMIT = 6;
+const DEFAULT_ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
+const ANTHROPIC_API_VERSION = '2023-06-01';
 
 export interface GroupResponderRoutingInput {
   readonly group: GroupDto;
@@ -18,6 +19,7 @@ export interface GroupResponderRoutingInput {
   readonly recentMessages: readonly ChatMessageDto[];
   readonly userMessage: string;
   readonly attachments?: readonly AttachmentDto[];
+  readonly connectorNamesById?: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal;
 }
 
@@ -109,6 +111,7 @@ export async function resolveGroupResponders(input: {
   recentMessages: readonly ChatMessageDto[];
   userMessage: string;
   attachments?: readonly AttachmentDto[];
+  connectorNamesById?: Readonly<Record<string, string>>;
   mentionBotIds?: readonly string[];
   mentionAll?: boolean;
   router?: GroupResponderRouter;
@@ -171,6 +174,9 @@ export async function resolveGroupResponders(input: {
         ...(input.attachments && input.attachments.length > 0
           ? { attachments: input.attachments }
           : {}),
+        ...(input.connectorNamesById
+          ? { connectorNamesById: input.connectorNamesById }
+          : {}),
         signal: controller.signal,
       }),
       timeoutPromise,
@@ -214,10 +220,30 @@ export function parseRouterBotIdsJson(rawText: string): string[] {
   }
 }
 
+function formatMemberRoutingLine(
+  bot: BotDto,
+  connectorNamesById?: Readonly<Record<string, string>>,
+): string {
+  const capabilities: string[] = [];
+  if (bot.executionEnabled) capabilities.push('execution');
+  if (bot.webSearchEnabled) capabilities.push('web_search');
+  const connectors = (bot.connectorIds ?? []).map(
+    (id) => connectorNamesById?.[id] ?? id,
+  );
+  const parts = [
+    `id: "${bot.id}"`,
+    `name: "${bot.name}"`,
+    `role: "${bot.description || 'General assistant'}"`,
+    `capabilities: [${capabilities.join(', ') || 'none'}]`,
+    `target: "${bot.targetPreference}"`,
+    `connectors: [${connectors.join(', ') || 'none'}]`,
+  ];
+  return `- ${parts.join(', ')}`;
+}
+
 function buildRouterPrompt(input: GroupResponderRoutingInput): string {
-  const memberLines = input.members.map(
-    (bot) =>
-      `- id: "${bot.id}", name: "${bot.name}", role: "${bot.description || 'General assistant'}"`,
+  const memberLines = input.members.map((bot) =>
+    formatMemberRoutingLine(bot, input.connectorNamesById),
   );
   const memberNameById = new Map(input.members.map((b) => [b.id, b.name]));
   const historyLines = input.recentMessages
@@ -253,43 +279,100 @@ function buildRouterPrompt(input: GroupResponderRoutingInput): string {
   ].join('\n');
 }
 
-export class ClaudeSdkGroupResponderRouter implements GroupResponderRouter {
-  constructor(private readonly model: string) {}
+function resolveMessagesEndpoint(baseUrl?: string): string {
+  const normalized = (baseUrl?.trim() || DEFAULT_ANTHROPIC_BASE_URL).replace(
+    /\/+$/,
+    '',
+  );
+  if (normalized.endsWith('/v1/messages')) {
+    return normalized;
+  }
+  if (normalized.endsWith('/v1')) {
+    return `${normalized}/messages`;
+  }
+  return `${normalized}/v1/messages`;
+}
+
+function extractAnthropicText(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') {
+    return '';
+  }
+  const content = (payload as { content?: unknown }).content;
+  if (!Array.isArray(content)) {
+    return '';
+  }
+  return content
+    .filter(
+      (block): block is { type: string; text: string } =>
+        Boolean(block) &&
+        typeof block === 'object' &&
+        (block as { type?: unknown }).type === 'text' &&
+        typeof (block as { text?: unknown }).text === 'string',
+    )
+    .map((block) => block.text)
+    .join('\n');
+}
+
+export interface AnthropicHttpGroupResponderRouterOptions {
+  readonly model: string;
+  readonly apiKey?: string;
+  readonly authToken?: string;
+  readonly baseUrl?: string;
+  readonly fetchFn?: typeof globalThis.fetch;
+}
+
+export class AnthropicHttpGroupResponderRouter implements GroupResponderRouter {
+  private readonly model: string;
+  private readonly apiKey?: string;
+  private readonly authToken?: string;
+  private readonly endpoint: string;
+  private readonly fetchFn: typeof globalThis.fetch;
+
+  constructor(options: AnthropicHttpGroupResponderRouterOptions) {
+    this.model = options.model;
+    this.apiKey = options.apiKey?.trim() || undefined;
+    this.authToken = options.authToken?.trim() || undefined;
+    this.endpoint = resolveMessagesEndpoint(options.baseUrl);
+    this.fetchFn = options.fetchFn ?? globalThis.fetch;
+  }
 
   async selectResponders(
     input: GroupResponderRoutingInput,
   ): Promise<readonly string[]> {
-    if (!process.env.ANTHROPIC_API_KEY) {
+    if (!this.apiKey && !this.authToken) {
       return [];
     }
-    const controller = new AbortController();
-    const onAbort = () => controller.abort();
-    input.signal?.addEventListener('abort', onAbort, { once: true });
-    try {
-      const stream = query({
-        prompt: buildRouterPrompt(input),
-        options: {
-          model: this.model,
-          maxTurns: 1,
-          persistSession: false,
-          tools: [],
-          abortController: controller,
-          systemPrompt:
-            'You are a strict JSON router for a multi-Bot group chat. Output only {"botIds":[...]} with 1 (or at most 2) member bot IDs.',
-        },
-      });
-      let text = '';
-      for await (const msg of stream) {
-        if (controller.signal.aborted) {
-          break;
-        }
-        if (msg.type === 'result' && msg.subtype === 'success') {
-          text = msg.result;
-        }
-      }
-      return parseRouterBotIdsJson(text);
-    } finally {
-      input.signal?.removeEventListener('abort', onAbort);
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      'anthropic-version': ANTHROPIC_API_VERSION,
+    };
+    if (this.apiKey) {
+      headers['x-api-key'] = this.apiKey;
+    } else if (this.authToken) {
+      headers['authorization'] = this.authToken.startsWith('Bearer ')
+        ? this.authToken
+        : `Bearer ${this.authToken}`;
     }
+
+    const response = await this.fetchFn(this.endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: this.model,
+        max_tokens: 128,
+        temperature: 0,
+        system:
+          'You are a strict JSON router for a multi-Bot group chat. Output only {"botIds":[...]} with 1 (or at most 2) member bot IDs.',
+        messages: [{ role: 'user', content: buildRouterPrompt(input) }],
+      }),
+      signal: input.signal,
+    });
+    if (!response.ok) {
+      throw new Error(
+        `Group router HTTP ${response.status} ${response.statusText}`.trim(),
+      );
+    }
+    const json: unknown = await response.json();
+    return parseRouterBotIdsJson(extractAnthropicText(json));
   }
 }

@@ -72,12 +72,25 @@ export async function prepareGroupRelay(input: {
     return null;
   }
   const history = await loadGroupMessages(input.repository, input.group.id);
+  const needsConnectorNames =
+    !input.mentionAll &&
+    (!input.mentionBotIds || input.mentionBotIds.length === 0) &&
+    input.members.length > 1 &&
+    input.members.some((bot) => (bot.connectorIds?.length ?? 0) > 0);
+  const connectorNamesById = needsConnectorNames
+    ? Object.fromEntries(
+        (await input.repository.listConnectorsByUserId(input.group.userId)).map(
+          (c) => [c.id, c.name],
+        ),
+      )
+    : undefined;
   const responders = await resolveGroupResponders({
     group: input.group,
     members: input.members,
     recentMessages: history,
     userMessage: input.userContent,
     attachments: input.attachments,
+    ...(connectorNamesById ? { connectorNamesById } : {}),
     mentionBotIds: input.mentionBotIds,
     mentionAll: input.mentionAll,
     router: input.router,

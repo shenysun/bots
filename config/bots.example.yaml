@@ -24,6 +24,7 @@ database:
 # 模型推理配置
 llm:
   model: agy-cli/claude-sonnet-5-5
+  # routerModel: claude-haiku-4-5 # 可选：群组自动路由使用的轻量模型（未填则回退到 model）
   anthropic:
     # baseUrl: http://127.0.0.1:3425
     # apiKey: ""
