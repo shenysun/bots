@@ -7,6 +7,7 @@ import { TargetPreferenceSchema } from '@bots/protocol';
 import { z } from 'zod';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import type { AttachmentStorage } from '../attachments/types.js';
+import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { MemoryProvider } from '../memory/types.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import {
@@ -15,9 +16,12 @@ import {
 } from '../repositories/types.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
 import {
-  ListConnectorsShape,
-  SetBotConnectorsShape,
-  SetupConnectorShape,
+  createSelfConfigConnectorMcpTools,
+  handleDeleteConnector,
+  handleTestConnector,
+  handleUpdateConnector,
+} from './self-config-connector-lifecycle.js';
+import {
   handleListConnectors,
   handleSetBotConnectors,
   handleSetupConnector,
@@ -59,6 +63,9 @@ export const SELF_CONFIG_TOOL_NAMES = [
   'list_connectors',
   'set_bot_connectors',
   'setup_connector',
+  'update_connector',
+  'test_connector',
+  'delete_connector',
   'memory_search',
   'memory_save',
   'memory_delete',
@@ -137,6 +144,9 @@ export interface SelfConfigToolContext {
   sessionId?: string;
   repository: BotsRepository;
   registry: WsConnectionRegistry;
+  connectorEncryptionKey?: Buffer;
+  connectorOAuthService?: ConnectorOAuthService;
+  allowInsecureLocalhost?: boolean;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
   onBotMutated?: (botId: string) => Promise<void> | void;
@@ -434,6 +444,12 @@ export function createSelfConfigToolDispatcher(
           return handleSetBotConnectors(rawArgs, ctx);
         case 'setup_connector':
           return handleSetupConnector(rawArgs, ctx);
+        case 'update_connector':
+          return handleUpdateConnector(rawArgs, ctx);
+        case 'test_connector':
+          return handleTestConnector(rawArgs, ctx);
+        case 'delete_connector':
+          return handleDeleteConnector(rawArgs, ctx);
         case 'memory_search':
           return handleMemorySearch(rawArgs, ctx);
         case 'memory_save':
@@ -509,26 +525,7 @@ export function createSelfConfigMcpServer(
         DeleteGroupShape,
         async (args) => toMcpResult(await dispatcher.invoke('delete_group', args)),
       ),
-      tool(
-        'list_connectors',
-        'List all external MCP connectors configured on the user account (including id, name, slug, enabled status, and whether mounted on the current Bot).',
-        ListConnectorsShape,
-        async () => toMcpResult(await dispatcher.invoke('list_connectors', {})),
-      ),
-      tool(
-        'set_bot_connectors',
-        'Mount or unmount external MCP connectors for a Bot (defaults to the current Bot). Call list_connectors first if you need exact connectorIds. Newly mounted connectors take effect on the next turn.',
-        SetBotConnectorsShape,
-        async (args) =>
-          toMcpResult(await dispatcher.invoke('set_bot_connectors', args)),
-      ),
-      tool(
-        'setup_connector',
-        'Add or set up an external remote MCP connector for the user and mount it to a Bot. For built-in no-auth templates (context7) or no-auth URLs, this registers and mounts immediately. For credentialed templates (github, linear, supabase) or custom MCPs requiring a Bearer token/header, this opens a prefilled secure setup dialog directly in the user UI so the user only enters their token and clicks Save (auto-mounted upon save).',
-        SetupConnectorShape,
-        async (args) =>
-          toMcpResult(await dispatcher.invoke('setup_connector', args)),
-      ),
+      ...createSelfConfigConnectorMcpTools(dispatcher, toMcpResult),
       tool(
         'memory_search',
         'Search or list long-term memories across User Memory (shared across all of the user’s Bots) and Bot Memory (private to the current Bot).',

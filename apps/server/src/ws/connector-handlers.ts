@@ -7,6 +7,7 @@ import {
   ConnectorsTestParamsSchema,
   ConnectorsUpdateParamsSchema,
   type ErrorCode,
+  type McpDiscoveredTool,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
 import {
@@ -113,12 +114,31 @@ export async function handleConnectorsCreate(
     }
   }
 
+  let resolvedTransport = params.transport;
+  let initialProbeTools: readonly McpDiscoveredTool[] | undefined;
+  if (!resolvedTransport) {
+    if (authType === 'oauth2') {
+      resolvedTransport = 'http';
+    } else {
+      const probeRes = await probeMcpConnector({
+        url: validatedUrl,
+        headers: params.headers,
+        timeoutMs: 3_000,
+      });
+      resolvedTransport =
+        probeRes.ok && probeRes.transport ? probeRes.transport : 'http';
+      if (probeRes.ok) {
+        initialProbeTools = probeRes.tools;
+      }
+    }
+  }
+
   try {
     const connector = await ctx.repository.createConnector({
       userId: ctx.conn.userId,
       name: params.name,
       slug,
-      transport: params.transport,
+      transport: resolvedTransport,
       url: validatedUrl,
       authType,
       oauthStatus,
@@ -127,6 +147,9 @@ export async function handleConnectorsCreate(
       approvalMode: params.approvalMode ?? 'write_only',
       enabled: params.enabled ?? true,
     });
+    if (initialProbeTools) {
+      recordConnectorToolHints(connector, initialProbeTools);
+    }
     if (params.mountBotId) {
       const bot = await ctx.repository.findBotByIdForUser(
         params.mountBotId,
@@ -332,11 +355,24 @@ export async function handleConnectorsTest(
     }
     const result = await probeMcpConnector({
       transport: record.transport,
+      autoNegotiate: true,
       url: record.url,
       headers,
     });
     if (result.ok) {
-      recordConnectorToolHints(record, result.tools);
+      if (result.transport && result.transport !== record.transport) {
+        const updated = await ctx.repository.updateConnector(
+          record.id,
+          ctx.conn.userId,
+          { transport: result.transport },
+        );
+        if (updated) {
+          recordConnectorToolHints(updated, result.tools);
+          await broadcastConnectorsUpdated(ctx);
+        }
+      } else {
+        recordConnectorToolHints(record, result.tools);
+      }
     }
     ctx.reply.ok(result);
     return;
@@ -405,7 +441,9 @@ export async function handleConnectorsOAuthStart(
     if (existing) {
       await ctx.repository.updateConnector(existing.id, ctx.conn.userId, {
         name: params.name,
-        transport: params.transport,
+        ...(params.transport !== undefined
+          ? { transport: params.transport }
+          : {}),
         url: validatedUrl,
         authType: 'oauth2',
         ...(params.approvalMode !== undefined
@@ -418,7 +456,7 @@ export async function handleConnectorsOAuthStart(
         userId: ctx.conn.userId,
         name: params.name,
         slug,
-        transport: params.transport,
+        transport: params.transport ?? 'http',
         url: validatedUrl,
         authType: 'oauth2',
         oauthStatus: 'pending',

@@ -299,7 +299,7 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
 async function handleCreateConnector(payload: {
   name: string;
   slug?: string;
-  transport: McpConnectorTransport;
+  transport?: McpConnectorTransport;
   url: string;
   headers?: Record<string, string>;
   approvalMode: McpConnectorApprovalMode;
@@ -364,7 +364,7 @@ function handleTestConnector(
   input:
     | { connectorId: string }
     | {
-        transport: McpConnectorTransport;
+        transport?: McpConnectorTransport;
         url: string;
         headers?: Record<string, string>;
       },

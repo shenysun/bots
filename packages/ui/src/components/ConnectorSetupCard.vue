@@ -10,7 +10,10 @@ import type {
   McpConnectorAuthType,
   McpConnectorTransport,
 } from '@bots/protocol';
-import { CONNECTOR_CATALOG } from '../utils/connectorCatalog.js';
+import {
+  CONNECTOR_CATALOG,
+  normalizeConnectorHeaderValue,
+} from '../utils/connectorCatalog.js';
 
 export interface InlineConnectorSavePayload {
   name: string;
@@ -180,18 +183,9 @@ onMounted(() => {
   });
 });
 
-function normalizeHeaderValue(key: string, raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  if (key.trim().toLowerCase() === 'authorization' && !/\s/.test(trimmed)) {
-    return `Bearer ${trimmed}`;
-  }
-  return trimmed;
-}
-
 function buildHeaders(): Record<string, string> | undefined {
   const k = headerKey.value.trim();
-  const v = normalizeHeaderValue(k, tokenValue.value);
+  const v = normalizeConnectorHeaderValue(k, tokenValue.value);
   if (!k || !v) return undefined;
   return { [k]: v };
 }

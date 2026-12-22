@@ -388,6 +388,8 @@ function buildTurnRunnerInput(
     sessionId: run.sessionId,
     repository: deps.repository,
     registry: deps.registry,
+    connectorEncryptionKey: deps.connectorEncryptionKey,
+    connectorOAuthService: deps.connectorOAuthService,
     memoryProvider: deps.memoryProvider,
     attachmentStorage: deps.attachmentStorage,
     onBotMutated: async (mutatedBotId: string) => {
