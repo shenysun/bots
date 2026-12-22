@@ -21,6 +21,8 @@ import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
 import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
 import {
+  buildActiveBotIdBySessionId,
+  buildSessionVisualStates,
   resolveRunVisualState,
   type BotVisualState,
 } from '../utils/botVisualState.js';
@@ -36,6 +38,7 @@ import ConnectorSetupCard, {
 } from './ConnectorSetupCard.vue';
 import GroupModal from './GroupModal.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
+import RoutinesDrawer, { type RoutineUiFeedback } from './RoutinesDrawer.vue';
 import SidebarContent from './SidebarContent.vue';
 
 const props = defineProps<{
@@ -44,6 +47,7 @@ const props = defineProps<{
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
+  routineUi?: RoutineUiFeedback;
   testConnector?: (input: { connectorId: string } | { transport: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
   startConnectorOAuth?: (input: ConnectorsOAuthStartParams) => Promise<ConnectorsOAuthStartResult>;
   revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
@@ -61,14 +65,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   sendMessage: [sessionId: string, payload: SendMessagePayload];
   stopRun: [sessionId: string];
-  resolveApproval: [
-    payload: {
-      sessionId: string;
-      runId: string;
-      approvalId: string;
-      decision: ExecutionApprovalDecision;
-    },
-  ];
+  resolveApproval: [payload: { sessionId: string; runId: string; approvalId: string; decision: ExecutionApprovalDecision }];
   retryActionError: [sessionId: string];
   dismissActionError: [sessionId: string];
   createGroup: [payload: { name: string; description: string; memberBotIds: string[]; onSuccess?: () => void }];
@@ -81,6 +78,12 @@ const emit = defineEmits<{
   updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }];
   deleteConnector: [connectorId: string];
   clearPendingConnectorSetup: [];
+  refreshRoutines: [];
+  toggleRoutine: [routineId: string, enabled: boolean];
+  runRoutineNow: [routineId: string];
+  rotateRoutineWebhook: [routineId: string];
+  dismissRotatedWebhook: [];
+  deleteRoutine: [routineId: string];
   refreshMemories: [payload: { scope: MemoryScope; botId?: string }];
   deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
   logout: [];
@@ -92,12 +95,16 @@ const isMobileDrawerOpen = ref(false);
 const isDesktopSidebarCollapsed = ref(false);
 const isProfileDrawerOpen = ref(false);
 const isSettingsDrawerOpen = ref(false);
+const isRoutinesDrawerOpen = ref(false);
 const isConnectorModalOpen = ref(false);
 const isGroupModalOpen = ref(false);
 const editingGroup = ref<GroupDto | null>(null);
 
 const enabledConnectorCount = computed(
   () => props.state.connectors.filter((c) => c.enabled).length,
+);
+const enabledRoutineCount = computed(
+  () => props.state.routines.filter((r) => r.enabled).length,
 );
 
 usePointerSheen(shellRootRef);
@@ -118,57 +125,38 @@ useDialogFocusTrap({
   },
 });
 
-const botById = computed(() => {
-  const map = new Map<string, BotDto>();
-  for (const bot of props.state.bots) {
-    map.set(bot.id, bot);
-  }
-  return map;
-});
-
+const botById = computed(() => new Map(props.state.bots.map((b) => [b.id, b])));
 const activeBot = computed(
-  () =>
-    props.state.bots.find((b) => b.id === props.state.selectedSessionId) ??
-    null,
+  () => props.state.bots.find((b) => b.id === props.state.selectedSessionId) ?? null,
 );
-
 const activeGroup = computed(
-  () =>
-    props.state.groups.find((g) => g.id === props.state.selectedSessionId) ??
-    null,
+  () => props.state.groups.find((g) => g.id === props.state.selectedSessionId) ?? null,
 );
-
-const activeGroupMembers = computed<BotDto[]>(() => {
-  if (!activeGroup.value) return [];
-  const members: BotDto[] = [];
-  for (const id of activeGroup.value.memberBotIds) {
-    const bot = botById.value.get(id);
-    if (bot) {
-      members.push(bot);
-    }
-  }
-  return members;
-});
-
-const activeMessages = computed(() => {
-  if (!props.state.selectedSessionId) return [];
-  return props.state.messagesBySessionId[props.state.selectedSessionId] ?? [];
-});
-
-const activeRun = computed(() => {
-  if (!props.state.selectedSessionId) return undefined;
-  return props.state.activeRunBySessionId[props.state.selectedSessionId];
-});
-
-const activeChatError = computed(() => {
-  if (!props.state.selectedSessionId) return null;
-  return props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null;
-});
-
-const activeActionError = computed<ChatActionError | null>(() => {
-  if (!props.state.selectedSessionId) return null;
-  return props.actionErrorBySessionId?.[props.state.selectedSessionId] ?? null;
-});
+const activeGroupMembers = computed<BotDto[]>(() =>
+  (activeGroup.value?.memberBotIds ?? [])
+    .map((id) => botById.value.get(id))
+    .filter((b): b is BotDto => b !== undefined),
+);
+const activeMessages = computed(() =>
+  props.state.selectedSessionId
+    ? (props.state.messagesBySessionId[props.state.selectedSessionId] ?? [])
+    : [],
+);
+const activeRun = computed(() =>
+  props.state.selectedSessionId
+    ? props.state.activeRunBySessionId[props.state.selectedSessionId]
+    : undefined,
+);
+const activeChatError = computed(() =>
+  props.state.selectedSessionId
+    ? (props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null)
+    : null,
+);
+const activeActionError = computed<ChatActionError | null>(() =>
+  props.state.selectedSessionId
+    ? (props.actionErrorBySessionId?.[props.state.selectedSessionId] ?? null)
+    : null,
+);
 
 const activeSessionVisualState = computed<BotVisualState>(() => {
   const sessionId = props.state.selectedSessionId;
@@ -179,42 +167,22 @@ const activeSessionVisualState = computed<BotVisualState>(() => {
   );
 });
 
-const sessionVisualStatesById = computed<
-  Readonly<Record<string, BotVisualState>>
->(() => {
-  const result: Record<string, BotVisualState> = {};
-  for (const bot of props.state.bots) {
-    result[bot.id] = resolveRunVisualState(
-      props.state.activeRunBySessionId[bot.id],
-      props.actionErrorBySessionId?.[bot.id]?.message ??
-        props.state.chatErrorBySessionId[bot.id],
-      Boolean(doneBySessionId.value[bot.id]),
-    );
-  }
-  for (const group of props.state.groups) {
-    result[group.id] = resolveRunVisualState(
-      props.state.activeRunBySessionId[group.id],
-      props.actionErrorBySessionId?.[group.id]?.message ??
-        props.state.chatErrorBySessionId[group.id],
-      Boolean(doneBySessionId.value[group.id]),
-    );
-  }
-  return result;
-});
+const sessionVisualStatesById = computed(() =>
+  buildSessionVisualStates({
+    sessionIds: [
+      ...props.state.bots.map((b) => b.id),
+      ...props.state.groups.map((g) => g.id),
+    ],
+    activeRunBySessionId: props.state.activeRunBySessionId,
+    chatErrorBySessionId: props.state.chatErrorBySessionId,
+    actionErrorBySessionId: props.actionErrorBySessionId,
+    doneBySessionId: doneBySessionId.value,
+  }),
+);
 
-const activeBotIdBySessionId = computed<
-  Readonly<Record<string, string | undefined>>
->(() => {
-  const result: Record<string, string | undefined> = {};
-  for (const [sessionId, run] of Object.entries(
-    props.state.activeRunBySessionId,
-  )) {
-    if (run) {
-      result[sessionId] = run.botId;
-    }
-  }
-  return result;
-});
+const activeBotIdBySessionId = computed(() =>
+  buildActiveBotIdBySessionId(props.state.activeRunBySessionId),
+);
 
 function handleSelectSession(sessionId: string): void {
   emit('selectSession', sessionId);
@@ -258,6 +226,7 @@ function closeAllOverlays(): void {
   isMobileDrawerOpen.value = false;
   isProfileDrawerOpen.value = false;
   isSettingsDrawerOpen.value = false;
+  isRoutinesDrawerOpen.value = false;
   isConnectorModalOpen.value = false;
   if (!props.isSavingGroup) {
     isGroupModalOpen.value = false;
@@ -292,6 +261,20 @@ function toggleSettingsDrawer(): void {
 function openConnectorsModal(): void {
   closeAllOverlays();
   isConnectorModalOpen.value = true;
+}
+
+function openRoutinesDrawer(): void {
+  const nextOpen = !isRoutinesDrawerOpen.value;
+  closeAllOverlays();
+  isRoutinesDrawerOpen.value = nextOpen;
+  if (nextOpen) {
+    emit('refreshRoutines');
+  }
+}
+
+function handleJumpToRoutineTarget(sessionId: string): void {
+  isRoutinesDrawerOpen.value = false;
+  handleSelectSession(sessionId);
 }
 
 const activeInlineConnectorSetup = computed(() => {
@@ -408,10 +391,12 @@ function handleGroupDelete(groupId: string): void {
           :bot-states="sessionVisualStatesById"
           :active-bot-id-by-session-id="activeBotIdBySessionId"
           :connector-count="enabledConnectorCount"
+          :routine-count="enabledRoutineCount"
           @select-session="handleSelectSession"
           @create-group="openCreateGroupModal"
           @edit-group="openEditGroupModal"
           @open-connectors="openConnectorsModal"
+          @open-routines="openRoutinesDrawer"
           @open-settings="toggleSettingsDrawer"
           @logout="emit('logout')"
         />
@@ -454,11 +439,13 @@ function handleGroupDelete(groupId: string): void {
         :bot-states="sessionVisualStatesById"
         :active-bot-id-by-session-id="activeBotIdBySessionId"
         :connector-count="enabledConnectorCount"
+        :routine-count="enabledRoutineCount"
         :show-close-button="true"
         @select-session="handleSelectSession"
         @create-group="openCreateGroupModal"
         @edit-group="openEditGroupModal"
         @open-connectors="openConnectorsModal"
+        @open-routines="openRoutinesDrawer"
         @open-settings="toggleSettingsDrawer"
         @logout="emit('logout')"
         @close-drawer="isMobileDrawerOpen = false"
@@ -527,6 +514,7 @@ function handleGroupDelete(groupId: string): void {
       :group="activeGroup"
       :group-members="activeGroupMembers"
       :connectors="props.state.connectors"
+      :routines="props.state.routines"
       :bot-memories="activeBot ? (props.state.botMemoriesByBotId[activeBot.id] ?? []) : []"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
@@ -535,7 +523,27 @@ function handleGroupDelete(groupId: string): void {
       @close="isProfileDrawerOpen = false"
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
+      @open-routines="openRoutinesDrawer"
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
+    />
+
+    <!-- Global Routines Drawer -->
+    <RoutinesDrawer
+      :open="isRoutinesDrawerOpen"
+      :routines="props.state.routines"
+      :bots="props.state.bots"
+      :groups="props.state.groups"
+      :error="props.routineUi?.error ?? null"
+      :busy-ids="props.routineUi?.busyIds"
+      :run-feedback-by-id="props.routineUi?.runFeedbackById"
+      :rotated-webhook="props.state.rotatedRoutineWebhook"
+      @close="isRoutinesDrawerOpen = false"
+      @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
+      @run-routine-now="(id) => emit('runRoutineNow', id)"
+      @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
+      @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
+      @delete-routine="(id) => emit('deleteRoutine', id)"
+      @jump-to-target="handleJumpToRoutineTarget"
     />
 
     <!-- Global Account, Desktop Machines & Appearance Drawer -->

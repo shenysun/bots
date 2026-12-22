@@ -9,12 +9,12 @@ import type {
   ExecutionApprovalDecision,
   GroupDto,
   LoginRequest,
-  McpConnectorApprovalMode,
   McpConnectorDto,
   McpConnectorTransport,
   MemoryDto,
   MemoryScope,
   RegisterRequest,
+  RoutineDto,
   UserDto,
   WsMethodMap,
 } from '@bots/protocol';
@@ -27,9 +27,30 @@ import {
   type UploadAttachmentProgress,
 } from './bots-client-attachments.js';
 import {
+  createConnectorInClient,
+  deleteConnectorInClient,
+  refreshConnectorsInClient,
+  revokeConnectorOAuthInClient,
+  setBotConnectorsInClient,
+  startConnectorOAuthInClient,
+  testConnectorInClient,
+  updateConnectorInClient,
+  type CreateConnectorInput,
+  type UpdateConnectorInput,
+} from './bots-client-connectors.js';
+import {
   deleteMemoryInClient,
   refreshMemoriesInClient,
 } from './bots-client-memories.js';
+import {
+  clearRotatedRoutineWebhookInClient,
+  deleteRoutineInClient,
+  refreshRoutinesInClient,
+  rotateRoutineWebhookTokenInClient,
+  runRoutineNowInClient,
+  toggleRoutineInClient,
+  type RotatedRoutineWebhookSecret,
+} from './bots-client-routines.js';
 import {
   INITIAL_CLIENT_STATE,
   applyClientStatePatch,
@@ -64,6 +85,7 @@ export type {
   BotsClientOptions,
   ClientState,
   FetchAttachmentBlobResult,
+  RotatedRoutineWebhookSecret,
   UploadAttachmentOptions,
   UploadAttachmentProgress,
 };
@@ -233,113 +255,58 @@ export class BotsClient {
     this.updateState({ machines: this.state.machines.filter((m) => m.machineId !== machineId) });
   }
 
-  async refreshConnectors(): Promise<McpConnectorDto[]> {
-    const { connectors } = await this.ws.call('connectors.list', {});
-    this.updateState({ connectors });
-    return connectors;
+  refreshConnectors(): Promise<McpConnectorDto[]> {
+    return refreshConnectorsInClient(this.sessionContext());
   }
-
-  async createConnector(input: {
-    name: string;
-    slug?: string;
-    transport: McpConnectorTransport;
-    url: string;
-    headers?: Record<string, string>;
-    approvalMode?: McpConnectorApprovalMode;
-    enabled?: boolean;
-    mountBotId?: string;
-  }): Promise<McpConnectorDto> {
-    const { connector } = await this.ws.call('connectors.create', input);
-    const exists = this.state.connectors.some((c) => c.id === connector.id);
-    this.updateState({
-      connectors: exists
-        ? this.state.connectors.map((c) => (c.id === connector.id ? connector : c))
-        : [...this.state.connectors, connector],
-    });
-    return connector;
+  createConnector(input: CreateConnectorInput): Promise<McpConnectorDto> {
+    return createConnectorInClient(this.sessionContext(), input);
   }
-
-  async updateConnector(input: {
-    connectorId: string;
-    name?: string;
-    transport?: McpConnectorTransport;
-    url?: string;
-    headers?: Record<string, string>;
-    approvalMode?: McpConnectorApprovalMode;
-    enabled?: boolean;
-    mountBotId?: string;
-  }): Promise<McpConnectorDto> {
-    const { connector } = await this.ws.call('connectors.update', input);
-    this.updateState({
-      connectors: this.state.connectors.map((c) =>
-        c.id === connector.id ? connector : c,
-      ),
-    });
-    return connector;
+  updateConnector(input: UpdateConnectorInput): Promise<McpConnectorDto> {
+    return updateConnectorInClient(this.sessionContext(), input);
   }
-
-  async deleteConnector(connectorId: string): Promise<void> {
-    await this.ws.call('connectors.delete', { connectorId });
-    this.updateState({
-      connectors: this.state.connectors.filter((c) => c.id !== connectorId),
-    });
+  deleteConnector(connectorId: string): Promise<void> {
+    return deleteConnectorInClient(this.sessionContext(), connectorId);
   }
-
-  async testConnector(
+  testConnector(
     input:
       | { connectorId: string }
-      | {
-          transport: McpConnectorTransport;
-          url: string;
-          headers?: Record<string, string>;
-        },
+      | { transport: McpConnectorTransport; url: string; headers?: Record<string, string> },
   ): Promise<ConnectorsTestResult> {
-    return this.ws.call('connectors.test', input);
+    return testConnectorInClient(this.sessionContext(), input);
   }
-
-  async startConnectorOAuth(
-    input: ConnectorsOAuthStartParams,
-  ): Promise<ConnectorsOAuthStartResult> {
-    const result = await this.ws.call('connectors.oauth.start', input);
-    const exists = this.state.connectors.some((c) => c.id === result.connector.id);
-    this.updateState({
-      connectors: exists
-        ? this.state.connectors.map((c) =>
-            c.id === result.connector.id ? result.connector : c,
-          )
-        : [...this.state.connectors, result.connector],
-    });
-    return result;
+  startConnectorOAuth(input: ConnectorsOAuthStartParams): Promise<ConnectorsOAuthStartResult> {
+    return startConnectorOAuthInClient(this.sessionContext(), input);
   }
-
-  async revokeConnectorOAuth(connectorId: string): Promise<McpConnectorDto> {
-    const { connector } = await this.ws.call('connectors.oauth.revoke', {
-      connectorId,
-    });
-    this.updateState({
-      connectors: this.state.connectors.map((c) =>
-        c.id === connector.id ? connector : c,
-      ),
-    });
-    return connector;
+  revokeConnectorOAuth(connectorId: string): Promise<McpConnectorDto> {
+    return revokeConnectorOAuthInClient(this.sessionContext(), connectorId);
   }
-
   clearPendingConnectorSetup(): void {
     if (this.state.pendingConnectorSetup !== null) {
       this.updateState({ pendingConnectorSetup: null });
     }
   }
-
-  async setBotConnectors(
-    botId: string,
-    connectorIds: string[],
-  ): Promise<BotDto> {
-    const { bot } = await this.ws.call('bots.setConnectors', {
-      botId,
-      connectorIds,
-    });
-    this.updateState(reduceBotsList(this.state, [bot]));
-    return bot;
+  setBotConnectors(botId: string, connectorIds: string[]): Promise<BotDto> {
+    return setBotConnectorsInClient(this.sessionContext(), botId, connectorIds);
+  }
+  refreshRoutines(): Promise<RoutineDto[]> {
+    return refreshRoutinesInClient(this.sessionContext());
+  }
+  toggleRoutine(routineId: string, enabled: boolean): Promise<RoutineDto> {
+    return toggleRoutineInClient(this.sessionContext(), routineId, enabled);
+  }
+  runRoutineNow(routineId: string): Promise<WsMethodMap['routines.runNow']['result']> {
+    return runRoutineNowInClient(this.sessionContext(), routineId);
+  }
+  rotateRoutineWebhookToken(
+    routineId: string,
+  ): Promise<WsMethodMap['routines.rotateWebhookToken']['result']> {
+    return rotateRoutineWebhookTokenInClient(this.sessionContext(), routineId);
+  }
+  clearRotatedRoutineWebhook(): void {
+    clearRotatedRoutineWebhookInClient(this.sessionContext());
+  }
+  deleteRoutine(routineId: string): Promise<void> {
+    return deleteRoutineInClient(this.sessionContext(), routineId);
   }
 
   refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
@@ -497,6 +464,7 @@ export class BotsClient {
       await this.refreshGroups().catch(() => []);
       await this.refreshMachines().catch(() => []);
       void this.refreshConnectors().catch(() => []);
+      void this.refreshRoutines().catch(() => []);
       void this.refreshMemories({ scope: 'user' }).catch(() => []);
     } finally {
       if (!this.disposed) {
@@ -528,6 +496,7 @@ export class BotsClient {
     await this.refreshGroups().catch(() => undefined);
     await this.refreshMachines().catch(() => undefined);
     void this.refreshConnectors().catch(() => undefined);
+    void this.refreshRoutines().catch(() => undefined);
     void this.refreshMemories({ scope: 'user' }).catch(() => undefined);
   }
 

@@ -6,12 +6,14 @@ import type {
   GroupDto,
   McpConnectorDto,
   MemoryDto,
+  RoutineDto,
   TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
+import ProfileRoutinesSummary from './ProfileRoutinesSummary.vue';
 
 const COLLAPSE_CHAR_LIMIT = 220;
 const COLLAPSE_LINE_LIMIT = 4;
@@ -22,6 +24,7 @@ const props = withDefaults(
     group?: GroupDto | null;
     groupMembers?: readonly BotDto[];
     connectors?: readonly McpConnectorDto[];
+    routines?: readonly RoutineDto[];
     botMemories?: readonly MemoryDto[];
     memoryError?: string | null;
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
@@ -32,6 +35,7 @@ const props = withDefaults(
     group: null,
     groupMembers: () => [],
     connectors: () => [],
+    routines: () => [],
     botMemories: () => [],
     memoryError: null,
     deletingMemoryIds: () => ({}),
@@ -43,6 +47,7 @@ const emit = defineEmits<{
   editGroup: [group: GroupDto];
   selectSession: [sessionId: string];
   deleteBotMemory: [memoryId: string];
+  openRoutines: [];
 }>();
 
 const drawerRef = ref<HTMLElement | null>(null);
@@ -96,6 +101,22 @@ function formatTargetPreference(pref: TargetPreference): string {
 const mountedConnectors = computed(() => {
   const ids = new Set(props.bot?.connectorIds ?? []);
   return props.connectors.filter((c) => ids.has(c.id));
+});
+
+const scopedRoutines = computed(() => {
+  if (props.group) {
+    const groupId = props.group.id;
+    return props.routines.filter(
+      (r) => r.target.type === 'group' && r.target.id === groupId,
+    );
+  }
+  if (props.bot) {
+    const botId = props.bot.id;
+    return props.routines.filter(
+      (r) => r.target.type === 'bot' && r.target.id === botId,
+    );
+  }
+  return [];
 });
 
 const targetStatusDotClass = computed(() => {
@@ -263,6 +284,12 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
+      <!-- Scoped Group Routines Summary (Read-only) -->
+      <ProfileRoutinesSummary
+        :routines="scopedRoutines"
+        @open-routines="emit('openRoutines')"
+      />
+
       <!-- Edit Group Action -->
       <section class="pt-2 border-t border-hairline">
         <button
@@ -401,6 +428,12 @@ const targetStatusLabel = computed(() => {
           </span>
         </div>
       </section>
+
+      <!-- Scoped Bot Routines Summary (Read-only) -->
+      <ProfileRoutinesSummary
+        :routines="scopedRoutines"
+        @open-routines="emit('openRoutines')"
+      />
 
       <!-- Persona / System Prompt (Progressive Disclosure) -->
       <section class="space-y-2">
