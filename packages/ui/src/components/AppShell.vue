@@ -1,16 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type {
-  ClientState,
-  FetchAttachmentBlobResult,
-  UploadAttachmentOptions,
-} from '@bots/client-core';
-import type {
-  AttachmentDto,
   BotDto,
-  ConnectorsOAuthStartParams,
-  ConnectorsOAuthStartResult,
-  ConnectorsTestResult,
   ExecutionApprovalDecision,
   GroupDto,
   McpConnectorApprovalMode,
@@ -24,6 +15,7 @@ import {
   resolveRunVisualState,
   type BotVisualState,
 } from '../utils/botVisualState.js';
+import type { AppShellProps } from './app-shell-types.js';
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
 import AppTopBar from './AppTopBar.vue';
 import ChatStage, {
@@ -38,25 +30,7 @@ import GroupModal from './GroupModal.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
 import SidebarContent from './SidebarContent.vue';
 
-const props = defineProps<{
-  state: ClientState;
-  machineError?: string | null;
-  connectorError?: string | null;
-  memoryError?: string | null;
-  deletingMemoryIds?: Readonly<Record<string, boolean>>;
-  testConnector?: (input: { connectorId: string } | { transport?: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
-  startConnectorOAuth?: (input: ConnectorsOAuthStartParams) => Promise<ConnectorsOAuthStartResult>;
-  revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
-  saveInlineConnector?: (payload: InlineConnectorSavePayload) => Promise<boolean>;
-  saveConnectorUpdate?: (payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }) => Promise<boolean>;
-  groupError?: string | null;
-  isSavingGroup?: boolean;
-  pendingApprovalIds?: Readonly<Record<string, boolean>>;
-  approvalErrors?: Readonly<Record<string, string | undefined>>;
-  actionErrorBySessionId?: Readonly<Record<string, ChatActionError | undefined>>;
-  uploadAttachment?: (file: Blob, options?: UploadAttachmentOptions) => Promise<AttachmentDto>;
-  fetchAttachmentBlob?: (urlOrId: string, options?: { signal?: AbortSignal }) => Promise<FetchAttachmentBlobResult>;
-}>();
+const props = defineProps<AppShellProps>();
 
 const emit = defineEmits<{
   selectSession: [sessionId: string];
@@ -85,6 +59,8 @@ const emit = defineEmits<{
   clearPendingConnectorSetup: [];
   refreshMemories: [payload: { scope: MemoryScope; botId?: string }];
   deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
+  refreshSkills: [];
+  deleteSkill: [skillId: string];
   logout: [];
 }>();
 
@@ -285,6 +261,7 @@ function toggleProfileDrawer(): void {
   isProfileDrawerOpen.value = nextOpen;
   if (nextOpen && activeBot.value) {
     emit('refreshMemories', { scope: 'bot', botId: activeBot.value.id });
+    emit('refreshSkills');
   }
 }
 
@@ -294,6 +271,7 @@ function toggleSettingsDrawer(): void {
   isSettingsDrawerOpen.value = nextOpen;
   if (nextOpen) {
     emit('refreshMemories', { scope: 'user' });
+    emit('refreshSkills');
   }
 }
 
@@ -541,6 +519,7 @@ function handleGroupDelete(groupId: string): void {
       :group="activeGroup"
       :group-members="activeGroupMembers"
       :connectors="props.state.connectors"
+      :skills="props.state.skills"
       :bot-memories="activeBot ? (props.state.botMemoriesByBotId[activeBot.id] ?? []) : []"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
@@ -562,10 +541,15 @@ function handleGroupDelete(groupId: string): void {
       :user-memories="props.state.userMemories"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
+      :skills="props.state.skills"
+      :bots="props.state.bots"
+      :skill-error="props.skillError"
+      :deleting-skill-ids="props.deletingSkillIds"
       @close="isSettingsDrawerOpen = false"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
       @remove-machine="(id) => emit('removeMachine', id)"
       @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
+      @delete-skill="(id) => emit('deleteSkill', id)"
       @logout="emit('logout')"
     />
 

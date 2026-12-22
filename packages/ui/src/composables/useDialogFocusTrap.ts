@@ -29,6 +29,7 @@ export interface DialogFocusTrapOptions {
   readonly isOpen: Ref<boolean>;
   readonly onClose: () => void;
   readonly closeDisabled?: Ref<boolean>;
+  readonly paused?: Ref<boolean>;
 }
 
 /**
@@ -41,7 +42,7 @@ export function useDialogFocusTrap(options: DialogFocusTrapOptions): void {
 
   function handleKeydown(event: KeyboardEvent): void {
     const container = options.containerRef.value;
-    if (!container || !options.isOpen.value) {
+    if (!container || !options.isOpen.value || options.paused?.value) {
       return;
     }
 

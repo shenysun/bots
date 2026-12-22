@@ -80,6 +80,7 @@ function createFixtureState(options?: {
     authError: null,
     devLoginEnabled: true,
     connectors: [],
+    skills: [],
     userMemories: [],
     botMemoriesByBotId: {},
     pendingConnectorSetup: null,

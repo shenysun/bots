@@ -6,12 +6,14 @@ import type {
   GroupDto,
   McpConnectorDto,
   MemoryDto,
+  SkillDto,
   TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
+import SkillPreviewModal from './SkillPreviewModal.vue';
 
 const COLLAPSE_CHAR_LIMIT = 220;
 const COLLAPSE_LINE_LIMIT = 4;
@@ -22,6 +24,7 @@ const props = withDefaults(
     group?: GroupDto | null;
     groupMembers?: readonly BotDto[];
     connectors?: readonly McpConnectorDto[];
+    skills?: readonly SkillDto[];
     botMemories?: readonly MemoryDto[];
     memoryError?: string | null;
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
@@ -32,6 +35,7 @@ const props = withDefaults(
     group: null,
     groupMembers: () => [],
     connectors: () => [],
+    skills: () => [],
     botMemories: () => [],
     memoryError: null,
     deletingMemoryIds: () => ({}),
@@ -48,16 +52,29 @@ const emit = defineEmits<{
 const drawerRef = ref<HTMLElement | null>(null);
 const isPromptExpanded = ref(false);
 const isMemoryExpanded = ref(false);
+const previewSkillId = ref<string | null>(null);
 
 const isGroupMode = computed(() => Boolean(props.group));
 const isDrawerOpen = computed(
   () => props.open && Boolean(props.group || props.bot),
 );
 
+const mountedSkills = computed(() => {
+  const ids = new Set(props.bot?.skillIds ?? []);
+  return props.skills.filter((s) => ids.has(s.id));
+});
+
+const activePreviewSkill = computed(
+  () => mountedSkills.value.find((s) => s.id === previewSkillId.value) ?? null,
+);
+
+const isPreviewOpen = computed(() => activePreviewSkill.value !== null);
+
 useDialogFocusTrap({
   containerRef: drawerRef,
   isOpen: isDrawerOpen,
   onClose: () => emit('close'),
+  paused: isPreviewOpen,
 });
 
 watch(
@@ -65,6 +82,7 @@ watch(
   () => {
     isPromptExpanded.value = false;
     isMemoryExpanded.value = false;
+    previewSkillId.value = null;
   },
 );
 
@@ -402,6 +420,55 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
+      <!-- Mounted Reusable Skills (Read-only, click to preview Markdown) -->
+      <section
+        class="space-y-2"
+        data-testid="profile-drawer-skills"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+            已挂载技能
+          </div>
+          <span
+            v-if="mountedSkills.length > 0"
+            data-testid="profile-drawer-skills-count"
+            class="rounded-pill bg-ink/[0.05] px-2 py-0.5 text-[10px] font-medium text-ink-secondary tabular-nums"
+          >
+            {{ mountedSkills.length }}
+          </span>
+        </div>
+        <div
+          v-if="mountedSkills.length === 0"
+          data-testid="profile-drawer-skills-empty"
+          class="rounded-item border border-hairline bg-code px-3 py-2.5 text-xs text-ink-muted italic"
+        >
+          暂未挂载技能，可在对话中让 Bot 创建或挂载工作流技能。
+        </div>
+        <div v-else class="space-y-1.5">
+          <button
+            v-for="skill in mountedSkills"
+            :key="skill.id"
+            type="button"
+            :data-testid="`profile-skill-item-${skill.id}`"
+            class="w-full rounded-item border border-hairline bg-code px-3 py-2 text-left hover:bg-[var(--glass-item-hover)] hover:border-ink/15 transition-colors duration-150 ease-liquid space-y-1"
+            @click="previewSkillId = skill.id"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-medium text-ink truncate">{{ skill.name }}</span>
+              <span class="rounded-pill bg-ink/[0.05] px-1.5 py-0.5 text-[10px] font-mono text-ink-muted shrink-0">
+                {{ skill.slug }}
+              </span>
+            </div>
+            <p
+              v-if="skill.description"
+              class="text-[11px] text-ink-secondary leading-relaxed line-clamp-2"
+            >
+              {{ skill.description }}
+            </p>
+          </button>
+        </div>
+      </section>
+
       <!-- Persona / System Prompt (Progressive Disclosure) -->
       <section class="space-y-2">
         <div class="flex items-center justify-between gap-2">
@@ -477,4 +544,9 @@ const targetStatusLabel = computed(() => {
     </div>
     </aside>
   </Transition>
+
+  <SkillPreviewModal
+    :skill="activePreviewSkill"
+    @close="previewSkillId = null"
+  />
 </template>
