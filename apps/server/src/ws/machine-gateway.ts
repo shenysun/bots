@@ -172,6 +172,14 @@ async function handleHello(
     state.helloTimer = null;
   }
 
+  await state.deps.machineRegistry.waitForRelease(
+    state.conn.userId,
+    frame.machineId,
+  );
+  if (state.closed || state.socket.readyState !== state.socket.OPEN) {
+    return;
+  }
+
   const record = await state.deps.repository.upsertDesktopHost({
     userId: state.conn.userId,
     machineId: frame.machineId,
