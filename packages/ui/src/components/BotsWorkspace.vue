@@ -467,6 +467,7 @@ async function handleDeleteMemory(payload: {
     :action-error-by-session-id="actionErrorBySessionId"
     :upload-attachment="handleUploadAttachment"
     :fetch-attachment-blob="handleFetchAttachmentBlob"
+    :get-artifact="(id, version) => props.client.getArtifact(id, version)"
     @select-session="(id) => void props.client.selectSession(id)"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"

@@ -7,6 +7,7 @@ import type {
   WsConnectionStatus,
 } from '@bots/client-core';
 import type {
+  ArtifactKind,
   AttachmentDto,
   BotDto,
   ChatMessageDto,
@@ -14,11 +15,13 @@ import type {
   GroupDto,
   PendingChatMessage,
 } from '@bots/protocol';
+import { extractArtifactToolCards } from '../utils/artifactCards.js';
 import {
   resolveRunVisualState,
   type BotVisualState,
 } from '../utils/botVisualState.js';
 import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
+import ArtifactInlineCard from './ArtifactInlineCard.vue';
 import BotAvatar from './BotAvatar.vue';
 import ChatComposer, { type ComposerSendPayload } from './ChatComposer.vue';
 import CreatedSessionJumpCard from './CreatedSessionJumpCard.vue';
@@ -60,6 +63,8 @@ const props = withDefaults(
       urlOrId: string,
       options?: { signal?: AbortSignal },
     ) => Promise<FetchAttachmentBlobResult>;
+    activeArtifactId?: string | null;
+    activeArtifactVersion?: number | null;
   }>(),
   {
     group: null,
@@ -84,6 +89,14 @@ const emit = defineEmits<{
   ];
   retryActionError: [];
   dismissActionError: [];
+  openArtifact: [
+    payload: {
+      artifactId: string;
+      version: number;
+      title: string;
+      kind: ArtifactKind;
+    },
+  ];
 }>();
 
 const scrollContainer = ref<HTMLElement | null>(null);
@@ -124,7 +137,10 @@ const activeStreamingSpeaker = computed<BotDto | null>(() => {
 
 const visibleMessages = computed(() =>
   props.messages.filter(
-    (msg) => msg.role === 'user' || msg.content.trim().length > 0,
+    (msg) =>
+      msg.role === 'user' ||
+      msg.content.trim().length > 0 ||
+      extractArtifactToolCards(msg).length > 0,
   ),
 );
 
@@ -326,6 +342,13 @@ watch(
                   "
                   :bots="props.allBots"
                   @select-session="(id) => emit('selectSession', id)"
+                />
+
+                <ArtifactInlineCard
+                  :cards="extractArtifactToolCards(msg)"
+                  :active-artifact-id="props.activeArtifactId"
+                  :active-artifact-version="props.activeArtifactVersion"
+                  @open-artifact="(payload) => emit('openArtifact', payload)"
                 />
               </div>
             </div>
