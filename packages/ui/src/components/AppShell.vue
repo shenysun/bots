@@ -7,6 +7,7 @@ import type {
 } from '@bots/client-core';
 import type {
   ArtifactDetailDto,
+  ArtifactSummaryDto,
   AttachmentDto,
   BotDto,
   ConnectorsOAuthStartParams,
@@ -28,7 +29,8 @@ import {
 import AppShellOverlays from './AppShellOverlays.vue';
 import AppShellSidebar from './AppShellSidebar.vue';
 import AppTopBar from './AppTopBar.vue';
-import ArtifactPreviewPanel from './ArtifactPreviewPanel.vue';
+import AppShellArtifactPanel from './AppShellArtifactPanel.vue';
+import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
 import ChatStage, {
   type ChatActionError,
   type SendMessagePayload,
@@ -57,6 +59,8 @@ const props = defineProps<{
   uploadAttachment?: (file: Blob, options?: UploadAttachmentOptions) => Promise<AttachmentDto>;
   fetchAttachmentBlob?: (urlOrId: string, options?: { signal?: AbortSignal }) => Promise<FetchAttachmentBlobResult>;
   getArtifact?: (artifactId: string, version?: number) => Promise<ArtifactDetailDto>;
+  pinArtifact?: (artifactId: string, pinned: boolean) => Promise<ArtifactSummaryDto>;
+  deleteArtifact?: (artifactId: string) => Promise<void>;
 }>();
 
 const emit = defineEmits<{
@@ -109,9 +113,18 @@ const artifactPreview = useArtifactPreview({
     props.getArtifact
       ? props.getArtifact(id, version)
       : Promise.reject(new Error('Artifact not found')),
+  pinArtifact: (id, pinned) =>
+    props.pinArtifact
+      ? props.pinArtifact(id, pinned)
+      : Promise.reject(new Error('Pin not supported')),
+  deleteArtifact: (id) =>
+    props.deleteArtifact
+      ? props.deleteArtifact(id)
+      : Promise.reject(new Error('Delete not supported')),
   onWillOpen: () => {
     isProfileDrawerOpen.value = false;
   },
+  onSelectSession: (sessionId) => emit('selectSession', sessionId),
 });
 
 usePointerSheen(shellRootRef);
@@ -230,8 +243,24 @@ const activeBotIdBySessionId = computed<
 });
 
 function handleSelectSession(sessionId: string): void {
+  if (artifactPreview.mode.value === 'full') {
+    artifactPreview.closePreview();
+  }
   emit('selectSession', sessionId);
   isMobileDrawerOpen.value = false;
+}
+
+function handleSelectSpace(artifactId: string): void {
+  artifactPreview.openSpace(artifactId);
+  isMobileDrawerOpen.value = false;
+}
+
+function handleOpenSidebarFromSpace(): void {
+  if (isDesktopSidebarCollapsed.value) {
+    isDesktopSidebarCollapsed.value = false;
+  } else {
+    toggleMobileDrawer();
+  }
 }
 
 function handleSendMessage(payload: SendMessagePayload): void {
@@ -401,10 +430,12 @@ function handleGroupDelete(groupId: string): void {
       :state="props.state"
       :is-desktop-collapsed="isDesktopSidebarCollapsed"
       :is-mobile-open="isMobileDrawerOpen"
+      :active-space-id="artifactPreview.activeSpaceId.value"
       :session-visual-states-by-id="sessionVisualStatesById"
       :active-bot-id-by-session-id="activeBotIdBySessionId"
       :connector-count="enabledConnectorCount"
       @select-session="handleSelectSession"
+      @select-space="handleSelectSpace"
       @create-group="openCreateGroupModal"
       @edit-group="openEditGroupModal"
       @open-connectors="openConnectorsModal"
@@ -418,6 +449,15 @@ function handleGroupDelete(groupId: string): void {
       class="relative z-10 flex-1 min-w-0 flex flex-col h-full stage-veil"
       :class="isDesktopSidebarCollapsed ? 'md:pl-0' : 'md:pl-[280px]'"
     >
+      <AppShellArtifactPanel
+        v-if="artifactPreview.activeSpaceId.value !== null"
+        mode="full"
+        :preview="artifactPreview"
+        :show-sidebar-toggle="isDesktopSidebarCollapsed || isMobileDrawerOpen === false"
+        @open-sidebar="handleOpenSidebarFromSpace"
+      />
+
+      <template v-else>
       <AppTopBar
         :active-bot="activeBot"
         :active-group="activeGroup"
@@ -476,18 +516,22 @@ function handleGroupDelete(groupId: string): void {
           />
         </template>
       </ChatStage>
+      </template>
     </main>
 
     <!-- Sandboxed Artifact Split-Screen Preview (Desktop md+) / Full-Screen Sheet (Mobile < md) -->
-    <ArtifactPreviewPanel
-      v-if="artifactPreview.isOpen.value"
-      :detail="artifactPreview.detail.value"
-      :loading="artifactPreview.loading.value"
-      :unavailable="artifactPreview.unavailable.value"
-      :fallback-title="artifactPreview.fallbackTitle.value"
-      :fallback-kind="artifactPreview.fallbackKind.value"
-      @close="artifactPreview.closePreview()"
-      @select-version="artifactPreview.selectVersion"
+    <AppShellArtifactPanel
+      v-if="artifactPreview.isOpen.value && artifactPreview.mode.value === 'split'"
+      mode="split"
+      :preview="artifactPreview"
+    />
+
+    <ArtifactDeleteDialog
+      :artifact="artifactPreview.deleteCandidate.value"
+      :deleting="artifactPreview.deleting.value"
+      :error="artifactPreview.deleteError.value"
+      @cancel="artifactPreview.cancelDelete()"
+      @confirm="artifactPreview.confirmDelete()"
     />
 
     <!-- Session Context Drawer (Single Bot Profile or Group Context) -->
