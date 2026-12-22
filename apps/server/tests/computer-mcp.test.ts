@@ -7,8 +7,10 @@ import {
   COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
   createComputerMcpServer,
   createComputerToolDispatcher,
+  toComputerMcpResult,
   type ComputerMachinesSnapshot,
 } from '../src/mcp/computer-mcp.js';
+import type { ExecutionTarget } from '../src/execution/types.js';
 import {
   computeAllowedTools,
   computeDisallowedTools,
@@ -32,7 +34,7 @@ function makeMachine(overrides: Partial<DesktopHostDto> = {}): DesktopHostDto {
 }
 
 describe('computer MCP', () => {
-  it('exposes neutral "computer" namespace with 1 readonly and 7 execution tools', () => {
+  it('exposes neutral "computer" namespace with 1 readonly and 11 execution tools', () => {
     expect(COMPUTER_MCP_SERVER_NAME).toBe('computer');
     expect(COMPUTER_READONLY_ALLOWED_MCP_TOOLS).toEqual([
       'mcp__computer__list_machines',
@@ -45,8 +47,12 @@ describe('computer MCP', () => {
       'mcp__computer__list_directory',
       'mcp__computer__find_files',
       'mcp__computer__search_content',
+      'mcp__computer__browser_navigate',
+      'mcp__computer__browser_snapshot',
+      'mcp__computer__browser_screenshot',
+      'mcp__computer__browser_act',
     ]);
-    expect(COMPUTER_ALLOWED_MCP_TOOLS).toHaveLength(8);
+    expect(COMPUTER_ALLOWED_MCP_TOOLS).toHaveLength(12);
 
     const server = createComputerMcpServer({ executionEnabled: false });
     expect(server.name).toBe('computer');
@@ -123,5 +129,177 @@ describe('computer MCP', () => {
     const unavailable = await dispatcher.invoke('list_machines', {});
     expect(unavailable.ok).toBe(false);
     expect(unavailable.code).toBe('MACHINES_UNAVAILABLE');
+  });
+
+  it('dispatches browser tools, blocks disallowed URL schemes, rejects evaluate/upload, and returns multimodal image block for screenshots', async () => {
+    const received: Array<{ method: string; input: unknown }> = [];
+    const target: ExecutionTarget = {
+      shell: async () => {
+        throw new Error('unused');
+      },
+      readFile: async () => {
+        throw new Error('unused');
+      },
+      writeFile: async () => {
+        throw new Error('unused');
+      },
+      editFile: async () => {
+        throw new Error('unused');
+      },
+      listDirectory: async () => {
+        throw new Error('unused');
+      },
+      findFiles: async () => {
+        throw new Error('unused');
+      },
+      searchContent: async () => {
+        throw new Error('unused');
+      },
+      browserNavigate: async (input) => {
+        received.push({ method: 'browserNavigate', input });
+        return {
+          url: input.url ?? 'https://example.com',
+          title: 'Example',
+          activeTabId: 'tab-1',
+          tabs: [
+            {
+              tabId: 'tab-1',
+              url: input.url ?? 'https://example.com',
+              title: 'Example',
+              active: true,
+            },
+          ],
+        };
+      },
+      browserSnapshot: async (input) => {
+        received.push({ method: 'browserSnapshot', input });
+        return {
+          url: 'https://example.com',
+          title: 'Example',
+          activeTabId: 'tab-1',
+          tabs: [
+            {
+              tabId: 'tab-1',
+              url: 'https://example.com',
+              title: 'Example',
+              active: true,
+            },
+          ],
+          snapshot: '- button "Login" [ref=e1]',
+          truncated: false,
+        };
+      },
+      browserScreenshot: async (input) => {
+        received.push({ method: 'browserScreenshot', input });
+        return {
+          url: 'https://example.com',
+          title: 'Example',
+          mimeType: 'image/jpeg',
+          base64: 'ZmFrZS1qcGVn',
+          width: 1280,
+          height: 720,
+        };
+      },
+      browserAct: async (input) => {
+        received.push({ method: 'browserAct', input });
+        return {
+          action: input.action,
+          url: 'https://example.com/ok',
+          title: 'OK',
+          activeTabId: 'tab-1',
+        };
+      },
+    };
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+      threadId: 'thread-42',
+    });
+
+    // URL scheme guard blocks file:// and javascript: before calling target
+    const badFile = await dispatcher.invoke('browser_navigate', {
+      action: 'goto',
+      url: 'file:///etc/passwd',
+    });
+    expect(badFile.ok).toBe(false);
+    expect(badFile.code).toBe('VALIDATION_ERROR');
+
+    const badJs = await dispatcher.invoke('browser_navigate', {
+      action: 'goto',
+      url: 'javascript:alert(1)',
+    });
+    expect(badJs.ok).toBe(false);
+    expect(badJs.code).toBe('VALIDATION_ERROR');
+    expect(received).toHaveLength(0);
+
+    // Valid navigate defaults threadId from context
+    const navRes = await dispatcher.invoke('browser_navigate', {
+      action: 'goto',
+      url: 'https://example.com',
+    });
+    expect(navRes.ok).toBe(true);
+    expect(received[0]).toEqual({
+      method: 'browserNavigate',
+      input: {
+        action: 'goto',
+        url: 'https://example.com',
+        threadId: 'thread-42',
+      },
+    });
+
+    // Snapshot
+    const snapRes = await dispatcher.invoke('browser_snapshot', {});
+    expect(snapRes.ok).toBe(true);
+    expect(snapRes.code).toBe('BROWSER_SNAPSHOT');
+
+    // Screenshot returns JSON metadata without raw base64 + multimodal MCP image block
+    const shotRes = await dispatcher.invoke('browser_screenshot', {
+      fullPage: false,
+    });
+    expect(shotRes.ok).toBe(true);
+    expect(shotRes.code).toBe('BROWSER_SCREENSHOT');
+    const mcpShot = toComputerMcpResult(shotRes);
+    expect(mcpShot.isError).toBe(false);
+    expect(mcpShot.content).toHaveLength(2);
+    expect(mcpShot.content[0]).toMatchObject({ type: 'text' });
+    const parsedMeta = JSON.parse(
+      (mcpShot.content[0] as { type: 'text'; text: string }).text,
+    ) as { data: Record<string, unknown> };
+    expect(parsedMeta.data).toEqual({
+      url: 'https://example.com',
+      title: 'Example',
+      mimeType: 'image/jpeg',
+      width: 1280,
+      height: 720,
+    });
+    expect(parsedMeta.data).not.toHaveProperty('base64');
+    expect(mcpShot.content[1]).toEqual({
+      type: 'image',
+      data: 'ZmFrZS1qcGVn',
+      mimeType: 'image/jpeg',
+    });
+
+    // Act allows structured actions and rejects evaluate/upload
+    const actRes = await dispatcher.invoke('browser_act', {
+      action: 'click',
+      ref: 'e1',
+    });
+    expect(actRes.ok).toBe(true);
+    expect(actRes.code).toBe('BROWSER_ACTED');
+
+    const evalRes = await dispatcher.invoke('browser_act', {
+      action: 'evaluate',
+      text: '1+1',
+    });
+    expect(evalRes.ok).toBe(false);
+    expect(evalRes.code).toBe('VALIDATION_ERROR');
+
+    const uploadRes = await dispatcher.invoke('browser_act', {
+      action: 'upload',
+      ref: 'e1',
+    });
+    expect(uploadRes.ok).toBe(false);
+    expect(uploadRes.code).toBe('VALIDATION_ERROR');
   });
 });

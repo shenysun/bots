@@ -83,6 +83,15 @@ export function createDesktopToolCallHandler(
           defaultCwd,
           context.signal,
         );
+      // shortcut: temporary stub until Desktop Host BrowserController lands in #47.
+      case 'browser_navigate':
+      case 'browser_snapshot':
+      case 'browser_screenshot':
+      case 'browser_act':
+        throw new DesktopToolError(
+          'BROWSER_UNAVAILABLE',
+          `Browser tool "${tool}" is not yet available on this Desktop Host.`,
+        );
     }
   };
 }

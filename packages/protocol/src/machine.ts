@@ -24,6 +24,10 @@ export const MachineToolNameSchema = z.enum([
   'list_directory',
   'find_files',
   'search_content',
+  'browser_navigate',
+  'browser_snapshot',
+  'browser_screenshot',
+  'browser_act',
 ]);
 
 export type MachineToolName = z.infer<typeof MachineToolNameSchema>;
@@ -71,6 +75,71 @@ export const MachineSearchContentArgsSchema = z.object({
   caseSensitive: z.boolean().optional(),
 });
 
+export const BrowserNavigateActionSchema = z.enum([
+  'goto',
+  'back',
+  'forward',
+  'reload',
+  'new_tab',
+  'switch_tab',
+  'close_tab',
+  'list_tabs',
+]);
+export type BrowserNavigateAction = z.infer<typeof BrowserNavigateActionSchema>;
+
+export const MachineBrowserNavigateArgsSchema = z.object({
+  action: BrowserNavigateActionSchema.optional(),
+  url: z.string().optional(),
+  tabId: z.string().min(1).optional(),
+  threadId: z.string().min(1).optional(),
+});
+
+export const MachineBrowserSnapshotArgsSchema = z.object({
+  tabId: z.string().min(1).optional(),
+  threadId: z.string().min(1).optional(),
+});
+
+export const MachineBrowserScreenshotArgsSchema = z.object({
+  tabId: z.string().min(1).optional(),
+  threadId: z.string().min(1).optional(),
+  fullPage: z.boolean().optional(),
+});
+
+export const BrowserActActionSchema = z.enum([
+  'click',
+  'fill',
+  'type',
+  'press',
+  'select',
+  'hover',
+  'scroll',
+  'wait',
+]);
+export type BrowserActAction = z.infer<typeof BrowserActActionSchema>;
+
+export const BrowserScrollDirectionSchema = z.enum([
+  'up',
+  'down',
+  'left',
+  'right',
+]);
+export type BrowserScrollDirection = z.infer<
+  typeof BrowserScrollDirectionSchema
+>;
+
+export const MachineBrowserActArgsSchema = z.object({
+  action: BrowserActActionSchema,
+  ref: z.string().min(1).optional(),
+  text: z.string().optional(),
+  key: z.string().min(1).optional(),
+  value: z.string().optional(),
+  direction: BrowserScrollDirectionSchema.optional(),
+  amount: z.number().finite().positive().optional(),
+  timeoutMs: z.number().int().positive().max(60_000).optional(),
+  tabId: z.string().min(1).optional(),
+  threadId: z.string().min(1).optional(),
+});
+
 export const MachineToolArgsSchemas = {
   shell: MachineShellArgsSchema,
   read_file: MachineReadFileArgsSchema,
@@ -79,6 +148,10 @@ export const MachineToolArgsSchemas = {
   list_directory: MachineListDirectoryArgsSchema,
   find_files: MachineFindFilesArgsSchema,
   search_content: MachineSearchContentArgsSchema,
+  browser_navigate: MachineBrowserNavigateArgsSchema,
+  browser_snapshot: MachineBrowserSnapshotArgsSchema,
+  browser_screenshot: MachineBrowserScreenshotArgsSchema,
+  browser_act: MachineBrowserActArgsSchema,
 } as const;
 
 export const MachineShellResultSchema = z.object({
@@ -140,6 +213,46 @@ export const MachineSearchContentResultSchema = z.object({
   truncated: z.boolean(),
 });
 
+export const BrowserTabSummarySchema = z.object({
+  tabId: z.string().min(1),
+  url: z.string(),
+  title: z.string(),
+  active: z.boolean(),
+});
+export type BrowserTabSummary = z.infer<typeof BrowserTabSummarySchema>;
+
+export const MachineBrowserNavigateResultSchema = z.object({
+  url: z.string(),
+  title: z.string(),
+  activeTabId: z.string(),
+  tabs: z.array(BrowserTabSummarySchema),
+});
+
+export const MachineBrowserSnapshotResultSchema = z.object({
+  url: z.string(),
+  title: z.string(),
+  activeTabId: z.string(),
+  tabs: z.array(BrowserTabSummarySchema),
+  snapshot: z.string(),
+  truncated: z.boolean(),
+});
+
+export const MachineBrowserScreenshotResultSchema = z.object({
+  url: z.string(),
+  title: z.string(),
+  mimeType: z.literal('image/jpeg'),
+  base64: z.string(),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative(),
+});
+
+export const MachineBrowserActResultSchema = z.object({
+  action: BrowserActActionSchema,
+  url: z.string(),
+  title: z.string(),
+  activeTabId: z.string(),
+});
+
 export const MachineToolResultSchemas = {
   shell: MachineShellResultSchema,
   read_file: MachineReadFileResultSchema,
@@ -148,6 +261,10 @@ export const MachineToolResultSchemas = {
   list_directory: MachineListDirectoryResultSchema,
   find_files: MachineFindFilesResultSchema,
   search_content: MachineSearchContentResultSchema,
+  browser_navigate: MachineBrowserNavigateResultSchema,
+  browser_snapshot: MachineBrowserSnapshotResultSchema,
+  browser_screenshot: MachineBrowserScreenshotResultSchema,
+  browser_act: MachineBrowserActResultSchema,
 } as const;
 
 const NO_CONTROL_CHARS_REGEX = /^[^\x00-\x1f\x7f]+$/;

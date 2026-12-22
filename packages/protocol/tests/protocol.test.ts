@@ -3,9 +3,14 @@ import {
   AuthSessionResponseSchema,
   ConnectionReadyPayloadSchema,
   DesktopHostDtoSchema,
+  ExecutionApprovalCategorySchema,
+  ExecutionErrorCodeSchema,
   ExecutionStatusGetParamsSchema,
   ExecutionStatusGetResultSchema,
   ExecutionTargetUpdatedPayloadSchema,
+  MachineToolArgsSchemas,
+  MachineToolNameSchema,
+  MachineToolResultSchemas,
   MachineToServerFrameSchema,
   MachinesRemoveParamsSchema,
   MachinesToggleRemoteUseParamsSchema,
@@ -237,5 +242,126 @@ describe('@bots/protocol', () => {
         cloudSandboxStatus: cloudStatus,
       }).cloudSandboxStatus,
     ).toEqual(cloudStatus);
+  });
+
+  it('validates browser_action approval category, BROWSER_UNAVAILABLE error code, and 4 browser machine tool schemas', () => {
+    expect(ExecutionApprovalCategorySchema.parse('browser_action')).toBe(
+      'browser_action',
+    );
+    expect(ExecutionErrorCodeSchema.parse('BROWSER_UNAVAILABLE')).toBe(
+      'BROWSER_UNAVAILABLE',
+    );
+
+    for (const tool of [
+      'browser_navigate',
+      'browser_snapshot',
+      'browser_screenshot',
+      'browser_act',
+    ] as const) {
+      expect(MachineToolNameSchema.parse(tool)).toBe(tool);
+    }
+
+    expect(
+      MachineToolArgsSchemas.browser_navigate.parse({
+        action: 'goto',
+        url: 'https://example.com',
+        threadId: 'thread-1',
+      }),
+    ).toEqual({
+      action: 'goto',
+      url: 'https://example.com',
+      threadId: 'thread-1',
+    });
+    expect(MachineToolArgsSchemas.browser_navigate.parse({})).toEqual({});
+    expect(
+      MachineToolArgsSchemas.browser_navigate.safeParse({
+        action: 'invalid_action',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      MachineToolResultSchemas.browser_navigate.parse({
+        url: 'https://example.com',
+        title: 'Example',
+        activeTabId: 'tab-1',
+        tabs: [
+          {
+            tabId: 'tab-1',
+            url: 'https://example.com',
+            title: 'Example',
+            active: true,
+          },
+        ],
+      }).activeTabId,
+    ).toBe('tab-1');
+
+    expect(
+      MachineToolArgsSchemas.browser_snapshot.parse({
+        tabId: 'tab-1',
+        threadId: 'thread-1',
+      }),
+    ).toEqual({ tabId: 'tab-1', threadId: 'thread-1' });
+    expect(
+      MachineToolResultSchemas.browser_snapshot.parse({
+        url: 'https://example.com',
+        title: 'Example',
+        activeTabId: 'tab-1',
+        tabs: [
+          {
+            tabId: 'tab-1',
+            url: 'https://example.com',
+            title: 'Example',
+            active: true,
+          },
+        ],
+        snapshot: '- document [ref=e1]',
+        truncated: false,
+      }).snapshot,
+    ).toBe('- document [ref=e1]');
+
+    expect(
+      MachineToolArgsSchemas.browser_screenshot.parse({
+        fullPage: true,
+        threadId: 'thread-1',
+      }),
+    ).toEqual({ fullPage: true, threadId: 'thread-1' });
+    expect(
+      MachineToolResultSchemas.browser_screenshot.parse({
+        url: 'https://example.com',
+        title: 'Example',
+        mimeType: 'image/jpeg',
+        base64: 'AAAA',
+        width: 1280,
+        height: 720,
+      }).mimeType,
+    ).toBe('image/jpeg');
+
+    expect(
+      MachineToolArgsSchemas.browser_act.parse({
+        action: 'click',
+        ref: 'e12',
+        threadId: 'thread-1',
+      }),
+    ).toEqual({ action: 'click', ref: 'e12', threadId: 'thread-1' });
+    expect(
+      MachineToolArgsSchemas.browser_act.safeParse({
+        action: 'evaluate',
+        text: 'document.cookie',
+      }).success,
+    ).toBe(false);
+    expect(
+      MachineToolArgsSchemas.browser_act.safeParse({
+        action: 'upload',
+        ref: 'e1',
+      }).success,
+    ).toBe(false);
+    expect(
+      MachineToolResultSchemas.browser_act.parse({
+        action: 'click',
+        url: 'https://example.com',
+        title: 'Example',
+        activeTabId: 'tab-1',
+      }).action,
+    ).toBe('click');
   });
 });

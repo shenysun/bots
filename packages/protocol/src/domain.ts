@@ -150,6 +150,7 @@ export const ExecutionApprovalCategorySchema = z.enum([
   'file_write',
   'shell',
   'external_mcp',
+  'browser_action',
 ]);
 export type ExecutionApprovalCategory = z.infer<
   typeof ExecutionApprovalCategorySchema
