@@ -7,6 +7,7 @@ import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js'
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type { MemoryProvider } from '../memory/types.js';
 import type { BotsRepository } from '../repositories/types.js';
+import type { WebhookUrlBuilder } from '../routines/routine-broadcast.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
@@ -59,4 +60,6 @@ export interface SessionOrchestratorOptions {
   attachmentSignedUrlTtlSec?: number;
   attachmentMaxPerMessage?: number;
   groupResponderRouter?: GroupResponderRouter;
+  buildRoutineWebhookUrl?: WebhookUrlBuilder;
+  routineNowMs?: () => number;
 }

@@ -31,6 +31,7 @@ import {
 } from '../mcp/self-config-mcp.js';
 import { recallTurnMemoriesWithTimeout } from '../memory/memory-prompt.js';
 import type { MemoryProvider } from '../memory/types.js';
+import type { WebhookUrlBuilder } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import {
   computeAllowedTools,
@@ -46,6 +47,7 @@ import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
   buildBotSystemPrompt,
   computeBotConfigFingerprint,
+  resolveEffectiveTimezone,
 } from './system-prompt.js';
 import type { InferenceRunner, InferenceStreamEvent } from './types.js';
 
@@ -63,6 +65,8 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
+  readonly buildRoutineWebhookUrl?: WebhookUrlBuilder;
+  readonly routineNowMs?: () => number;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -305,6 +309,7 @@ async function openRun(
           resolvedExecutionTarget?.promptContext,
           accountConnectors,
           recalledMemories,
+          run.clientTimezone,
         )
       : run.systemPrompt;
   const systemPrompt = run.systemPromptSuffix
@@ -375,10 +380,14 @@ function buildTurnRunnerInput(
   const selfConfigCtx = {
     userId: run.userId,
     currentBotId: run.bot.id,
+    ...(run.groupId ? { currentGroupId: run.groupId } : {}),
+    clientTimezone: resolveEffectiveTimezone(run.clientTimezone),
     repository: deps.repository,
     registry: deps.registry,
     memoryProvider: deps.memoryProvider,
     attachmentStorage: deps.attachmentStorage,
+    buildWebhookUrlForId: deps.buildRoutineWebhookUrl,
+    routineNowMs: deps.routineNowMs,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.executionTargetRouter?.broadcastStatus(run.userId);

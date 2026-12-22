@@ -208,6 +208,7 @@ export async function handleDeleteGroup(
     ctx.registry,
     ctx.userId,
     previousRoutineCount,
+    ctx.buildWebhookUrlForId,
   );
   return {
     ok: true,

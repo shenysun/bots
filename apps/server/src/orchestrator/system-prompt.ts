@@ -8,6 +8,14 @@ import {
   getBotWorkspaceDir,
   getSharedWorkspaceDir,
 } from '../execution/workspace-paths.js';
+import { isValidIanaTimezone } from '../routines/schedule.js';
+
+export function resolveEffectiveTimezone(clientTimezone?: string): string {
+  if (clientTimezone && isValidIanaTimezone(clientTimezone)) {
+    return clientTimezone.trim();
+  }
+  return 'UTC';
+}
 
 export function computeBotConfigFingerprint(
   bot: BotDto,
@@ -79,6 +87,7 @@ export function buildBotSystemPrompt(
   workspaceContext?: ExecutionWorkspacePromptContext,
   accountConnectors?: readonly McpConnectorDto[],
   recalledMemories?: RecalledMemoriesContext,
+  clientTimezone?: string,
 ): string {
   const identityLines = [
     '# Identity',
@@ -99,7 +108,8 @@ export function buildBotSystemPrompt(
 
   const selfConfigLines = [
     '# Self-Configuration Guidelines',
-    '- You have in-process MCP tools for Bots (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`, `list_bots`), multi-Bot Groups (`list_groups`, `create_group`, `update_group`, `delete_group`), external MCP Connectors (`list_connectors`, `set_bot_connectors`, `setup_connector`), and layered long-term Memory (`memory_search`, `memory_save`, `memory_delete`).',
+    '- You have in-process MCP tools for Bots (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`, `list_bots`), multi-Bot Groups (`list_groups`, `create_group`, `update_group`, `delete_group`), external MCP Connectors (`list_connectors`, `set_bot_connectors`, `setup_connector`), layered long-term Memory (`memory_search`, `memory_save`, `memory_delete`), and automated Routines (`list_routines`, `create_routine`, `update_routine`, `toggle_routine`, `rotate_routine_webhook_token`, `delete_routine`).',
+    '- Routines policy: Routines support recurring cron schedules (minimum 5-minute interval), one-shot `once` schedules, and generic HTTP webhooks. They default to the current Bot Thread or Group when `targetType`/`targetId` are omitted, or can target any owned Bot/Group explicitly. Webhook URLs and secret tokens are returned once on creation or rotation — share them clearly with the user when created or rotated. Before deleting a Routine (`delete_routine`), ask the user for explicit verbal confirmation first and only then pass `userConfirmed: true`.',
     '- Layered Memory policy: Prefer `memory_save` / `memory_search` / `memory_delete` over `update_self_bot.memoryNotes` for new memories. Store cross-Bot user preferences, background, and style in `scope: "user"`, and Bot-specific project conventions or conclusions in `scope: "bot"`.',
     '- External MCP Connectors capability facts: Remote HTTP/SSE MCP servers are supported with either OAuth 2.1 browser authorization (PKCE + Dynamic Client Registration) or custom HTTP Header / Bearer Token authentication. Built-in presets are `context7` (no auth), `notion` (OAuth 2.1), `sentry` (OAuth 2.1), `linear` (OAuth 2.1 or API Key), `github` (Personal Access Token), and `supabase` (Access Token). Local `stdio` MCP servers are NOT supported.',
     '- When a user asks to add, connect, or use an external MCP service (e.g. "add GitHub", "connect Context7"), call `setup_connector` directly instead of telling the user to manually navigate the sidebar. Never ask the user to paste API tokens into chat.',
@@ -143,8 +153,15 @@ export function buildBotSystemPrompt(
     sections.push(`# Memory Notes\n${trimmedNotes}`);
   }
 
-  // Append dynamic per-turn recalled memories at the very end to preserve
-  // static prefix stability for prompt caching.
+  // Append dynamic per-turn runtime context and recalled memories at the very
+  // end to preserve static prefix stability for prompt caching.
+  const effectiveTimezone = resolveEffectiveTimezone(clientTimezone);
+  sections.push(
+    [
+      '# Runtime Context',
+      `- Default IANA timezone: \`${effectiveTimezone}\` (use this timezone when creating or updating scheduled Routines unless the user explicitly specifies another timezone).`,
+    ].join('\n'),
+  );
   const recalledSection = buildRecalledMemoriesPromptSection(recalledMemories);
   if (recalledSection) {
     sections.push(recalledSection);

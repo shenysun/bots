@@ -50,7 +50,10 @@ import type {
   TrackedRun,
 } from './session-orchestrator-types.js';
 import { resolveSessionScope, type SessionScope } from './session-scope.js';
-import { buildBotSystemPrompt } from './system-prompt.js';
+import {
+  buildBotSystemPrompt,
+  resolveEffectiveTimezone,
+} from './system-prompt.js';
 import {
   bindTurnAttachments,
   prepareTurnAttachments,
@@ -112,6 +115,8 @@ export class SessionOrchestrator {
       memoryProvider: options.memoryProvider,
       attachmentStorage: options.attachmentStorage,
       attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
+      buildRoutineWebhookUrl: options.buildRoutineWebhookUrl,
+      routineNowMs: options.routineNowMs,
     };
     this.runSource = {
       repository: options.repository,
@@ -218,9 +223,18 @@ export class SessionOrchestrator {
       attachmentIds: uniqueIds,
     });
 
+    const clientTimezone = resolveEffectiveTimezone(input.clientTimezone);
     this.launchRun({
       runId: claimed.runId, sessionId, userId, botId: scope.bot.id, bot: scope.bot,
-      systemPrompt: buildBotSystemPrompt(scope.bot), prompt: input.content,
+      clientTimezone,
+      systemPrompt: buildBotSystemPrompt(
+        scope.bot,
+        undefined,
+        undefined,
+        undefined,
+        clientTimezone,
+      ),
+      prompt: input.content,
       userMessageId, routineMeta: input.routineMeta,
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
       sdkSessionId: scope.botRecord.sdkSessionId,
@@ -277,12 +291,13 @@ export class SessionOrchestrator {
       attachmentIds: uniqueAttIds,
     });
     const buffer = this.runLog.begin(sessionId, claimed.runId);
+    const clientTimezone = resolveEffectiveTimezone(input.clientTimezone);
     const run = createInitialGroupRun({
       runId: claimed.runId, sessionId, userId,
       group: scope.group, members: scope.members, firstBot: prepared.firstBot,
       history: prepared.history, userContent: input.content,
       userMessageId, attachments: boundAttachments,
-      routineMeta: input.routineMeta, buffer,
+      routineMeta: input.routineMeta, clientTimezone, buffer,
     });
     const done = executeGroupRelayRun({
       group: scope.group,
