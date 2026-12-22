@@ -60,6 +60,7 @@ function createMachinesUiChannel() {
   ];
   let toggleErrorMessage: string | null = null;
   let activeSocket: InMemoryWs | null = null;
+  const removedMachineIds: string[] = [];
 
   class InMemoryWs implements WebSocketLike {
     readyState: number = WS_READY_STATE.CONNECTING;
@@ -109,15 +110,7 @@ function createMachinesUiChannel() {
         this.reply(req.id, { machine: updated });
       } else if (req.method === 'machines.remove') {
         const params = req.params as { machineId: string };
-        const target = machines.find((m) => m.machineId === params.machineId);
-        if (target?.online) {
-          this.replyError(
-            req.id,
-            'CONFLICT',
-            'Machine is currently online. Quit or sign out on that desktop host before removing it.',
-          );
-          return;
-        }
+        removedMachineIds.push(params.machineId);
         machines = machines.filter((m) => m.machineId !== params.machineId);
         this.emitEvent('machines.updated', { machines });
         this.reply(req.id, { removed: true, machineId: params.machineId });
@@ -211,6 +204,7 @@ function createMachinesUiChannel() {
     setToggleError: (message: string | null) => {
       toggleErrorMessage = message;
     },
+    getRemovedMachineIds: () => [...removedMachineIds],
   };
 }
 
@@ -251,12 +245,24 @@ describe('Machine Bridge UI Seam (ProfileDrawer Desktop Machines)', () => {
     );
     expect(toggle.attributes('aria-checked')).toBe('true');
 
-    // Online machine cannot be removed from UI and RPC rejects online removal
+    // Online machine remove button is enabled and prompts for confirmation (cancel aborts)
     const removeBtn = wrapper.get('[data-testid="machine-remove-mac-studio-1"]');
-    expect(removeBtn.attributes('disabled')).toBeDefined();
-    await expect(client.removeMachine('mac-studio-1')).rejects.toThrow(
-      'Machine is currently online',
-    );
+    expect(removeBtn.attributes('disabled')).toBeUndefined();
+    await removeBtn.trigger('click');
+    await flushPromises();
+    expect(
+      wrapper.find('[data-testid="machine-remove-confirm-bar-mac-studio-1"]').exists(),
+    ).toBe(true);
+    expect(channel.getRemovedMachineIds()).toEqual([]);
+
+    await wrapper
+      .get('[data-testid="machine-remove-cancel-mac-studio-1"]')
+      .trigger('click');
+    await flushPromises();
+    expect(
+      wrapper.find('[data-testid="machine-remove-confirm-bar-mac-studio-1"]').exists(),
+    ).toBe(false);
+    expect(channel.getRemovedMachineIds()).toEqual([]);
 
     // Toggle failure surfaces inline error in ProfileDrawer
     channel.setToggleError('Remote use toggle temporarily rejected');
@@ -302,6 +308,48 @@ describe('Machine Bridge UI Seam (ProfileDrawer Desktop Machines)', () => {
     // Remove offline machine
     await removeBtn.trigger('click');
     await flushPromises();
+    expect(wrapper.find('[data-testid="machine-card-mac-studio-1"]').exists()).toBe(
+      false,
+    );
+    expect(
+      wrapper.get('[data-testid="profile-drawer-machines-empty"]').text(),
+    ).toContain('暂未绑定桌面宿主设备');
+  });
+
+  it('removes an online Desktop Host remotely after lightweight confirmation', async () => {
+    const channel = createMachinesUiChannel();
+    const client = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: channel.bridge,
+    });
+    clients.push(client);
+
+    const wrapper = mount(BotsWorkspace, { props: { client } });
+    mountedWrappers.push(wrapper);
+
+    await client.initialize();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="open-settings-drawer-btn"]').trigger('click');
+    await flushPromises();
+
+    const removeBtn = wrapper.get('[data-testid="machine-remove-mac-studio-1"]');
+    expect(removeBtn.attributes('disabled')).toBeUndefined();
+
+    await removeBtn.trigger('click');
+    await flushPromises();
+    expect(
+      wrapper.find('[data-testid="machine-remove-confirm-bar-mac-studio-1"]').exists(),
+    ).toBe(true);
+    expect(channel.getRemovedMachineIds()).toEqual([]);
+
+    await wrapper
+      .get('[data-testid="machine-remove-confirm-mac-studio-1"]')
+      .trigger('click');
+    await flushPromises();
+
+    expect(channel.getRemovedMachineIds()).toEqual(['mac-studio-1']);
     expect(wrapper.find('[data-testid="machine-card-mac-studio-1"]').exists()).toBe(
       false,
     );
