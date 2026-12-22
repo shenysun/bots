@@ -36,6 +36,11 @@ import {
   type BotsRepository,
   type DesktopHostRecord,
 } from '../repositories/types.js';
+import {
+  captureRoutineBroadcastOnChange,
+  type RoutineRuntimeConfig,
+} from '../routines/routine-broadcast.js';
+import type { RoutineScheduler } from '../routines/routine-scheduler.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import {
   handleBotsSetConnectors,
@@ -51,6 +56,13 @@ import {
   handleMemoriesDelete,
   handleMemoriesList,
 } from './memory-handlers.js';
+import {
+  handleRoutinesDelete,
+  handleRoutinesList,
+  handleRoutinesRotateWebhookToken,
+  handleRoutinesRunNow,
+  handleRoutinesToggle,
+} from './routine-handlers.js';
 import {
   sendError,
   sendFrame,
@@ -74,6 +86,8 @@ export interface RequestDeps {
   readonly connectorOAuthService?: ConnectorOAuthService;
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
+  readonly routineScheduler?: RoutineScheduler;
+  readonly routineRuntime?: RoutineRuntimeConfig;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -174,7 +188,15 @@ const handlers: Record<string, RequestHandler> = {
 
   async 'groups.delete'(
     _,
-    { conn, repository, registry, orchestrator, attachmentStorage, reply },
+    {
+      conn,
+      repository,
+      registry,
+      orchestrator,
+      attachmentStorage,
+      routineRuntime,
+      reply,
+    },
   ) {
     const params = reply.params(
       GroupsDeleteParamsSchema,
@@ -192,6 +214,12 @@ const handlers: Record<string, RequestHandler> = {
       return;
     }
     await orchestrator.releaseLease(params.groupId);
+    const notifyRoutinesIfChanged = await captureRoutineBroadcastOnChange(
+      repository,
+      registry,
+      conn.userId,
+      routineRuntime?.buildWebhookUrlForId,
+    );
     const deleted = await repository.deleteGroup(params.groupId, conn.userId);
     if (!deleted) {
       reply.error('NOT_FOUND', 'Group not found');
@@ -207,6 +235,7 @@ const handlers: Record<string, RequestHandler> = {
     registry.broadcastToUser(conn.userId, 'groups.deleted', {
       groupId: params.groupId,
     });
+    await notifyRoutinesIfChanged();
     reply.ok({ deleted: true as const, groupId: params.groupId });
   },
 
@@ -475,6 +504,12 @@ const handlers: Record<string, RequestHandler> = {
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
   'memories.list': (_req, ctx) => handleMemoriesList(ctx),
   'memories.delete': (_req, ctx) => handleMemoriesDelete(ctx),
+  'routines.list': (_req, ctx) => handleRoutinesList(ctx),
+  'routines.toggle': (_req, ctx) => handleRoutinesToggle(ctx),
+  'routines.runNow': (_req, ctx) => handleRoutinesRunNow(ctx),
+  'routines.rotateWebhookToken': (_req, ctx) =>
+    handleRoutinesRotateWebhookToken(ctx),
+  'routines.delete': (_req, ctx) => handleRoutinesDelete(ctx),
 };
 
 /**

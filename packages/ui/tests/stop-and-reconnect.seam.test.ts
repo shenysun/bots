@@ -103,7 +103,11 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
 
     await submit(workspace, 'Factor 15');
     expect(server.sentMessages()).toEqual([
-      { sessionId, content: 'Factor 15', clientMessageId: expect.any(String) },
+      expect.objectContaining({
+        sessionId,
+        content: 'Factor 15',
+        clientMessageId: expect.any(String),
+      }),
     ]);
     // From its first event the turn holds the Session: Stop takes Send's place.
     expect(textOf(workspace, 'user-message')).toBe('Factor 15');

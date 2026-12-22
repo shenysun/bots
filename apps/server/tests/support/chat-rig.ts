@@ -26,6 +26,10 @@ export interface ChatRigOptions {
   readonly seed?: (setup: SeededSetup) => Promise<void>;
   /** Optional custom router for group chats without explicit @mentions. */
   readonly groupResponderRouter?: GroupResponderRouter;
+  readonly routineNowMs?: () => number;
+  readonly routinePollIntervalMs?: number;
+  readonly routineRetryIntervalMs?: number;
+  readonly routineMaxRetryWindowMs?: number;
   /** Optional stubbed fetch for the default direct-HTTP group router. */
   readonly groupRouterFetchFn?: typeof globalThis.fetch;
   /** Optional env overrides for server configuration. */
@@ -81,6 +85,10 @@ export async function startChatRig(
     repository: setup.repository,
     inferenceRunner: runner,
     groupResponderRouter: options.groupResponderRouter,
+    routineNowMs: options.routineNowMs,
+    routinePollIntervalMs: options.routinePollIntervalMs,
+    routineRetryIntervalMs: options.routineRetryIntervalMs,
+    routineMaxRetryWindowMs: options.routineMaxRetryWindowMs,
     groupRouterFetchFn: options.groupRouterFetchFn,
   });
   await server.app.listen({ port: 0, host: '127.0.0.1' });

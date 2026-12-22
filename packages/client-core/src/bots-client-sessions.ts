@@ -55,3 +55,13 @@ export async function showSessionInClient(
   }
   followSessionRun(ctx, sessionId);
 }
+
+/** Resolves the client's current IANA timezone via Intl, or undefined if unavailable. */
+export function detectClientTimezone(): string | undefined {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof tz === 'string' && tz.trim().length > 0 ? tz.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}

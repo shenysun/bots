@@ -78,6 +78,8 @@ function createFixtureState(options?: {
     authError: null,
     devLoginEnabled: true,
     connectors: [],
+    routines: [],
+    rotatedRoutineWebhook: null,
     userMemories: [],
     botMemoriesByBotId: {},
     pendingConnectorSetup: null,

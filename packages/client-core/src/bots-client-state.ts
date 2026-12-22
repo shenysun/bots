@@ -8,8 +8,10 @@ import {
   type GroupDto,
   type McpConnectorDto,
   type MemoryDto,
+  type RoutineDto,
   type UserDto,
 } from '@bots/protocol';
+import type { RotatedRoutineWebhookSecret } from './bots-client-routines.js';
 import type { PlatformBridge } from './platform-bridge.js';
 import { omitKeys, type RunSyncState } from './run-events.js';
 import type { WsConnectionStatus } from './ws-client.js';
@@ -31,6 +33,8 @@ export interface ClientState extends RunSyncState {
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
   connectors: McpConnectorDto[];
+  routines: RoutineDto[];
+  rotatedRoutineWebhook: RotatedRoutineWebhookSecret | null;
   userMemories: MemoryDto[];
   botMemoriesByBotId: Record<string, MemoryDto[]>;
   pendingConnectorSetup: ConnectorsSetupRequestedPayload | null;
@@ -71,6 +75,8 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
   connectors: [],
+  routines: [],
+  rotatedRoutineWebhook: null,
   userMemories: [],
   botMemoriesByBotId: {},
   pendingConnectorSetup: null,
@@ -359,6 +365,8 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],
     connectors: [],
+    routines: [],
+    rotatedRoutineWebhook: null,
     userMemories: [],
     botMemoriesByBotId: {},
     pendingConnectorSetup: null,

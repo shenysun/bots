@@ -14,6 +14,7 @@ export const ErrorCodeSchema = z.enum([
   'PAYLOAD_TOO_LARGE',
   'CONFLICT',
   'SESSION_BUSY',
+  'RATE_LIMITED',
   'INTERNAL_ERROR',
   'NOT_CONNECTED',
   'REQUEST_TIMEOUT',

@@ -30,6 +30,13 @@ import type { BotsRepository } from './repositories/types.js';
 import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
+import { registerRoutineWebhookRoutes } from './routes/routine-webhooks.js';
+import {
+  buildWebhookUrl,
+  RoutineDispatcher,
+  RoutineScheduler,
+  type RoutineRuntimeConfig,
+} from './routines/index.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
 import { registerWsGateway } from './ws/gateway.js';
@@ -56,6 +63,10 @@ export interface BuildServerOptions {
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
   attachmentNowMs?: () => number;
+  routineNowMs?: () => number;
+  routinePollIntervalMs?: number;
+  routineRetryIntervalMs?: number;
+  routineMaxRetryWindowMs?: number;
 }
 
 export interface BotsServerContext {
@@ -75,6 +86,8 @@ export interface BotsServerContext {
   memoryProvider: MemoryProvider;
   attachmentStorage: AttachmentStorage;
   attachmentCleanupSweeper: AttachmentCleanupSweeper;
+  routineDispatcher: RoutineDispatcher;
+  routineScheduler: RoutineScheduler;
 }
 
 function createExecutionInfra(
@@ -124,6 +137,7 @@ async function registerPluginsAndRoutes(
   app: FastifyInstance,
   ctx: Omit<BotsServerContext, 'app'>,
   options: BuildServerOptions,
+  routineRuntime: RoutineRuntimeConfig,
 ): Promise<void> {
   const { env, repository } = options;
   await app.register(fastifyCookie);
@@ -161,6 +175,11 @@ async function registerPluginsAndRoutes(
     nowMs: options.attachmentNowMs,
   });
   registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
+  await registerRoutineWebhookRoutes(app, {
+    repository,
+    routineDispatcher: ctx.routineDispatcher,
+    routineScheduler: ctx.routineScheduler,
+  });
   registerWsGateway(app, {
     repository,
     wsTicketStore: ctx.wsTicketStore,
@@ -176,6 +195,8 @@ async function registerPluginsAndRoutes(
     connectorOAuthService: ctx.connectorOAuthService,
     memoryProvider: ctx.memoryProvider,
     attachmentStorage: ctx.attachmentStorage,
+    routineScheduler: ctx.routineScheduler,
+    routineRuntime,
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -194,6 +215,7 @@ function createServerOrchestrator(
     connectorOAuthService: ConnectorOAuthService;
     memoryProvider: MemoryProvider;
     attachmentStorage: AttachmentStorage;
+    routineRuntime: RoutineRuntimeConfig;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
@@ -228,6 +250,7 @@ function createServerOrchestrator(
         baseUrl: env.ANTHROPIC_BASE_URL,
         fetchFn: options.groupRouterFetchFn,
       }),
+    routineRuntime: infra.routineRuntime,
   });
 }
 
@@ -299,6 +322,14 @@ export async function buildServer(
     nowMs: options.attachmentNowMs,
     logger: core.app.log,
   });
+  const routineRuntime: RoutineRuntimeConfig = {
+    buildWebhookUrlForId: (routineId: string) =>
+      buildWebhookUrl(routineId, {
+        publicBaseUrl: options.env.PUBLIC_BASE_URL,
+        fallbackPort: options.env.PORT,
+      }),
+    nowMs: options.routineNowMs,
+  };
   const orchestrator = createServerOrchestrator(options, {
     ...core,
     cloudSandboxManager,
@@ -307,12 +338,34 @@ export async function buildServer(
     connectorOAuthService,
     memoryProvider,
     attachmentStorage,
+    routineRuntime,
   });
   orchestratorRef = orchestrator;
+  const routineDispatcher = new RoutineDispatcher({
+    repository: options.repository,
+    sessionStore: core.sessionStore,
+    orchestrator,
+    registry: core.registry,
+    buildWebhookUrlForId: routineRuntime.buildWebhookUrlForId,
+    logger: core.app.log,
+    nowMs: routineRuntime.nowMs,
+    retryIntervalMs: options.routineRetryIntervalMs,
+    maxRetryWindowMs: options.routineMaxRetryWindowMs,
+  });
+  const routineScheduler = new RoutineScheduler({
+    repository: options.repository,
+    registry: core.registry,
+    dispatcher: routineDispatcher,
+    buildWebhookUrlForId: routineRuntime.buildWebhookUrlForId,
+    pollIntervalMs: options.routinePollIntervalMs,
+    nowMs: routineRuntime.nowMs,
+    logger: core.app.log,
+  });
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.
   await orchestrator.start();
   attachmentCleanupSweeper.start();
+  routineScheduler.start();
 
   const context: BotsServerContext = {
     ...core,
@@ -325,15 +378,21 @@ export async function buildServer(
     memoryProvider,
     attachmentStorage,
     attachmentCleanupSweeper,
+    routineDispatcher,
+    routineScheduler,
   };
-  await registerPluginsAndRoutes(core.app, context, options);
+  await registerPluginsAndRoutes(core.app, context, options, routineRuntime);
 
   core.app.addHook('onClose', async () => {
+    // Phase 1: stop scheduling new ticks and abort retry sleeps before
+    // aborting active turns so routineScheduler.stop() never stalls.
+    routineScheduler.beginStop();
     core.approvalCoordinator.dispose();
     core.machineCallCoordinator.dispose();
+    await orchestrator.dispose();
+    await routineScheduler.stop();
     await attachmentCleanupSweeper.stop();
     await cloudSandboxManager.dispose();
-    await orchestrator.dispose();
     await options.repository.close();
   });
   return context;
