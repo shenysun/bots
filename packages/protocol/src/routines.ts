@@ -1,0 +1,148 @@
+import { z } from 'zod';
+
+export const RoutineTargetTypeSchema = z.enum(['bot', 'group']);
+export type RoutineTargetType = z.infer<typeof RoutineTargetTypeSchema>;
+
+export const RoutineTargetSchema = z.object({
+  type: RoutineTargetTypeSchema,
+  id: z.string().trim().min(1),
+  mentionBotIds: z.array(z.string().trim().min(1)).max(20).optional(),
+});
+export type RoutineTarget = z.infer<typeof RoutineTargetSchema>;
+
+export const RoutineTriggerKindSchema = z.enum(['schedule', 'webhook']);
+export type RoutineTriggerKind = z.infer<typeof RoutineTriggerKindSchema>;
+
+export const RoutineScheduleKindSchema = z.enum(['cron', 'once']);
+export type RoutineScheduleKind = z.infer<typeof RoutineScheduleKindSchema>;
+
+export const RoutineScheduleTriggerSchema = z.object({
+  kind: z.literal('schedule'),
+  scheduleKind: RoutineScheduleKindSchema,
+  cron: z.string().trim().min(1).max(128).optional(),
+  runAt: z.string().trim().min(1).max(64).optional(),
+  timezone: z.string().trim().min(1).max(100),
+});
+export type RoutineScheduleTrigger = z.infer<
+  typeof RoutineScheduleTriggerSchema
+>;
+
+export const RoutineWebhookTriggerSchema = z.object({
+  kind: z.literal('webhook'),
+  tokenPrefix: z.string().min(1).max(32),
+  webhookUrl: z.string().min(1).max(2048).optional(),
+});
+export type RoutineWebhookTrigger = z.infer<typeof RoutineWebhookTriggerSchema>;
+
+export const RoutineTriggerSchema = z.discriminatedUnion('kind', [
+  RoutineScheduleTriggerSchema,
+  RoutineWebhookTriggerSchema,
+]);
+export type RoutineTrigger = z.infer<typeof RoutineTriggerSchema>;
+
+export const RoutineLastRunStatusSchema = z.enum([
+  'succeeded',
+  'failed',
+  'skipped_busy',
+  'rate_limited',
+  'missed',
+]);
+export type RoutineLastRunStatus = z.infer<typeof RoutineLastRunStatusSchema>;
+
+export const RoutineDtoSchema = z.object({
+  id: z.string().min(1),
+  userId: z.string().min(1),
+  name: z.string().min(1).max(120),
+  prompt: z.string().min(1).max(16_000),
+  target: RoutineTargetSchema,
+  trigger: RoutineTriggerSchema,
+  enabled: z.boolean(),
+  nextRunAt: z.string().nullable(),
+  lastRunAt: z.string().nullable(),
+  lastRunStatus: RoutineLastRunStatusSchema.nullable(),
+  lastError: z.string().nullable(),
+  consecutiveFailures: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type RoutineDto = z.infer<typeof RoutineDtoSchema>;
+
+export const RoutineTriggerMetaSchema = z.object({
+  routineId: z.string().min(1),
+  routineName: z.string().min(1).max(120),
+  triggerKind: RoutineTriggerKindSchema,
+  triggeredAt: z.string().optional(),
+});
+export type RoutineTriggerMeta = z.infer<typeof RoutineTriggerMetaSchema>;
+
+// WS RPC Params & Results
+export const RoutinesListParamsSchema = z.object({}).optional();
+export const RoutinesListResultSchema = z.object({
+  routines: z.array(RoutineDtoSchema),
+});
+
+export const RoutinesToggleParamsSchema = z.object({
+  routineId: z.string().trim().min(1),
+  enabled: z.boolean(),
+});
+export const RoutinesToggleResultSchema = z.object({
+  routine: RoutineDtoSchema,
+});
+
+export const RoutinesRunNowParamsSchema = z.object({
+  routineId: z.string().trim().min(1),
+});
+export const RoutinesRunNowResultSchema = z.object({
+  accepted: z.literal(true),
+  routineId: z.string().min(1),
+  runId: z.string().min(1).optional(),
+});
+
+export const RoutinesRotateWebhookTokenParamsSchema = z.object({
+  routineId: z.string().trim().min(1),
+});
+export const RoutinesRotateWebhookTokenResultSchema = z.object({
+  routine: RoutineDtoSchema,
+  webhookToken: z.string().min(1),
+  webhookUrl: z.string().min(1),
+});
+
+export const RoutinesDeleteParamsSchema = z.object({
+  routineId: z.string().trim().min(1),
+});
+export const RoutinesDeleteResultSchema = z.object({
+  deleted: z.literal(true),
+  routineId: z.string().min(1),
+});
+
+// WS Event Payloads
+export const RoutinesUpdatedPayloadSchema = z.object({
+  routines: z.array(RoutineDtoSchema),
+});
+
+export interface RoutinesWsMethodMap {
+  'routines.list': {
+    params: Record<string, never>;
+    result: z.infer<typeof RoutinesListResultSchema>;
+  };
+  'routines.toggle': {
+    params: z.infer<typeof RoutinesToggleParamsSchema>;
+    result: z.infer<typeof RoutinesToggleResultSchema>;
+  };
+  'routines.runNow': {
+    params: z.infer<typeof RoutinesRunNowParamsSchema>;
+    result: z.infer<typeof RoutinesRunNowResultSchema>;
+  };
+  'routines.rotateWebhookToken': {
+    params: z.infer<typeof RoutinesRotateWebhookTokenParamsSchema>;
+    result: z.infer<typeof RoutinesRotateWebhookTokenResultSchema>;
+  };
+  'routines.delete': {
+    params: z.infer<typeof RoutinesDeleteParamsSchema>;
+    result: z.infer<typeof RoutinesDeleteResultSchema>;
+  };
+}
+
+export interface RoutinesWsEventMap {
+  'routines.updated': z.infer<typeof RoutinesUpdatedPayloadSchema>;
+}

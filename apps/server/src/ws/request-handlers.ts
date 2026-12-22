@@ -35,6 +35,7 @@ import {
   type BotsRepository,
   type DesktopHostRecord,
 } from '../repositories/types.js';
+import { broadcastUserRoutinesIfChanged } from '../routines/routine-broadcast.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import {
   handleBotsSetConnectors,
@@ -191,6 +192,9 @@ const handlers: Record<string, RequestHandler> = {
       return;
     }
     await orchestrator.releaseLease(params.groupId);
+    const previousRoutineCount = (
+      await repository.listRoutinesByUserId(conn.userId)
+    ).length;
     const deleted = await repository.deleteGroup(params.groupId, conn.userId);
     if (!deleted) {
       reply.error('NOT_FOUND', 'Group not found');
@@ -206,6 +210,12 @@ const handlers: Record<string, RequestHandler> = {
     registry.broadcastToUser(conn.userId, 'groups.deleted', {
       groupId: params.groupId,
     });
+    await broadcastUserRoutinesIfChanged(
+      repository,
+      registry,
+      conn.userId,
+      previousRoutineCount,
+    );
     reply.ok({ deleted: true as const, groupId: params.groupId });
   },
 

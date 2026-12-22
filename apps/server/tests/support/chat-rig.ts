@@ -26,6 +26,10 @@ export interface ChatRigOptions {
   readonly seed?: (setup: SeededSetup) => Promise<void>;
   /** Optional custom router for group chats without explicit @mentions. */
   readonly groupResponderRouter?: GroupResponderRouter;
+  readonly routineNowMs?: () => number;
+  readonly routinePollIntervalMs?: number;
+  readonly routineRetryIntervalMs?: number;
+  readonly routineMaxRetryWindowMs?: number;
 }
 
 /** An account in the repository, ready to be signed in to. */
@@ -77,6 +81,10 @@ export async function startChatRig(
     repository: setup.repository,
     inferenceRunner: runner,
     groupResponderRouter: options.groupResponderRouter,
+    routineNowMs: options.routineNowMs,
+    routinePollIntervalMs: options.routinePollIntervalMs,
+    routineRetryIntervalMs: options.routineRetryIntervalMs,
+    routineMaxRetryWindowMs: options.routineMaxRetryWindowMs,
   });
   await server.app.listen({ port: 0, host: '127.0.0.1' });
   const urls = urlsOf(server);

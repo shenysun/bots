@@ -4,6 +4,7 @@ import type {
   BotDto,
   ChatMessageDto,
   GroupDto,
+  RoutineTriggerMeta,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -98,6 +99,7 @@ export interface CreateInitialGroupRunInput {
   readonly userContent: string;
   readonly userMessageId?: string;
   readonly attachments?: readonly AttachmentRecord[];
+  readonly routineMeta?: RoutineTriggerMeta;
   readonly buffer: RunBuffer;
 }
 
@@ -112,6 +114,7 @@ export function createInitialGroupRun(
     ...(attachmentDtos && attachmentDtos.length > 0
       ? { attachments: attachmentDtos }
       : {}),
+    ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
     createdAt: new Date().toISOString(),
   };
   return {
