@@ -103,7 +103,7 @@ async function prepareImageForVision(
           fit: 'inside',
           withoutEnlargement: true,
         })
-        .jpeg({ quality: attempt.quality, mozjpeg: true })
+        .jpeg({ quality: attempt.quality })
         .toBuffer();
       if (candidate.byteLength <= maxVisionBytes) {
         return { data: candidate, mediaType: 'image/jpeg' };

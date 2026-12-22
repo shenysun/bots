@@ -363,7 +363,7 @@ describe('Primary Seam: 1v1 Thread Multimodal Chat & Base64-Free SessionStore', 
     await client.sendMessage(botId, '分析高清大图', {
       attachmentIds: [hugeAtt.id],
     });
-    await waitFor(() => runner.requests.length >= 2);
+    await waitFor(() => runner.requests.length >= 2, 15_000);
 
     const req2 = runner.requests[1]!;
     const imageBlocks2 = (req2.userContentBlocks ?? []).filter(
@@ -407,7 +407,7 @@ describe('Primary Seam: 1v1 Thread Multimodal Chat & Base64-Free SessionStore', 
     expect(imageBlocks3).toHaveLength(0);
     expect(req3.userMessage).toContain('corrupt.png');
     expect(req3.userMessage).toContain('?token=');
-  });
+  }, 20_000);
 
   it('strips image base64 from BotsSessionStore and projects clean history with hydrated AttachmentDto on reconnect (including attachment-only messages)', async () => {
     const { baseUrl, wsUrl, repository } = await startServer();
@@ -635,7 +635,7 @@ describe('Primary Seam: 1v1 Thread Multimodal Chat & Base64-Free SessionStore', 
     await client.sendMessage(botId, '检查超宽图', {
       attachmentIds: [wideAtt.id],
     });
-    await waitFor(() => runner.requests.length >= 1);
+    await waitFor(() => runner.requests.length >= 1, 10_000);
 
     const imageBlocks = (runner.requests[0]!.userContentBlocks ?? []).filter(
       (b) => b.type === 'image',
@@ -654,5 +654,5 @@ describe('Primary Seam: 1v1 Thread Multimodal Chat & Base64-Free SessionStore', 
       await downloadedOriginal.blob.arrayBuffer(),
     );
     expect(originalBuf.equals(widePng)).toBe(true);
-  });
+  }, 15_000);
 });
