@@ -1,91 +1,98 @@
 # Bots
 
-面向 Web 与桌面端的多智能体（Multi-Bot）协作工作台。以**云端统一推理大脑 + 远端执行目标解耦**为核心架构，支持通过自然语言持续演化 `Bot` 人设与能力，在个人 `Cloud Sandbox` 或授权接入的本机 `Desktop Host` 上安全执行文件与命令任务。
+[![GitHub stars](https://img.shields.io/github/stars/shenysun/bots?style=social)](https://github.com/shenysun/bots/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![pnpm](https://img.shields.io/badge/pnpm-%3E%3D10-f69220?logo=pnpm&logoColor=white)](https://pnpm.io)
 
-## 核心特性
+**English** | [简体中文](README.zh-CN.md)
 
-- **自然语言 Self-Configuration（自配置）**：告别复杂配置表单，在对话中直接用自然语言创建新 `Bot`、调整人设与能力，并在 `Profile Drawer（名片抽屉）` 中实时查看生效状态。
-- **云端大脑与 `Execution Target` 解耦**：推理编排运行在云端（基于 `@anthropic-ai/claude-agent-sdk`），文件读写与命令执行通过 MCP 统一路由至个人 E2B `Cloud Sandbox`（空闲自动休眠、按需唤醒）或经 `Machine Bridge` 接入的在线 `Desktop Host`（支持 `auto` / `cloud_only` / `prefer_desktop` 三档路由）。
-- **跨端对话流内联 `Execution Approval`（执行审批）**：在 `Desktop Host` 上执行写文件、编辑或 `shell` 命令前，通过多端对话流发起内联审批（允许本次 / 本 `Thread` 豁免同类 / 拒绝），手机或网页端远程操控电脑也能直接确认。
-- **1v1 `Thread` 与群聊 `Group` 多 Bot 协作**：支持单聊与群聊路由/多 `Bot` 接力、单会话串行互斥、中途 Stop 取消、断连后台续跑与多端实时同步。
-- **图片与文件 `Attachment（附件）` 及多模态对话**：支持选文件、拖拽与剪贴板粘贴截图、无文字纯附件发送、图片灯箱预览与文件卡片下载；图片走模型原生视觉块直看，非图片文件附短效签名 URL 交由 Agent 工具自主消费；内置 S3 兼容（AWS S3 / 阿里云 OSS / R2 / MinIO）、本地磁盘与内存三驱动存储。
-- **分层长期记忆与 MCP 连接器**：支持账号级 `User Memory` 与单 Bot 私有 `Bot Memory`（支持 Mem0 Cloud 与内存模式），以及带 OAuth 2.1（PKCE + DCR）与 `mcp.json` 导入的外部 MCP 连接器。
-- **WS-First 多路复用与双模鉴权**：业务交互统一收敛于单条类型化 WebSocket 长连接，Web 端（`HttpOnly` Cookie）与 Electron 桌面薄壳（Bearer + 系统安全存储 + 系统托盘常驻）共享 `@bots/client-core` 与 `@bots/ui`。
+A multi-bot AI workspace for Web and Desktop built around a **decoupled cloud brain and remote execution targets**: evolve bots in natural language, collaborate in 1v1 threads or multi-bot groups, and safely run file/shell tasks on your personal `Cloud Sandbox` or your own online `Desktop Host`.
 
-## Monorepo 结构
+**What makes it different:**
+
+- **Decoupled cloud brain & remote execution** — reasoning runs centrally on `@anthropic-ai/claude-agent-sdk` with host file/shell tools disabled; side-effect tools route via MCP to your personal E2B `Cloud Sandbox` (auto-hibernate, wake on demand) or your online `Desktop Host` over a reverse `Machine Bridge` ([ADR-0001](docs/adr/0001-decoupled-brain-and-execution-target.md), [ADR-0004](docs/adr/0004-desktop-machine-bridge-and-in-band-approval.md)).
+- **Natural-language Self-Configuration** — no admin forms; create new bots, tune personas, and toggle capabilities directly inside chat, with live read-only inspection in the `Profile Drawer`.
+- **In-band cross-device `Execution Approval`** — read-only tools pass straight through on `Desktop Host`, while `write_file`, `edit_file`, and `shell` pause and broadcast an inline approval card across every connected client (Web, mobile browser, or Desktop) with one-off allow, per-thread category exemption, or deny.
+- **1v1 `Thread` & multi-bot `Group` relay** — per-session mutual exclusion, mid-turn Stop cancellation, background continuation on disconnect, live multi-device sync, and LLM-routed multi-bot group relay.
+- **Zero-parser multimodal `Attachment` pipeline** — upload via picker, drag-and-drop, or clipboard paste (`Cmd/Ctrl+V`), including attachment-only sends. Images stream straight into native model vision blocks (auto-resized if oversized while preserving originals); arbitrary files pass metadata + short-lived signed URLs for the agent to fetch and process with its own tools. Supports S3-compatible storage (AWS S3, Aliyun OSS, R2, MinIO), local disk, and in-memory dev mode ([ADR-0005](docs/adr/0005-multimodal-attachments-and-zero-parser-handoff.md)).
+- **Layered memory & MCP connectors** — account-wide `User Memory` + per-bot `Bot Memory` (Mem0 Cloud or in-memory), plus external MCP connectors with OAuth 2.1 (PKCE + DCR) and `mcp.json` import.
+- **WS-First gateway & thin Electron shell** — all business traffic runs over one typed multiplexed WebSocket (`req` / `res` / `event` + cursor replay); Web (`HttpOnly` cookie) and Electron Desktop (Bearer token + OS `safeStorage` + tray daemon) share 100% of `@bots/client-core` and `@bots/ui` ([ADR-0002](docs/adr/0002-ws-first-multiplexed-gateway.md)).
+
+## Monorepo Layout
 
 ```text
 apps/
-  server/       Fastify + WS 多路复用网关、编排层、MCP、Drizzle ORM (MySQL / Memory)
-  web/          Vue 3 + Vite Web 客户端
-  desktop/      Electron 桌面端薄壳 + 主进程 Machine Bridge 与 Desktop Host 执行器
+  server/       Fastify + multiplexed WS gateway, orchestrator, MCP, Drizzle ORM (MySQL / Memory)
+  web/          Vue 3 + Vite web client
+  desktop/      Thin Electron shell + main-process Machine Bridge & Desktop Host executor
 packages/
-  protocol/     Zod 协议与共享领域类型（@bots/protocol）
-  client-core/  跨端鉴权、WS 客户端、状态与附件传输封装（@bots/client-core）
-  ui/           Web 与桌面端 100% 共享的 Vue 组件库（@bots/ui）
+  protocol/     Zod schemas & shared domain types (@bots/protocol)
+  client-core/  Cross-platform auth, WS client, state & attachment transport (@bots/client-core)
+  ui/           Shared Vue UI component library for Web & Desktop (@bots/ui)
 docs/
-  adr/          架构决策记录（ADR-0001 ~ ADR-0005）
+  adr/          Architecture Decision Records (ADR-0001 ~ ADR-0005)
 config/
-  bots.example.yaml  配置模板
+  bots.example.yaml  Configuration template
 ```
 
-## 快速开始
+## Quick Start
 
-### 环境要求
+### Prerequisites
 
 - Node.js `>= 22.0.0`
 - pnpm `>= 10.0.0`
 
-### 1. 安装依赖
+### 1. Install dependencies
 
 ```bash
 pnpm install
 ```
 
-### 2. 配置模型密钥（本地开发零 MySQL / 零对象存储）
+### 2. Configure model credentials
 
-复制配置模板为本地配置（`config/bots.local.yaml` 已加入 `.gitignore`，不会被提交）：
+Copy the template into a gitignored local override:
 
 ```bash
 cp config/bots.example.yaml config/bots.local.yaml
 ```
 
-在 `config/bots.local.yaml` 中填入 `llm.anthropic` 配置（`apiKey` / `authToken` 及可选 `baseUrl`）。
+Fill in `llm.anthropic` (`apiKey` / `authToken` and optional `baseUrl`) in `config/bots.local.yaml`.
 
-### 3. 内存模式一键启动
+### 3. Start in zero-dependency memory mode
 
-无需安装 MySQL、无需配置 S3/OSS（自动回退内存仓储与内存附件存储）：
+No MySQL or S3/OSS required — automatically uses in-memory repositories and in-memory attachment storage:
 
 ```bash
 pnpm dev:memory
 ```
 
-若已配置 `database.mysqlUrl`（MySQL 8+），可使用完整持久化模式启动：
+To run with MySQL persistence (and local disk or S3/OSS attachment storage), configure `database.mysqlUrl` in `config/bots.local.yaml` and run:
 
 ```bash
 pnpm dev
 ```
 
-## 常用命令
+## Common Commands
 
 ```bash
-pnpm check       # 代码守卫 + 全仓 build / typecheck / test
-pnpm build       # 构建所有 packages 与 apps
-pnpm typecheck   # 全仓 TypeScript / vue-tsc 类型检查
-pnpm test        # 运行全仓 Vitest 单元测试与接缝测试
+pnpm check       # Guardrails + full workspace build, typecheck, and test
+pnpm build       # Build all packages and apps
+pnpm typecheck   # TypeScript & vue-tsc checks across the workspace
+pnpm test        # Run all Vitest unit, contract, and seam tests
 ```
 
-## 架构与领域文档
+## Architecture & Domain Docs
 
-- 领域术语表：[GLOSSARY.md](./GLOSSARY.md)
-- 编码与并发规范：[CODING_STANDARDS.md](./CODING_STANDARDS.md)
-- 架构决策记录：
-  - [ADR-0001 — 云端推理与远端执行目标解耦](./docs/adr/0001-decoupled-brain-and-execution-target.md)
-  - [ADR-0002 — 业务通信全量收敛于单一多路复用 WebSocket 网关](./docs/adr/0002-ws-first-multiplexed-gateway.md)
-  - [ADR-0003 — MySQL 统一 `bots_` 表前缀规范](./docs/adr/0003-mysql-with-table-prefix.md)
-  - [ADR-0004 — Electron 主进程独立 Machine Bridge 与跨端内联执行审批](./docs/adr/0004-desktop-machine-bridge-and-in-band-approval.md)
-  - [ADR-0005 — 多模态附件 HTTP 流式接入、零解析短签交接与 Transcript 去 Base64 化](./docs/adr/0005-multimodal-attachments-and-zero-parser-handoff.md)
+- Domain glossary: [GLOSSARY.md](GLOSSARY.md)
+- Coding & concurrency standards: [CODING_STANDARDS.md](CODING_STANDARDS.md)
+- Architecture Decision Records:
+  - [ADR-0001 — Decoupled Cloud Brain & Remote Execution Target](docs/adr/0001-decoupled-brain-and-execution-target.md)
+  - [ADR-0002 — WS-First Multiplexed Gateway](docs/adr/0002-ws-first-multiplexed-gateway.md)
+  - [ADR-0003 — MySQL `bots_` Table Prefix](docs/adr/0003-mysql-with-table-prefix.md)
+  - [ADR-0004 — Electron Machine Bridge & In-Band Execution Approval](docs/adr/0004-desktop-machine-bridge-and-in-band-approval.md)
+  - [ADR-0005 — Multimodal Attachments & Zero-Parser Signed-URL Handoff](docs/adr/0005-multimodal-attachments-and-zero-parser-handoff.md)
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](LICENSE)
