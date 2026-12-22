@@ -19,3 +19,9 @@ Return new objects and collections across state transitions (`client-core` store
 ## 4. Protocol-First Seam Contracts
 
 Define every cross-process payload and error code in `@bots/protocol` Zod schemas first, and type both `@bots/server` handlers and `@bots/client-core` stores from those inferred types.
+
+## 5. Agent-First, Thin Plumbing
+
+Expose minimal tools and capabilities to the Bot so the Agent handles intent, natural-language routing, pasted structured payloads (e.g. `mcp.json`), configuration, and multi-step orchestration; keep server and UI layers as thin plumbing.
+
+Do not build deterministic rule engines, regex/keyword intent parsers, input sniffers, command-allowlist parsers, or manual CRUD forms/state machines for decisions the Agent can make directly. Reserve deterministic code gates strictly for security and trust boundaries (`Execution Approval`, authentication, secret handling, and destructive confirmations).

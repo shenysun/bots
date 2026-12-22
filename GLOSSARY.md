@@ -15,7 +15,7 @@ _Avoid_: Agent, Assistant, 应用, 智能体配置表
 _Avoid_: 共享 Bot 引用, 插件包
 
 **Self-Configuration（自配置）**:
-用户在对话中用自然语言表达意图，由 Bot 自主创建新 Bot 或修改自身设定的核心交互范式。
+用户在对话中用自然语言表达意图，由 Bot 自主创建或修改归属该用户的 Bot、管理 `Group` 以及管理外部连接器配置的核心交互范式。
 _Avoid_: 表单配置, 后台管理面板
 
 **User Memory（用户记忆）**:

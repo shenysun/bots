@@ -18,6 +18,6 @@ Single-context layout (`GLOSSARY.md` at the repo root and ADRs under `docs/adr/`
 
 - **SDK session & transcript**: When working on Claude Agent SDK persistence, session resume, or message projection, read `apps/server/src/transcript/session-store.ts`, `apps/server/src/transcript/projection.ts`, and `apps/server/node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts` as the single source of truth.
 - **Workspace package builds**: `@bots/protocol`, `@bots/client-core`, and `@bots/ui` resolve via `dist/` exports; run `pnpm check` (or `pnpm turbo run typecheck test`) after changing shared packages so upstream `build` runs first.
-- **Review & concurrency standards**: When reviewing diffs or changing WebSocket events, run locks, or async resource lifecycles, apply `CODING_STANDARDS.md`.
+- **Review, design & concurrency standards**: When designing features/UI flows, reviewing diffs, or changing WebSocket events, run locks, or async resource lifecycles, apply `CODING_STANDARDS.md`.
 - **Execution, Machine Bridge & Approval**: `apps/server/src/mcp/computer-mcp.ts`, `apps/server/src/execution/`, and `apps/desktop/src/main/` hold the target routing, bridge, and approval logic; `docs/adr/0004-desktop-machine-bridge-and-in-band-approval.md` explains the design.
 - **Local dev without MySQL**: `pnpm dev:memory` runs the stack on in-memory repositories; `config/bots.example.yaml` is the template, and local overrides go in the gitignored `config/bots.local.yaml`.
