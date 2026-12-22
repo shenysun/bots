@@ -291,4 +291,124 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
     );
     expect(unavailablePrompt).toContain('prefer_desktop');
   });
+
+  it('honors bot.preferredMachineId at turn start before falling back to most recent online desktop host or cloud', async () => {
+    const repository = new InMemoryBotsRepository();
+    const { user, defaultBot } = await repository.createUserWithDefaultBot({
+      email: 'preferred-router@bots.local',
+      passwordHash: 'hash',
+      displayName: 'Preferred Router User',
+    });
+    const registry = new WsConnectionRegistry();
+    const driver = new InMemoryCloudSandboxDriver();
+    const cloudSandboxManager = new CloudSandboxManager({
+      repository,
+      driver,
+      registry,
+    });
+    const machineRegistry = new MachineRegistry();
+    const machineCallCoordinator = new MachineCallCoordinator({
+      repository,
+      machineRegistry,
+    });
+    const router = new ExecutionTargetRouter({
+      repository,
+      cloudSandboxManager,
+      machineRegistry,
+      machineCallCoordinator,
+      registry,
+    });
+
+    await repository.upsertDesktopHost({
+      userId: user.id,
+      machineId: 'm-studio',
+      label: 'Studio Mac',
+      platform: 'darwin',
+      arch: 'arm64',
+      appVersion: '0.1.0',
+    });
+    await repository.updateDesktopHostRemoteUse(user.id, 'm-studio', true);
+
+    await repository.upsertDesktopHost({
+      userId: user.id,
+      machineId: 'm-laptop',
+      label: 'Travel Laptop',
+      platform: 'darwin',
+      arch: 'arm64',
+      appVersion: '0.1.0',
+    });
+    await repository.updateDesktopHostRemoteUse(user.id, 'm-laptop', true);
+
+    const baseNow = Date.now() + 20_000;
+    machineRegistry.register({
+      userId: user.id,
+      machineId: 'm-studio',
+      sessionId: 'sess-1',
+      connectionId: 'conn-1',
+      socket: makeOpenSocket(),
+      defaultCwd: '/Users/studio',
+      now: baseNow + 1_000,
+    });
+    machineRegistry.register({
+      userId: user.id,
+      machineId: 'm-laptop',
+      sessionId: 'sess-2',
+      connectionId: 'conn-2',
+      socket: makeOpenSocket(),
+      defaultCwd: '/Users/laptop',
+      now: baseNow + 5_000,
+    });
+
+    // Without preferredMachineId, newer m-laptop is selected.
+    const defaultResolved = await router.resolveForTurn({
+      userId: user.id,
+      bot: makeBot({ userId: user.id, targetPreference: 'auto' }),
+    });
+    expect(defaultResolved?.machineId).toBe('m-laptop');
+
+    // With preferredMachineId = 'm-studio', m-studio wins even though m-laptop is more recent.
+    const preferredBot = (await repository.updateBot(defaultBot.id, user.id, {
+      preferredMachineId: 'm-studio',
+    }))!;
+    const preferredResolved = await router.resolveForTurn({
+      userId: user.id,
+      bot: preferredBot,
+    });
+    expect(preferredResolved?.kind).toBe('desktop_host');
+    expect(preferredResolved?.machineId).toBe('m-studio');
+    expect(preferredResolved?.machineLabel).toBe('Studio Mac');
+
+    // getStatusForUser also honors preferredMachineId for that Bot
+    const statusForBot = await router.getStatusForUser(user.id, preferredBot.id);
+    expect(statusForBot.status).toEqual({
+      kind: 'desktop_host',
+      status: 'connected',
+      label: 'Desktop Host (Studio Mac)',
+    });
+
+    // If preferred machine has remoteUseEnabled=false, fall back to m-laptop
+    await repository.updateDesktopHostRemoteUse(user.id, 'm-studio', false);
+    const fallbackResolved = await router.resolveForTurn({
+      userId: user.id,
+      bot: preferredBot,
+    });
+    expect(fallbackResolved?.kind).toBe('desktop_host');
+    expect(fallbackResolved?.machineId).toBe('m-laptop');
+
+    // cloud_only ignores preferredMachineId
+    const cloudOnlyResolved = await router.resolveForTurn({
+      userId: user.id,
+      bot: { ...preferredBot, targetPreference: 'cloud_only' },
+    });
+    expect(cloudOnlyResolved?.kind).toBe('cloud_sandbox');
+
+    // Fingerprint changes when preferredMachineId changes
+    const fpA = computeBotConfigFingerprint(
+      makeBot({ preferredMachineId: 'm-studio' }),
+    );
+    const fpB = computeBotConfigFingerprint(
+      makeBot({ preferredMachineId: 'm-laptop' }),
+    );
+    expect(fpA).not.toBe(fpB);
+  });
 });

@@ -33,7 +33,7 @@ import {
   applyClientStatePatch,
   createUnauthenticatedStatePatch,
   reduceBotDeleted,
-  reduceBotsList,
+  reduceBotsList, reduceBotsMerged,
   reduceGroupDeleted,
   reduceGroupsList,
   reduceGroupUpserted,
@@ -307,7 +307,7 @@ export class BotsClient {
       botId,
       connectorIds,
     });
-    this.updateState(reduceBotsList(this.state, [bot]));
+    this.updateState(reduceBotsMerged(this.state, [bot]));
     return bot;
   }
 

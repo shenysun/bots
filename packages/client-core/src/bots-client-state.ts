@@ -138,6 +138,34 @@ export function reduceBotsList(
   };
 }
 
+export function reduceBotsMerged(
+  state: ClientState,
+  incoming: readonly BotDto[],
+): Partial<ClientState> {
+  if (incoming.length === 0) {
+    return {};
+  }
+  const byId = new Map<string, BotDto>();
+  for (const bot of incoming) {
+    byId.set(bot.id, bot);
+  }
+  const seen = new Set<string>();
+  const nextBots = state.bots.map((existing) => {
+    const updated = byId.get(existing.id);
+    if (updated) {
+      seen.add(existing.id);
+      return updated;
+    }
+    return existing;
+  });
+  for (const bot of incoming) {
+    if (!seen.has(bot.id)) {
+      nextBots.push(bot);
+    }
+  }
+  return reduceBotsList(state, nextBots);
+}
+
 export function reduceGroupsList(
   state: ClientState,
   groups: GroupDto[],
@@ -242,6 +270,7 @@ export function resolveClientExecutionTargetStatus(
   }
   return resolveExecutionTargetStatus({
     targetPreference: selectedBot.targetPreference,
+    preferredMachineId: selectedBot.preferredMachineId ?? null,
     cloudSandboxStatus: state.cloudSandboxStatus,
     machines: state.machines,
   });

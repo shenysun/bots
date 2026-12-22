@@ -111,7 +111,9 @@ describe('Memory MCP tools & WS handlers', () => {
       registry,
       memoryProvider,
     });
-    const res = await dispatcher.invoke('reset_self_bot', {});
+    const res = await dispatcher.invoke('reset_self_bot', {
+      confirmReset: true,
+    });
     expect(res.ok).toBe(true);
     expect(
       await memoryProvider.list({

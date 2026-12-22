@@ -2,7 +2,7 @@ import type { ChatRunEventName } from '@bots/protocol';
 import { reduceMemoriesUpdated } from './bots-client-memories.js';
 import {
   reduceBotCreated,
-  reduceBotsList,
+  reduceBotsMerged,
   reduceConnectionReadyExecution,
   reduceExecutionTargetUpdated,
   reduceGroupUpserted,
@@ -95,7 +95,7 @@ export function bindBotsClientWsEvents(
       updateState(reduceBotCreated(getState(), payload));
     }),
     ws.onEvent('bots.updated', ({ bots }) => {
-      updateState(reduceBotsList(getState(), bots));
+      updateState(reduceBotsMerged(getState(), bots));
     }),
     ws.onEvent('bots.deleted', (payload) => {
       bindings.onBotDeleted(payload.botId);

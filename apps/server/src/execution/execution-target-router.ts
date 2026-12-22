@@ -121,7 +121,15 @@ export class ExecutionTargetRouter {
     }
 
     const candidates = await this.listOnlineCandidates(userId);
-    const activeDesktop = candidates.find((c) => c.record.remoteUseEnabled);
+    const authorizedCandidates = candidates.filter(
+      (c) => c.record.remoteUseEnabled,
+    );
+    const activeDesktop =
+      (bot.preferredMachineId
+        ? authorizedCandidates.find(
+            (c) => c.record.machineId === bot.preferredMachineId,
+          )
+        : undefined) ?? authorizedCandidates[0];
     if (activeDesktop) {
       return this.buildDesktopTarget(userId, activeDesktop, signal, approvalGate);
     }
@@ -130,7 +138,15 @@ export class ExecutionTargetRouter {
       return this.buildCloudTarget(userId, bot.id);
     }
 
-    const onlineDisabled = candidates.find((c) => !c.record.remoteUseEnabled);
+    const disabledCandidates = candidates.filter(
+      (c) => !c.record.remoteUseEnabled,
+    );
+    const onlineDisabled =
+      (bot.preferredMachineId
+        ? disabledCandidates.find(
+            (c) => c.record.machineId === bot.preferredMachineId,
+          )
+        : undefined) ?? disabledCandidates[0];
     return this.buildUnavailableDesktopTarget(onlineDisabled?.record ?? null);
   }
 
@@ -152,6 +168,7 @@ export class ExecutionTargetRouter {
     const machines = this.deps.machineRegistry.listDtos(records);
     const status = resolveExecutionTargetStatus({
       targetPreference: targetBot?.targetPreference ?? 'auto',
+      preferredMachineId: targetBot?.preferredMachineId ?? null,
       cloudSandboxStatus,
       machines,
     });

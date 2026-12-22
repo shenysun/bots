@@ -354,6 +354,88 @@ describe('MCP Connector Repository & Runtime Approval Gate', () => {
     });
   });
 
+  it('broadcasts the full owned Bot list on bots.setConnectors and connectors.create(mountBotId) without dropping other Bots', async () => {
+    const repo = new InMemoryBotsRepository();
+    const { user, defaultBot } = await repo.createUserWithDefaultBot({
+      email: 'connector-broadcast@bots.local',
+      passwordHash: 'hash',
+      displayName: 'Broadcast Tester',
+    });
+    const { bot: derivedBot } = await repo.createDerivedBot({
+      userId: user.id,
+      name: 'Docs Specialist',
+      systemPrompt: 'Help with docs.',
+    });
+
+    const broadcasts: Array<{ event: string; payload: unknown }> = [];
+    const fakeRegistry = {
+      broadcastToUser: (_userId: string, event: string, payload: unknown) => {
+        broadcasts.push({ event, payload });
+        return 1;
+      },
+    } as unknown as WsConnectionRegistry;
+
+    const { handleBotsSetConnectors, handleConnectorsCreate } = await import(
+      '../src/ws/connector-handlers.js'
+    );
+    const encryptionKey = Buffer.alloc(32, 7);
+    const replies: unknown[] = [];
+    const makeCtx = (rawParams: unknown) => ({
+      conn: { userId: user.id } as never,
+      repository: repo,
+      registry: fakeRegistry,
+      connectorEncryptionKey: encryptionKey,
+      reply: {
+        ok: (data: unknown) => replies.push(data),
+        error: (_code: string, message: string) => {
+          throw new Error(message);
+        },
+        params: <S extends { safeParse: (v: unknown) => { success: boolean; data?: unknown } }>(
+          schema: S,
+        ) => {
+          const res = schema.safeParse(rawParams);
+          return res.success ? res.data : null;
+        },
+      },
+    });
+
+    // 1. connectors.create with mountBotId must broadcast ALL owned Bots
+    await handleConnectorsCreate(
+      makeCtx({
+        name: 'Context7',
+        transport: 'http',
+        url: 'https://mcp.context7.com/mcp',
+        mountBotId: defaultBot.id,
+      }) as never,
+    );
+    const afterCreate = broadcasts.filter((b) => b.event === 'bots.updated');
+    expect(afterCreate).toHaveLength(1);
+    expect(
+      (afterCreate[0]!.payload as { bots: Array<{ id: string }> }).bots.map(
+        (b) => b.id,
+      ),
+    ).toEqual([defaultBot.id, derivedBot.id]);
+
+    const connectorId = (
+      replies[0] as { connector: { id: string } }
+    ).connector.id;
+
+    // 2. bots.setConnectors must also broadcast ALL owned Bots
+    await handleBotsSetConnectors(
+      makeCtx({
+        botId: derivedBot.id,
+        connectorIds: [connectorId],
+      }) as never,
+    );
+    const afterSet = broadcasts.filter((b) => b.event === 'bots.updated');
+    expect(afterSet).toHaveLength(2);
+    expect(
+      (afterSet[1]!.payload as { bots: Array<{ id: string }> }).bots.map(
+        (b) => b.id,
+      ),
+    ).toEqual([defaultBot.id, derivedBot.id]);
+  });
+
   it('honors MCP ToolAnnotations.readOnlyHint in write_only mode before falling back to name prefixes', async () => {
     const repo = new InMemoryBotsRepository();
     const { user, defaultBot } = await repo.createUserWithDefaultBot({
