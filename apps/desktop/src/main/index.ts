@@ -15,6 +15,7 @@ import {
 } from 'electron';
 import { DESKTOP_IPC_CHANNELS } from '../shared/ipc.js';
 import { DesktopCredentialStore } from './credential-store.js';
+import { BrowserController } from './executor/browser-controller.js';
 import {
   BROWSER_WINDOW_SECURITY_PREFERENCES,
   resolveDesktopServerEndpoints,
@@ -233,9 +234,28 @@ function bootstrapDesktopMain(): void {
     });
   });
 
+  const userDataDir = app.getPath('userData');
   const credentialStore = new DesktopCredentialStore({
-    storageDir: app.getPath('userData'),
+    storageDir: userDataDir,
     safeStorage,
+  });
+
+  const browserController = new BrowserController({
+    profileDir: join(userDataDir, 'browser-profile'),
+    resizeJpeg: (buffer, maxWidth, quality) => {
+      const image = nativeImage.createFromBuffer(buffer);
+      const size = image.getSize();
+      if (size.width > maxWidth) {
+        const resized = image.resize({ width: maxWidth });
+        const resizedSize = resized.getSize();
+        return {
+          buffer: resized.toJPEG(quality),
+          width: resizedSize.width,
+          height: resizedSize.height,
+        };
+      }
+      return { buffer, width: size.width, height: size.height };
+    },
   });
 
   let lifecycle: DesktopLifecycleController | null = null;
@@ -243,6 +263,7 @@ function bootstrapDesktopMain(): void {
     serverBaseUrl: endpoints.serverBaseUrl,
     serverMachineWsUrl: endpoints.serverMachineWsUrl,
     credentialStore,
+    browserController,
     appVersion: app.getVersion(),
     onApprovalRequested: (frame) => {
       lifecycle?.notifyApprovalRequested(frame);
@@ -252,6 +273,7 @@ function bootstrapDesktopMain(): void {
   lifecycle = new DesktopLifecycleController({
     app: createElectronAppAdapter(),
     machineBridge,
+    browserController,
     notification: createElectronNotificationAdapter(),
     onReadySetup: () => {
       session.defaultSession.setPermissionRequestHandler(
@@ -270,6 +292,7 @@ function bootstrapDesktopMain(): void {
       machineBridge.start();
       credentialStore.onTokenChange((token) => {
         if (token === null) {
+          void browserController.close();
           lifecycle?.notifySessionCleared();
         }
       });

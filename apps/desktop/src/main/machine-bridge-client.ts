@@ -10,7 +10,10 @@ import {
   type MachineWebSocketLike,
 } from '@bots/client-core';
 import type { DesktopPlatform } from '@bots/protocol';
-import { createDesktopToolCallHandler } from './executor/index.js';
+import {
+  BrowserController,
+  createDesktopToolCallHandler,
+} from './executor/index.js';
 
 export type {
   MachineBridgeSnapshot,
@@ -23,6 +26,7 @@ export type {
 export interface MachineBridgeClientOptions
   extends CoreMachineBridgeClientOptions {
   readonly defaultCwd?: string;
+  readonly browserController?: BrowserController;
 }
 
 export function normalizeDesktopPlatform(
@@ -46,7 +50,11 @@ export class MachineBridgeClient extends CoreMachineBridgeClient {
       arch: options.arch ?? process.arch,
       defaultCwd,
       toolHandler:
-        options.toolHandler ?? createDesktopToolCallHandler({ defaultCwd }),
+        options.toolHandler ??
+        createDesktopToolCallHandler({
+          defaultCwd,
+          browserController: options.browserController,
+        }),
     });
   }
 }
