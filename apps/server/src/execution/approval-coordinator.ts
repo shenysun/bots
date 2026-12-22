@@ -10,6 +10,7 @@ import { ExecutionTargetError } from './types.js';
 
 const MAX_SETTLED_OUTCOMES = 2_000;
 const MAX_EXEMPTIONS = 5_000;
+export const DEFAULT_EXEMPTION_IDLE_TTL_MS = 30 * 60 * 1_000;
 const MAX_SUMMARY_CHARS = 120;
 const MAX_PREVIEW_FIELD_CHARS = 1_024;
 const MAX_PREVIEW_JSON_CHARS = 4_096;
@@ -20,6 +21,7 @@ const CONTROL_AND_BIDI_RE =
 
 export interface ApprovalCoordinatorOptions {
   readonly approvalTimeoutMs?: number;
+  readonly exemptionIdleTtlMs?: number;
   readonly now?: () => number;
 }
 
@@ -89,11 +91,15 @@ interface PendingApproval {
   readonly reject: (err: Error) => void;
 }
 
-interface ExemptionRecord {
+interface ExemptionScope {
   readonly userId: string;
   readonly sessionId: string;
   readonly machineId: string;
   readonly category: ExecutionApprovalCategory;
+}
+
+interface ExemptionRecord extends ExemptionScope {
+  readonly lastUsedAt: number;
 }
 
 interface SettledApprovalRecord {
@@ -212,12 +218,12 @@ export function sanitizeApprovalInputPreview(
   };
 }
 
-function exemptionKey(record: ExemptionRecord): string {
+function exemptionKey(scope: ExemptionScope): string {
   return JSON.stringify([
-    record.userId,
-    record.sessionId,
-    record.machineId,
-    record.category,
+    scope.userId,
+    scope.sessionId,
+    scope.machineId,
+    scope.category,
   ]);
 }
 
@@ -227,6 +233,7 @@ function exemptionKey(record: ExemptionRecord): string {
  */
 export class ApprovalCoordinator {
   private readonly approvalTimeoutMs: number;
+  private readonly exemptionIdleTtlMs: number;
   private readonly now: () => number;
   private readonly pending = new Map<string, PendingApproval>();
   private readonly exemptions = new Map<string, ExemptionRecord>();
@@ -235,6 +242,8 @@ export class ApprovalCoordinator {
   constructor(options: ApprovalCoordinatorOptions = {}) {
     this.approvalTimeoutMs =
       options.approvalTimeoutMs ?? EXECUTION_APPROVAL_TIMEOUT_MS;
+    this.exemptionIdleTtlMs =
+      options.exemptionIdleTtlMs ?? DEFAULT_EXEMPTION_IDLE_TTL_MS;
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -248,9 +257,16 @@ export class ApprovalCoordinator {
     machineId: string,
     category: ExecutionApprovalCategory,
   ): boolean {
-    return this.exemptions.has(
-      exemptionKey({ userId, sessionId, machineId, category }),
-    );
+    const key = exemptionKey({ userId, sessionId, machineId, category });
+    const record = this.exemptions.get(key);
+    if (!record) {
+      return false;
+    }
+    if (this.now() - record.lastUsedAt >= this.exemptionIdleTtlMs) {
+      this.exemptions.delete(key);
+      return false;
+    }
+    return true;
   }
 
   async requestApproval(input: RequestApprovalInput): Promise<void> {
@@ -269,6 +285,12 @@ export class ApprovalCoordinator {
         category,
       )
     ) {
+      this.recordExemption({
+        userId: input.userId,
+        sessionId: input.sessionId,
+        machineId: input.machineId,
+        category,
+      });
       return;
     }
     return this.awaitInteractiveApproval(input, category);
@@ -308,6 +330,15 @@ export class ApprovalCoordinator {
         machineId: entry.machineId,
         category: entry.category,
       });
+    } else if (input.decision === 'deny') {
+      this.exemptions.delete(
+        exemptionKey({
+          userId: entry.userId,
+          sessionId: entry.sessionId,
+          machineId: entry.machineId,
+          category: entry.category,
+        }),
+      );
     }
     const err =
       input.decision === 'deny'
@@ -317,8 +348,15 @@ export class ApprovalCoordinator {
     return { resolved: true, approvalId: entry.approvalId, outcome };
   }
 
-  invalidateMachine(userId: string, machineId: string, reason: string): void {
-    this.clearExemptions(userId, { machineId });
+  invalidateMachine(
+    userId: string,
+    machineId: string,
+    reason: string,
+    options?: { readonly clearExemptions?: boolean },
+  ): void {
+    if (options?.clearExemptions !== false) {
+      this.clearExemptions(userId, { machineId });
+    }
     for (const entry of [...this.pending.values()]) {
       if (entry.userId === userId && entry.machineId === machineId) {
         this.settlePending(
@@ -457,9 +495,10 @@ export class ApprovalCoordinator {
     }
   }
 
-  private recordExemption(record: ExemptionRecord): void {
-    const key = exemptionKey(record);
-    this.exemptions.set(key, record);
+  private recordExemption(scope: ExemptionScope): void {
+    const key = exemptionKey(scope);
+    this.exemptions.delete(key);
+    this.exemptions.set(key, { ...scope, lastUsedAt: this.now() });
     if (this.exemptions.size > MAX_EXEMPTIONS) {
       const oldest = this.exemptions.keys().next().value;
       if (oldest !== undefined) {

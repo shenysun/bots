@@ -171,4 +171,67 @@ describe('target-routing pure functions', () => {
       label: 'Desktop Host',
     });
   });
+
+  it('honors preferredMachineId when online and authorized, falling back to most recent online authorized host or cloud', () => {
+    const olderPreferred = makeHost({
+      machineId: 'm-studio',
+      label: 'Studio Mac',
+      online: true,
+      remoteUseEnabled: true,
+      lastSeenAt: '2026-01-01T00:01:00.000Z',
+    });
+    const newerOther = makeHost({
+      machineId: 'm-laptop',
+      label: 'Travel Laptop',
+      online: true,
+      remoteUseEnabled: true,
+      lastSeenAt: '2026-01-01T00:05:00.000Z',
+    });
+    const disabledPreferred = makeHost({
+      machineId: 'm-locked',
+      label: 'Locked Mac',
+      online: true,
+      remoteUseEnabled: false,
+      lastSeenAt: '2026-01-01T00:06:00.000Z',
+    });
+
+    // Preferred online + authorized wins over newer other host
+    expect(
+      selectActiveDesktopHost(
+        [olderPreferred, newerOther],
+        'm-studio',
+      )?.machineId,
+    ).toBe('m-studio');
+
+    expect(
+      resolveExecutionTargetStatus({
+        targetPreference: 'auto',
+        preferredMachineId: 'm-studio',
+        cloudSandboxStatus: cloudReady,
+        machines: [olderPreferred, newerOther],
+      }),
+    ).toEqual({
+      kind: 'desktop_host',
+      status: 'connected',
+      label: 'Desktop Host (Studio Mac)',
+    });
+
+    // Preferred disabled falls back to most recent online authorized host
+    expect(
+      selectActiveDesktopHost(
+        [disabledPreferred, olderPreferred],
+        'm-locked',
+      )?.machineId,
+    ).toBe('m-studio');
+
+    // cloud_only ignores preferredMachineId
+    expect(
+      resolveExecutionTargetStatus({
+        targetPreference: 'cloud_only',
+        preferredMachineId: 'm-studio',
+        cloudSandboxStatus: cloudSleeping,
+        machines: [olderPreferred, newerOther],
+      }),
+    ).toEqual(cloudSleeping);
+  });
 });

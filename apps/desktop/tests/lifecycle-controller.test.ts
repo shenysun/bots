@@ -16,6 +16,7 @@ class FakeWindow implements DesktopWindowAdapter {
   hideCount = 0;
   focusCount = 0;
   restoreCount = 0;
+  navigatedSessionIds: string[] = [];
 
   private closeHandler: ((event: { preventDefault: () => void }) => void) | null =
     null;
@@ -63,6 +64,10 @@ class FakeWindow implements DesktopWindowAdapter {
 
   onClosed(handler: () => void): void {
     this.closedHandler = handler;
+  }
+
+  sendNavigateSession(sessionId: string): void {
+    this.navigatedSessionIds.push(sessionId);
   }
 
   simulateUserCloseClick(): { prevented: boolean } {
@@ -307,6 +312,7 @@ describe('DesktopLifecycleController', () => {
     // Foreground visible & focused window should NOT trigger duplicate OS notification.
     env.controller.notifyApprovalRequested({
       approvalId: 'approval-foreground',
+      sessionId: 'bot-prime',
       toolName: 'shell',
       category: 'shell',
       summary: 'echo foreground',
@@ -318,6 +324,7 @@ describe('DesktopLifecycleController', () => {
 
     env.controller.notifyApprovalRequested({
       approvalId: 'approval-1',
+      sessionId: 'bot-alpha',
       toolName: 'shell',
       category: 'shell',
       summary: 'rm -rf\n‮./dist',
@@ -325,26 +332,73 @@ describe('DesktopLifecycleController', () => {
     // Duplicate approvalId should be deduplicated.
     env.controller.notifyApprovalRequested({
       approvalId: 'approval-1',
+      sessionId: 'bot-alpha',
       toolName: 'shell',
       category: 'shell',
       summary: 'rm -rf ./dist',
     });
     env.controller.notifyApprovalRequested({
       approvalId: 'approval-2',
+      sessionId: 'bot-beta',
       toolName: 'write_file',
       category: 'file_write',
       summary: 'write_file /tmp/out.txt',
     });
+    env.controller.notifyApprovalRequested({
+      approvalId: 'approval-3',
+      sessionId: 'group-ops',
+      toolName: 'create_issue',
+      category: 'external_mcp',
+      summary: 'create_issue ENG-42',
+    });
 
-    expect(env.notifications).toHaveLength(2);
+    expect(env.notifications).toHaveLength(3);
     expect(env.notifications[0]!.title).toBe('Approval required: Shell command');
     expect(env.notifications[0]!.body).toBe('rm -rf ./dist');
     expect(env.notifications[1]!.title).toBe('Approval required: File write');
     expect(env.notifications[1]!.body).toBe('write_file /tmp/out.txt');
+    expect(env.notifications[2]!.title).toBe('Approval required: External tool');
+    expect(env.notifications[2]!.body).toBe('create_issue ENG-42');
 
-    env.notifications[0]!.onClick?.();
+    env.notifications[2]!.onClick?.();
     await Promise.resolve();
     expect(win.visible).toBe(true);
     expect(win.focused).toBe(true);
+    expect(win.navigatedSessionIds).toEqual(['group-ops']);
+  });
+
+  it('buffers pendingNavigateSessionId across cold-window recreation on approval notification click', async () => {
+    const env = createFakeDesktopEnv(true);
+    expect(env.controller.start()).toBe(true);
+    await env.triggerReady();
+
+    // Simulate a destroyed window so clicking the notification must cold-create a new window.
+    const firstWin = env.windows[0]!;
+    firstWin.destroyed = true;
+    firstWin.visible = false;
+    firstWin.focused = false;
+
+    env.controller.notifyApprovalRequested({
+      approvalId: 'approval-cold',
+      sessionId: 'bot-ops',
+      toolName: 'shell',
+      category: 'shell',
+      summary: 'npm test',
+    });
+    expect(env.notifications).toHaveLength(1);
+
+    env.notifications[0]!.onClick?.();
+    // Before the cold window finishes booting, the pending session is buffered for getRuntimeInfo().
+    expect(env.controller.consumePendingNavigateSessionId()).toBe('bot-ops');
+    // Consuming clears the pending slot so subsequent calls return null.
+    expect(env.controller.consumePendingNavigateSessionId()).toBeNull();
+
+    await Promise.resolve();
+    expect(env.windows).toHaveLength(2);
+    const coldWin = env.windows[1]!;
+    expect(coldWin.visible).toBe(true);
+    expect(coldWin.focused).toBe(true);
+    // Because the renderer already consumed pendingNavigateSessionId, no duplicate IPC send occurs.
+    expect(coldWin.navigatedSessionIds).toEqual([]);
   });
 });

@@ -16,6 +16,7 @@ export interface DesktopWindowAdapter {
   onClose(handler: (event: { preventDefault: () => void }) => void): void;
   onClosed(handler: () => void): void;
   sendSessionCleared?(): void;
+  sendNavigateSession?(sessionId: string): void;
 }
 
 export interface DesktopTrayMenuItem {
@@ -86,6 +87,19 @@ function sanitizeNotificationBody(raw: string): string {
   return `${cleaned.slice(0, MAX_NOTIFICATION_BODY_CHARS - 3)}...`;
 }
 
+function formatApprovalNotificationTitle(
+  category: MachineApprovalRequestedFrame['category'],
+): string {
+  switch (category) {
+    case 'shell':
+      return 'Approval required: Shell command';
+    case 'file_write':
+      return 'Approval required: File write';
+    case 'external_mcp':
+      return 'Approval required: External tool';
+  }
+}
+
 function formatBridgeStatusLabel(status: MachineBridgeStatus): string {
   switch (status) {
     case 'connected':
@@ -111,6 +125,7 @@ export class DesktopLifecycleController {
   private tray: DesktopTrayAdapter | null = null;
   private unsubscribeBridge: (() => void) | null = null;
   private isQuitting = false;
+  private pendingNavigateSessionId: string | null = null;
   private readonly notifiedApprovalIds = new Set<string>();
 
   constructor(options: DesktopLifecycleControllerOptions) {
@@ -173,6 +188,12 @@ export class DesktopLifecycleController {
     this.app.quit();
   }
 
+  consumePendingNavigateSessionId(): string | null {
+    const target = this.pendingNavigateSessionId;
+    this.pendingNavigateSessionId = null;
+    return target;
+  }
+
   notifySessionCleared(): void {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.sendSessionCleared?.();
@@ -182,7 +203,7 @@ export class DesktopLifecycleController {
   notifyApprovalRequested(
     frame: Pick<
       MachineApprovalRequestedFrame,
-      'approvalId' | 'toolName' | 'category' | 'summary'
+      'approvalId' | 'sessionId' | 'toolName' | 'category' | 'summary'
     >,
   ): void {
     if (!this.notification || this.isMainWindowForeground()) {
@@ -193,20 +214,29 @@ export class DesktopLifecycleController {
     }
     this.rememberNotifiedApprovalId(frame.approvalId);
 
-    const title =
-      frame.category === 'shell'
-        ? 'Approval required: Shell command'
-        : 'Approval required: File write';
     this.notification.show({
-      title,
+      title: formatApprovalNotificationTitle(frame.category),
       body: sanitizeNotificationBody(frame.summary),
       onClick: () => {
-        void this.showOrCreateMainWindow().catch((error) => {
-          console.error(
-            'Failed to open main window from approval notification:',
-            error,
-          );
-        });
+        const isCold = !this.mainWindow || this.mainWindow.isDestroyed();
+        if (frame.sessionId && isCold) {
+          this.pendingNavigateSessionId = frame.sessionId;
+        }
+        void this.showOrCreateMainWindow()
+          .then((win) => {
+            if (!frame.sessionId || win.isDestroyed()) {
+              return;
+            }
+            if (!isCold || this.pendingNavigateSessionId === frame.sessionId) {
+              win.sendNavigateSession?.(frame.sessionId);
+            }
+          })
+          .catch((error) => {
+            console.error(
+              'Failed to open main window from approval notification:',
+              error,
+            );
+          });
       },
     });
   }

@@ -60,6 +60,7 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     selectedSessionId: prime.id,
     messagesBySessionId: {},
     activeRunBySessionId: {},
+    pendingMessageBySessionId: {},
     chatErrorBySessionId: {},
     isLoadingAuth: false,
     isLoadingWorkspace: false,

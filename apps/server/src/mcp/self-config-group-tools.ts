@@ -60,6 +60,9 @@ export async function handleListBots(
         description: b.description,
         isDefault: b.isDefault,
         avatar: b.avatar,
+        targetPreference: b.targetPreference,
+        preferredMachineId: b.preferredMachineId ?? null,
+        connectorIds: b.connectorIds ?? [],
       })),
     },
   };

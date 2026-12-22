@@ -61,12 +61,22 @@ export interface ConnectorOAuthServiceOptions {
   readonly fallbackPort?: number;
   readonly flowStore?: PendingOAuthFlowStore;
   readonly fetchFn?: FetchLike;
+  readonly onBotMounted?: (botId: string) => Promise<void> | void;
+  readonly onConnectorSetupCompleted?: (info: {
+    readonly userId: string;
+    readonly sessionId: string;
+    readonly botId: string;
+    readonly connectorName: string;
+    readonly expectedUserMessageSeq?: number;
+  }) => Promise<void> | void;
 }
 
 export interface StartConnectorOAuthInput {
   readonly userId: string;
   readonly connector: McpConnectorRecord;
   readonly mountBotId?: string;
+  readonly sessionId?: string;
+  readonly userMessageSeq?: number;
   readonly clientOrigin?: string;
   readonly scope?: string;
   readonly clientId?: string;

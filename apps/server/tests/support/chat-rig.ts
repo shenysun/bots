@@ -30,6 +30,10 @@ export interface ChatRigOptions {
   readonly routinePollIntervalMs?: number;
   readonly routineRetryIntervalMs?: number;
   readonly routineMaxRetryWindowMs?: number;
+  /** Optional stubbed fetch for the default direct-HTTP group router. */
+  readonly groupRouterFetchFn?: typeof globalThis.fetch;
+  /** Optional env overrides for server configuration. */
+  readonly envOverrides?: Readonly<Record<string, string | undefined>>;
 }
 
 /** An account in the repository, ready to be signed in to. */
@@ -85,6 +89,7 @@ export async function startChatRig(
     routinePollIntervalMs: options.routinePollIntervalMs,
     routineRetryIntervalMs: options.routineRetryIntervalMs,
     routineMaxRetryWindowMs: options.routineMaxRetryWindowMs,
+    groupRouterFetchFn: options.groupRouterFetchFn,
   });
   await server.app.listen({ port: 0, host: '127.0.0.1' });
   const urls = urlsOf(server);
@@ -152,6 +157,7 @@ function chatTestEnv(options: ChatRigOptions): ServerEnv {
     BOTS_RUN_SWEEP_INTERVAL_MS: '100',
     BOTS_SESSION_LEASE_TTL_MS: `${options.leaseTtlMs ?? 60_000}`,
     BOTS_RUN_BUFFER_RETENTION_MS: `${options.bufferRetentionMs ?? 60_000}`,
+    ...options.envOverrides,
   });
 }
 

@@ -14,6 +14,10 @@ Triage uses the five default canonical labels: `needs-triage`, `needs-info`, `re
 
 Single-context layout (`GLOSSARY.md` at the repo root and ADRs under `docs/adr/`). See `docs/agents/domain.md`.
 
+### Spec workflow
+
+Before editing `GLOSSARY.md`, ADRs, or code for a new spec, create a dedicated git worktree and feature branch under `.claude/worktrees/` (e.g. `git worktree add -b feat/spec-<n>-<slug> .claude/worktrees/spec-<n>-<slug> main`) so `main` stays clean.
+
 ## Codebase pointers
 
 - **SDK session & transcript**: When working on Claude Agent SDK persistence, session resume, or message projection, read `apps/server/src/transcript/session-store.ts`, `apps/server/src/transcript/projection.ts`, and `apps/server/node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts` as the single source of truth.

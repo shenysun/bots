@@ -61,6 +61,7 @@ export const botsBots = botsTable(
     targetPreference: varchar('target_preference', { length: 32 })
       .notNull()
       .default('auto'),
+    preferredMachineId: varchar('preferred_machine_id', { length: 64 }),
     isDefault: boolean('is_default').notNull().default(false),
     sdkSessionId: varchar('sdk_session_id', { length: 128 }),
     deletedAt: timestamp('deleted_at', { fsp: 3 }),

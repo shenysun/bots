@@ -152,6 +152,23 @@ async function handleStopRun(sessionId: string): Promise<void> {
   }
 }
 
+async function handleInterruptAndSend(sessionId: string): Promise<void> {
+  clearSessionActionError(sessionId);
+  try {
+    await props.client.interruptAndSendPending(sessionId);
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : '打断并发送失败，请重试';
+    setSessionActionError(sessionId, {
+      message,
+      retryLabel: '重试发送',
+      retry: () => handleInterruptAndSend(sessionId),
+    });
+  }
+}
+
 async function handleRetryActionError(sessionId: string): Promise<void> {
   const current = actionErrorBySessionId.value[sessionId];
   if (!current) return;
@@ -291,11 +308,12 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
 async function handleCreateConnector(payload: {
   name: string;
   slug?: string;
-  transport: McpConnectorTransport;
+  transport?: McpConnectorTransport;
   url: string;
   headers?: Record<string, string>;
   approvalMode: McpConnectorApprovalMode;
   mountBotId?: string;
+  sessionId?: string;
 }): Promise<boolean> {
   connectorError.value = null;
   try {
@@ -308,6 +326,7 @@ async function handleCreateConnector(payload: {
       const started = await props.client.startConnectorOAuth({
         connectorId: created.id,
         ...(payload.mountBotId ? { mountBotId: payload.mountBotId } : {}),
+        ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
         ...(clientOrigin ? { clientOrigin } : {}),
       });
       if (typeof window !== 'undefined') {
@@ -330,13 +349,18 @@ async function handleUpdateConnector(payload: {
   headers?: Record<string, string>;
   approvalMode?: McpConnectorApprovalMode;
   enabled?: boolean;
-}): Promise<void> {
+  onSuccess?: () => void;
+}): Promise<boolean> {
   connectorError.value = null;
   try {
-    await props.client.updateConnector(payload);
+    const { onSuccess, ...rpcParams } = payload;
+    await props.client.updateConnector(rpcParams);
+    onSuccess?.();
+    return true;
   } catch (err) {
     connectorError.value =
       err instanceof Error ? err.message : '更新连接器失败，请重试';
+    return false;
   }
 }
 
@@ -354,7 +378,7 @@ function handleTestConnector(
   input:
     | { connectorId: string }
     | {
-        transport: McpConnectorTransport;
+        transport?: McpConnectorTransport;
         url: string;
         headers?: Record<string, string>;
       },
@@ -518,6 +542,7 @@ onBeforeUnmount(() => {
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
     :save-inline-connector="handleCreateConnector"
+    :save-connector-update="handleUpdateConnector"
     :group-error="groupError"
     :is-saving-group="isSavingGroup"
     :pending-approval-ids="pendingApprovalIds"
@@ -528,6 +553,7 @@ onBeforeUnmount(() => {
     @select-session="(id) => void props.client.selectSession(id)"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"
+    @interrupt-and-send="handleInterruptAndSend"
     @resolve-approval="handleResolveApproval"
     @retry-action-error="handleRetryActionError"
     @dismiss-action-error="clearSessionActionError"

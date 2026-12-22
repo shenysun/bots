@@ -5,6 +5,7 @@ import type {
   ChatRunEventName,
   ChatRunSnapshot,
   ErrorCode,
+  PendingChatMessage,
   RoutineDto,
   ToolCallProjection,
   WsEventFrame,
@@ -46,6 +47,8 @@ interface ServerState {
   readonly turns: Readonly<Record<string, Turn>>;
   /** The run each `clientMessageId` started. */
   readonly runsByMessageId: Readonly<Record<string, string>>;
+  /** Single-slot pending message per Session. */
+  readonly pendingBySessionId: Readonly<Record<string, PendingChatMessage | undefined>>;
 }
 
 const BOT_ID = 'bot-prime';
@@ -81,13 +84,16 @@ export class FakeBotsServer {
     messages: { [BOT_ID]: [] },
     turns: {},
     runsByMessageId: {},
+    pendingBySessionId: {},
   };
 
   private readonly sockets = new Set<FakeSocket>();
   private readonly sent: ChatSendParams[] = [];
   private readonly subscribed: SubscribeParams[] = [];
   private readonly stopped: ChatStopParams[] = [];
+  private readonly interrupted: string[] = [];
   private runCount = 0;
+  private pendingCount = 0;
 
   /** A bridge through which one client reaches the server. */
   createBridge(): PlatformBridge {
@@ -111,6 +117,11 @@ export class FakeBotsServer {
   /** What was asked to be stopped, oldest first. */
   stops(): ChatStopParams[] {
     return [...this.stopped];
+  }
+
+  /** Sessions where `chat.pending.interrupt` was invoked, oldest first. */
+  interrupts(): string[] {
+    return [...this.interrupted];
   }
 
   /** Streams `delta` of thought into the Session's turn under way. */
@@ -147,6 +158,7 @@ export class FakeBotsServer {
       reply,
       'completed',
     );
+    this.drainPending(sessionId);
   }
 
   /** Cuts every connection at once, as a lost network does. */
@@ -245,6 +257,9 @@ export class FakeBotsServer {
       case 'chat.stop':
         this.stop(socket, id, of as ChatStopParams);
         return;
+      case 'chat.pending.interrupt':
+        this.interruptPending(socket, id, (of as { sessionId: string }).sessionId);
+        return;
       case 'chat.subscribe':
         this.subscribe(socket, id, of as SubscribeParams);
         return;
@@ -274,11 +289,16 @@ export class FakeBotsServer {
     }
     const busy = this.runningTurnOf(sessionId);
     if (busy !== undefined) {
-      // One turn at a time: refused outright, never queued.
-      this.refuse(socket, id, 'SESSION_BUSY', `Session is busy: ${sessionId}`, {
+      this.pendingCount += 1;
+      const pendingMessage: PendingChatMessage = {
+        id: `pending-${this.pendingCount}`,
         sessionId,
-        activeRunId: busy.runId,
-      });
+        content: params.content,
+        ...(params.clientMessageId ? { clientMessageId: params.clientMessageId } : {}),
+        createdAt: NOW,
+      };
+      this.setPending(sessionId, pendingMessage);
+      this.answer(socket, id, { runId: null, sessionId, queued: true, pendingMessage });
       return;
     }
     const turn = this.startTurn(params);
@@ -340,6 +360,69 @@ export class FakeBotsServer {
       'cancelled',
     );
     this.answer(socket, id, { sessionId, runId: turn.runId, stopped: true });
+    this.drainPending(sessionId);
+  }
+
+  private interruptPending(socket: FakeSocket, id: string, sessionId: string): void {
+    this.interrupted.push(sessionId);
+    const pending = this.state.pendingBySessionId[sessionId];
+    if (!pending) {
+      this.answer(socket, id, {
+        sessionId,
+        interruptedRunId: null,
+        dispatchedRunId: null,
+      });
+      return;
+    }
+    const turn = this.runningTurnOf(sessionId);
+    let interruptedRunId: string | null = null;
+    if (turn) {
+      interruptedRunId = turn.runId;
+      const reply = replyOf(turn, turn.toolCalls.map(stoppedTool));
+      this.settle(
+        sessionId,
+        this.publish(turn, 'chat.run.cancelled', { sessionId, message: reply }),
+        reply,
+        'cancelled',
+      );
+    }
+    const dispatched = this.drainPending(sessionId);
+    this.answer(socket, id, {
+      sessionId,
+      interruptedRunId,
+      dispatchedRunId: dispatched?.runId ?? null,
+    });
+  }
+
+  private setPending(sessionId: string, pendingMessage: PendingChatMessage | null): void {
+    const next = { ...this.state.pendingBySessionId };
+    if (pendingMessage === null) {
+      delete next[sessionId];
+    } else {
+      next[sessionId] = pendingMessage;
+    }
+    this.state = { ...this.state, pendingBySessionId: next };
+    const frame: WsEventFrame = {
+      type: 'event',
+      event: 'chat.pending.updated',
+      payload: { sessionId, pendingMessage },
+    };
+    for (const socket of this.sockets) {
+      socket.deliver(frame);
+    }
+  }
+
+  private drainPending(sessionId: string): Turn | null {
+    const pending = this.state.pendingBySessionId[sessionId];
+    if (!pending) {
+      return null;
+    }
+    this.setPending(sessionId, null);
+    return this.startTurn({
+      sessionId,
+      content: pending.content,
+      ...(pending.clientMessageId ? { clientMessageId: pending.clientMessageId } : {}),
+    });
   }
 
   /** Sends what the cursor says was missed, or else where the Session's run stands. */

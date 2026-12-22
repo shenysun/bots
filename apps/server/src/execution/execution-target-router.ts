@@ -1,4 +1,5 @@
 import {
+  pickPreferredMachine,
   resolveExecutionTargetStatus,
   type BotDto,
   type DesktopPlatform,
@@ -121,7 +122,14 @@ export class ExecutionTargetRouter {
     }
 
     const candidates = await this.listOnlineCandidates(userId);
-    const activeDesktop = candidates.find((c) => c.record.remoteUseEnabled);
+    const authorizedCandidates = candidates.filter(
+      (c) => c.record.remoteUseEnabled,
+    );
+    const activeDesktop = pickPreferredMachine(
+      authorizedCandidates,
+      bot.preferredMachineId,
+      (c) => c.record.machineId,
+    );
     if (activeDesktop) {
       return this.buildDesktopTarget(userId, activeDesktop, signal, approvalGate);
     }
@@ -130,7 +138,14 @@ export class ExecutionTargetRouter {
       return this.buildCloudTarget(userId, bot.id);
     }
 
-    const onlineDisabled = candidates.find((c) => !c.record.remoteUseEnabled);
+    const disabledCandidates = candidates.filter(
+      (c) => !c.record.remoteUseEnabled,
+    );
+    const onlineDisabled = pickPreferredMachine(
+      disabledCandidates,
+      bot.preferredMachineId,
+      (c) => c.record.machineId,
+    );
     return this.buildUnavailableDesktopTarget(onlineDisabled?.record ?? null);
   }
 
@@ -152,6 +167,7 @@ export class ExecutionTargetRouter {
     const machines = this.deps.machineRegistry.listDtos(records);
     const status = resolveExecutionTargetStatus({
       targetPreference: targetBot?.targetPreference ?? 'auto',
+      preferredMachineId: targetBot?.preferredMachineId ?? null,
       cloudSandboxStatus,
       machines,
     });

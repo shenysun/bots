@@ -3,25 +3,30 @@ import {
   tool,
   type McpSdkServerConfigWithInstance,
 } from '@anthropic-ai/claude-agent-sdk';
-import { TargetPreferenceSchema } from '@bots/protocol';
-import { z } from 'zod';
-import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
+import { SELF_CONFIG_MCP_SERVER_NAME } from '@bots/protocol';
 import type { AttachmentStorage } from '../attachments/types.js';
+import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { MemoryProvider } from '../memory/types.js';
-import { deleteGroupMessages } from '../orchestrator/group-history.js';
-import {
-  DefaultBotProtectedError,
-  type BotsRepository,
-} from '../repositories/types.js';
-import {
-  captureRoutineBroadcastOnChange,
-  type RoutineRuntimeConfig,
-} from '../routines/routine-broadcast.js';
+import type { BotsRepository } from '../repositories/types.js';
+import type { RoutineRuntimeConfig } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
 import {
-  ListConnectorsShape,
-  SetBotConnectorsShape,
-  SetupConnectorShape,
+  CreateBotShape,
+  DeleteBotShape,
+  ResetSelfBotShape,
+  UpdateSelfBotShape,
+  handleCreateBot,
+  handleDeleteBot,
+  handleResetSelfBot,
+  handleUpdateSelfBot,
+} from './self-config-bot-tools.js';
+import {
+  createSelfConfigConnectorMcpTools,
+  handleDeleteConnector,
+  handleTestConnector,
+  handleUpdateConnector,
+} from './self-config-connector-lifecycle.js';
+import {
   handleListConnectors,
   handleSetBotConnectors,
   handleSetupConnector,
@@ -38,7 +43,6 @@ import {
   handleListGroups,
   handleUpdateGroup,
 } from './self-config-group-tools.js';
-
 import {
   MemoryDeleteShape,
   MemorySaveShape,
@@ -57,7 +61,13 @@ import {
   handleUpdateRoutine,
 } from './self-config-routine-tools.js';
 
-export const SELF_CONFIG_MCP_SERVER_NAME = 'self_config';
+export {
+  CreateBotShape,
+  DeleteBotShape,
+  ResetSelfBotShape,
+  SELF_CONFIG_MCP_SERVER_NAME,
+  UpdateSelfBotShape,
+};
 
 export const SELF_CONFIG_TOOL_NAMES = [
   'update_self_bot',
@@ -72,6 +82,9 @@ export const SELF_CONFIG_TOOL_NAMES = [
   'list_connectors',
   'set_bot_connectors',
   'setup_connector',
+  'update_connector',
+  'test_connector',
+  'delete_connector',
   'memory_search',
   'memory_save',
   'memory_delete',
@@ -89,70 +102,27 @@ export const SELF_CONFIG_ALLOWED_MCP_TOOLS = SELF_CONFIG_TOOL_NAMES.map(
   (name) => `mcp__${SELF_CONFIG_MCP_SERVER_NAME}__${name}`,
 );
 
-export const UpdateSelfBotShape = {
-  name: z.string().trim().min(1).max(100).optional(),
-  description: z.string().trim().max(500).optional(),
-  avatar: z.string().trim().min(1).max(64).optional(),
-  systemPrompt: z.string().trim().min(1).max(16_000).optional(),
-  memoryNotes: z.string().max(16_000).optional(),
-  executionEnabled: z.boolean().optional(),
-  webSearchEnabled: z.boolean().optional(),
-  targetPreference: TargetPreferenceSchema.optional(),
-  connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
-};
-
-export const CreateBotShape = {
-  name: z.string().trim().min(1).max(100),
-  description: z.string().trim().max(500).optional(),
-  avatar: z.string().trim().min(1).max(64).optional(),
-  systemPrompt: z.string().trim().min(1).max(16_000),
-  memoryNotes: z.string().max(16_000).optional(),
-  executionEnabled: z.boolean().optional(),
-  webSearchEnabled: z.boolean().optional(),
-  targetPreference: TargetPreferenceSchema.optional(),
-  connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
-};
-
-export const ResetSelfBotShape = {
-  confirmReset: z.boolean().optional(),
-};
-
-export const DeleteBotShape = {
-  botId: z.string().trim().min(1).max(64),
-  userConfirmed: z.literal(true),
-};
-
-const UpdateSelfBotSchema = z
-  .object(UpdateSelfBotShape)
-  .refine(
-    (v) =>
-      v.name !== undefined ||
-      v.description !== undefined ||
-      v.avatar !== undefined ||
-      v.systemPrompt !== undefined ||
-      v.memoryNotes !== undefined ||
-      v.executionEnabled !== undefined ||
-      v.webSearchEnabled !== undefined ||
-      v.targetPreference !== undefined,
-    { message: 'At least one field must be provided to update_self_bot' },
-  );
-
-const CreateBotSchema = z.object(CreateBotShape);
-const ResetSelfBotSchema = z.object(ResetSelfBotShape);
-const DeleteBotSchema = z.object(DeleteBotShape);
-
 export interface SelfConfigToolContext {
   userId: string;
   currentBotId: string;
   currentGroupId?: string;
   clientTimezone?: string;
+  sessionId?: string;
   repository: BotsRepository;
   registry: WsConnectionRegistry;
+  connectorEncryptionKey?: Buffer;
+  connectorOAuthService?: ConnectorOAuthService;
+  allowInsecureLocalhost?: boolean;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
   routineRuntime?: RoutineRuntimeConfig;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
+  onContinuationRequested?: () => void;
+  onConnectorSetupPrompted?: (info: {
+    sessionId: string;
+    botId: string;
+  }) => void;
 }
 
 export interface SelfConfigToolResult {
@@ -173,223 +143,6 @@ function toMcpResult(result: SelfConfigToolResult) {
   return {
     content: [{ type: 'text' as const, text: JSON.stringify(result) }],
     isError: !result.ok,
-  };
-}
-
-async function handleUpdateSelfBot(
-  rawArgs: unknown,
-  ctx: SelfConfigToolContext,
-): Promise<SelfConfigToolResult> {
-  const parsed = UpdateSelfBotSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      code: 'VALIDATION_ERROR',
-      message: parsed.error.issues.map((i) => i.message).join('; '),
-    };
-  }
-  const updated = await ctx.repository.updateBot(
-    ctx.currentBotId,
-    ctx.userId,
-    parsed.data,
-  );
-  if (!updated) {
-    return {
-      ok: false,
-      code: 'BOT_NOT_FOUND',
-      message: `Bot not found: ${ctx.currentBotId}`,
-    };
-  }
-  await ctx.onBotMutated?.(updated.id);
-  const bots = await ctx.repository.listBotsByUserId(ctx.userId);
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
-  return {
-    ok: true,
-    code: 'BOT_UPDATED',
-    message: `Updated Bot "${updated.name}".`,
-    data: { bot: updated },
-  };
-}
-
-async function handleCreateBot(
-  rawArgs: unknown,
-  ctx: SelfConfigToolContext,
-): Promise<SelfConfigToolResult> {
-  const parsed = CreateBotSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      code: 'VALIDATION_ERROR',
-      message: parsed.error.issues.map((i) => i.message).join('; '),
-    };
-  }
-  const { connectorIds, ...createFields } = parsed.data;
-  const created = await ctx.repository.createDerivedBot({
-    userId: ctx.userId,
-    ...createFields,
-  });
-  let finalBot = created.bot;
-  if (connectorIds && connectorIds.length > 0) {
-    const withConnectors = await ctx.repository.setBotConnectors(
-      created.bot.id,
-      ctx.userId,
-      connectorIds,
-    );
-    if (withConnectors) {
-      finalBot = withConnectors;
-    }
-  }
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.created', {
-    bot: finalBot,
-  });
-  return {
-    ok: true,
-    code: 'BOT_CREATED',
-    message: `Created derived Bot "${finalBot.name}".`,
-    data: { bot: finalBot },
-  };
-}
-
-async function handleResetSelfBot(
-  rawArgs: unknown,
-  ctx: SelfConfigToolContext,
-): Promise<SelfConfigToolResult> {
-  const parsed = ResetSelfBotSchema.safeParse(rawArgs ?? {});
-  if (!parsed.success) {
-    return {
-      ok: false,
-      code: 'VALIDATION_ERROR',
-      message: parsed.error.issues.map((i) => i.message).join('; '),
-    };
-  }
-  const reset = await ctx.repository.resetBotToDefaults(
-    ctx.currentBotId,
-    ctx.userId,
-  );
-  if (!reset) {
-    return {
-      ok: false,
-      code: 'BOT_NOT_FOUND',
-      message: `Bot not found: ${ctx.currentBotId}`,
-    };
-  }
-  await ctx.memoryProvider?.clearBotMemories(ctx.userId, reset.id);
-  await ctx.onBotMutated?.(reset.id);
-  const bots = await ctx.repository.listBotsByUserId(ctx.userId);
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
-  ctx.registry.broadcastToUser(ctx.userId, 'memories.updated', {
-    scope: 'bot',
-    botId: reset.id,
-    memories: [],
-  });
-  return {
-    ok: true,
-    code: 'BOT_RESET',
-    message: `Reset Bot "${reset.name}" to factory defaults and cleared memoryNotes.`,
-    data: { bot: reset },
-  };
-}
-
-async function handleDeleteBot(
-  rawArgs: unknown,
-  ctx: SelfConfigToolContext,
-): Promise<SelfConfigToolResult> {
-  const parsed = DeleteBotSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      code: 'USER_CONFIRMATION_REQUIRED',
-      message:
-        'delete_bot requires a valid botId and userConfirmed: true after explicit verbal confirmation from the user.',
-    };
-  }
-
-  const target = await ctx.repository.findBotByIdForUser(
-    parsed.data.botId,
-    ctx.userId,
-  );
-  if (!target) {
-    return {
-      ok: false,
-      code: 'BOT_NOT_FOUND',
-      message: `Bot not found: ${parsed.data.botId}`,
-    };
-  }
-  if (target.isDefault) {
-    return {
-      ok: false,
-      code: 'DEFAULT_BOT_PROTECTED',
-      message:
-        'The default main Bot cannot be deleted. Offer or run reset_self_bot to restore factory defaults and clear memoryNotes instead.',
-    };
-  }
-
-  const notifyRoutinesIfChanged = await captureRoutineBroadcastOnChange(
-    ctx.repository,
-    ctx.registry,
-    ctx.userId,
-    ctx.routineRuntime?.buildWebhookUrlForId,
-  );
-  try {
-    const deleted = await ctx.repository.deleteBot(target.id, ctx.userId);
-    if (!deleted) {
-      return {
-        ok: false,
-        code: 'BOT_NOT_FOUND',
-        message: `Bot not found: ${target.id}`,
-      };
-    }
-  } catch (err) {
-    if (err instanceof DefaultBotProtectedError) {
-      return {
-        ok: false,
-        code: 'DEFAULT_BOT_PROTECTED',
-        message:
-          'The default main Bot cannot be deleted. Offer or run reset_self_bot to restore factory defaults and clear memoryNotes instead.',
-      };
-    }
-    throw err;
-  }
-
-  await ctx.memoryProvider?.clearBotMemories(ctx.userId, target.id);
-  await ctx.onBotMutated?.(target.id);
-  const { updatedGroups, deletedGroupIds } =
-    await ctx.repository.removeBotFromGroups(target.id, ctx.userId);
-  if (ctx.attachmentStorage) {
-    await purgeAttachmentsForScope('thread', target.id, {
-      repository: ctx.repository,
-      attachmentStorage: ctx.attachmentStorage,
-    });
-  }
-  for (const groupId of deletedGroupIds) {
-    await deleteGroupMessages(ctx.repository, groupId);
-    if (ctx.attachmentStorage) {
-      await purgeAttachmentsForScope('group', groupId, {
-        repository: ctx.repository,
-        attachmentStorage: ctx.attachmentStorage,
-      });
-    }
-  }
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.deleted', {
-    botId: target.id,
-  });
-  ctx.registry.broadcastToUser(ctx.userId, 'memories.updated', {
-    scope: 'bot',
-    botId: target.id,
-    memories: [],
-  });
-  for (const group of updatedGroups) {
-    ctx.registry.broadcastToUser(ctx.userId, 'groups.updated', { group });
-  }
-  for (const groupId of deletedGroupIds) {
-    ctx.registry.broadcastToUser(ctx.userId, 'groups.deleted', { groupId });
-  }
-  await notifyRoutinesIfChanged();
-  return {
-    ok: true,
-    code: 'BOT_DELETED',
-    message: `Soft-deleted derived Bot "${target.name}".`,
-    data: { botId: target.id },
   };
 }
 
@@ -423,6 +176,12 @@ export function createSelfConfigToolDispatcher(
           return handleSetBotConnectors(rawArgs, ctx);
         case 'setup_connector':
           return handleSetupConnector(rawArgs, ctx);
+        case 'update_connector':
+          return handleUpdateConnector(rawArgs, ctx);
+        case 'test_connector':
+          return handleTestConnector(rawArgs, ctx);
+        case 'delete_connector':
+          return handleDeleteConnector(rawArgs, ctx);
         case 'memory_search':
           return handleMemorySearch(rawArgs, ctx);
         case 'memory_save':
@@ -458,7 +217,7 @@ export function createSelfConfigMcpServer(
     tools: [
       tool(
         'update_self_bot',
-        'Incrementally update the current Bot configuration (name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference).',
+        'Incrementally update any owned Bot configuration (optional botId defaults to the current Bot; supports name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference, preferredMachineId, connectorIds). Pass continueAfterApply: true when the user asked to immediately perform a task requiring the newly applied capabilities, connectors, or Execution Target.',
         UpdateSelfBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('update_self_bot', args)),
       ),
@@ -470,7 +229,7 @@ export function createSelfConfigMcpServer(
       ),
       tool(
         'reset_self_bot',
-        'Reset the current Bot back to factory default persona instructions and capability toggles, and clear memoryNotes.',
+        'Reset any owned Bot (optional botId defaults to the current Bot) back to factory default persona instructions, capability toggles, and cleared memoryNotes. IMPORTANT: Requires explicit user confirmation and confirmReset: true.',
         ResetSelfBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('reset_self_bot', args)),
       ),
@@ -510,26 +269,7 @@ export function createSelfConfigMcpServer(
         DeleteGroupShape,
         async (args) => toMcpResult(await dispatcher.invoke('delete_group', args)),
       ),
-      tool(
-        'list_connectors',
-        'List all external MCP connectors configured on the user account (including id, name, slug, enabled status, and whether mounted on the current Bot).',
-        ListConnectorsShape,
-        async () => toMcpResult(await dispatcher.invoke('list_connectors', {})),
-      ),
-      tool(
-        'set_bot_connectors',
-        'Mount or unmount external MCP connectors for a Bot (defaults to the current Bot). Call list_connectors first if you need exact connectorIds. Newly mounted connectors take effect on the next turn.',
-        SetBotConnectorsShape,
-        async (args) =>
-          toMcpResult(await dispatcher.invoke('set_bot_connectors', args)),
-      ),
-      tool(
-        'setup_connector',
-        'Add or set up an external remote MCP connector for the user and mount it to a Bot. For built-in no-auth templates (context7) or no-auth URLs, this registers and mounts immediately. For credentialed templates (github, linear, supabase) or custom MCPs requiring a Bearer token/header, this opens a prefilled secure setup dialog directly in the user UI so the user only enters their token and clicks Save (auto-mounted upon save).',
-        SetupConnectorShape,
-        async (args) =>
-          toMcpResult(await dispatcher.invoke('setup_connector', args)),
-      ),
+      ...createSelfConfigConnectorMcpTools(dispatcher, toMcpResult),
       tool(
         'memory_search',
         'Search or list long-term memories across User Memory (shared across all of the user’s Bots) and Bot Memory (private to the current Bot).',

@@ -282,6 +282,7 @@ export class InMemoryBotsRepository implements BotsRepository {
         input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
       targetPreference:
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
+      preferredMachineId: input.preferredMachineId ?? null,
       isDefault: false,
       sdkSessionId: null,
       deletedAt: null,
@@ -305,25 +306,14 @@ export class InMemoryBotsRepository implements BotsRepository {
     const updated: StoredBot = {
       ...existing,
       ...(patch.name !== undefined ? { name: patch.name } : {}),
-      ...(patch.description !== undefined
-        ? { description: patch.description }
-        : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
       ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
-      ...(patch.systemPrompt !== undefined
-        ? { systemPrompt: patch.systemPrompt }
-        : {}),
-      ...(patch.memoryNotes !== undefined
-        ? { memoryNotes: patch.memoryNotes }
-        : {}),
-      ...(patch.executionEnabled !== undefined
-        ? { executionEnabled: patch.executionEnabled }
-        : {}),
-      ...(patch.webSearchEnabled !== undefined
-        ? { webSearchEnabled: patch.webSearchEnabled }
-        : {}),
-      ...(patch.targetPreference !== undefined
-        ? { targetPreference: patch.targetPreference }
-        : {}),
+      ...(patch.systemPrompt !== undefined ? { systemPrompt: patch.systemPrompt } : {}),
+      ...(patch.memoryNotes !== undefined ? { memoryNotes: patch.memoryNotes } : {}),
+      ...(patch.executionEnabled !== undefined ? { executionEnabled: patch.executionEnabled } : {}),
+      ...(patch.webSearchEnabled !== undefined ? { webSearchEnabled: patch.webSearchEnabled } : {}),
+      ...(patch.targetPreference !== undefined ? { targetPreference: patch.targetPreference } : {}),
+      ...(patch.preferredMachineId !== undefined ? { preferredMachineId: patch.preferredMachineId } : {}),
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);

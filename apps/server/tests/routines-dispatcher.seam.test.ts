@@ -300,7 +300,7 @@ describe('Routine scheduler & main-stream dispatcher seam', () => {
 
     userTurn.text('User reply complete.');
     userTurn.complete();
-    await settledAs(rig, userSend.runId, 'completed');
+    await settledAs(rig, userSend.runId!, 'completed');
 
     // Routine now acquires the session and runs
     const routineTurn = await startedTurn(rig.runner, 1);
@@ -326,7 +326,59 @@ describe('Routine scheduler & main-stream dispatcher seam', () => {
     // User's long turn is still healthy and completes cleanly
     userTurn2.text('Still alive!');
     userTurn2.complete();
-    await settledAs(rig, userSend2.runId, 'completed');
+    await settledAs(rig, userSend2.runId!, 'completed');
+  });
+
+  it('never overwrites a user-queued pendingMessage slot while retrying a busy session', async () => {
+    const rig = await startRoutineRig({
+      retryIntervalMs: 20,
+      maxRetryWindowMs: 2_000,
+    });
+    const routine = await rig.repository.createRoutine({
+      userId: rig.userId,
+      name: 'Non-Preemptive Routine',
+      prompt: 'Routine check',
+      target: { type: 'bot', id: rig.botId },
+      trigger: { kind: 'webhook', tokenPrefix: 'brt_p' },
+      webhookTokenHash: 'e'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+
+    // User starts a turn and queues a pending follow-up message
+    const firstSend = await sendOn(rig.first.client, rig.botId, 'First user turn');
+    const firstTurn = await startedTurn(rig.runner, 0);
+    firstTurn.bindSession(`sdk-${randomUUID()}`);
+    const queuedRes = await sendOn(rig.first.client, rig.botId, 'User queued follow-up');
+    expect(queuedRes.queued).toBe(true);
+    expect(queuedRes.pendingMessage?.content).toBe('User queued follow-up');
+
+    // Routine fires while session is busy and has a user pending message
+    const dispatchPromise = rig.server.routineDispatcher.dispatchRoutine(
+      routine,
+      { triggerKind: 'webhook' },
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(rig.server.orchestrator.hasPendingMessage(rig.botId)).toBe(true);
+
+    // Finish first turn -> user's queued message drains next (not clobbered by routine)
+    firstTurn.text('First reply.');
+    firstTurn.complete();
+    await settledAs(rig, firstSend.runId!, 'completed');
+
+    const queuedTurn = await startedTurn(rig.runner, 1);
+    expect(queuedTurn.request.userMessage).toBe('User queued follow-up');
+    queuedTurn.text('Follow-up reply.');
+    queuedTurn.complete();
+
+    // Only after the user's queued message finishes does the routine run
+    const routineTurn = await startedTurn(rig.runner, 2);
+    expect(routineTurn.request.userMessage).toContain('Routine check');
+    routineTurn.text('Routine done.');
+    routineTurn.complete();
+
+    const outcome = await dispatchPromise;
+    expect(outcome.outcome).toBe('succeeded');
   });
 
   it('enforces 60 automatic runs/hour rate limit and records rate_limited', async () => {

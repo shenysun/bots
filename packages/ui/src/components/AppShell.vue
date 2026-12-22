@@ -17,6 +17,7 @@ import type {
   McpConnectorTransport,
   MemoryScope,
 } from '@bots/protocol';
+import { useAppShellOverlays } from '../composables/useAppShellOverlays.js';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
 import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
@@ -48,10 +49,11 @@ const props = defineProps<{
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
   routineUi?: RoutineUiFeedback;
-  testConnector?: (input: { connectorId: string } | { transport: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
+  testConnector?: (input: { connectorId: string } | { transport?: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
   startConnectorOAuth?: (input: ConnectorsOAuthStartParams) => Promise<ConnectorsOAuthStartResult>;
   revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
   saveInlineConnector?: (payload: InlineConnectorSavePayload) => Promise<boolean>;
+  saveConnectorUpdate?: (payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }) => Promise<boolean>;
   groupError?: string | null;
   isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
@@ -65,6 +67,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   sendMessage: [sessionId: string, payload: SendMessagePayload];
   stopRun: [sessionId: string];
+  interruptAndSend: [sessionId: string];
   resolveApproval: [payload: { sessionId: string; runId: string; approvalId: string; decision: ExecutionApprovalDecision }];
   retryActionError: [sessionId: string];
   dismissActionError: [sessionId: string];
@@ -74,8 +77,8 @@ const emit = defineEmits<{
   clearGroupError: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
-  createConnector: [payload: { name: string; slug?: string; transport: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
-  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }];
+  createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
+  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
   deleteConnector: [connectorId: string];
   clearPendingConnectorSetup: [];
   refreshRoutines: [];
@@ -91,14 +94,8 @@ const emit = defineEmits<{
 
 const shellRootRef = ref<HTMLElement | null>(null);
 const mobileDrawerRef = ref<HTMLElement | null>(null);
-const isMobileDrawerOpen = ref(false);
 const isDesktopSidebarCollapsed = ref(false);
-const isProfileDrawerOpen = ref(false);
-const isSettingsDrawerOpen = ref(false);
-const isRoutinesDrawerOpen = ref(false);
-const isConnectorModalOpen = ref(false);
-const isGroupModalOpen = ref(false);
-const editingGroup = ref<GroupDto | null>(null);
+const userSendCount = ref(0);
 
 const enabledConnectorCount = computed(
   () => props.state.connectors.filter((c) => c.enabled).length,
@@ -115,14 +112,6 @@ const { doneBySessionId, markManualStop } = useSessionDoneFeedback({
   getSessionError: (sessionId) =>
     props.actionErrorBySessionId?.[sessionId]?.message ??
     props.state.chatErrorBySessionId[sessionId],
-});
-
-useDialogFocusTrap({
-  containerRef: mobileDrawerRef,
-  isOpen: isMobileDrawerOpen,
-  onClose: () => {
-    isMobileDrawerOpen.value = false;
-  },
 });
 
 const botById = computed(() => new Map(props.state.bots.map((b) => [b.id, b])));
@@ -147,6 +136,11 @@ const activeRun = computed(() =>
     ? props.state.activeRunBySessionId[props.state.selectedSessionId]
     : undefined,
 );
+const activePendingMessage = computed(() =>
+  props.state.selectedSessionId
+    ? (props.state.pendingMessageBySessionId[props.state.selectedSessionId] ?? null)
+    : null,
+);
 const activeChatError = computed(() =>
   props.state.selectedSessionId
     ? (props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null)
@@ -157,6 +151,41 @@ const activeActionError = computed<ChatActionError | null>(() =>
     ? (props.actionErrorBySessionId?.[props.state.selectedSessionId] ?? null)
     : null,
 );
+
+const {
+  isMobileDrawerOpen,
+  isProfileDrawerOpen,
+  isSettingsDrawerOpen,
+  isRoutinesDrawerOpen,
+  isConnectorModalOpen,
+  isGroupModalOpen,
+  editingGroup,
+  toggleMobileDrawer,
+  toggleProfileDrawer,
+  toggleSettingsDrawer,
+  openConnectorsModal,
+  openRoutinesDrawer,
+  toggleRoutinesDrawer,
+  openCreateGroupModal,
+  openEditGroupModal,
+  forceCloseGroupModal,
+  closeGroupModal,
+} = useAppShellOverlays({
+  activeBot,
+  isSavingGroup: () => Boolean(props.isSavingGroup),
+  onClearGroupError: () => emit('clearGroupError'),
+  onRefreshBotMemories: (botId) => emit('refreshMemories', { scope: 'bot', botId }),
+  onRefreshUserMemories: () => emit('refreshMemories', { scope: 'user' }),
+  onRefreshRoutines: () => emit('refreshRoutines'),
+});
+
+useDialogFocusTrap({
+  containerRef: mobileDrawerRef,
+  isOpen: isMobileDrawerOpen,
+  onClose: () => {
+    isMobileDrawerOpen.value = false;
+  },
+});
 
 const activeSessionVisualState = computed<BotVisualState>(() => {
   const sessionId = props.state.selectedSessionId;
@@ -191,6 +220,7 @@ function handleSelectSession(sessionId: string): void {
 
 function handleSendMessage(payload: SendMessagePayload): void {
   if (!props.state.selectedSessionId) return;
+  userSendCount.value += 1;
   emit('sendMessage', props.state.selectedSessionId, payload);
 }
 
@@ -213,68 +243,10 @@ function handleResolveApproval(payload: {
 }
 
 function handleRetryActionError(): void {
-  if (!props.state.selectedSessionId) return;
-  emit('retryActionError', props.state.selectedSessionId);
+  if (props.state.selectedSessionId) emit('retryActionError', props.state.selectedSessionId);
 }
-
 function handleDismissActionError(): void {
-  if (!props.state.selectedSessionId) return;
-  emit('dismissActionError', props.state.selectedSessionId);
-}
-
-function closeAllOverlays(): void {
-  isMobileDrawerOpen.value = false;
-  isProfileDrawerOpen.value = false;
-  isSettingsDrawerOpen.value = false;
-  isRoutinesDrawerOpen.value = false;
-  isConnectorModalOpen.value = false;
-  if (!props.isSavingGroup) {
-    isGroupModalOpen.value = false;
-    editingGroup.value = null;
-  }
-}
-
-function toggleMobileDrawer(): void {
-  const nextOpen = !isMobileDrawerOpen.value;
-  closeAllOverlays();
-  isMobileDrawerOpen.value = nextOpen;
-}
-
-function toggleProfileDrawer(): void {
-  const nextOpen = !isProfileDrawerOpen.value;
-  closeAllOverlays();
-  isProfileDrawerOpen.value = nextOpen;
-  if (nextOpen && activeBot.value) {
-    emit('refreshMemories', { scope: 'bot', botId: activeBot.value.id });
-  }
-}
-
-function toggleSettingsDrawer(): void {
-  const nextOpen = !isSettingsDrawerOpen.value;
-  closeAllOverlays();
-  isSettingsDrawerOpen.value = nextOpen;
-  if (nextOpen) {
-    emit('refreshMemories', { scope: 'user' });
-  }
-}
-
-function openConnectorsModal(): void {
-  closeAllOverlays();
-  isConnectorModalOpen.value = true;
-}
-
-function openRoutinesDrawer(): void {
-  closeAllOverlays();
-  isRoutinesDrawerOpen.value = true;
-  emit('refreshRoutines');
-}
-
-function toggleRoutinesDrawer(): void {
-  if (isRoutinesDrawerOpen.value) {
-    isRoutinesDrawerOpen.value = false;
-    return;
-  }
-  openRoutinesDrawer();
+  if (props.state.selectedSessionId) emit('dismissActionError', props.state.selectedSessionId);
 }
 
 function handleJumpToRoutineTarget(sessionId: string): void {
@@ -297,31 +269,6 @@ async function handleInlineConnectorSave(
   }
   emit('createConnector', payload);
   return true;
-}
-
-function openCreateGroupModal(): void {
-  emit('clearGroupError');
-  closeAllOverlays();
-  editingGroup.value = null;
-  isGroupModalOpen.value = true;
-}
-
-function openEditGroupModal(group: GroupDto): void {
-  emit('clearGroupError');
-  closeAllOverlays();
-  editingGroup.value = group;
-  isGroupModalOpen.value = true;
-}
-
-function forceCloseGroupModal(): void {
-  emit('clearGroupError');
-  isGroupModalOpen.value = false;
-  editingGroup.value = null;
-}
-
-function closeGroupModal(): void {
-  if (props.isSavingGroup) return;
-  forceCloseGroupModal();
 }
 
 function handleGroupSubmit(payload: {
@@ -482,8 +429,11 @@ function handleGroupDelete(groupId: string): void {
         :bot="activeBot"
         :group="activeGroup"
         :group-members="activeGroupMembers"
+        :all-bots="props.state.bots"
+        :all-groups="props.state.groups"
         :messages="activeMessages"
         :active-run="activeRun"
+        :pending-message="activePendingMessage"
         :visual-state="activeSessionVisualState"
         :chat-error="activeChatError"
         :action-error="activeActionError"
@@ -494,6 +444,8 @@ function handleGroupDelete(groupId: string): void {
         :fetch-attachment-blob="props.fetchAttachmentBlob"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
+        @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
+        @select-session="handleSelectSession"
         @resolve-approval="handleResolveApproval"
         @retry-action-error="handleRetryActionError"
         @dismiss-action-error="handleDismissActionError"
@@ -504,6 +456,7 @@ function handleGroupDelete(groupId: string): void {
             :setup="activeInlineConnectorSetup"
             :error="props.connectorError"
             :oauth-result="props.state.lastConnectorOAuthResult"
+            :dismiss-signal="userSendCount"
             :test-connector="props.testConnector"
             :startOAuth="props.startConnectorOAuth"
             :on-save="handleInlineConnectorSave"
@@ -574,6 +527,7 @@ function handleGroupDelete(groupId: string): void {
       :connectors="props.state.connectors"
       :error="props.connectorError"
       :test-connector="props.testConnector"
+      :save-connector-update="props.saveConnectorUpdate"
       :startOAuth="props.startConnectorOAuth"
       :revokeOAuth="props.revokeConnectorOAuth"
       @close="isConnectorModalOpen = false"

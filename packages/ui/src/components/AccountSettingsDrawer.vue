@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { DesktopHostDto, MemoryDto, UserDto } from '@bots/protocol';
 import type { WsConnectionStatus } from '@bots/client-core';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
@@ -42,6 +42,30 @@ const emit = defineEmits<{
 const { mode, variant, setMode, setVariant } = useTheme();
 const drawerRef = ref<HTMLElement | null>(null);
 const isDrawerOpen = computed(() => props.open);
+const confirmingRemoveMachineId = ref<string | null>(null);
+
+watch(
+  () => props.open,
+  (open) => {
+    if (!open) {
+      confirmingRemoveMachineId.value = null;
+    }
+  },
+);
+
+function handleRemoveMachineClick(machine: DesktopHostDto): void {
+  if (machine.online) {
+    confirmingRemoveMachineId.value = machine.machineId;
+    return;
+  }
+  confirmingRemoveMachineId.value = null;
+  emit('removeMachine', machine.machineId);
+}
+
+function confirmRemoveMachine(machineId: string): void {
+  confirmingRemoveMachineId.value = null;
+  emit('removeMachine', machineId);
+}
 
 useDialogFocusTrap({
   containerRef: drawerRef,
@@ -209,23 +233,45 @@ const wsStatusDotClass = computed(() => {
               </div>
               <button
                 type="button"
-                :disabled="machine.online"
                 :title="
                   machine.online
-                    ? '请先在该桌面端退出登录，再移除设备'
+                    ? '断开并移除该在线桌面设备'
                     : '移除该桌面设备'
                 "
                 :data-testid="`machine-remove-${machine.machineId}`"
-                class="min-h-[36px] md:min-h-0 rounded-pill px-2.5 py-1 text-[11px] transition-colors"
-                :class="
-                  machine.online
-                    ? 'text-ink-muted cursor-not-allowed opacity-45'
-                    : 'text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground'
-                "
-                @click="emit('removeMachine', machine.machineId)"
+                class="min-h-[36px] md:min-h-0 rounded-pill px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground transition-colors"
+                @click="handleRemoveMachineClick(machine)"
               >
                 移除
               </button>
+            </div>
+            <div
+              v-if="confirmingRemoveMachineId === machine.machineId && machine.online"
+              :data-testid="`machine-remove-confirm-bar-${machine.machineId}`"
+              role="alert"
+              class="rounded-item bg-danger-soft/75 px-2.5 py-2 space-y-2 ring-1 ring-inset ring-danger/25"
+            >
+              <div class="text-[11px] text-danger-foreground">
+                将断开该在线设备的远程连接并移除，进行中的任务会立即中止。
+              </div>
+              <div class="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  :data-testid="`machine-remove-cancel-${machine.machineId}`"
+                  class="min-h-[32px] md:min-h-0 rounded-pill px-2.5 py-1 text-[11px] text-ink-secondary hover:bg-ink/[0.06] transition-colors"
+                  @click="confirmingRemoveMachineId = null"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  :data-testid="`machine-remove-confirm-${machine.machineId}`"
+                  class="min-h-[32px] md:min-h-0 rounded-pill bg-danger px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 transition-opacity"
+                  @click="confirmRemoveMachine(machine.machineId)"
+                >
+                  确认移除
+                </button>
+              </div>
             </div>
             <div class="flex items-center justify-between gap-2 pt-2 border-t border-hairline">
               <span class="text-xs text-ink-secondary">允许远程调用</span>

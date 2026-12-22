@@ -103,7 +103,7 @@ describe('Routine review fixes seam coverage', () => {
 
     userTurn.text('Done.');
     userTurn.complete();
-    await settledAs(rig, userSend.runId, 'completed');
+    await settledAs(rig, userSend.runId!, 'completed');
     expect(rig.runner.turns).toHaveLength(1);
   });
 
@@ -270,7 +270,7 @@ describe('Routine review fixes seam coverage', () => {
 
     busyTurn.text('User finished');
     busyTurn.complete();
-    await settledAs(rig, userSend.runId, 'completed');
+    await settledAs(rig, userSend.runId!, 'completed');
 
     // 3. Scheduled once -> rate_limited
     const onceLimited = await rig.repository.createRoutine({
@@ -325,7 +325,7 @@ describe('Routine review fixes seam coverage', () => {
     threadTurn.bindSession(`sdk-${randomUUID()}`);
     threadTurn.text('Nice try.');
     threadTurn.complete();
-    await settledAs(rig, sendThread.runId, 'completed');
+    await settledAs(rig, sendThread.runId!, 'completed');
 
     const threadListed = await rig.first.client.ws.call('chat.messages.list', {
       sessionId: rig.botId,
@@ -345,7 +345,7 @@ describe('Routine review fixes seam coverage', () => {
     groupTurn.bindSession(`sdk-${randomUUID()}`);
     groupTurn.text('Group nice try.');
     groupTurn.complete();
-    await settledAs(rig, sendGroup.runId, 'completed');
+    await settledAs(rig, sendGroup.runId!, 'completed');
 
     const groupListed = await rig.first.client.ws.call('chat.messages.list', {
       sessionId: group.id,

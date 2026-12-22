@@ -3,11 +3,10 @@ import type {
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
-  McpConnectorApprovalMode,
   McpConnectorDto,
-  McpConnectorTransport,
+  WsMethodMap,
 } from '@bots/protocol';
-import { reduceBotsList, type ClientState } from './bots-client-state.js';
+import { reduceBotsMerged, type ClientState } from './bots-client-state.js';
 import type { WsClient } from './ws-client.js';
 
 export interface BotsClientConnectorContext {
@@ -16,27 +15,9 @@ export interface BotsClientConnectorContext {
   readonly updateState: (patch: Partial<ClientState>) => void;
 }
 
-export interface CreateConnectorInput {
-  name: string;
-  slug?: string;
-  transport: McpConnectorTransport;
-  url: string;
-  headers?: Record<string, string>;
-  approvalMode?: McpConnectorApprovalMode;
-  enabled?: boolean;
-  mountBotId?: string;
-}
-
-export interface UpdateConnectorInput {
-  connectorId: string;
-  name?: string;
-  transport?: McpConnectorTransport;
-  url?: string;
-  headers?: Record<string, string>;
-  approvalMode?: McpConnectorApprovalMode;
-  enabled?: boolean;
-  mountBotId?: string;
-}
+export type CreateConnectorInput = WsMethodMap['connectors.create']['params'];
+export type UpdateConnectorInput = WsMethodMap['connectors.update']['params'];
+export type TestConnectorInput = WsMethodMap['connectors.test']['params'];
 
 export async function refreshConnectorsInClient(
   ctx: BotsClientConnectorContext,
@@ -88,13 +69,7 @@ export async function deleteConnectorInClient(
 
 export async function testConnectorInClient(
   ctx: BotsClientConnectorContext,
-  input:
-    | { connectorId: string }
-    | {
-        transport: McpConnectorTransport;
-        url: string;
-        headers?: Record<string, string>;
-      },
+  input: TestConnectorInput,
 ): Promise<ConnectorsTestResult> {
   return ctx.ws.call('connectors.test', input);
 }
@@ -138,6 +113,6 @@ export async function setBotConnectorsInClient(
     botId,
     connectorIds,
   });
-  ctx.updateState(reduceBotsList(ctx.getState(), [bot]));
+  ctx.updateState(reduceBotsMerged(ctx.getState(), [bot]));
   return bot;
 }

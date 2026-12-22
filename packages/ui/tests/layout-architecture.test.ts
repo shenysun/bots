@@ -71,6 +71,7 @@ function createFixtureState(options?: {
     selectedSessionId: options?.selectedSessionId ?? prime.id,
     messagesBySessionId: {},
     activeRunBySessionId: {},
+    pendingMessageBySessionId: {},
     chatErrorBySessionId: {},
     isLoadingAuth: false,
     isLoadingWorkspace: false,

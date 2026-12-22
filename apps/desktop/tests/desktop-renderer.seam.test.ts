@@ -38,6 +38,14 @@ const DEFAULT_BOT = {
   updatedAt: '2026-01-01T00:00:00.000Z',
 };
 
+const OPS_BOT = {
+  ...DEFAULT_BOT,
+  id: 'bot-ops',
+  name: 'Ops Bot',
+  description: 'Ops specialist',
+  isDefault: false,
+};
+
 class InMemoryDesktopWs implements WebSocketLike {
   readyState: number = WS_READY_STATE.CONNECTING;
   onopen: ((event: unknown) => void) | null = null;
@@ -193,7 +201,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
               type: 'res',
               id: frame.id,
               ok: true,
-              data: { bots: [DEFAULT_BOT] },
+              data: { bots: [DEFAULT_BOT, OPS_BOT] },
             });
             break;
           case 'groups.list':
@@ -204,14 +212,38 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
               data: { groups: [] },
             });
             break;
-          case 'chat.messages.list':
+          case 'machines.list':
             socket.deliver({
               type: 'res',
               id: frame.id,
               ok: true,
-              data: { sessionId: DEFAULT_BOT.id, messages: [...storedMessages] },
+              data: { machines: [] },
             });
             break;
+          case 'chat.messages.list': {
+            const listParams = frame.params as { sessionId: string };
+            socket.deliver({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              data: {
+                sessionId: listParams.sessionId,
+                messages:
+                  listParams.sessionId === OPS_BOT.id
+                    ? [
+                        {
+                          id: 'm-ops-1',
+                          role: 'assistant' as const,
+                          content: 'Ops Bot awaiting approval here',
+                          toolCalls: [] as [],
+                          createdAt: '2026-01-01T00:00:03.000Z',
+                        },
+                      ]
+                    : [...storedMessages],
+              },
+            });
+            break;
+          }
           case 'chat.subscribe': {
             const subParams = frame.params as { sessionId: string };
             socket.deliver({
@@ -293,6 +325,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
         }
       });
 
+    const navigateListeners = new Set<(sessionId: string) => void>();
     const hostBridge: DesktopHostBridge = {
       getRuntimeInfo: async () => ({
         machineId: await credentialStore.getOrCreateMachineId(),
@@ -312,6 +345,12 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
             listener();
           }
         }),
+      onNavigateSession: (listener) => {
+        navigateListeners.add(listener);
+        return () => {
+          navigateListeners.delete(listener);
+        };
+      },
     };
 
     // 1. First launch: unauthenticated -> Dev Quick Login -> streams chat
@@ -360,6 +399,14 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
         wrapper2.text().includes('Hello from cloud brain into Desktop thin shell!'),
     );
 
+    // 2.2. Main-process IPC navigation switches directly to the awaiting session
+    for (const listener of navigateListeners) {
+      listener(OPS_BOT.id);
+    }
+    await waitUntil(() =>
+      wrapper2.text().includes('Ops Bot awaiting approval here'),
+    );
+
     // 2.5. External credential invalidation in main process drives renderer back to AuthView
     await credentialStore.clearSessionToken();
     await waitUntil(() => wrapper2.find('[data-testid="dev-login-btn"]').exists());
@@ -379,5 +426,30 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
     expect(await credentialStore.getSessionToken()).toBeNull();
     expect(await credentialStore.getOrCreateMachineId()).toBe(machineId);
     wrapper2.unmount();
+
+    // 4. Cold-window boot with pendingNavigateSessionId from getRuntimeInfo() navigates directly to target session
+    activeServerToken = 'desktop-bearer-token-001';
+    await credentialStore.setSessionToken(activeServerToken);
+    let coldPendingSession: string | null = OPS_BOT.id;
+    const coldHostBridge: DesktopHostBridge = {
+      ...hostBridge,
+      getRuntimeInfo: async () => {
+        const base = await hostBridge.getRuntimeInfo();
+        const pending = coldPendingSession;
+        coldPendingSession = null;
+        return { ...base, pendingNavigateSessionId: pending };
+      },
+    };
+    const wrapper3 = mount(App, {
+      props: {
+        hostBridge: coldHostBridge,
+        customFetch: fakeFetch,
+        customCreateWebSocket: createSocket,
+      },
+    });
+    await waitUntil(() =>
+      wrapper3.text().includes('Ops Bot awaiting approval here'),
+    );
+    wrapper3.unmount();
   });
 });

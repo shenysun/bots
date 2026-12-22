@@ -311,6 +311,7 @@ export class MySqlBotsRepository implements BotsRepository {
         input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
       targetPreference:
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
+      preferredMachineId: input.preferredMachineId ?? null,
       isDefault: false,
       sdkSessionId: null,
       deletedAt: null,
@@ -364,10 +365,14 @@ export class MySqlBotsRepository implements BotsRepository {
         ...(patch.targetPreference !== undefined
           ? { targetPreference: patch.targetPreference }
           : {}),
+        ...(patch.preferredMachineId !== undefined
+          ? { preferredMachineId: patch.preferredMachineId }
+          : {}),
         updatedAt: now,
       };
       await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
-      return toBotDto({ ...existing, ...nextValues });
+      const map = await this.connectors.loadBotConnectorIdsMap([botId]);
+      return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? []);
     });
   }
 
@@ -398,7 +403,8 @@ export class MySqlBotsRepository implements BotsRepository {
         updatedAt: now,
       };
       await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
-      return toBotDto({ ...existing, ...nextValues });
+      const map = await this.connectors.loadBotConnectorIdsMap([botId]);
+      return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? []);
     });
   }
 

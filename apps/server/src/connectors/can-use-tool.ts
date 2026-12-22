@@ -22,6 +22,11 @@ export interface ExternalMcpApprovalContext {
   readonly runId: string;
   readonly connectorsBySlug: ReadonlyMap<string, McpConnectorRecord>;
   readonly approvalCoordinator?: ApprovalCoordinator;
+  readonly toolReadOnlyHints?: ReadonlyMap<string, ReadonlyMap<string, boolean>>;
+  readonly resolveToolReadOnlyHint?: (
+    connector: McpConnectorRecord,
+    bareToolName: string,
+  ) => boolean | undefined | Promise<boolean | undefined>;
   readonly onRequested: (notice: {
     approvalId: string;
     category: 'external_mcp';
@@ -142,6 +147,21 @@ function matchConnector(
 }
 
 /**
+ * Classifies whether an external MCP tool is read-only under `write_only`
+ * approval mode: honors MCP `ToolAnnotations.readOnlyHint` when present and
+ * falls back to the name-prefix heuristic only when `readOnlyHint` is absent.
+ */
+export function isExternalMcpToolReadOnly(
+  toolName: string,
+  readOnlyHint?: boolean,
+): boolean {
+  if (typeof readOnlyHint === 'boolean') {
+    return readOnlyHint;
+  }
+  return isReadOnlyMcpTool(toolName);
+}
+
+/**
  * Creates a `CanUseTool` gate for external MCP connectors. In-process SDK
  * servers are always allowed; external MCP tools obey each connector's
  * `approvalMode` and route interactive approvals through `ApprovalCoordinator`.
@@ -170,11 +190,17 @@ export function createExternalMcpCanUseTool(
     if (connector.approvalMode === 'auto_allow') {
       return { behavior: 'allow', updatedInput: input };
     }
-    if (
-      connector.approvalMode === 'write_only' &&
-      isReadOnlyMcpTool(toolName)
-    ) {
-      return { behavior: 'allow', updatedInput: input };
+    if (connector.approvalMode === 'write_only') {
+      const staticHint = ctx.toolReadOnlyHints
+        ?.get(connector.slug)
+        ?.get(bareToolName);
+      const readOnlyHint =
+        typeof staticHint === 'boolean'
+          ? staticHint
+          : await ctx.resolveToolReadOnlyHint?.(connector, bareToolName);
+      if (isExternalMcpToolReadOnly(toolName, readOnlyHint)) {
+        return { behavior: 'allow', updatedInput: input };
+      }
     }
 
     if (!ctx.approvalCoordinator) {

@@ -12,14 +12,17 @@ import type {
   ChatMessageDto,
   ExecutionApprovalDecision,
   GroupDto,
+  PendingChatMessage,
 } from '@bots/protocol';
 import {
   resolveRunVisualState,
   type BotVisualState,
 } from '../utils/botVisualState.js';
+import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
 import { formatRoutineTriggerKindLabel } from '../utils/routineFormat.js';
 import BotAvatar from './BotAvatar.vue';
 import ChatComposer, { type ComposerSendPayload } from './ChatComposer.vue';
+import CreatedSessionJumpCard from './CreatedSessionJumpCard.vue';
 import ExecutionApprovalCard from './ExecutionApprovalCard.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import ImageLightbox from './ImageLightbox.vue';
@@ -39,8 +42,11 @@ const props = withDefaults(
     bot: BotDto | null;
     group?: GroupDto | null;
     groupMembers?: readonly BotDto[];
+    allBots?: readonly BotDto[];
+    allGroups?: readonly GroupDto[];
     messages: ChatMessageDto[];
     activeRun?: ActiveSessionRun;
+    pendingMessage?: PendingChatMessage | null;
     visualState?: BotVisualState;
     chatError?: string | null;
     actionError?: ChatActionError | null;
@@ -59,6 +65,8 @@ const props = withDefaults(
   {
     group: null,
     groupMembers: () => [],
+    allBots: () => [],
+    allGroups: () => [],
     actionError: null,
   },
 );
@@ -66,6 +74,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   sendMessage: [payload: SendMessagePayload];
   stopRun: [];
+  interruptAndSend: [];
+  selectSession: [sessionId: string];
   resolveApproval: [
     payload: {
       runId: string;
@@ -356,6 +366,18 @@ watch(
                   data-testid="assistant-message-text"
                   :content="msg.content"
                 />
+
+                <CreatedSessionJumpCard
+                  :targets="
+                    extractCreatedSessionJumps(
+                      msg,
+                      props.allBots,
+                      props.allGroups,
+                    )
+                  "
+                  :bots="props.allBots"
+                  @select-session="(id) => emit('selectSession', id)"
+                />
               </div>
             </div>
           </TransitionGroup>
@@ -501,10 +523,12 @@ watch(
         :is-group-session="isGroupSession"
         :group-members="props.groupMembers"
         :active-run="props.activeRun"
+        :pending-message="props.pendingMessage"
         :ws-status="props.wsStatus"
         :upload-attachment="props.uploadAttachment"
         @send-message="(payload) => emit('sendMessage', payload)"
         @stop-run="emit('stopRun')"
+        @interrupt-and-send="emit('interruptAndSend')"
       />
 
       <!-- Fullscreen Image Lightbox -->

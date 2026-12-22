@@ -2,6 +2,7 @@ import type { DesktopHostDto, ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
   ChatApprovalResolveParamsSchema,
   ChatMessagesListParamsSchema,
+  ChatPendingInterruptParamsSchema,
   ChatSendParamsSchema,
   ChatStopParamsSchema,
   ChatSubscribeParamsSchema,
@@ -282,6 +283,22 @@ const handlers: Record<string, RequestHandler> = {
     );
   },
 
+  async 'chat.pending.interrupt'(_, { conn, orchestrator, reply }) {
+    const params = reply.params(
+      ChatPendingInterruptParamsSchema,
+      'Invalid chat.pending.interrupt params',
+    );
+    if (!params) {
+      return;
+    }
+    reply.ok(
+      await orchestrator.interruptAndSendPending({
+        userId: conn.userId,
+        sessionId: params.sessionId,
+      }),
+    );
+  },
+
   async 'chat.approval.resolve'(
     _,
     { conn, repository, approvalCoordinator, reply },
@@ -427,6 +444,7 @@ const handlers: Record<string, RequestHandler> = {
       repository,
       registry,
       machineRegistry,
+      machineCallCoordinator,
       approvalCoordinator,
       executionTargetRouter,
       reply,
@@ -439,26 +457,32 @@ const handlers: Record<string, RequestHandler> = {
     if (!params) {
       return;
     }
-    if (machineRegistry?.isOnline(conn.userId, params.machineId)) {
-      reply.error(
-        'CONFLICT',
-        'Machine is currently online. Quit or sign out on that desktop host before removing it.',
-      );
-      return;
-    }
+    const activeConn = machineRegistry?.getConnection(
+      conn.userId,
+      params.machineId,
+    );
     const deleted = await repository.deleteDesktopHost(
       conn.userId,
       params.machineId,
     );
-    if (!deleted) {
+    if (!deleted && !activeConn) {
       reply.error('NOT_FOUND', 'Machine not found');
       return;
     }
+    const removalReason = 'Desktop host removed';
+    machineCallCoordinator?.abortMachineCalls(conn.userId, params.machineId, {
+      reason: removalReason,
+      sendCancel: true,
+    });
     approvalCoordinator?.invalidateMachine(
       conn.userId,
       params.machineId,
-      'Machine removed',
+      removalReason,
     );
+    await machineRegistry?.revokeMachine(conn.userId, params.machineId, {
+      code: 4001,
+      reason: removalReason,
+    });
     if (machineRegistry) {
       await broadcastMachinesUpdated(
         conn.userId,

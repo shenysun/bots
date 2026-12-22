@@ -136,6 +136,7 @@ export const BotDtoSchema = z.object({
   executionEnabled: z.boolean(),
   webSearchEnabled: z.boolean(),
   targetPreference: TargetPreferenceSchema,
+  preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   connectorIds: z.array(z.string().min(1)).optional(),
   isDefault: z.boolean(),
   createdAt: z.string(),

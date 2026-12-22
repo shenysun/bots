@@ -10,7 +10,6 @@ import type {
   GroupDto,
   LoginRequest,
   McpConnectorDto,
-  McpConnectorTransport,
   MemoryDto,
   MemoryScope,
   RegisterRequest,
@@ -36,6 +35,7 @@ import {
   testConnectorInClient,
   updateConnectorInClient,
   type CreateConnectorInput,
+  type TestConnectorInput,
   type UpdateConnectorInput,
 } from './bots-client-connectors.js';
 import {
@@ -267,14 +267,12 @@ export class BotsClient {
   deleteConnector(connectorId: string): Promise<void> {
     return deleteConnectorInClient(this.sessionContext(), connectorId);
   }
-  testConnector(
-    input:
-      | { connectorId: string }
-      | { transport: McpConnectorTransport; url: string; headers?: Record<string, string> },
-  ): Promise<ConnectorsTestResult> {
+  testConnector(input: TestConnectorInput): Promise<ConnectorsTestResult> {
     return testConnectorInClient(this.sessionContext(), input);
   }
-  startConnectorOAuth(input: ConnectorsOAuthStartParams): Promise<ConnectorsOAuthStartResult> {
+  startConnectorOAuth(
+    input: ConnectorsOAuthStartParams,
+  ): Promise<ConnectorsOAuthStartResult> {
     return startConnectorOAuthInClient(this.sessionContext(), input);
   }
   revokeConnectorOAuth(connectorId: string): Promise<McpConnectorDto> {
@@ -294,7 +292,9 @@ export class BotsClient {
   toggleRoutine(routineId: string, enabled: boolean): Promise<RoutineDto> {
     return toggleRoutineInClient(this.sessionContext(), routineId, enabled);
   }
-  runRoutineNow(routineId: string): Promise<WsMethodMap['routines.runNow']['result']> {
+  runRoutineNow(
+    routineId: string,
+  ): Promise<WsMethodMap['routines.runNow']['result']> {
     return runRoutineNowInClient(this.sessionContext(), routineId);
   }
   rotateRoutineWebhookToken(
@@ -367,7 +367,20 @@ export class BotsClient {
         ...(options?.mentionAll ? { mentionAll: true } : {}),
         ...(clientTimezone ? { clientTimezone } : {}),
       });
-      if (result.deduplicated) followSessionRun(this.sessionContext(), sessionId);
+      if (result.queued && result.pendingMessage) {
+        this.updateState({
+          pendingMessageBySessionId: {
+            ...this.state.pendingMessageBySessionId,
+            [sessionId]: result.pendingMessage,
+          },
+          chatErrorBySessionId: {
+            ...this.state.chatErrorBySessionId,
+            [sessionId]: null,
+          },
+        });
+      } else if (result.deduplicated) {
+        followSessionRun(this.sessionContext(), sessionId);
+      }
     } catch (err) {
       if (err instanceof WsRpcError && err.code === 'SESSION_BUSY') {
         this.updateState({
@@ -377,6 +390,11 @@ export class BotsClient {
       }
       throw err;
     }
+  }
+
+  /** Aborts the active run (if any) and immediately dispatches the pending message. */
+  async interruptAndSendPending(sessionId: string): Promise<void> {
+    await this.ws.call('chat.pending.interrupt', { sessionId });
   }
 
   /** Stops the Session's run, resolving once the server has settled it. */

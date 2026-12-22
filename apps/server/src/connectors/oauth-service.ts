@@ -208,6 +208,8 @@ export class ConnectorOAuthService {
       clientInformation,
       resourceUrl,
       mountBotId: input.mountBotId,
+      sessionId: input.sessionId,
+      userMessageSeq: input.userMessageSeq,
     });
 
     await this.broadcastConnectorsUpdated(input.userId);
@@ -322,6 +324,7 @@ export class ConnectorOAuthService {
           nextIds,
         );
         if (updatedBot) {
+          await this.options.onBotMounted?.(updatedBot.id);
           const bots = await this.options.repository.listBotsByUserId(
             flow.userId,
           );
@@ -341,6 +344,15 @@ export class ConnectorOAuthService {
         ok: true,
       },
     );
+    if (flow.mountBotId) {
+      void this.options.onConnectorSetupCompleted?.({
+        userId: flow.userId,
+        sessionId: flow.sessionId ?? flow.mountBotId,
+        botId: flow.mountBotId,
+        connectorName: flow.connectorName,
+        expectedUserMessageSeq: flow.userMessageSeq,
+      });
+    }
 
     return { ok: true, connectorName: flow.connectorName };
   }

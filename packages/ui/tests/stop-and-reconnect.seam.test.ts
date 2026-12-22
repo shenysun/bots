@@ -124,43 +124,62 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
     expect(textOf(workspace, 'streaming-turn')).not.toContain('Sieve to 15');
   });
 
-  it('keeps what a stopped turn generated, and sends the draft typed meanwhile once it is over', async () => {
+  it('keeps composer and attachment picker enabled during an active run, queues into the pending bar, and supports one-click Interrupt & Send', async () => {
     const server = new FakeBotsServer();
     const { client, workspace } = await openDevice(server);
     const sessionId = shownSessionOf(client);
     await submit(workspace, 'Factor 15');
 
-    // A draft typed meanwhile is kept for once the turn is over, not sent.
-    await submit(workspace, 'Too soon');
-    expect(server.sentMessages()).toHaveLength(1);
+    // Attachment picker remains enabled during an active run.
+    expect(
+      workspace.find(testId('attachment-picker-btn')).attributes('disabled'),
+    ).toBeUndefined();
+
+    // Typing and submitting during an active run queues the message in the single pending slot.
+    await submit(workspace, 'Queued first');
+    expect(draftOf(workspace)).toBe('');
+    expect(countOf(workspace, 'pending-message-bar')).toBe(1);
+    expect(textOf(workspace, 'pending-message-content')).toContain('Queued first');
+    expect(countOf(workspace, 'interrupt-and-send-btn')).toBe(1);
+
+    // Submitting another follow-up replaces the pending slot.
+    await submit(workspace, 'Queued replacement');
+    expect(textOf(workspace, 'pending-message-content')).toContain(
+      'Queued replacement',
+    );
     expect(countOf(workspace, 'user-message')).toBe(1);
-    expect(draftOf(workspace)).toBe('Too soon');
 
     server.think(sessionId, 'Small primes only');
     server.reply(sessionId, 'Three, five');
     server.startTool(sessionId, 'tool-1', 'Sieve to 15');
     await flushPromises();
 
-    // Stopped in the middle of a tool call: the run named is the one stopped.
-    await clickStop(workspace);
-    expect(server.stops()).toEqual([{ sessionId, runId: 'run-1' }]);
-    expect(countOf(workspace, 'streaming-turn')).toBe(0);
-    expect(countOf(workspace, 'chat-stop-btn')).toBe(0);
-    // Everything generated before the stop stays on screen, as a reply of the
-    // Session, without rendering tool call details in chat.
-    expect(textOf(workspace, 'assistant-message-text')).toBe('Three, five');
-    expect(countOf(workspace, 'tool-capsule')).toBe(0);
-
-    // The composer takes input again at once, and the kept draft goes out.
-    const sendButton = workspace.find(testId('chat-send-btn'));
-    expect(sendButton.attributes('disabled')).toBeUndefined();
-    await workspace.find('form').trigger('submit.prevent');
+    // Clicking Interrupt & Send aborts the active run and immediately dispatches the pending message.
+    await workspace.find(testId('interrupt-and-send-btn')).trigger('click');
     await flushPromises();
-    expect(server.sentMessages().map((message) => message.content)).toEqual([
+    expect(server.interrupts()).toEqual([sessionId]);
+    expect(countOf(workspace, 'pending-message-bar')).toBe(0);
+    // Partial reply from run 1 stays on screen and run 2 starts immediately with the pending message.
+    expect(textOf(workspace, 'assistant-message-text')).toBe('Three, five');
+    expect(workspace.findAll(testId('user-message')).map((w) => w.text())).toEqual([
       'Factor 15',
-      'Too soon',
+      'Queued replacement',
     ]);
-    expect(draftOf(workspace)).toBe('');
+    expect(countOf(workspace, 'chat-stop-btn')).toBe(1);
+
+    // Queue one more message and let run 2 complete normally -> auto-dispatches run 3.
+    await submit(workspace, 'After completion');
+    expect(countOf(workspace, 'pending-message-bar')).toBe(1);
+    server.reply(sessionId, 'Replaced reply');
+    server.finishRun(sessionId);
+    await flushPromises();
+
+    expect(countOf(workspace, 'pending-message-bar')).toBe(0);
+    expect(workspace.findAll(testId('user-message')).map((w) => w.text())).toEqual([
+      'Factor 15',
+      'Queued replacement',
+      'After completion',
+    ]);
     expect(countOf(workspace, 'chat-stop-btn')).toBe(1);
   });
 
