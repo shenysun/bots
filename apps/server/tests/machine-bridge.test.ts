@@ -327,7 +327,7 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
     expect(await waitForClose(reuseWs)).toBe(4001);
   });
 
-  it('syncs two concurrent BotsClients with real MachineBridgeClient, preserves remoteUseEnabled=false across reconnect, and rejects online removal', async () => {
+  it('syncs two concurrent BotsClients with real MachineBridgeClient, preserves remoteUseEnabled=false across reconnect, and removes online machine remotely', async () => {
     const { baseUrl, wsUrl, machineWsUrl } = await startServer();
     const email = `sync-${randomUUID()}@bots.local`;
     const password = 'strong-password-123';
@@ -423,26 +423,11 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
           ?.remoteUseEnabled === true,
     );
 
-    // Online removal must be rejected with CONFLICT and keep machine intact
-    await expect(clientA.removeMachine(machineId)).rejects.toThrow(
-      'Machine is currently online',
-    );
-    expect(reconnectedMachine.getSnapshot().status).toBe('connected');
-    expect(
-      clientA.getState().machines.find((m) => m.machineId === machineId)
-        ?.online,
-    ).toBe(true);
-
-    // Once machine goes offline, removal succeeds and broadcasts to both clients
-    reconnectedMachine.dispose();
-    await waitUntil(
-      () =>
-        clientA.getState().machines.find((m) => m.machineId === machineId)
-          ?.online === false,
-    );
+    // Online removal succeeds: revokes live Machine Bridge (stops reconnects) and broadcasts to both clients
     await clientA.removeMachine(machineId);
     await waitUntil(
       () =>
+        reconnectedMachine.getSnapshot().status === 'stopped' &&
         !clientA.getState().machines.some((m) => m.machineId === machineId) &&
         !clientB.getState().machines.some((m) => m.machineId === machineId),
     );
@@ -610,5 +595,110 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
     // Do not reply with machine.pong; server should close socket after timeout
     const closeCode = await waitForClose(ws);
     expect(closeCode).toBe(4000);
+  });
+
+  it('fails fast on in-flight tool call, closes with 4001, and clears approval exemptions when removing an online machine', async () => {
+    const { baseUrl, wsUrl, machineWsUrl } = await startServer();
+    const { bridge, getStoredToken } = createBearerBridge();
+    const client = createBotsClient({ baseUrl, wsUrl, bridge });
+    cleanupClients.push(client);
+    await client.register({
+      email: `online-remove-${randomUUID()}@bots.local`,
+      password: 'strong-password-123',
+    });
+    const token = getStoredToken()!;
+    await waitUntil(() => client.getState().wsStatus === 'connected');
+
+    const userId = client.getState().user!.id;
+    const machineId = `machine-inflight-${randomUUID()}`;
+    const ticket = await issueMachineTicket(baseUrl, token);
+    const { ws, generation } = await connectRawMachine(
+      machineWsUrl,
+      ticket,
+      machineId,
+      'In-Flight Mac',
+    );
+    await waitUntil(
+      () =>
+        client.getState().machines.find((m) => m.machineId === machineId)
+          ?.online === true,
+    );
+
+    // Seed an allow_for_session exemption for this machine
+    const approvalPromise = serverCtx!.approvalCoordinator.requestApproval({
+      userId,
+      sessionId: 'session-1',
+      runId: 'run-1',
+      machineId,
+      machineLabel: 'In-Flight Mac',
+      tool: 'shell',
+      args: { command: 'echo hi' },
+      onRequested: (notice) => {
+        serverCtx!.approvalCoordinator.resolveApproval({
+          userId,
+          sessionId: 'session-1',
+          runId: 'run-1',
+          approvalId: notice.approvalId,
+          decision: 'allow_for_session',
+        });
+      },
+    });
+    await approvalPromise;
+    expect(
+      serverCtx!.approvalCoordinator.hasSessionExemption(
+        userId,
+        'session-1',
+        machineId,
+        'shell',
+      ),
+    ).toBe(true);
+
+    // Start an in-flight tool call and wait until the desktop host receives it
+    const callReceived = waitForMachineFrame(ws, (f) => f.type === 'machine.call');
+    const cancelReceived = waitForMachineFrame(
+      ws,
+      (f) => f.type === 'machine.cancel',
+    );
+    const closePromise = waitForClose(ws);
+
+    const inFlightCall = serverCtx!.machineCallCoordinator
+      .call({
+        userId,
+        machineId,
+        tool: 'shell',
+        args: { command: 'sleep 60' },
+        expectedGeneration: generation,
+        timeoutMs: 30_000,
+      })
+      .then(
+        () => null,
+        (err: unknown) => (err instanceof Error ? err : new Error(String(err))),
+      );
+    await callReceived;
+
+    // Remove the online machine remotely
+    await client.removeMachine(machineId);
+
+    // In-flight call fails fast, machine receives cancel + 4001 close, exemptions & DB record cleared
+    const callErr = await inFlightCall;
+    expect(callErr).toBeInstanceOf(Error);
+    expect(callErr?.message).toContain('Desktop host removed');
+    const cancelFrame = await cancelReceived;
+    expect(cancelFrame.type).toBe('machine.cancel');
+    expect(await closePromise).toBe(4001);
+    expect(
+      serverCtx!.approvalCoordinator.hasSessionExemption(
+        userId,
+        'session-1',
+        machineId,
+        'shell',
+      ),
+    ).toBe(false);
+    expect(
+      await serverCtx!.repository.findDesktopHost(userId, machineId),
+    ).toBeNull();
+    expect(
+      client.getState().machines.some((m) => m.machineId === machineId),
+    ).toBe(false);
   });
 });

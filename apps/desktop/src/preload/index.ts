@@ -23,6 +23,17 @@ const desktopHostBridge: DesktopHostBridge = Object.freeze({
       ipcRenderer.removeListener(DESKTOP_IPC_CHANNELS.SESSION_CLEARED, wrapped);
     };
   },
+  onNavigateSession: (listener: (sessionId: string) => void): (() => void) => {
+    const wrapped = (_event: unknown, sessionId: unknown) => {
+      if (typeof sessionId === 'string' && sessionId.length > 0) {
+        listener(sessionId);
+      }
+    };
+    ipcRenderer.on(DESKTOP_IPC_CHANNELS.NAVIGATE_SESSION, wrapped);
+    return () => {
+      ipcRenderer.removeListener(DESKTOP_IPC_CHANNELS.NAVIGATE_SESSION, wrapped);
+    };
+  },
 });
 
 contextBridge.exposeInMainWorld('botsDesktop', desktopHostBridge);

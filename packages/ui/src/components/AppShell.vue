@@ -44,10 +44,11 @@ const props = defineProps<{
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
-  testConnector?: (input: { connectorId: string } | { transport: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
+  testConnector?: (input: { connectorId: string } | { transport?: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
   startConnectorOAuth?: (input: ConnectorsOAuthStartParams) => Promise<ConnectorsOAuthStartResult>;
   revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
   saveInlineConnector?: (payload: InlineConnectorSavePayload) => Promise<boolean>;
+  saveConnectorUpdate?: (payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }) => Promise<boolean>;
   groupError?: string | null;
   isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
@@ -61,6 +62,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   sendMessage: [sessionId: string, payload: SendMessagePayload];
   stopRun: [sessionId: string];
+  interruptAndSend: [sessionId: string];
   resolveApproval: [
     payload: {
       sessionId: string;
@@ -77,8 +79,8 @@ const emit = defineEmits<{
   clearGroupError: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
-  createConnector: [payload: { name: string; slug?: string; transport: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
-  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }];
+  createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
+  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
   deleteConnector: [connectorId: string];
   clearPendingConnectorSetup: [];
   refreshMemories: [payload: { scope: MemoryScope; botId?: string }];
@@ -95,6 +97,7 @@ const isSettingsDrawerOpen = ref(false);
 const isConnectorModalOpen = ref(false);
 const isGroupModalOpen = ref(false);
 const editingGroup = ref<GroupDto | null>(null);
+const userSendCount = ref(0);
 
 const enabledConnectorCount = computed(
   () => props.state.connectors.filter((c) => c.enabled).length,
@@ -160,6 +163,13 @@ const activeRun = computed(() => {
   return props.state.activeRunBySessionId[props.state.selectedSessionId];
 });
 
+const activePendingMessage = computed(() => {
+  if (!props.state.selectedSessionId) return null;
+  return (
+    props.state.pendingMessageBySessionId[props.state.selectedSessionId] ?? null
+  );
+});
+
 const activeChatError = computed(() => {
   if (!props.state.selectedSessionId) return null;
   return props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null;
@@ -223,6 +233,7 @@ function handleSelectSession(sessionId: string): void {
 
 function handleSendMessage(payload: SendMessagePayload): void {
   if (!props.state.selectedSessionId) return;
+  userSendCount.value += 1;
   emit('sendMessage', props.state.selectedSessionId, payload);
 }
 
@@ -245,13 +256,10 @@ function handleResolveApproval(payload: {
 }
 
 function handleRetryActionError(): void {
-  if (!props.state.selectedSessionId) return;
-  emit('retryActionError', props.state.selectedSessionId);
+  if (props.state.selectedSessionId) emit('retryActionError', props.state.selectedSessionId);
 }
-
 function handleDismissActionError(): void {
-  if (!props.state.selectedSessionId) return;
-  emit('dismissActionError', props.state.selectedSessionId);
+  if (props.state.selectedSessionId) emit('dismissActionError', props.state.selectedSessionId);
 }
 
 function closeAllOverlays(): void {
@@ -490,8 +498,11 @@ function handleGroupDelete(groupId: string): void {
         :bot="activeBot"
         :group="activeGroup"
         :group-members="activeGroupMembers"
+        :all-bots="props.state.bots"
+        :all-groups="props.state.groups"
         :messages="activeMessages"
         :active-run="activeRun"
+        :pending-message="activePendingMessage"
         :visual-state="activeSessionVisualState"
         :chat-error="activeChatError"
         :action-error="activeActionError"
@@ -502,6 +513,8 @@ function handleGroupDelete(groupId: string): void {
         :fetch-attachment-blob="props.fetchAttachmentBlob"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
+        @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
+        @select-session="handleSelectSession"
         @resolve-approval="handleResolveApproval"
         @retry-action-error="handleRetryActionError"
         @dismiss-action-error="handleDismissActionError"
@@ -512,6 +525,7 @@ function handleGroupDelete(groupId: string): void {
             :setup="activeInlineConnectorSetup"
             :error="props.connectorError"
             :oauth-result="props.state.lastConnectorOAuthResult"
+            :dismiss-signal="userSendCount"
             :test-connector="props.testConnector"
             :startOAuth="props.startConnectorOAuth"
             :on-save="handleInlineConnectorSave"
@@ -561,6 +575,7 @@ function handleGroupDelete(groupId: string): void {
       :connectors="props.state.connectors"
       :error="props.connectorError"
       :test-connector="props.testConnector"
+      :save-connector-update="props.saveConnectorUpdate"
       :startOAuth="props.startConnectorOAuth"
       :revokeOAuth="props.revokeConnectorOAuth"
       @close="isConnectorModalOpen = false"

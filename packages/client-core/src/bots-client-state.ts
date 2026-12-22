@@ -61,6 +61,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   selectedSessionId: null,
   messagesBySessionId: {},
   activeRunBySessionId: {},
+  pendingMessageBySessionId: {},
   chatErrorBySessionId: {},
   isLoadingAuth: false,
   isLoadingWorkspace: false,
@@ -106,6 +107,9 @@ export function reduceBotDeleted(
       selectedSessionId: nextSelectedSessionId,
       messagesBySessionId: omitKeys(state.messagesBySessionId, [botId]),
       activeRunBySessionId: omitKeys(state.activeRunBySessionId, [botId]),
+      pendingMessageBySessionId: omitKeys(state.pendingMessageBySessionId, [
+        botId,
+      ]),
       chatErrorBySessionId: omitKeys(state.chatErrorBySessionId, [botId]),
       botMemoriesByBotId: omitKeys(state.botMemoriesByBotId, [botId]),
     },
@@ -132,6 +136,34 @@ export function reduceBotsList(
     bots,
     selectedSessionId: nextSelectedSessionId,
   };
+}
+
+export function reduceBotsMerged(
+  state: ClientState,
+  incoming: readonly BotDto[],
+): Partial<ClientState> {
+  if (incoming.length === 0) {
+    return {};
+  }
+  const byId = new Map<string, BotDto>();
+  for (const bot of incoming) {
+    byId.set(bot.id, bot);
+  }
+  const seen = new Set<string>();
+  const nextBots = state.bots.map((existing) => {
+    const updated = byId.get(existing.id);
+    if (updated) {
+      seen.add(existing.id);
+      return updated;
+    }
+    return existing;
+  });
+  for (const bot of incoming) {
+    if (!seen.has(bot.id)) {
+      nextBots.push(bot);
+    }
+  }
+  return reduceBotsList(state, nextBots);
 }
 
 export function reduceGroupsList(
@@ -188,6 +220,9 @@ export function reduceGroupDeleted(
       selectedSessionId: nextSelectedSessionId,
       messagesBySessionId: omitKeys(state.messagesBySessionId, [groupId]),
       activeRunBySessionId: omitKeys(state.activeRunBySessionId, [groupId]),
+      pendingMessageBySessionId: omitKeys(state.pendingMessageBySessionId, [
+        groupId,
+      ]),
       chatErrorBySessionId: omitKeys(state.chatErrorBySessionId, [groupId]),
     },
     sessionIdToLoad: wasSelected ? nextSelectedSessionId : null,
@@ -235,6 +270,7 @@ export function resolveClientExecutionTargetStatus(
   }
   return resolveExecutionTargetStatus({
     targetPreference: selectedBot.targetPreference,
+    preferredMachineId: selectedBot.preferredMachineId ?? null,
     cloudSandboxStatus: state.cloudSandboxStatus,
     machines: state.machines,
   });
@@ -314,6 +350,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     selectedSessionId: null,
     messagesBySessionId: {},
     activeRunBySessionId: {},
+    pendingMessageBySessionId: {},
     chatErrorBySessionId: {},
     isLoadingAuth: false,
     isLoadingWorkspace: false,

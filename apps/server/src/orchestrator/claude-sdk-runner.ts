@@ -374,6 +374,52 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
             }
           }
           streamedTextInCurrentMessage = false;
+        } else if (msg.type === 'user' && isRecord(msg.message)) {
+          const content = msg.message.content;
+          if (Array.isArray(content)) {
+            for (const block of content) {
+              if (
+                !isRecord(block) ||
+                block.type !== 'tool_result' ||
+                typeof block.tool_use_id !== 'string'
+              ) {
+                continue;
+              }
+              const idx = toolCalls.findIndex((tc) => tc.id === block.tool_use_id);
+              if (idx === -1) continue;
+              const isError = block.is_error === true;
+              const rawContent = block.content;
+              const output =
+                typeof rawContent === 'string'
+                  ? rawContent
+                  : Array.isArray(rawContent)
+                    ? rawContent
+                        .filter(
+                          (item): item is Record<string, unknown> =>
+                            isRecord(item) &&
+                            item.type === 'text' &&
+                            typeof item.text === 'string',
+                        )
+                        .map((item) => item.text as string)
+                        .join('\n') || rawContent
+                    : rawContent;
+              const existing = toolCalls[idx]!;
+              toolCalls[idx] = {
+                ...existing,
+                status: isError ? 'error' : 'completed',
+                output,
+                isError,
+              };
+              yield {
+                type: 'tool_completed',
+                toolCallId: existing.id,
+                name: existing.name,
+                summary: existing.summary,
+                output,
+                isError,
+              };
+            }
+          }
         }
       }
 

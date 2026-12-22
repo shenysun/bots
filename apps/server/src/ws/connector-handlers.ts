@@ -7,6 +7,7 @@ import {
   ConnectorsTestParamsSchema,
   ConnectorsUpdateParamsSchema,
   type ErrorCode,
+  type McpDiscoveredTool,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
 import {
@@ -17,7 +18,11 @@ import {
   ConnectorOAuthError,
   type ConnectorOAuthService,
 } from '../connectors/oauth-service.js';
-import { probeMcpConnector } from '../connectors/probe.js';
+import {
+  probeMcpConnector,
+  probeSavedConnector,
+  recordConnectorToolHints,
+} from '../connectors/probe.js';
 import {
   ConnectorValidationError,
   deriveConnectorSlug,
@@ -27,12 +32,14 @@ import {
   DuplicateConnectorSlugError,
   type BotsRepository,
 } from '../repositories/types.js';
+import type { SessionOrchestrator } from '../orchestrator/session-orchestrator.js';
 import { type ActiveConnection, type WsConnectionRegistry } from './connection.js';
 
 export interface ConnectorHandlerContext {
   readonly conn: ActiveConnection;
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
+  readonly orchestrator?: SessionOrchestrator;
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
   readonly allowInsecureLocalhost?: boolean;
@@ -108,12 +115,31 @@ export async function handleConnectorsCreate(
     }
   }
 
+  let resolvedTransport = params.transport;
+  let initialProbeTools: readonly McpDiscoveredTool[] | undefined;
+  if (!resolvedTransport) {
+    if (authType === 'oauth2') {
+      resolvedTransport = 'http';
+    } else {
+      const probeRes = await probeMcpConnector({
+        url: validatedUrl,
+        headers: params.headers,
+        timeoutMs: 3_000,
+      });
+      resolvedTransport =
+        probeRes.ok && probeRes.transport ? probeRes.transport : 'http';
+      if (probeRes.ok) {
+        initialProbeTools = probeRes.tools;
+      }
+    }
+  }
+
   try {
     const connector = await ctx.repository.createConnector({
       userId: ctx.conn.userId,
       name: params.name,
       slug,
-      transport: params.transport,
+      transport: resolvedTransport,
       url: validatedUrl,
       authType,
       oauthStatus,
@@ -122,6 +148,9 @@ export async function handleConnectorsCreate(
       approvalMode: params.approvalMode ?? 'write_only',
       enabled: params.enabled ?? true,
     });
+    if (initialProbeTools) {
+      recordConnectorToolHints(connector, initialProbeTools);
+    }
     if (params.mountBotId) {
       const bot = await ctx.repository.findBotByIdForUser(
         params.mountBotId,
@@ -137,14 +166,27 @@ export async function handleConnectorsCreate(
           nextIds,
         );
         if (updatedBot) {
+          await ctx.orchestrator?.releaseLeasesForBot(updatedBot.id);
+          const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
           ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', {
-            bots: [updatedBot],
+            bots,
           });
         }
       }
     }
     await broadcastConnectorsUpdated(ctx);
     ctx.reply.ok({ connector });
+    if (
+      params.mountBotId &&
+      (connector.authType !== 'oauth2' || connector.oauthStatus === 'connected')
+    ) {
+      void ctx.orchestrator?.triggerConnectorSetupContinuation({
+        userId: ctx.conn.userId,
+        sessionId: params.sessionId ?? params.mountBotId,
+        botId: params.mountBotId,
+        connectorName: connector.name,
+      });
+    }
   } catch (err) {
     if (err instanceof DuplicateConnectorSlugError) {
       ctx.reply.error('CONFLICT', err.message);
@@ -189,13 +231,48 @@ export async function handleConnectorsUpdate(
       ? encryptConnectorHeaders(params.headers, ctx.connectorEncryptionKey)
       : undefined;
 
+  let resolvedTransport = params.transport;
+  let probedTools: readonly McpDiscoveredTool[] | undefined;
+  if (validatedUrl !== undefined && resolvedTransport === undefined) {
+    const existing = (
+      await ctx.repository.listConnectorRecordsByIds(ctx.conn.userId, [
+        params.connectorId,
+      ])
+    )[0];
+    if (!existing) {
+      ctx.reply.error('NOT_FOUND', 'Connector not found');
+      return;
+    }
+    if (existing.authType !== 'oauth2') {
+      const probeHeaders =
+        params.headers ??
+        (existing.encryptedHeaders && ctx.connectorEncryptionKey
+          ? decryptConnectorHeaders(
+              existing.encryptedHeaders,
+              ctx.connectorEncryptionKey,
+            )
+          : undefined);
+      const probeRes = await probeMcpConnector({
+        url: validatedUrl,
+        headers: probeHeaders,
+        timeoutMs: 3_000,
+      });
+      if (probeRes.ok) {
+        if (probeRes.transport) {
+          resolvedTransport = probeRes.transport;
+        }
+        probedTools = probeRes.tools;
+      }
+    }
+  }
+
   const connector = await ctx.repository.updateConnector(
     params.connectorId,
     ctx.conn.userId,
     {
       ...(params.name !== undefined ? { name: params.name } : {}),
-      ...(params.transport !== undefined
-        ? { transport: params.transport }
+      ...(resolvedTransport !== undefined
+        ? { transport: resolvedTransport }
         : {}),
       ...(validatedUrl !== undefined ? { url: validatedUrl } : {}),
       ...(encrypted !== undefined
@@ -213,6 +290,9 @@ export async function handleConnectorsUpdate(
   if (!connector) {
     ctx.reply.error('NOT_FOUND', 'Connector not found');
     return;
+  }
+  if (probedTools) {
+    recordConnectorToolHints(connector, probedTools);
   }
 
   await broadcastConnectorsUpdated(ctx);
@@ -262,7 +342,8 @@ export async function handleBotsSetConnectors(
     return;
   }
 
-  ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots: [bot] });
+  const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
+  ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots });
   ctx.reply.ok({ bot });
 }
 
@@ -289,33 +370,17 @@ export async function handleConnectorsTest(
       ctx.reply.error('NOT_FOUND', 'Connector not found');
       return;
     }
-    let headers: Record<string, string>;
-    if (record.authType === 'oauth2' && ctx.connectorOAuthService) {
-      try {
-        headers = await ctx.connectorOAuthService.resolveConnectorHeaders(record);
-      } catch (err) {
-        ctx.reply.ok({
-          ok: false,
-          latencyMs: 0,
-          tools: [],
-          error:
-            err instanceof Error
-              ? err.message
-              : 'OAuth 授权无效，请先重新授权。',
-        });
-        return;
-      }
-    } else {
-      headers = decryptConnectorHeaders(
-        record.encryptedHeaders,
-        ctx.connectorEncryptionKey,
-      );
-    }
-    const result = await probeMcpConnector({
-      transport: record.transport,
-      url: record.url,
-      headers,
+    const { result, transportUpdated } = await probeSavedConnector({
+      record,
+      userId: ctx.conn.userId,
+      repository: ctx.repository,
+      connectorEncryptionKey: ctx.connectorEncryptionKey,
+      connectorOAuthService: ctx.connectorOAuthService,
+      oauthFallbackError: 'OAuth 授权无效，请先重新授权。',
     });
+    if (transportUpdated) {
+      await broadcastConnectorsUpdated(ctx);
+    }
     ctx.reply.ok(result);
     return;
   }
@@ -383,7 +448,9 @@ export async function handleConnectorsOAuthStart(
     if (existing) {
       await ctx.repository.updateConnector(existing.id, ctx.conn.userId, {
         name: params.name,
-        transport: params.transport,
+        ...(params.transport !== undefined
+          ? { transport: params.transport }
+          : {}),
         url: validatedUrl,
         authType: 'oauth2',
         ...(params.approvalMode !== undefined
@@ -396,7 +463,7 @@ export async function handleConnectorsOAuthStart(
         userId: ctx.conn.userId,
         name: params.name,
         slug,
-        transport: params.transport,
+        transport: params.transport ?? 'http',
         url: validatedUrl,
         authType: 'oauth2',
         oauthStatus: 'pending',
@@ -420,10 +487,19 @@ export async function handleConnectorsOAuthStart(
   }
 
   try {
+    const originSessionId = params.sessionId ?? params.mountBotId;
+    const userMessageSeq = originSessionId
+      ? ctx.orchestrator?.resolveSetupUserMessageSeq(
+          ctx.conn.userId,
+          originSessionId,
+        )
+      : undefined;
     const result = await ctx.connectorOAuthService.startAuthorizationFlow({
       userId: ctx.conn.userId,
       connector: record,
       mountBotId: params.mountBotId,
+      sessionId: originSessionId,
+      userMessageSeq,
       clientOrigin: params.clientOrigin,
       scope: params.scope,
       clientId: params.clientId,

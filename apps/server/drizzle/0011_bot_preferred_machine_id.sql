@@ -1,0 +1,1 @@
+ALTER TABLE `bots_bots` ADD `preferred_machine_id` varchar(64);

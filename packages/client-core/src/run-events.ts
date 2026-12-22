@@ -2,6 +2,7 @@ import type {
   ChatMessageDto,
   ChatRunEventName,
   ChatRunSnapshot,
+  PendingChatMessage,
   SubagentTaskProjection,
   ToolCallProjection,
   WsEventMap,
@@ -29,6 +30,10 @@ export interface ActiveSessionRun {
 export interface RunSyncState {
   readonly messagesBySessionId: Record<string, ChatMessageDto[]>;
   readonly activeRunBySessionId: Record<string, ActiveSessionRun | undefined>;
+  readonly pendingMessageBySessionId: Record<
+    string,
+    PendingChatMessage | undefined
+  >;
   readonly chatErrorBySessionId: Record<string, string | null | undefined>;
 }
 
@@ -233,13 +238,20 @@ export const runStarted: RunReducer<'chat.run.started'> = (
     toolCalls: [],
     subagents: [],
   };
+  const hasPromptMessage =
+    run.prompt.content.trim().length > 0 ||
+    (run.prompt.attachments?.length ?? 0) > 0;
   return {
     state: {
-      messagesBySessionId: withEntry(
-        state.messagesBySessionId,
-        sessionId,
-        appendOnce(messagesOf(state, sessionId), run.prompt),
-      ),
+      ...(hasPromptMessage
+        ? {
+            messagesBySessionId: withEntry(
+              state.messagesBySessionId,
+              sessionId,
+              appendOnce(messagesOf(state, sessionId), run.prompt),
+            ),
+          }
+        : {}),
       activeRunBySessionId: withEntry(
         state.activeRunBySessionId,
         sessionId,
@@ -551,3 +563,16 @@ export const runFailed: RunReducer<'chat.run.failed'> = (
     followUp: null,
   };
 };
+
+export function pendingUpdated(
+  state: RunSyncState,
+  payload: WsEventMap['chat.pending.updated'],
+): Partial<RunSyncState> {
+  const { sessionId, pendingMessage } = payload;
+  return {
+    pendingMessageBySessionId:
+      pendingMessage === null
+        ? omitKeys(state.pendingMessageBySessionId, [sessionId])
+        : withEntry(state.pendingMessageBySessionId, sessionId, pendingMessage),
+  };
+}

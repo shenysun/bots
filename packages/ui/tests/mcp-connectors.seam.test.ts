@@ -5,7 +5,6 @@ import ConnectorModal from '../src/components/ConnectorModal.vue';
 import ConnectorSetupCard from '../src/components/ConnectorSetupCard.vue';
 import ExecutionApprovalCard from '../src/components/ExecutionApprovalCard.vue';
 import ProfileDrawer from '../src/components/ProfileDrawer.vue';
-import { parseMcpJson } from '../src/utils/parseMcpJson.js';
 
 describe('MCP Connectors UI Seam', () => {
   const sampleConnector: McpConnectorDto = {
@@ -65,10 +64,14 @@ describe('MCP Connectors UI Seam', () => {
       url: 'https://mcp.context7.com/mcp',
     });
 
-    // Custom connector form with multi-header
+    // Custom connector form with raw token (auto-Bearer prefix) and auto-negotiated transport (omitted by default)
     await wrapper
       .find('[data-testid="connector-custom-add-btn"]')
       .trigger('click');
+    // mcp.json import tab is removed per CODING_STANDARDS.md §5
+    expect(wrapper.find('[data-testid="connector-tab-json"]').exists()).toBe(
+      false,
+    );
     await wrapper
       .find('[data-testid="connector-name-input"]')
       .setValue('Linear');
@@ -83,19 +86,33 @@ describe('MCP Connectors UI Seam', () => {
       .setValue('Authorization');
     await wrapper
       .find('[data-testid="connector-header-value-0"]')
-      .setValue('Bearer lin_123');
+      .setValue('lin_raw_123');
     await wrapper
       .find('[data-testid="connector-create-form"]')
       .trigger('submit');
     await flushPromises();
 
-    expect(wrapper.emitted('createConnector')?.[1]?.[0]).toMatchObject({
+    const customPayload = wrapper.emitted('createConnector')?.[1]?.[0];
+    expect(customPayload).toMatchObject({
       name: 'Linear',
       url: 'https://mcp.linear.app/mcp',
-      headers: { Authorization: 'Bearer lin_123' },
+      headers: { Authorization: 'Bearer lin_raw_123' },
     });
+    expect(customPayload).not.toHaveProperty('transport');
 
-    // Enable toggle & delete
+    // Auto-probe triggers automatically when the newly saved connector arrives in props
+    const createdLinear: McpConnectorDto = {
+      ...sampleConnector,
+      id: 'conn-linear',
+      name: 'Linear',
+      slug: 'linear',
+      url: 'https://mcp.linear.app/mcp',
+    };
+    await wrapper.setProps({ connectors: [sampleConnector, createdLinear] });
+    await flushPromises();
+    expect(testConnector).toHaveBeenCalledWith({ connectorId: 'conn-linear' });
+
+    // Enable toggle
     await wrapper
       .find('[data-testid="connector-enable-toggle-conn-1"]')
       .trigger('click');
@@ -104,8 +121,16 @@ describe('MCP Connectors UI Seam', () => {
       enabled: false,
     });
 
+    // Lightweight delete confirmation: first click opens confirm bar without deleting
     await wrapper
       .find('[data-testid="connector-delete-conn-1"]')
+      .trigger('click');
+    expect(wrapper.emitted('deleteConnector')).toBeUndefined();
+    expect(
+      wrapper.find('[data-testid="connector-delete-confirm-bar-conn-1"]').exists(),
+    ).toBe(true);
+    await wrapper
+      .find('[data-testid="connector-delete-confirm-conn-1"]')
       .trigger('click');
     expect(wrapper.emitted('deleteConnector')?.[0]).toEqual(['conn-1']);
   });
@@ -240,74 +265,53 @@ describe('MCP Connectors UI Seam', () => {
     ).toContain('GitHub 已加密保存并挂载');
   });
 
-  it('parses mcp.json formats (mcpServers, servers, single object, rejects stdio) and imports via ConnectorModal', async () => {
-    const multi = parseMcpJson(
-      JSON.stringify({
-        mcpServers: {
-          github: {
-            url: 'https://api.githubcopilot.com/mcp/',
-            headers: { Authorization: 'Bearer ghp_abc' },
-          },
-          legacySse: {
-            url: 'https://example.com/sse',
-          },
-        },
-      }),
-    );
-    expect(multi.ok).toBe(true);
-    if (multi.ok) {
-      expect(multi.entries).toHaveLength(2);
-      expect(multi.entries[0]).toMatchObject({
-        name: 'github',
-        transport: 'http',
-        headers: { Authorization: 'Bearer ghp_abc' },
-      });
-      expect(multi.entries[1]?.transport).toBe('sse');
-    }
-
-    const stdio = parseMcpJson(
-      JSON.stringify({
-        mcpServers: { local: { command: 'npx', args: ['-y', 'foo'] } },
-      }),
-    );
-    expect(stdio.ok).toBe(false);
-    if (!stdio.ok) {
-      expect(stdio.error).toContain('stdio');
-    }
+  it('launches OAuth directly in one click from OAuth catalog templates without intermediate form', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const startOAuth = vi.fn(async () => ({
+      connector: {
+        ...sampleConnector,
+        id: 'conn-notion',
+        name: 'Notion',
+        slug: 'notion',
+        url: 'https://mcp.notion.com/mcp',
+        authType: 'oauth2' as const,
+        oauthStatus: 'pending' as const,
+        headerKeys: [],
+      },
+      authorizationUrl: 'https://mcp.notion.com/oauth/authorize?state=st-direct',
+      state: 'st-direct',
+    }));
 
     const wrapper = mount(ConnectorModal, {
       props: {
         open: true,
         connectors: [],
+        startOAuth,
       },
     });
-    await wrapper
-      .find('[data-testid="connector-custom-add-btn"]')
-      .trigger('click');
-    await wrapper.find('[data-testid="connector-tab-json"]').trigger('click');
-    await wrapper
-      .find('[data-testid="connector-json-textarea"]')
-      .setValue(
-        JSON.stringify({
-          mcpServers: {
-            context7: { url: 'https://mcp.context7.com/mcp' },
-          },
-        }),
-      );
-    expect(
-      wrapper.find('[data-testid="connector-json-preview"]').text(),
-    ).toContain('已识别 1 个远程 MCP 连接器');
-    await wrapper
-      .find('[data-testid="connector-json-import-btn"]')
-      .trigger('click');
 
-    const created = wrapper.emitted('createConnector');
-    expect(created).toHaveLength(1);
-    expect(created![0]![0]).toMatchObject({
-      name: 'context7',
-      slug: 'context7',
-      url: 'https://mcp.context7.com/mcp',
-    });
+    await wrapper
+      .find('[data-testid="connector-template-add-notion"]')
+      .trigger('click');
+    await flushPromises();
+
+    // Launched OAuth directly without opening intermediate form
+    expect(wrapper.find('[data-testid="connector-create-form"]').exists()).toBe(
+      false,
+    );
+    expect(startOAuth).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Notion',
+        slug: 'notion',
+        url: 'https://mcp.notion.com/mcp',
+      }),
+    );
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://mcp.notion.com/oauth/authorize?state=st-direct',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    openSpy.mockRestore();
   });
 
   it('supports OAuth 2.1 one-click authorize and settled morph in ConnectorSetupCard and ConnectorModal', async () => {
@@ -407,5 +411,144 @@ describe('MCP Connectors UI Seam', () => {
     await flushPromises();
     expect(revokeOAuth).toHaveBeenCalledWith('conn-notion');
     openSpy.mockRestore();
+  });
+
+  it('auto-dismisses settled setup banner after a short timeout or when user sends a new message, and forwards sessionId', async () => {
+    vi.useFakeTimers();
+    try {
+      const onSave = vi.fn(async () => true);
+      const wrapper = mount(ConnectorSetupCard, {
+        props: {
+          setup: {
+            requestId: 'req-auto-dismiss-1',
+            botId: 'bot-prime',
+            sessionId: 'group-ops',
+            templateId: 'github',
+            name: 'GitHub',
+            slug: 'github',
+            transport: 'http',
+            url: 'https://api.githubcopilot.com/mcp/',
+            requiresAuth: true,
+          },
+          dismissSignal: 0,
+          onSave,
+        },
+      });
+
+      // Sending a message before settling must NOT dismiss the active setup form
+      await wrapper.setProps({ dismissSignal: 1 });
+      expect(wrapper.emitted('dismiss')).toBeUndefined();
+
+      // Save token -> morphs to settled pill and forwards sessionId
+      await wrapper
+        .find('[data-testid="connector-inline-token-input"]')
+        .setValue('ghp_abc');
+      await wrapper
+        .find('[data-testid="connector-setup-form"]')
+        .trigger('submit');
+      await flushPromises();
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mountBotId: 'bot-prime',
+          sessionId: 'group-ops',
+        }),
+      );
+      expect(
+        wrapper.find('[data-testid="connector-setup-settled"]').exists(),
+      ).toBe(true);
+
+      // Auto-dismisses after short timeout without manual click
+      vi.advanceTimersByTime(4500);
+      expect(wrapper.emitted('dismiss')).toHaveLength(1);
+
+      // New setup request resets settled state; sending a new message while settled dismisses immediately
+      await wrapper.setProps({
+        setup: {
+          requestId: 'req-auto-dismiss-2',
+          botId: 'bot-prime',
+          templateId: 'github',
+          name: 'GitHub',
+          slug: 'github',
+          transport: 'http',
+          url: 'https://api.githubcopilot.com/mcp/',
+          requiresAuth: true,
+        },
+        dismissSignal: 1,
+      });
+      await wrapper
+        .find('[data-testid="connector-inline-token-input"]')
+        .setValue('ghp_xyz');
+      await wrapper
+        .find('[data-testid="connector-setup-form"]')
+        .trigger('submit');
+      await flushPromises();
+      expect(
+        wrapper.find('[data-testid="connector-setup-settled"]').exists(),
+      ).toBe(true);
+
+      await wrapper.setProps({ dismissSignal: 2 });
+      expect(wrapper.emitted('dismiss')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('awaits saveConnectorUpdate completion before auto-probing edited connectors and skips probe on failure', async () => {
+    const testConnector = vi.fn(async () => ({
+      ok: true,
+      latencyMs: 25,
+      tools: [{ name: 'search_docs' }],
+    }));
+
+    let resolveSave!: (ok: boolean) => void;
+    const saveConnectorUpdate = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    const wrapper = mount(ConnectorModal, {
+      props: {
+        open: true,
+        connectors: [sampleConnector],
+        testConnector,
+        saveConnectorUpdate,
+      },
+    });
+
+    await wrapper
+      .find('[data-testid="connector-edit-conn-1"]')
+      .trigger('click');
+    await wrapper
+      .find('[data-testid="connector-url-input"]')
+      .setValue('https://updated.example.com/mcp');
+    await wrapper
+      .find('[data-testid="connector-create-form"]')
+      .trigger('submit');
+    await flushPromises();
+
+    // Update is still in flight: probe must NOT have fired yet.
+    expect(saveConnectorUpdate).toHaveBeenCalledTimes(1);
+    expect(testConnector).not.toHaveBeenCalled();
+
+    // Complete update successfully -> now auto-probe runs once.
+    resolveSave(true);
+    await flushPromises();
+    expect(testConnector).toHaveBeenCalledTimes(1);
+    expect(testConnector).toHaveBeenCalledWith({ connectorId: 'conn-1' });
+
+    // Failed update must NOT trigger auto-probe.
+    const failingSave = vi.fn(async () => false);
+    await wrapper.setProps({ saveConnectorUpdate: failingSave });
+    await wrapper
+      .find('[data-testid="connector-edit-conn-1"]')
+      .trigger('click');
+    await wrapper
+      .find('[data-testid="connector-create-form"]')
+      .trigger('submit');
+    await flushPromises();
+    expect(failingSave).toHaveBeenCalledTimes(1);
+    expect(testConnector).toHaveBeenCalledTimes(1);
   });
 });

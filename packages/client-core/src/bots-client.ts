@@ -9,9 +9,7 @@ import type {
   ExecutionApprovalDecision,
   GroupDto,
   LoginRequest,
-  McpConnectorApprovalMode,
   McpConnectorDto,
-  McpConnectorTransport,
   MemoryDto,
   MemoryScope,
   RegisterRequest,
@@ -35,7 +33,7 @@ import {
   applyClientStatePatch,
   createUnauthenticatedStatePatch,
   reduceBotDeleted,
-  reduceBotsList,
+  reduceBotsList, reduceBotsMerged,
   reduceGroupDeleted,
   reduceGroupsList,
   reduceGroupUpserted,
@@ -238,16 +236,9 @@ export class BotsClient {
     return connectors;
   }
 
-  async createConnector(input: {
-    name: string;
-    slug?: string;
-    transport: McpConnectorTransport;
-    url: string;
-    headers?: Record<string, string>;
-    approvalMode?: McpConnectorApprovalMode;
-    enabled?: boolean;
-    mountBotId?: string;
-  }): Promise<McpConnectorDto> {
+  async createConnector(
+    input: WsMethodMap['connectors.create']['params'],
+  ): Promise<McpConnectorDto> {
     const { connector } = await this.ws.call('connectors.create', input);
     const exists = this.state.connectors.some((c) => c.id === connector.id);
     this.updateState({
@@ -258,21 +249,12 @@ export class BotsClient {
     return connector;
   }
 
-  async updateConnector(input: {
-    connectorId: string;
-    name?: string;
-    transport?: McpConnectorTransport;
-    url?: string;
-    headers?: Record<string, string>;
-    approvalMode?: McpConnectorApprovalMode;
-    enabled?: boolean;
-    mountBotId?: string;
-  }): Promise<McpConnectorDto> {
+  async updateConnector(
+    input: WsMethodMap['connectors.update']['params'],
+  ): Promise<McpConnectorDto> {
     const { connector } = await this.ws.call('connectors.update', input);
     this.updateState({
-      connectors: this.state.connectors.map((c) =>
-        c.id === connector.id ? connector : c,
-      ),
+      connectors: this.state.connectors.map((c) => (c.id === connector.id ? connector : c)),
     });
     return connector;
   }
@@ -285,13 +267,7 @@ export class BotsClient {
   }
 
   async testConnector(
-    input:
-      | { connectorId: string }
-      | {
-          transport: McpConnectorTransport;
-          url: string;
-          headers?: Record<string, string>;
-        },
+    input: WsMethodMap['connectors.test']['params'],
   ): Promise<ConnectorsTestResult> {
     return this.ws.call('connectors.test', input);
   }
@@ -303,22 +279,16 @@ export class BotsClient {
     const exists = this.state.connectors.some((c) => c.id === result.connector.id);
     this.updateState({
       connectors: exists
-        ? this.state.connectors.map((c) =>
-            c.id === result.connector.id ? result.connector : c,
-          )
+        ? this.state.connectors.map((c) => (c.id === result.connector.id ? result.connector : c))
         : [...this.state.connectors, result.connector],
     });
     return result;
   }
 
   async revokeConnectorOAuth(connectorId: string): Promise<McpConnectorDto> {
-    const { connector } = await this.ws.call('connectors.oauth.revoke', {
-      connectorId,
-    });
+    const { connector } = await this.ws.call('connectors.oauth.revoke', { connectorId });
     this.updateState({
-      connectors: this.state.connectors.map((c) =>
-        c.id === connector.id ? connector : c,
-      ),
+      connectors: this.state.connectors.map((c) => (c.id === connector.id ? connector : c)),
     });
     return connector;
   }
@@ -337,7 +307,7 @@ export class BotsClient {
       botId,
       connectorIds,
     });
-    this.updateState(reduceBotsList(this.state, [bot]));
+    this.updateState(reduceBotsMerged(this.state, [bot]));
     return bot;
   }
 
@@ -396,30 +366,41 @@ export class BotsClient {
       const result = await this.ws.call('chat.send', {
         sessionId,
         content: trimmed,
-        ...(attachmentIds && attachmentIds.length > 0
-          ? { attachmentIds }
-          : {}),
+        ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
         clientMessageId,
         ...(options?.mentionBotIds && options.mentionBotIds.length > 0
           ? { mentionBotIds: options.mentionBotIds }
           : {}),
         ...(options?.mentionAll ? { mentionAll: true } : {}),
       });
-      if (result.deduplicated) {
+      if (result.queued && result.pendingMessage) {
+        this.updateState({
+          pendingMessageBySessionId: {
+            ...this.state.pendingMessageBySessionId,
+            [sessionId]: result.pendingMessage,
+          },
+          chatErrorBySessionId: {
+            ...this.state.chatErrorBySessionId,
+            [sessionId]: null,
+          },
+        });
+      } else if (result.deduplicated) {
         followSessionRun(this.sessionContext(), sessionId);
       }
     } catch (err) {
       if (err instanceof WsRpcError && err.code === 'SESSION_BUSY') {
         this.updateState({
-          chatErrorBySessionId: {
-            ...this.state.chatErrorBySessionId,
-            [sessionId]: err.message,
-          },
+          chatErrorBySessionId: { ...this.state.chatErrorBySessionId, [sessionId]: err.message },
         });
         followSessionRun(this.sessionContext(), sessionId);
       }
       throw err;
     }
+  }
+
+  /** Aborts the active run (if any) and immediately dispatches the pending message. */
+  async interruptAndSendPending(sessionId: string): Promise<void> {
+    await this.ws.call('chat.pending.interrupt', { sessionId });
   }
 
   /** Stops the Session's run, resolving once the server has settled it. */

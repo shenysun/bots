@@ -15,6 +15,7 @@ export interface DesktopIpcHandlerDeps {
   readonly platform?: string;
   readonly arch?: string;
   readonly allowedDevOrigin?: string | null;
+  readonly consumePendingNavigateSessionId?: () => string | null;
 }
 
 export function isTrustedRendererUrl(
@@ -83,6 +84,8 @@ export function registerDesktopIpcHandlers(
         serverWsUrl: deps.endpoints.serverWsUrl,
         credentialEncryptionAvailable:
           deps.credentialStore.isEncryptionAvailable(),
+        pendingNavigateSessionId:
+          deps.consumePendingNavigateSessionId?.() ?? null,
       };
     },
   );

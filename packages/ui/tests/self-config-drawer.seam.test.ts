@@ -12,6 +12,8 @@ import {
 import type {
   BotDto,
   ChatMessageDto,
+  GroupDto,
+  ToolCallProjection,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -204,16 +206,25 @@ function createSelfConfigChannel() {
       bots = bots.filter((b) => b.id !== botId);
       activeSocket?.emitEvent('bots.deleted', { botId });
     },
-    emitChatMessage(sessionId: string, content: string) {
+    emitGroupCreated(group: GroupDto) {
+      activeSocket?.emitEvent('groups.created', { group });
+    },
+    emitChatMessage(
+      sessionId: string,
+      content: string,
+      toolCalls?: ToolCallProjection[],
+    ) {
       const msg: ChatMessageDto = {
         id: `msg-${crypto.randomUUID().slice(0, 8)}`,
         role: 'assistant',
         content,
+        ...(toolCalls ? { toolCalls } : {}),
         createdAt: new Date().toISOString(),
       };
+      const runId = `run-${crypto.randomUUID().slice(0, 8)}`;
       activeSocket?.emitEvent('chat.run.started', {
         sessionId,
-        runId: 'run-1',
+        runId,
         botId: 'bot-prime',
         userMessage: {
           id: `user-${crypto.randomUUID().slice(0, 8)}`,
@@ -224,7 +235,7 @@ function createSelfConfigChannel() {
       });
       activeSocket?.emitEvent('chat.run.completed', {
         sessionId,
-        runId: 'run-1',
+        runId,
         message: msg,
       });
     },
@@ -357,5 +368,98 @@ describe('Secondary Seam: Read-only Profile Drawer & Live WS Sync', () => {
     await wrapper.get('[data-testid="close-profile-drawer-btn"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('[data-testid="profile-drawer"]').exists()).toBe(false);
+  });
+
+  it('keeps user on current Thread and shows inline one-click jump cards after conversational Bot or Group creation', async () => {
+    const channel = createSelfConfigChannel();
+    const client = createBotsClient({
+      baseUrl: 'http://localhost',
+      wsUrl: 'ws://localhost/ws',
+      bridge: channel.bridge,
+      heartbeatIntervalMs: 60_000,
+    });
+    clients.push(client);
+
+    await client.devQuickLogin();
+    const wrapper = mount(BotsWorkspace, { props: { client } });
+    await flushPromises();
+
+    expect(client.getState().selectedSessionId).toBe('bot-prime');
+
+    const now = new Date().toISOString();
+    const createdBot: BotDto = {
+      id: 'bot-architect',
+      userId: 'user-1',
+      name: 'Architect',
+      description: 'System design specialist',
+      avatar: 'sparkles',
+      systemPrompt: 'Design clean modules.',
+      memoryNotes: '',
+      executionEnabled: true,
+      webSearchEnabled: true,
+      targetPreference: 'auto',
+      isDefault: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const createdGroup: GroupDto = {
+      id: 'group-review',
+      userId: 'user-1',
+      name: '架构评审群',
+      description: '多 Bot 协同评审',
+      memberBotIds: ['bot-prime', 'bot-architect'],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    channel.emitBotCreated(createdBot);
+    channel.emitGroupCreated(createdGroup);
+    channel.emitChatMessage(
+      'bot-prime',
+      '已为你创建专项 Bot「Architect」和群组「架构评审群」。',
+      [
+        {
+          id: 'tc-bot',
+          name: 'mcp__self_config__create_bot',
+          status: 'completed',
+          summary: 'create_bot',
+          output: JSON.stringify({
+            ok: true,
+            code: 'BOT_CREATED',
+            data: { bot: createdBot },
+          }),
+        },
+        {
+          id: 'tc-group',
+          name: 'mcp__self_config__create_group',
+          status: 'completed',
+          summary: 'create_group',
+          output: {
+            ok: true,
+            code: 'GROUP_CREATED',
+            data: { group: createdGroup },
+          },
+        },
+      ],
+    );
+    await flushPromises();
+
+    // Active session must NOT be hijacked
+    expect(client.getState().selectedSessionId).toBe('bot-prime');
+
+    // Both inline one-click jump cards render beneath the reply
+    const botJumpCard = wrapper.get(
+      `[data-testid="created-session-jump-card-${createdBot.id}"]`,
+    );
+    const groupJumpCard = wrapper.get(
+      `[data-testid="created-session-jump-card-${createdGroup.id}"]`,
+    );
+    expect(botJumpCard.text()).toContain('Architect');
+    expect(groupJumpCard.text()).toContain('架构评审群');
+
+    // Clicking the group jump card opens the new group session
+    await groupJumpCard.trigger('click');
+    await flushPromises();
+    expect(client.getState().selectedSessionId).toBe(createdGroup.id);
   });
 });

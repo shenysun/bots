@@ -9,27 +9,53 @@ function parseLastSeenMs(lastSeenAt: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function pickMostRecentHost(
+function sortHostsByRecency(
   hosts: readonly DesktopHostDto[],
-): DesktopHostDto | null {
-  if (hosts.length === 0) {
-    return null;
-  }
-  const sorted = [...hosts].sort((a, b) => {
+): DesktopHostDto[] {
+  return [...hosts].sort((a, b) => {
     const diff = parseLastSeenMs(b.lastSeenAt) - parseLastSeenMs(a.lastSeenAt);
     return diff !== 0 ? diff : a.machineId.localeCompare(b.machineId);
   });
-  return sorted[0] ?? null;
 }
 
 /**
- * Selects the most recently active online Desktop Host with remote use enabled.
+ * Picks the candidate matching `preferredMachineId` if present, otherwise the
+ * first candidate in priority order (or `null` when empty).
+ */
+export function pickPreferredMachine<T>(
+  candidates: readonly T[],
+  preferredMachineId: string | null | undefined,
+  getMachineId: (candidate: T) => string,
+): T | null {
+  if (candidates.length === 0) {
+    return null;
+  }
+  if (preferredMachineId) {
+    const preferred = candidates.find(
+      (candidate) => getMachineId(candidate) === preferredMachineId,
+    );
+    if (preferred) {
+      return preferred;
+    }
+  }
+  return candidates[0] ?? null;
+}
+
+/**
+ * Selects the preferred online Desktop Host with remote use enabled if
+ * specified and eligible, otherwise the most recently active online host.
  */
 export function selectActiveDesktopHost(
   machines: readonly DesktopHostDto[],
+  preferredMachineId?: string | null,
 ): DesktopHostDto | null {
-  return pickMostRecentHost(
+  const activeHosts = sortHostsByRecency(
     machines.filter((machine) => machine.online && machine.remoteUseEnabled),
+  );
+  return pickPreferredMachine(
+    activeHosts,
+    preferredMachineId,
+    (machine) => machine.machineId,
   );
 }
 
@@ -39,15 +65,17 @@ export function selectActiveDesktopHost(
  */
 export function resolveExecutionTargetStatus(input: {
   readonly targetPreference: TargetPreference;
+  readonly preferredMachineId?: string | null;
   readonly cloudSandboxStatus: ExecutionTargetStatus;
   readonly machines: readonly DesktopHostDto[];
 }): ExecutionTargetStatus {
-  const { targetPreference, cloudSandboxStatus, machines } = input;
+  const { targetPreference, preferredMachineId, cloudSandboxStatus, machines } =
+    input;
   if (targetPreference === 'cloud_only') {
     return cloudSandboxStatus;
   }
 
-  const activeHost = selectActiveDesktopHost(machines);
+  const activeHost = selectActiveDesktopHost(machines, preferredMachineId);
   if (activeHost) {
     return {
       kind: 'desktop_host',
@@ -60,8 +88,13 @@ export function resolveExecutionTargetStatus(input: {
     return cloudSandboxStatus;
   }
 
-  const onlineDisabledHost = pickMostRecentHost(
+  const onlineDisabledHosts = sortHostsByRecency(
     machines.filter((machine) => machine.online && !machine.remoteUseEnabled),
+  );
+  const onlineDisabledHost = pickPreferredMachine(
+    onlineDisabledHosts,
+    preferredMachineId,
+    (machine) => machine.machineId,
   );
   if (onlineDisabledHost) {
     return {

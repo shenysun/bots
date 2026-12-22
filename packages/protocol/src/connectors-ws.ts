@@ -27,12 +27,13 @@ export const ConnectorsCreateParamsSchema = z.object({
     .max(64)
     .regex(/^[a-z0-9][a-z0-9_-]*$/, 'slug must be lowercase alphanumeric with - or _')
     .optional(),
-  transport: McpConnectorTransportSchema,
+  transport: McpConnectorTransportSchema.optional(),
   url: z.string().trim().min(1).max(2048),
   headers: McpConnectorHeadersInputSchema.optional(),
   approvalMode: McpConnectorApprovalModeSchema.optional(),
   enabled: z.boolean().optional(),
   mountBotId: z.string().trim().min(1).optional(),
+  sessionId: z.string().trim().min(1).optional(),
 });
 
 export const ConnectorsCreateResultSchema = z.object({
@@ -68,7 +69,7 @@ export const ConnectorsTestParamsSchema = z.union([
     connectorId: z.string().trim().min(1),
   }),
   z.object({
-    transport: McpConnectorTransportSchema,
+    transport: McpConnectorTransportSchema.optional(),
     url: z.string().trim().min(1).max(2048),
     headers: McpConnectorHeadersInputSchema.optional(),
   }),
@@ -77,6 +78,7 @@ export const ConnectorsTestParamsSchema = z.union([
 export const McpDiscoveredToolSchema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
+  readOnlyHint: z.boolean().optional(),
 });
 
 export type McpDiscoveredTool = z.infer<typeof McpDiscoveredToolSchema>;
@@ -85,6 +87,7 @@ export const ConnectorsTestResultSchema = z.object({
   ok: z.boolean(),
   latencyMs: z.number().int().nonnegative(),
   tools: z.array(McpDiscoveredToolSchema),
+  transport: McpConnectorTransportSchema.optional(),
   error: z.string().optional(),
 });
 
@@ -107,6 +110,7 @@ export const ConnectorsOAuthStartParamsSchema = z.union([
   z.object({
     connectorId: z.string().trim().min(1),
     mountBotId: z.string().trim().min(1).optional(),
+    sessionId: z.string().trim().min(1).optional(),
     clientOrigin: z.string().trim().min(1).max(256).optional(),
     scope: z.string().trim().max(512).optional(),
     clientId: z.string().trim().min(1).max(512).optional(),
@@ -124,10 +128,11 @@ export const ConnectorsOAuthStartParamsSchema = z.union([
         'slug must be lowercase alphanumeric with - or _',
       )
       .optional(),
-    transport: McpConnectorTransportSchema,
+    transport: McpConnectorTransportSchema.optional(),
     url: z.string().trim().min(1).max(2048),
     approvalMode: McpConnectorApprovalModeSchema.optional(),
     mountBotId: z.string().trim().min(1).optional(),
+    sessionId: z.string().trim().min(1).optional(),
     clientOrigin: z.string().trim().min(1).max(256).optional(),
     scope: z.string().trim().max(512).optional(),
     clientId: z.string().trim().min(1).max(512).optional(),
@@ -170,6 +175,7 @@ export type ConnectorsOAuthCompletedPayload = z.infer<
 export const ConnectorsSetupRequestedPayloadSchema = z.object({
   requestId: z.string().min(1),
   botId: z.string().min(1),
+  sessionId: z.string().min(1).optional(),
   templateId: z.string().min(1).optional(),
   name: z.string().min(1).max(100).optional(),
   slug: z.string().min(1).max(64).optional(),

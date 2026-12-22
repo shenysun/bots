@@ -2,13 +2,14 @@ import type { ChatRunEventName } from '@bots/protocol';
 import { reduceMemoriesUpdated } from './bots-client-memories.js';
 import {
   reduceBotCreated,
-  reduceBotsList,
+  reduceBotsMerged,
   reduceConnectionReadyExecution,
   reduceExecutionTargetUpdated,
   reduceGroupUpserted,
   type ClientState,
 } from './bots-client-state.js';
 import {
+  pendingUpdated,
   relayStep,
   runCancelled,
   runCompleted,
@@ -94,7 +95,7 @@ export function bindBotsClientWsEvents(
       updateState(reduceBotCreated(getState(), payload));
     }),
     ws.onEvent('bots.updated', ({ bots }) => {
-      updateState(reduceBotsList(getState(), bots));
+      updateState(reduceBotsMerged(getState(), bots));
     }),
     ws.onEvent('bots.deleted', (payload) => {
       bindings.onBotDeleted(payload.botId);
@@ -121,6 +122,9 @@ export function bindBotsClientWsEvents(
     listenRunEvent(bindings, 'chat.run.completed', runCompleted),
     listenRunEvent(bindings, 'chat.run.cancelled', runCancelled),
     listenRunEvent(bindings, 'chat.run.failed', runFailed),
+    ws.onEvent('chat.pending.updated', (payload) => {
+      updateState(pendingUpdated(getState(), payload));
+    }),
     ws.onEvent('session.revoked', () => {
       bindings.onSessionRevoked();
     }),

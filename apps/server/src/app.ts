@@ -21,7 +21,7 @@ import { createMemoryProviderFromEnv } from './memory/memory-prompt.js';
 import type { MemoryProvider } from './memory/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
 import {
-  ClaudeSdkGroupResponderRouter,
+  AnthropicHttpGroupResponderRouter,
   type GroupResponderRouter,
 } from './orchestrator/group-router.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
@@ -51,6 +51,7 @@ export interface BuildServerOptions {
   sandboxIdleTimeoutMs?: number;
   approvalCoordinator?: ApprovalCoordinator;
   groupResponderRouter?: GroupResponderRouter;
+  groupRouterFetchFn?: typeof globalThis.fetch;
   connectorOAuthFetchFn?: FetchLike;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
@@ -220,7 +221,13 @@ function createServerOrchestrator(
     attachmentMaxPerMessage: env.ATTACHMENT_MAX_PER_MESSAGE,
     groupResponderRouter:
       options.groupResponderRouter ??
-      new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
+      new AnthropicHttpGroupResponderRouter({
+        model: env.BOTS_GROUP_ROUTER_MODEL ?? env.BOTS_LLM_MODEL,
+        apiKey: env.ANTHROPIC_API_KEY,
+        authToken: env.ANTHROPIC_AUTH_TOKEN,
+        baseUrl: env.ANTHROPIC_BASE_URL,
+        fetchFn: options.groupRouterFetchFn,
+      }),
   });
 }
 
@@ -257,6 +264,7 @@ export async function buildServer(
   const connectorEncryptionKey = deriveConnectorEncryptionKey(
     options.env.CONNECTOR_ENCRYPTION_KEY ?? options.env.SESSION_SECRET,
   );
+  let orchestratorRef: SessionOrchestrator | undefined;
   const connectorOAuthService = new ConnectorOAuthService({
     repository: options.repository,
     registry: core.registry,
@@ -265,6 +273,10 @@ export async function buildServer(
     publicBaseUrl: options.env.PUBLIC_BASE_URL,
     fallbackPort: options.env.PORT,
     fetchFn: options.connectorOAuthFetchFn,
+    onBotMounted: (botId) => orchestratorRef?.releaseLeasesForBot(botId),
+    onConnectorSetupCompleted: async (info) => {
+      await orchestratorRef?.triggerConnectorSetupContinuation(info);
+    },
   });
   const { cloudSandboxManager, executionTargetRouter } = createExecutionInfra(
     options,
@@ -296,6 +308,7 @@ export async function buildServer(
     memoryProvider,
     attachmentStorage,
   });
+  orchestratorRef = orchestrator;
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.
   await orchestrator.start();

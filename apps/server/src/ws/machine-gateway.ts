@@ -155,6 +155,7 @@ function registerHelloConnection(
       state.conn.userId,
       frame.machineId,
       'Machine connection superseded by newer connection',
+      { clearExemptions: false },
     );
   }
   state.registered = connection;
@@ -169,6 +170,14 @@ async function handleHello(
   if (state.helloTimer !== null) {
     clearTimeout(state.helloTimer);
     state.helloTimer = null;
+  }
+
+  await state.deps.machineRegistry.waitForRelease(
+    state.conn.userId,
+    frame.machineId,
+  );
+  if (state.closed || state.socket.readyState !== state.socket.OPEN) {
+    return;
   }
 
   const record = await state.deps.repository.upsertDesktopHost({
@@ -346,6 +355,7 @@ function handleSocketClose(state: MachineSocketState): void {
     active.userId,
     active.machineId,
     'Machine bridge disconnected',
+    { clearExemptions: false },
   );
   void state.deps.repository
     .touchDesktopHostLastSeen(active.userId, active.machineId)

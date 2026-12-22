@@ -35,6 +35,8 @@ import {
 } from './run-state.js';
 import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
+import type { TrackedRun } from './session-orchestrator-types.js';
+import { bindTurnAttachments } from './turn-attachments.js';
 import type { InferenceStreamEvent } from './types.js';
 
 export interface GroupRelayHost extends RunSettlementHost {
@@ -53,6 +55,12 @@ export interface GroupRelayInput {
   readonly host: GroupRelayHost;
 }
 
+export interface PreparedGroupRelay {
+  readonly history: readonly ChatMessageDto[];
+  readonly responders: readonly BotDto[];
+  readonly firstBot: BotDto;
+}
+
 export async function prepareGroupRelay(input: {
   readonly repository: BotsRepository;
   readonly group: GroupDto;
@@ -63,21 +71,30 @@ export async function prepareGroupRelay(input: {
   readonly mentionAll?: boolean;
   readonly router?: GroupResponderRouter;
   readonly logger?: FastifyBaseLogger;
-}): Promise<{
-  readonly history: readonly ChatMessageDto[];
-  readonly responders: readonly BotDto[];
-  readonly firstBot: BotDto;
-} | null> {
+}): Promise<PreparedGroupRelay | null> {
   if (input.members.length === 0) {
     return null;
   }
   const history = await loadGroupMessages(input.repository, input.group.id);
+  const needsConnectorNames =
+    !input.mentionAll &&
+    (!input.mentionBotIds || input.mentionBotIds.length === 0) &&
+    input.members.length > 1 &&
+    input.members.some((bot) => (bot.connectorIds?.length ?? 0) > 0);
+  const connectorNamesById = needsConnectorNames
+    ? Object.fromEntries(
+        (await input.repository.listConnectorsByUserId(input.group.userId)).map(
+          (c) => [c.id, c.name],
+        ),
+      )
+    : undefined;
   const responders = await resolveGroupResponders({
     group: input.group,
     members: input.members,
     recentMessages: history,
     userMessage: input.userContent,
     attachments: input.attachments,
+    ...(connectorNamesById ? { connectorNamesById } : {}),
     mentionBotIds: input.mentionBotIds,
     mentionAll: input.mentionAll,
     router: input.router,
@@ -97,6 +114,7 @@ export interface CreateInitialGroupRunInput {
   readonly history: readonly ChatMessageDto[];
   readonly userContent: string;
   readonly userMessageId?: string;
+  readonly continuationDepth?: number;
   readonly attachments?: readonly AttachmentRecord[];
   readonly buffer: RunBuffer;
 }
@@ -104,11 +122,12 @@ export interface CreateInitialGroupRunInput {
 export function createInitialGroupRun(
   input: CreateInitialGroupRunInput,
 ): ActiveRun {
+  const isContinuation = (input.continuationDepth ?? 0) > 0;
   const attachmentDtos = input.attachments?.map(toAttachmentDto);
   const userMessage: ChatMessageDto = {
     id: input.userMessageId ?? randomUUID(),
     role: 'user',
-    content: input.userContent,
+    content: isContinuation ? '' : input.userContent,
     ...(attachmentDtos && attachmentDtos.length > 0
       ? { attachments: attachmentDtos }
       : {}),
@@ -132,6 +151,9 @@ export function createInitialGroupRun(
       history: input.history,
       userContent: input.userContent,
     }),
+    ...(input.continuationDepth !== undefined
+      ? { continuationDepth: input.continuationDepth }
+      : {}),
     ...(input.attachments && input.attachments.length > 0
       ? { attachments: input.attachments }
       : {}),
@@ -174,18 +196,24 @@ function buildStepRun(
  */
 export async function executeGroupRelayRun(
   input: GroupRelayInput,
-): Promise<void> {
+): Promise<{ readonly continuationBotId?: string }> {
   const { group, members, responders, runDeps, host } = input;
   const history: ChatMessageDto[] = [...input.initialHistory];
   let currentRun = input.initialRun;
+  let continuationBotId: string | undefined;
 
   try {
-    await appendGroupMessage(
-      host.repository,
-      group.id,
-      currentRun.userMessage,
-    );
-    history.push(currentRun.userMessage);
+    if (
+      currentRun.userMessage.content.length > 0 ||
+      (currentRun.userMessage.attachments?.length ?? 0) > 0
+    ) {
+      await appendGroupMessage(
+        host.repository,
+        group.id,
+        currentRun.userMessage,
+      );
+      history.push(currentRun.userMessage);
+    }
 
     for (let i = 0; i < responders.length; i += 1) {
       const bot = responders[i]!;
@@ -224,6 +252,7 @@ export async function executeGroupRelayRun(
           await appendGroupMessage(host.repository, group.id, partialMessage);
         }
         await host.leases.drop(currentRun.sessionId);
+        await host.finish(result.run, 'cancelled');
         host.publishOutcome(result.run, 'cancelled', {
           event: 'chat.run.cancelled',
           payload: {
@@ -232,8 +261,7 @@ export async function executeGroupRelayRun(
             message: partialMessage,
           },
         });
-        await host.finish(result.run, 'cancelled');
-        return;
+        return {};
       }
 
       if (result.kind === 'failed') {
@@ -243,7 +271,11 @@ export async function executeGroupRelayRun(
           result.error,
           result.mutatedBotIds,
         );
-        return;
+        return {};
+      }
+
+      if (result.continuationRequested) {
+        continuationBotId = bot.id;
       }
 
       const completedMessage: ChatMessageDto = {
@@ -287,6 +319,7 @@ export async function executeGroupRelayRun(
       }
 
       await host.sessionStore.settle();
+      await host.finish(result.run, 'completed');
       host.publishOutcome(result.run, 'completed', {
         event: 'chat.run.completed',
         payload: {
@@ -295,10 +328,82 @@ export async function executeGroupRelayRun(
           message: completedMessage,
         },
       });
-      await host.finish(result.run, 'completed');
-      return;
+      return { continuationBotId };
     }
+    return { continuationBotId };
   } catch (err) {
     await settleFailedRun(host, currentRun, err, new Set());
+    return {};
   }
+}
+
+export async function launchGroupChatTurn(input: {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly userId: string;
+  readonly group: GroupDto;
+  readonly members: readonly BotDto[];
+  readonly prepared: PreparedGroupRelay;
+  readonly content: string;
+  readonly uniqueAttIds: readonly string[];
+  readonly continuationDepth?: number;
+  readonly runDeps: RunTurnDeps;
+  readonly host: GroupRelayHost;
+  readonly onSettled: (
+    sessionId: string,
+    runId: string,
+    continuation?: { readonly depth: number; readonly botId: string },
+  ) => void;
+}): Promise<TrackedRun> {
+  const { firstBot, responders, history } = input.prepared;
+  const userMessageId = randomUUID();
+  const boundAttachments = await bindTurnAttachments(input.host.repository, {
+    runId: input.runId,
+    userId: input.userId,
+    scopeType: 'group',
+    sessionId: input.sessionId,
+    messageId: userMessageId,
+    attachmentIds: input.uniqueAttIds,
+  });
+  const buffer = input.host.runLog.begin(input.sessionId, input.runId);
+  const run = createInitialGroupRun({
+    runId: input.runId,
+    sessionId: input.sessionId,
+    userId: input.userId,
+    group: input.group,
+    members: input.members,
+    firstBot,
+    history,
+    userContent: input.content,
+    userMessageId,
+    continuationDepth: input.continuationDepth,
+    attachments: boundAttachments,
+    buffer,
+  });
+  let continuationBotId: string | undefined;
+  const done = executeGroupRelayRun({
+    group: input.group,
+    members: input.members,
+    responders,
+    initialHistory: history,
+    initialRun: run,
+    runDeps: input.runDeps,
+    host: input.host,
+  })
+    .then((outcome) => {
+      continuationBotId = outcome.continuationBotId;
+    })
+    .catch((err: unknown) => {
+      input.host.logger.error({ err, runId: run.runId }, 'Group chat run crashed');
+    })
+    .finally(() =>
+      input.onSettled(
+        input.sessionId,
+        run.runId,
+        continuationBotId
+          ? { depth: run.continuationDepth ?? 0, botId: continuationBotId }
+          : undefined,
+      ),
+    );
+  return { run, done, groupBaselineCount: history.length };
 }

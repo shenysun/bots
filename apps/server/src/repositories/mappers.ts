@@ -45,6 +45,7 @@ export function toBotDto(
     executionEnabled: row.executionEnabled,
     webSearchEnabled: row.webSearchEnabled,
     targetPreference: parseTargetPreference(row.targetPreference),
+    preferredMachineId: row.preferredMachineId ?? null,
     connectorIds,
     isDefault: row.isDefault,
     createdAt: row.createdAt.toISOString(),
