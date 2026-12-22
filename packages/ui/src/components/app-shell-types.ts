@@ -1,0 +1,61 @@
+import type {
+  ClientState,
+  FetchAttachmentBlobResult,
+  UploadAttachmentOptions,
+} from '@bots/client-core';
+import type {
+  AttachmentDto,
+  ConnectorsOAuthStartParams,
+  ConnectorsOAuthStartResult,
+  ConnectorsTestResult,
+  McpConnectorApprovalMode,
+  McpConnectorTransport,
+} from '@bots/protocol';
+import type { ChatActionError } from './ChatStage.vue';
+import type { InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
+
+export interface AppShellProps {
+  state: ClientState;
+  machineError?: string | null;
+  connectorError?: string | null;
+  memoryError?: string | null;
+  deletingMemoryIds?: Readonly<Record<string, boolean>>;
+  skillError?: string | null;
+  deletingSkillIds?: Readonly<Record<string, boolean>>;
+  testConnector?: (
+    input:
+      | { connectorId: string }
+      | {
+          transport?: McpConnectorTransport;
+          url: string;
+          headers?: Record<string, string>;
+        },
+  ) => Promise<ConnectorsTestResult>;
+  startConnectorOAuth?: (
+    input: ConnectorsOAuthStartParams,
+  ) => Promise<ConnectorsOAuthStartResult>;
+  revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
+  saveInlineConnector?: (payload: InlineConnectorSavePayload) => Promise<boolean>;
+  saveConnectorUpdate?: (payload: {
+    connectorId: string;
+    name?: string;
+    transport?: McpConnectorTransport;
+    url?: string;
+    headers?: Record<string, string>;
+    approvalMode?: McpConnectorApprovalMode;
+    enabled?: boolean;
+  }) => Promise<boolean>;
+  groupError?: string | null;
+  isSavingGroup?: boolean;
+  pendingApprovalIds?: Readonly<Record<string, boolean>>;
+  approvalErrors?: Readonly<Record<string, string | undefined>>;
+  actionErrorBySessionId?: Readonly<Record<string, ChatActionError | undefined>>;
+  uploadAttachment?: (
+    file: Blob,
+    options?: UploadAttachmentOptions,
+  ) => Promise<AttachmentDto>;
+  fetchAttachmentBlob?: (
+    urlOrId: string,
+    options?: { signal?: AbortSignal },
+  ) => Promise<FetchAttachmentBlobResult>;
+}

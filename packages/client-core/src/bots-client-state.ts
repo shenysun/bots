@@ -8,6 +8,7 @@ import {
   type GroupDto,
   type McpConnectorDto,
   type MemoryDto,
+  type SkillDto,
   type UserDto,
 } from '@bots/protocol';
 import type { PlatformBridge } from './platform-bridge.js';
@@ -31,6 +32,7 @@ export interface ClientState extends RunSyncState {
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
   connectors: McpConnectorDto[];
+  skills: SkillDto[];
   userMemories: MemoryDto[];
   botMemoriesByBotId: Record<string, MemoryDto[]>;
   pendingConnectorSetup: ConnectorsSetupRequestedPayload | null;
@@ -71,6 +73,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
   connectors: [],
+  skills: [],
   userMemories: [],
   botMemoriesByBotId: {},
   pendingConnectorSetup: null,
@@ -104,6 +107,14 @@ export function reduceBotDeleted(
   return {
     patch: {
       bots: nextBots,
+      skills: state.skills.map((skill) =>
+        skill.mountedBotIds.includes(botId)
+          ? {
+              ...skill,
+              mountedBotIds: skill.mountedBotIds.filter((id) => id !== botId),
+            }
+          : skill,
+      ),
       selectedSessionId: nextSelectedSessionId,
       messagesBySessionId: omitKeys(state.messagesBySessionId, [botId]),
       activeRunBySessionId: omitKeys(state.activeRunBySessionId, [botId]),
@@ -359,6 +370,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],
     connectors: [],
+    skills: [],
     userMemories: [],
     botMemoriesByBotId: {},
     pendingConnectorSetup: null,

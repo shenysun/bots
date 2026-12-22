@@ -68,6 +68,7 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     authError: null,
     devLoginEnabled: true,
     connectors: [],
+    skills: [],
     userMemories: [],
     botMemoriesByBotId: {},
     pendingConnectorSetup: null,

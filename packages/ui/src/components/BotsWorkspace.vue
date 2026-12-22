@@ -35,6 +35,8 @@ const machineError = ref<string | null>(null);
 const connectorError = ref<string | null>(null);
 const memoryError = ref<string | null>(null);
 const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
+const skillError = ref<string | null>(null);
+const deletingSkillIds = ref<Readonly<Record<string, boolean>>>({});
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -427,6 +429,33 @@ async function handleDeleteMemory(payload: {
     deletingMemoryIds.value = rest;
   }
 }
+
+async function handleRefreshSkills(): Promise<void> {
+  skillError.value = null;
+  try {
+    await props.client.refreshSkills();
+  } catch (err) {
+    skillError.value =
+      err instanceof Error ? err.message : '加载技能失败，请稍后重试';
+  }
+}
+
+async function handleDeleteSkill(skillId: string): Promise<void> {
+  skillError.value = null;
+  deletingSkillIds.value = {
+    ...deletingSkillIds.value,
+    [skillId]: true,
+  };
+  try {
+    await props.client.deleteSkill(skillId);
+  } catch (err) {
+    skillError.value =
+      err instanceof Error ? err.message : '删除技能失败，请重试';
+  } finally {
+    const { [skillId]: _removed, ...rest } = deletingSkillIds.value;
+    deletingSkillIds.value = rest;
+  }
+}
 </script>
 
 <template>
@@ -455,6 +484,8 @@ async function handleDeleteMemory(payload: {
     :connector-error="connectorError"
     :memory-error="memoryError"
     :deleting-memory-ids="deletingMemoryIds"
+    :skill-error="skillError"
+    :deleting-skill-ids="deletingSkillIds"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
@@ -486,6 +517,8 @@ async function handleDeleteMemory(payload: {
     @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
     @refresh-memories="handleRefreshMemories"
     @delete-memory="handleDeleteMemory"
+    @refresh-skills="handleRefreshSkills"
+    @delete-skill="handleDeleteSkill"
     @logout="handleLogout"
   />
 </template>
