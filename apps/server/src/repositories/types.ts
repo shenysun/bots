@@ -24,6 +24,16 @@ import type {
   CreateAttachmentInput,
 } from './attachment-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
+import type {
+  ClaimScheduledRoutineInput,
+  ConsumeAutomaticRunQuotaInput,
+  CreateRoutineInput,
+  RecordRoutineOutcomeInput,
+  RotateRoutineWebhookTokenInput,
+  RoutineRecord,
+  RoutineStore,
+  UpdateRoutinePatch,
+} from './routine-types.js';
 
 export type {
   AttachmentRecord,
@@ -32,11 +42,27 @@ export type {
   AttachmentStore,
   BindAttachmentsInput,
   BotUpdatePatch,
+  ClaimScheduledRoutineInput,
+  ConsumeAutomaticRunQuotaInput,
   CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
+  CreateRoutineInput,
+  RecordRoutineOutcomeInput,
+  RotateRoutineWebhookTokenInput,
+  RoutineRecord,
+  RoutineStore,
+  UpdateRoutinePatch,
 };
 export { toAttachmentDto } from './attachment-types.js';
+export {
+  ActiveRoutineLimitExceededError,
+  AUTO_PAUSE_FAILURE_THRESHOLD,
+  AUTO_RUN_QUOTA_WINDOW_MS,
+  MAX_ACTIVE_ROUTINES_PER_USER,
+  MAX_AUTO_RUNS_PER_HOUR_PER_USER,
+  toRoutineDto,
+} from './routine-types.js';
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
@@ -189,7 +215,10 @@ export interface RemoveBotFromGroupsResult {
   deletedGroupIds: string[];
 }
 
-export interface BotsRepository extends ChatRunStore, AttachmentStore {
+export interface BotsRepository
+  extends ChatRunStore,
+    AttachmentStore,
+    RoutineStore {
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

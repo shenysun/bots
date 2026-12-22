@@ -13,6 +13,7 @@ import {
   DefaultBotProtectedError,
   type BotsRepository,
 } from '../repositories/types.js';
+import { broadcastUserRoutinesIfChanged } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
 import {
   ListConnectorsShape,
@@ -302,6 +303,9 @@ async function handleDeleteBot(
     };
   }
 
+  const previousRoutineCount = (
+    await ctx.repository.listRoutinesByUserId(ctx.userId)
+  ).length;
   try {
     const deleted = await ctx.repository.deleteBot(target.id, ctx.userId);
     if (!deleted) {
@@ -356,6 +360,12 @@ async function handleDeleteBot(
   for (const groupId of deletedGroupIds) {
     ctx.registry.broadcastToUser(ctx.userId, 'groups.deleted', { groupId });
   }
+  await broadcastUserRoutinesIfChanged(
+    ctx.repository,
+    ctx.registry,
+    ctx.userId,
+    previousRoutineCount,
+  );
   return {
     ok: true,
     code: 'BOT_DELETED',

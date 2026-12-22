@@ -1,0 +1,547 @@
+import { randomUUID } from 'node:crypto';
+import {
+  and,
+  asc,
+  count,
+  eq,
+  gte,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+} from 'drizzle-orm';
+import type { MySql2Database } from 'drizzle-orm/mysql2';
+import type {
+  RoutineLastRunStatus,
+  RoutineScheduleKind,
+  RoutineTargetType,
+  RoutineTrigger,
+} from '@bots/protocol';
+import { botsRoutineRuns, botsRoutines, botsUsers } from '../db/schema.js';
+import {
+  ActiveRoutineLimitExceededError,
+  MAX_ACTIVE_ROUTINES_PER_USER,
+  type ClaimScheduledRoutineInput,
+  type ConsumeAutomaticRunQuotaInput,
+  type CreateRoutineInput,
+  type RecordRoutineOutcomeInput,
+  type RotateRoutineWebhookTokenInput,
+  type RoutineRecord,
+  type RoutineStore,
+  type UpdateRoutinePatch,
+} from './routine-types.js';
+
+function parseMentionBotIds(raw: string | null): string[] | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const ids = parsed.filter((v): v is string => typeof v === 'string' && v.length > 0);
+      return ids.length > 0 ? ids : undefined;
+    }
+  } catch {
+    // Ignore corrupted JSON
+  }
+  return undefined;
+}
+
+function serializeMentionBotIds(ids: readonly string[] | undefined): string | null {
+  return ids && ids.length > 0 ? JSON.stringify(ids) : null;
+}
+
+function mapRow(row: typeof botsRoutines.$inferSelect): RoutineRecord {
+  const mentionBotIds = parseMentionBotIds(row.mentionBotIdsJson);
+  const trigger: RoutineTrigger =
+    row.triggerKind === 'webhook'
+      ? {
+          kind: 'webhook',
+          tokenPrefix: row.webhookTokenPrefix ?? 'rtk_',
+        }
+      : {
+          kind: 'schedule',
+          scheduleKind: (row.scheduleKind as RoutineScheduleKind | null) ?? 'cron',
+          ...(row.cronExpression ? { cron: row.cronExpression } : {}),
+          ...(row.runAt ? { runAt: row.runAt.toISOString() } : {}),
+          timezone: row.timezone ?? 'UTC',
+        };
+
+  return {
+    id: row.id,
+    userId: row.userId,
+    name: row.name,
+    prompt: row.prompt,
+    target: {
+      type: row.targetType as RoutineTargetType,
+      id: row.targetId,
+      ...(mentionBotIds ? { mentionBotIds } : {}),
+    },
+    trigger,
+    webhookTokenHash: row.webhookTokenHash ?? null,
+    enabled: row.enabled,
+    nextRunAt: row.nextRunAt ? row.nextRunAt.toISOString() : null,
+    lastRunAt: row.lastRunAt ? row.lastRunAt.toISOString() : null,
+    lastRunStatus: (row.lastRunStatus as RoutineLastRunStatus | null) ?? null,
+    lastError: row.lastError ?? null,
+    consecutiveFailures: row.consecutiveFailures,
+    deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function triggerToColumns(trigger: RoutineTrigger) {
+  if (trigger.kind === 'webhook') {
+    return {
+      triggerKind: 'webhook',
+      scheduleKind: null,
+      cronExpression: null,
+      runAt: null,
+      timezone: null,
+      webhookTokenPrefix: trigger.tokenPrefix,
+    };
+  }
+  return {
+    triggerKind: 'schedule',
+    scheduleKind: trigger.scheduleKind,
+    cronExpression: trigger.cron ?? null,
+    runAt: trigger.runAt ? new Date(trigger.runAt) : null,
+    timezone: trigger.timezone,
+    webhookTokenPrefix: null,
+  };
+}
+
+type DbOrTx = Parameters<Parameters<MySql2Database['transaction']>[0]>[0] | MySql2Database;
+
+export async function cascadeDeleteRoutinesByTargetTx(
+  dbOrTx: DbOrTx,
+  targetType: RoutineTargetType,
+  targetId: string,
+  userId: string,
+  now: Date = new Date(),
+): Promise<number> {
+  const [result] = await dbOrTx
+    .update(botsRoutines)
+    .set({
+      enabled: false,
+      nextRunAt: null,
+      deletedAt: now,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(botsRoutines.userId, userId),
+        eq(botsRoutines.targetType, targetType),
+        eq(botsRoutines.targetId, targetId),
+        isNull(botsRoutines.deletedAt),
+      ),
+    );
+  return result.affectedRows;
+}
+
+export class MysqlRoutineStore implements RoutineStore {
+  constructor(private readonly db: MySql2Database) {}
+
+  async listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(botsRoutines)
+      .where(
+        and(eq(botsRoutines.userId, userId), isNull(botsRoutines.deletedAt)),
+      )
+      .orderBy(asc(botsRoutines.createdAt));
+    return rows.map(mapRow);
+  }
+
+  async findRoutineById(routineId: string): Promise<RoutineRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(botsRoutines)
+      .where(and(eq(botsRoutines.id, routineId), isNull(botsRoutines.deletedAt)))
+      .limit(1);
+    return rows[0] ? mapRow(rows[0]) : null;
+  }
+
+  async findRoutineByIdForUser(
+    routineId: string,
+    userId: string,
+  ): Promise<RoutineRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(botsRoutines)
+      .where(
+        and(
+          eq(botsRoutines.id, routineId),
+          eq(botsRoutines.userId, userId),
+          isNull(botsRoutines.deletedAt),
+        ),
+      )
+      .limit(1);
+    return rows[0] ? mapRow(rows[0]) : null;
+  }
+
+  async countActiveRoutinesByUserId(userId: string): Promise<number> {
+    const rows = await this.db
+      .select({ total: count() })
+      .from(botsRoutines)
+      .where(
+        and(
+          eq(botsRoutines.userId, userId),
+          eq(botsRoutines.enabled, true),
+          isNull(botsRoutines.deletedAt),
+        ),
+      );
+    return Number(rows[0]?.total ?? 0);
+  }
+
+  async createRoutine(input: CreateRoutineInput): Promise<RoutineRecord> {
+    const enabled = input.enabled ?? true;
+    const now = input.now ?? new Date();
+    const id = input.id ?? randomUUID();
+    const trigCols = triggerToColumns(input.trigger);
+
+    return this.db.transaction(
+      async (tx) => {
+        if (enabled) {
+          await tx
+            .select({ id: botsUsers.id })
+            .from(botsUsers)
+            .where(eq(botsUsers.id, input.userId))
+            .for('update')
+            .limit(1);
+          const countRows = await tx
+            .select({ total: count() })
+            .from(botsRoutines)
+            .where(
+              and(
+                eq(botsRoutines.userId, input.userId),
+                eq(botsRoutines.enabled, true),
+                isNull(botsRoutines.deletedAt),
+              ),
+            );
+          if (Number(countRows[0]?.total ?? 0) >= MAX_ACTIVE_ROUTINES_PER_USER) {
+            throw new ActiveRoutineLimitExceededError();
+          }
+        }
+
+        const row: typeof botsRoutines.$inferInsert = {
+          id,
+          userId: input.userId,
+          name: input.name.trim(),
+          prompt: input.prompt,
+          targetType: input.target.type,
+          targetId: input.target.id,
+          mentionBotIdsJson: serializeMentionBotIds(input.target.mentionBotIds),
+          ...trigCols,
+          webhookTokenHash: input.webhookTokenHash ?? null,
+          enabled,
+          nextRunAt: input.nextRunAt,
+          lastRunAt: null,
+          lastRunStatus: null,
+          lastError: null,
+          consecutiveFailures: 0,
+          deletedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        await tx.insert(botsRoutines).values(row);
+        const inserted = await tx
+          .select()
+          .from(botsRoutines)
+          .where(eq(botsRoutines.id, id))
+          .limit(1);
+        return mapRow(inserted[0]!);
+      },
+      { isolationLevel: 'read committed' },
+    );
+  }
+
+  async updateRoutine(
+    routineId: string,
+    userId: string,
+    patch: UpdateRoutinePatch,
+  ): Promise<RoutineRecord | null> {
+    const now = patch.now ?? new Date();
+    return this.db.transaction(
+      async (tx) => {
+        const existingRows = await tx
+          .select()
+          .from(botsRoutines)
+          .where(
+            and(
+              eq(botsRoutines.id, routineId),
+              eq(botsRoutines.userId, userId),
+              isNull(botsRoutines.deletedAt),
+            ),
+          )
+          .for('update')
+          .limit(1);
+        const existing = existingRows[0];
+        if (!existing) {
+          return null;
+        }
+        if (patch.enabled === true && !existing.enabled) {
+          await tx
+            .select({ id: botsUsers.id })
+            .from(botsUsers)
+            .where(eq(botsUsers.id, userId))
+            .for('update')
+            .limit(1);
+          const countRows = await tx
+            .select({ total: count() })
+            .from(botsRoutines)
+            .where(
+              and(
+                eq(botsRoutines.userId, userId),
+                eq(botsRoutines.enabled, true),
+                isNull(botsRoutines.deletedAt),
+              ),
+            );
+          if (Number(countRows[0]?.total ?? 0) >= MAX_ACTIVE_ROUTINES_PER_USER) {
+            throw new ActiveRoutineLimitExceededError();
+          }
+        }
+
+        const nextValues: Partial<typeof botsRoutines.$inferInsert> = {
+          ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+          ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
+          ...(patch.target !== undefined
+            ? {
+                targetType: patch.target.type,
+                targetId: patch.target.id,
+                mentionBotIdsJson: serializeMentionBotIds(
+                  patch.target.mentionBotIds,
+                ),
+              }
+            : {}),
+          ...(patch.trigger !== undefined
+            ? triggerToColumns(patch.trigger)
+            : {}),
+          ...(patch.webhookTokenHash !== undefined
+            ? { webhookTokenHash: patch.webhookTokenHash }
+            : {}),
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.nextRunAt !== undefined
+            ? { nextRunAt: patch.nextRunAt }
+            : {}),
+          ...(patch.consecutiveFailures !== undefined
+            ? { consecutiveFailures: patch.consecutiveFailures }
+            : {}),
+          ...(patch.lastError !== undefined
+            ? { lastError: patch.lastError }
+            : {}),
+          updatedAt: now,
+        };
+        await tx
+          .update(botsRoutines)
+          .set(nextValues)
+          .where(eq(botsRoutines.id, routineId));
+        const refreshed = await tx
+          .select()
+          .from(botsRoutines)
+          .where(eq(botsRoutines.id, routineId))
+          .limit(1);
+        return refreshed[0] ? mapRow(refreshed[0]) : null;
+      },
+      { isolationLevel: 'read committed' },
+    );
+  }
+
+  async rotateRoutineWebhookToken(
+    routineId: string,
+    userId: string,
+    input: RotateRoutineWebhookTokenInput,
+  ): Promise<RoutineRecord | null> {
+    const now = input.now ?? new Date();
+    const [result] = await this.db
+      .update(botsRoutines)
+      .set({
+        webhookTokenHash: input.tokenHash,
+        webhookTokenPrefix: input.tokenPrefix,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(botsRoutines.id, routineId),
+          eq(botsRoutines.userId, userId),
+          eq(botsRoutines.triggerKind, 'webhook'),
+          isNull(botsRoutines.deletedAt),
+        ),
+      );
+    if (result.affectedRows !== 1) {
+      return null;
+    }
+    return this.findRoutineByIdForUser(routineId, userId);
+  }
+
+  async deleteRoutine(
+    routineId: string,
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    const [result] = await this.db
+      .update(botsRoutines)
+      .set({
+        enabled: false,
+        nextRunAt: null,
+        deletedAt: now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(botsRoutines.id, routineId),
+          eq(botsRoutines.userId, userId),
+          isNull(botsRoutines.deletedAt),
+        ),
+      );
+    return result.affectedRows === 1;
+  }
+
+  async cascadeDeleteRoutinesByTarget(
+    targetType: RoutineTargetType,
+    targetId: string,
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<number> {
+    return cascadeDeleteRoutinesByTargetTx(
+      this.db,
+      targetType,
+      targetId,
+      userId,
+      now,
+    );
+  }
+
+  async listDueScheduledRoutines(
+    now: Date,
+    limit = 50,
+  ): Promise<RoutineRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(botsRoutines)
+      .where(
+        and(
+          eq(botsRoutines.enabled, true),
+          eq(botsRoutines.triggerKind, 'schedule'),
+          isNull(botsRoutines.deletedAt),
+          isNotNull(botsRoutines.nextRunAt),
+          lte(botsRoutines.nextRunAt, now),
+        ),
+      )
+      .orderBy(asc(botsRoutines.nextRunAt))
+      .limit(limit);
+    return rows.map(mapRow);
+  }
+
+  async claimScheduledRoutine(
+    input: ClaimScheduledRoutineInput,
+  ): Promise<RoutineRecord | null> {
+    const [updateResult] = await this.db
+      .update(botsRoutines)
+      .set({
+        nextRunAt: input.nextRunAt,
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.lastRunStatus !== undefined
+          ? { lastRunStatus: input.lastRunStatus }
+          : {}),
+        ...(input.lastRunAt !== undefined
+          ? { lastRunAt: input.lastRunAt }
+          : {}),
+        ...(input.lastError !== undefined
+          ? { lastError: input.lastError }
+          : {}),
+        updatedAt: input.now,
+      })
+      .where(
+        and(
+          eq(botsRoutines.id, input.routineId),
+          eq(botsRoutines.enabled, true),
+          eq(botsRoutines.triggerKind, 'schedule'),
+          isNull(botsRoutines.deletedAt),
+          eq(botsRoutines.nextRunAt, input.expectedNextRunAt),
+          lte(botsRoutines.nextRunAt, input.now),
+        ),
+      );
+
+    if (updateResult.affectedRows !== 1) {
+      return null;
+    }
+    return this.findRoutineById(input.routineId);
+  }
+
+  async recordRoutineRunOutcome(
+    routineId: string,
+    input: RecordRoutineOutcomeInput,
+  ): Promise<RoutineRecord | null> {
+    const now = input.now ?? new Date();
+    const [updateResult] = await this.db
+      .update(botsRoutines)
+      .set({
+        lastRunStatus: input.lastRunStatus,
+        lastRunAt: input.lastRunAt,
+        lastError: input.lastError,
+        ...(input.consecutiveFailures !== undefined
+          ? { consecutiveFailures: input.consecutiveFailures }
+          : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.nextRunAt !== undefined
+          ? { nextRunAt: input.nextRunAt }
+          : {}),
+        updatedAt: now,
+      })
+      .where(and(eq(botsRoutines.id, routineId), isNull(botsRoutines.deletedAt)));
+    if (updateResult.affectedRows !== 1) {
+      return null;
+    }
+    return this.findRoutineById(routineId);
+  }
+
+  async tryConsumeAutomaticRunQuota(
+    input: ConsumeAutomaticRunQuotaInput,
+  ): Promise<boolean> {
+    const cutoff = new Date(input.now.getTime() - input.windowMs);
+    return this.db.transaction(
+      async (tx) => {
+        await tx
+          .select({ id: botsUsers.id })
+          .from(botsUsers)
+          .where(eq(botsUsers.id, input.userId))
+          .for('update')
+          .limit(1);
+
+        await tx
+          .delete(botsRoutineRuns)
+          .where(
+            and(
+              eq(botsRoutineRuns.userId, input.userId),
+              lt(botsRoutineRuns.triggeredAt, cutoff),
+            ),
+          );
+
+        const countRows = await tx
+          .select({ total: count() })
+          .from(botsRoutineRuns)
+          .where(
+            and(
+              eq(botsRoutineRuns.userId, input.userId),
+              gte(botsRoutineRuns.triggeredAt, cutoff),
+            ),
+          );
+        if (Number(countRows[0]?.total ?? 0) >= input.maxRuns) {
+          return false;
+        }
+
+        await tx.insert(botsRoutineRuns).values({
+          id: randomUUID(),
+          routineId: input.routineId,
+          userId: input.userId,
+          triggerKind: input.triggerKind,
+          triggeredAt: input.now,
+        });
+        return true;
+      },
+      { isolationLevel: 'read committed' },
+    );
+  }
+}

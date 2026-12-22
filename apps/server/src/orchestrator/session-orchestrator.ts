@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto, WsMethodMap } from '@bots/protocol';
+import type {
+  ChatMessageDto,
+  RoutineTriggerMeta,
+  WsMethodMap,
+} from '@bots/protocol';
 import {
   toAttachmentDto,
   type AttachmentRecord,
 } from '../repositories/attachment-types.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
+import { wrapPromptWithRoutineMeta } from '../routines/routine-prompt.js';
 import {
   createInitialGroupRun,
   executeGroupRelayRun,
@@ -57,10 +62,19 @@ export { InvalidAttachmentError, SessionBusyError, SessionNotFoundError };
 export type { SessionOrchestratorOptions };
 
 type ChatSendParams = WsMethodMap['chat.send']['params'];
-type ChatSendInput = ChatSendParams & { readonly userId: string };
+type ChatSendInput = ChatSendParams & {
+  readonly userId: string;
+  readonly routineMeta?: RoutineTriggerMeta;
+};
 type ChatSendResult = WsMethodMap['chat.send']['result'];
 type ChatStopResult = WsMethodMap['chat.stop']['result'];
 type ChatSubscribeParams = WsMethodMap['chat.subscribe']['params'];
+
+export interface StartedRoutineTurn {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly done: Promise<void>;
+}
 
 /** Run events kept in memory for subscribers that reconnect mid-stream. */
 const RUN_BUFFER_CAPACITY = 10_000;
@@ -205,18 +219,22 @@ export class SessionOrchestrator {
     });
 
     this.launchRun({
-      runId: claimed.runId,
-      sessionId,
-      userId,
-      botId: scope.bot.id,
-      bot: scope.bot,
-      systemPrompt: buildBotSystemPrompt(scope.bot),
-      prompt: input.content,
-      userMessageId,
+      runId: claimed.runId, sessionId, userId, botId: scope.bot.id, bot: scope.bot,
+      systemPrompt: buildBotSystemPrompt(scope.bot), prompt: input.content,
+      userMessageId, routineMeta: input.routineMeta,
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
       sdkSessionId: scope.botRecord.sdkSessionId,
     });
     return claimed;
+  }
+
+  /** Starts a Routine-triggered turn and returns its settlement promise. */
+  async startRoutineTurn(input: ChatSendInput): Promise<StartedRoutineTurn> {
+    const result = await this.startChatTurn(input);
+    const tracked = this.activeRuns.get(result.sessionId);
+    const done =
+      tracked?.run.runId === result.runId ? tracked.done : Promise.resolve();
+    return { runId: result.runId, sessionId: result.sessionId, done };
   }
 
   private async startGroupChatTurn(
@@ -263,7 +281,8 @@ export class SessionOrchestrator {
       runId: claimed.runId, sessionId, userId,
       group: scope.group, members: scope.members, firstBot: prepared.firstBot,
       history: prepared.history, userContent: input.content,
-      userMessageId, attachments: boundAttachments, buffer,
+      userMessageId, attachments: boundAttachments,
+      routineMeta: input.routineMeta, buffer,
     });
     const done = executeGroupRelayRun({
       group: scope.group,
@@ -286,82 +305,46 @@ export class SessionOrchestrator {
   }
 
   private async claimRun(
-    sessionId: string,
-    botId: string,
-    userId: string,
-    clientMessageId?: string,
+    sessionId: string, botId: string, userId: string, clientMessageId?: string,
   ): Promise<ChatSendResult> {
     const runId = randomUUID();
     const claim = await this.deps.repository.claimChatRun({
-      runId,
-      sessionId,
-      botId,
-      userId,
+      runId, sessionId, botId, userId,
       clientMessageId: clientMessageId ?? null,
-      ownerInstanceId: this.instanceId,
-      now: new Date(),
+      ownerInstanceId: this.instanceId, now: new Date(),
     });
-    if (claim.outcome === 'not_found') {
-      throw new SessionNotFoundError(sessionId);
-    }
-    if (claim.outcome === 'duplicate') {
-      return { runId: claim.run.id, sessionId, deduplicated: true };
-    }
-    if (claim.outcome === 'busy') {
-      throw new SessionBusyError(sessionId, claim.run.id);
-    }
+    if (claim.outcome === 'not_found') throw new SessionNotFoundError(sessionId);
+    if (claim.outcome === 'duplicate') return { runId: claim.run.id, sessionId, deduplicated: true };
+    if (claim.outcome === 'busy') throw new SessionBusyError(sessionId, claim.run.id);
     return { runId, sessionId };
   }
 
   /** Stops the Session's active run and resolves once its outcome is settled. */
-  async stopChatRun(input: {
-    userId: string;
-    sessionId: string;
-    runId?: string;
-  }): Promise<ChatStopResult> {
+  async stopChatRun(input: { userId: string; sessionId: string; runId?: string }): Promise<ChatStopResult> {
     const { sessionId, userId } = input;
-    const scope = await this.resolveScope(sessionId, userId);
-    if (!scope) {
-      throw new SessionNotFoundError(sessionId);
-    }
-
+    if (!(await this.resolveScope(sessionId, userId))) throw new SessionNotFoundError(sessionId);
     const tracked = this.activeRuns.get(sessionId);
-    if (
-      !tracked ||
-      (input.runId !== undefined && input.runId !== tracked.run.runId)
-    ) {
+    if (!tracked || (input.runId !== undefined && input.runId !== tracked.run.runId)) {
       return { sessionId, runId: null, stopped: false };
     }
-    const { run, done } = tracked;
-    run.controller.abort();
-    await done;
+    tracked.run.controller.abort();
+    await tracked.done;
     const latest = this.runLog.get(sessionId)?.latest;
     return {
       sessionId,
-      runId: run.runId,
-      stopped: latest?.runId === run.runId && latest.status === 'cancelled',
+      runId: tracked.run.runId,
+      stopped: latest?.runId === tracked.run.runId && latest.status === 'cancelled',
     };
   }
 
-  /**
-   * Attaches a connection to a Session's run stream; see
-   * `deliverRunSubscription`.
-   */
+  /** Attaches a connection to a Session's run stream; see `deliverRunSubscription`. */
   async subscribeSession(
     params: ChatSubscribeParams & { readonly userId: string },
     deliver: RunDelivery,
   ): Promise<void> {
     const { sessionId } = params;
-    const scope = await this.resolveScope(sessionId, params.userId);
-    if (!scope) {
-      throw new SessionNotFoundError(sessionId);
-    }
-    await deliverRunSubscription(
-      this.runSource,
-      sessionId,
-      { runId: params.runId, afterSeq: params.afterSeq },
-      deliver,
-    );
+    if (!(await this.resolveScope(sessionId, params.userId))) throw new SessionNotFoundError(sessionId);
+    await deliverRunSubscription(this.runSource, sessionId, { runId: params.runId, afterSeq: params.afterSeq }, deliver);
   }
 
   /** Drops the Session's lease, stopping a run that is still going first. */
@@ -375,33 +358,32 @@ export class SessionOrchestrator {
     await this.leases.drop(sessionId);
   }
 
-  async releaseLeasesForBot(botId: string): Promise<void> {
-    await this.leases.dropByBotId(botId);
-  }
+  async releaseLeasesForBot(botId: string): Promise<void> { await this.leases.dropByBotId(botId); }
 
   async dispose(): Promise<void> {
     this.sweeper.stop();
     const tracked = [...this.activeRuns.values()];
-    for (const { run } of tracked) {
-      run.controller.abort();
-    }
+    for (const { run } of tracked) run.controller.abort();
     await Promise.allSettled(tracked.map(({ done }) => done));
     await this.leases.dropAll();
   }
 
   private launchRun(seed: RunSeed): void {
     const buffer = this.runLog.begin(seed.sessionId, seed.runId);
-    const { userMessageId, ...rest } = seed;
+    const { userMessageId, routineMeta, ...rest } = seed;
     const attachmentDtos = seed.attachments?.map(toAttachmentDto);
+    const modelPrompt = routineMeta
+      ? wrapPromptWithRoutineMeta(seed.prompt, routineMeta)
+      : seed.prompt;
     const run: ActiveRun = {
       ...rest,
+      prompt: modelPrompt,
       userMessage: {
         id: userMessageId ?? randomUUID(),
         role: 'user',
         content: seed.prompt,
-        ...(attachmentDtos && attachmentDtos.length > 0
-          ? { attachments: attachmentDtos }
-          : {}),
+        ...(attachmentDtos && attachmentDtos.length > 0 ? { attachments: attachmentDtos } : {}),
+        ...(routineMeta ? { routineMeta } : {}),
         createdAt: new Date().toISOString(),
       },
       controller: new AbortController(),

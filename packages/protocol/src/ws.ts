@@ -40,8 +40,10 @@ import type {
   ConnectorsUpdateResultSchema,
 } from './connectors-ws.js';
 import { ProtocolErrorSchema } from './errors.js';
+import type { RoutinesWsEventMap, RoutinesWsMethodMap } from './routines.js';
 
 export * from './connectors-ws.js';
+export * from './routines.js';
 
 export const WsReqFrameSchema = z.object({
   type: z.literal('req'),
@@ -154,6 +156,7 @@ export const ChatSendParamsSchema = z
     clientMessageId: z.string().trim().min(1).max(128).optional(),
     mentionBotIds: z.array(z.string().trim().min(1)).max(20).optional(),
     mentionAll: z.boolean().optional(),
+    clientTimezone: z.string().trim().min(1).max(100).optional(),
   })
   .refine(
     (val) =>
@@ -447,7 +450,7 @@ export const ChatRunCancelledPayloadSchema = z.object({
   message: ChatMessageDtoSchema,
 });
 
-export interface WsMethodMap {
+export interface WsMethodMap extends RoutinesWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;
@@ -552,7 +555,7 @@ export interface WsMethodMap {
 
 export type WsMethodName = keyof WsMethodMap;
 
-export interface WsEventMap {
+export interface WsEventMap extends RoutinesWsEventMap {
   'connection.ready': z.infer<typeof ConnectionReadyPayloadSchema>;
   'execution.target.updated': z.infer<typeof ExecutionTargetUpdatedPayloadSchema>;
   'bots.created': z.infer<typeof BotsCreatedPayloadSchema>;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RoutineTriggerMetaSchema } from './routines.js';
 
 export const UserDtoSchema = z.object({
   id: z.string().min(1),
@@ -257,6 +258,7 @@ export const ChatMessageDtoSchema = z.object({
   thinking: z.string().optional(),
   toolCalls: z.array(ToolCallProjectionSchema).optional(),
   attachments: z.array(AttachmentDtoSchema).optional(),
+  routineMeta: RoutineTriggerMetaSchema.optional(),
   createdAt: z.string(),
 });
 

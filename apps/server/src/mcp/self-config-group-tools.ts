@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import { InvalidGroupMembersError } from '../repositories/types.js';
+import { broadcastUserRoutinesIfChanged } from '../routines/routine-broadcast.js';
 import type {
   SelfConfigToolContext,
   SelfConfigToolResult,
@@ -180,6 +181,9 @@ export async function handleDeleteGroup(
       message: `Group not found: ${parsed.data.groupId}`,
     };
   }
+  const previousRoutineCount = (
+    await ctx.repository.listRoutinesByUserId(ctx.userId)
+  ).length;
   const deleted = await ctx.repository.deleteGroup(existing.id, ctx.userId);
   if (!deleted) {
     return {
@@ -199,6 +203,12 @@ export async function handleDeleteGroup(
   ctx.registry.broadcastToUser(ctx.userId, 'groups.deleted', {
     groupId: existing.id,
   });
+  await broadcastUserRoutinesIfChanged(
+    ctx.repository,
+    ctx.registry,
+    ctx.userId,
+    previousRoutineCount,
+  );
   return {
     ok: true,
     code: 'GROUP_DELETED',
