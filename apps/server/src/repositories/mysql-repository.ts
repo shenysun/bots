@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, isNull } from 'drizzle-orm';
 import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import mysql from 'mysql2/promise';
-import type { BotDto, GroupDto, McpConnectorDto } from '@bots/protocol';
+import type {
+  ArtifactDetailDto,
+  ArtifactSummaryDto,
+  BotDto,
+  GroupDto,
+  McpConnectorDto,
+} from '@bots/protocol';
 import { botsAuthSessions, botsBots, botsUsers } from '../db/schema.js';
 import { MySqlChatRunStore } from './chat-runs-store.js';
 import type {
@@ -19,6 +25,7 @@ import {
   DEFAULT_PRIME_BOT_CONFIG,
 } from './bot-defaults.js';
 import { toBotDto, toBotRecord, toUserRecord } from './mappers.js';
+import { MysqlArtifactStore } from './mysql-artifacts.js';
 import { MysqlAttachmentStore } from './mysql-attachments.js';
 import { MysqlConnectorStore } from './mysql-connectors.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
@@ -36,6 +43,7 @@ import {
   type BotUpdatePatch,
   type CloudSandboxRecord,
   type CloudSandboxStatus,
+  type CreateArtifactInput,
   type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
@@ -44,10 +52,13 @@ import {
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type DesktopHostRecord,
+  type GetArtifactResult,
   type GroupUpdatePatch,
+  type ListArtifactsOptions,
   type McpConnectorRecord,
   type RemoveBotFromGroupsResult,
   type TranscriptEntryInsert,
+  type UpdateArtifactInput,
   type UpdateMcpConnectorPatch,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
@@ -62,6 +73,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly desktopHosts: MySqlDesktopHostHelpers;
   private readonly connectors: MysqlConnectorStore;
   private readonly attachments: MysqlAttachmentStore;
+  private readonly artifacts: MysqlArtifactStore;
   private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
 
@@ -73,6 +85,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.desktopHosts = new MySqlDesktopHostHelpers(this.db);
     this.connectors = new MysqlConnectorStore(this.db);
     this.attachments = new MysqlAttachmentStore(this.db);
+    this.artifacts = new MysqlArtifactStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
@@ -476,4 +489,11 @@ export class MySqlBotsRepository implements BotsRepository {
   listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> { return this.attachments.listAttachmentsByScope(scopeType, scopeId); }
   listExpiredPendingAttachments(olderThan: Date, limit?: number): Promise<AttachmentRecord[]> { return this.attachments.listExpiredPendingAttachments(olderThan, limit); }
   deleteAttachmentsByIds(ids: readonly string[]): Promise<number> { return this.attachments.deleteAttachmentsByIds(ids); }
+
+  createArtifact(input: CreateArtifactInput): Promise<ArtifactDetailDto> { return this.artifacts.createArtifact(input); }
+  updateArtifact(input: UpdateArtifactInput): Promise<ArtifactDetailDto | null> { return this.artifacts.updateArtifact(input); }
+  listArtifactsByUserId(userId: string, options?: ListArtifactsOptions): Promise<ArtifactSummaryDto[]> { return this.artifacts.listArtifactsByUserId(userId, options); }
+  getArtifactForUser(userId: string, artifactId: string, version?: number): Promise<GetArtifactResult> { return this.artifacts.getArtifactForUser(userId, artifactId, version); }
+  setArtifactPinned(userId: string, artifactId: string, pinned: boolean): Promise<ArtifactSummaryDto | null> { return this.artifacts.setArtifactPinned(userId, artifactId, pinned); }
+  deleteArtifactForUser(userId: string, artifactId: string): Promise<boolean> { return this.artifacts.deleteArtifactForUser(userId, artifactId); }
 }

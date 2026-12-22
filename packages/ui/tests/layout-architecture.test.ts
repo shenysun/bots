@@ -80,6 +80,9 @@ function createFixtureState(options?: {
     connectors: [],
     userMemories: [],
     botMemoriesByBotId: {},
+    artifacts: [],
+    artifactRevisionsByKey: {},
+    lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,
     cloudSandboxStatus: {

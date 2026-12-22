@@ -12,6 +12,18 @@ import {
   UserDtoSchema,
 } from './domain.js';
 import type {
+  ArtifactsDeleteParamsSchema,
+  ArtifactsDeleteResultSchema,
+  ArtifactsDeletedPayloadSchema,
+  ArtifactsGetParamsSchema,
+  ArtifactsGetResultSchema,
+  ArtifactsListParamsSchema,
+  ArtifactsListResultSchema,
+  ArtifactsPinParamsSchema,
+  ArtifactsPinResultSchema,
+  ArtifactsUpdatedPayloadSchema,
+} from './artifacts.js';
+import type {
   MemoriesDeleteParamsSchema,
   MemoriesDeleteResultSchema,
   MemoriesListParamsSchema,
@@ -462,6 +474,22 @@ export interface WsMethodMap {
     params: z.infer<typeof MemoriesDeleteParamsSchema>;
     result: z.infer<typeof MemoriesDeleteResultSchema>;
   };
+  'artifacts.list': {
+    params: z.infer<typeof ArtifactsListParamsSchema>;
+    result: z.infer<typeof ArtifactsListResultSchema>;
+  };
+  'artifacts.get': {
+    params: z.infer<typeof ArtifactsGetParamsSchema>;
+    result: z.infer<typeof ArtifactsGetResultSchema>;
+  };
+  'artifacts.pin': {
+    params: z.infer<typeof ArtifactsPinParamsSchema>;
+    result: z.infer<typeof ArtifactsPinResultSchema>;
+  };
+  'artifacts.delete': {
+    params: z.infer<typeof ArtifactsDeleteParamsSchema>;
+    result: z.infer<typeof ArtifactsDeleteResultSchema>;
+  };
   'chat.stop': {
     params: z.infer<typeof ChatStopParamsSchema>;
     result: z.infer<typeof ChatStopResultSchema>;
@@ -500,6 +528,8 @@ export interface WsEventMap {
     typeof ConnectorsSetupRequestedPayloadSchema
   >;
   'memories.updated': z.infer<typeof MemoriesUpdatedPayloadSchema>;
+  'artifacts.updated': z.infer<typeof ArtifactsUpdatedPayloadSchema>;
+  'artifacts.deleted': z.infer<typeof ArtifactsDeletedPayloadSchema>;
   'session.revoked': z.infer<typeof SessionRevokedPayloadSchema>;
   'chat.run.started': z.infer<typeof ChatRunStartedPayloadSchema>;
   'chat.thinking.delta': z.infer<typeof ChatThinkingDeltaPayloadSchema>;

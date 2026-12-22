@@ -85,6 +85,13 @@
       "when": 1797923560500,
       "tag": "0011_bot_preferred_machine_id",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "5",
+      "when": 1797940203598,
+      "tag": "0012_artifacts",
+      "breakpoints": true
     }
   ]
 }
