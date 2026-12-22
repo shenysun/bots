@@ -3,6 +3,7 @@ import {
   buildExternalMcpRuntimeConfig,
   createExternalMcpCanUseTool,
 } from '../src/connectors/can-use-tool.js';
+import { createConnectorToolHintResolver } from '../src/connectors/probe.js';
 import {
   decryptConnectorHeaders,
   deriveConnectorEncryptionKey,
@@ -351,5 +352,155 @@ describe('MCP Connector Repository & Runtime Approval Gate', () => {
       botId: defaultBot.id,
       requiresAuth: true,
     });
+  });
+
+  it('honors MCP ToolAnnotations.readOnlyHint in write_only mode before falling back to name prefixes', async () => {
+    const repo = new InMemoryBotsRepository();
+    const { user, defaultBot } = await repo.createUserWithDefaultBot({
+      email: 'hints@bots.local',
+      passwordHash: 'hash',
+      displayName: 'Hints User',
+    });
+    const key = deriveConnectorEncryptionKey('test-secret-at-least-16-chars');
+    const created = await repo.createConnector({
+      userId: user.id,
+      name: 'Notion',
+      slug: 'notion',
+      transport: 'http',
+      url: 'https://mcp.notion.com/mcp',
+      encryptedHeaders: '',
+      headerKeys: [],
+      approvalMode: 'write_only',
+      enabled: true,
+    });
+    const records = await repo.listConnectorRecordsByIds(user.id, [created.id]);
+    const runtime = buildExternalMcpRuntimeConfig(records, key);
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    const requested: Array<{ approvalId: string; toolName: string }> = [];
+
+    const toolReadOnlyHints = new Map<string, ReadonlyMap<string, boolean>>([
+      [
+        'notion',
+        new Map<string, boolean>([
+          ['run_analytics', true],
+          ['get_and_mutate', false],
+        ]),
+      ],
+    ]);
+
+    const canUseTool = createExternalMcpCanUseTool({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      runId: 'run-hints',
+      connectorsBySlug: runtime.connectorsBySlug,
+      approvalCoordinator: coordinator,
+      toolReadOnlyHints,
+      onRequested: (notice) => {
+        requested.push({
+          approvalId: notice.approvalId,
+          toolName: notice.toolName,
+        });
+      },
+      onResolved: () => undefined,
+    });
+
+    const controller = new AbortController();
+    const opts = {
+      signal: controller.signal,
+      toolUseID: 'tu-hints',
+      requestId: 'req-hints',
+      mcpServer: { name: 'notion', source: 'user' },
+    };
+
+    // 1. readOnlyHint: true bypasses approval even without a read-only prefix
+    const hintTrueRes = await canUseTool('mcp__notion__run_analytics', {}, opts);
+    expect(hintTrueRes?.behavior).toBe('allow');
+    expect(requested).toHaveLength(0);
+
+    // 2. readOnlyHint: false requires approval even with a read-only prefix (get_*)
+    const hintFalsePromise = canUseTool('mcp__notion__get_and_mutate', {}, opts);
+    await Promise.resolve();
+    expect(requested).toHaveLength(1);
+    expect(requested[0]!.toolName).toBe('get_and_mutate');
+    coordinator.resolveApproval({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      runId: 'run-hints',
+      approvalId: requested[0]!.approvalId,
+      decision: 'allow_once',
+    });
+    const hintFalseRes = await hintFalsePromise;
+    expect(hintFalseRes?.behavior).toBe('allow');
+
+    // 3. Absent readOnlyHint falls back to name-prefix list
+    const fallbackReadRes = await canUseTool('mcp__notion__list_pages', {}, opts);
+    expect(fallbackReadRes?.behavior).toBe('allow');
+    expect(requested).toHaveLength(1);
+
+    const fallbackWritePromise = canUseTool('mcp__notion__create_page', {}, opts);
+    await Promise.resolve();
+    expect(requested).toHaveLength(2);
+    coordinator.resolveApproval({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      runId: 'run-hints',
+      approvalId: requested[1]!.approvalId,
+      decision: 'deny',
+    });
+    const fallbackWriteRes = await fallbackWritePromise;
+    expect(fallbackWriteRes?.behavior).toBe('deny');
+
+    // 4. Lazy hint resolver probes once per connector version and caches ToolAnnotations.readOnlyHint
+    let probeCalls = 0;
+    const resolver = createConnectorToolHintResolver(
+      runtime.servers,
+      async () => {
+        probeCalls += 1;
+        return {
+          ok: true,
+          latencyMs: 5,
+          tools: [
+            { name: 'custom_reader', readOnlyHint: true },
+            { name: 'get_destructive', readOnlyHint: false },
+            { name: 'list_unannotated' },
+          ],
+        };
+      },
+    );
+    const lazyCanUseTool = createExternalMcpCanUseTool({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      runId: 'run-lazy',
+      connectorsBySlug: runtime.connectorsBySlug,
+      approvalCoordinator: coordinator,
+      resolveToolReadOnlyHint: resolver,
+      onRequested: (notice) => {
+        requested.push({
+          approvalId: notice.approvalId,
+          toolName: notice.toolName,
+        });
+      },
+      onResolved: () => undefined,
+    });
+
+    expect((await lazyCanUseTool('mcp__notion__custom_reader', {}, opts))?.behavior).toBe('allow');
+    expect((await lazyCanUseTool('mcp__notion__list_unannotated', {}, opts))?.behavior).toBe('allow');
+    expect(probeCalls).toBe(1);
+
+    const destructivePromise = lazyCanUseTool('mcp__notion__get_destructive', {}, opts);
+    await Promise.resolve();
+    expect(requested).toHaveLength(3);
+    expect(requested[2]!.toolName).toBe('get_destructive');
+    coordinator.resolveApproval({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      runId: 'run-lazy',
+      approvalId: requested[2]!.approvalId,
+      decision: 'deny',
+    });
+    expect((await destructivePromise)?.behavior).toBe('deny');
+    expect(probeCalls).toBe(1);
+
+    coordinator.dispose();
   });
 });

@@ -17,7 +17,10 @@ import {
   ConnectorOAuthError,
   type ConnectorOAuthService,
 } from '../connectors/oauth-service.js';
-import { probeMcpConnector } from '../connectors/probe.js';
+import {
+  probeMcpConnector,
+  recordConnectorToolHints,
+} from '../connectors/probe.js';
 import {
   ConnectorValidationError,
   deriveConnectorSlug,
@@ -316,6 +319,9 @@ export async function handleConnectorsTest(
       url: record.url,
       headers,
     });
+    if (result.ok) {
+      recordConnectorToolHints(record, result.tools);
+    }
     ctx.reply.ok(result);
     return;
   }

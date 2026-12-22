@@ -10,6 +10,7 @@ import {
   resolveExternalMcpRuntimeConfig,
 } from '../connectors/can-use-tool.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
+import { createConnectorToolHintResolver } from '../connectors/probe.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
@@ -449,6 +450,7 @@ async function resolveExternalMcpSetup(
     runId: run.runId,
     connectorsBySlug: runtime.connectorsBySlug,
     approvalCoordinator: deps.approvalCoordinator,
+    resolveToolReadOnlyHint: createConnectorToolHintResolver(runtime.servers),
     onRequested: (notice) => {
       const toolCallId = findMatchingToolCallId(
         sink.getToolCalls(),
@@ -466,6 +468,16 @@ async function resolveExternalMcpSetup(
         toolName: notice.toolName,
         summary: notice.summary,
         input: notice.input,
+        expiresAt: notice.expiresAt,
+      });
+      deps.machineRegistry?.broadcastToUser(run.userId, {
+        type: 'machine.approval.requested',
+        approvalId: notice.approvalId,
+        sessionId: run.sessionId,
+        runId: run.runId,
+        toolName: notice.toolName,
+        category: notice.category,
+        summary: notice.summary,
         expiresAt: notice.expiresAt,
       });
     },

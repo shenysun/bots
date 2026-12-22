@@ -8,6 +8,10 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const DEFAULT_PROBE_TIMEOUT_MS = 8_000;
+const LAZY_HINT_PROBE_TIMEOUT_MS = 3_000;
+const HINT_CACHE_TTL_MS = 10 * 60 * 1_000;
+const HINT_CACHE_ERROR_TTL_MS = 60 * 1_000;
+const MAX_HINT_CACHE_ENTRIES = 500;
 const MAX_REPORTED_TOOLS = 100;
 
 export interface ProbeMcpConnectorInput {
@@ -65,6 +69,9 @@ export async function probeMcpConnector(
         return result.tools.slice(0, MAX_REPORTED_TOOLS).map((tool) => ({
           name: tool.name,
           ...(tool.description ? { description: tool.description } : {}),
+          ...(typeof tool.annotations?.readOnlyHint === 'boolean'
+            ? { readOnlyHint: tool.annotations.readOnlyHint }
+            : {}),
         }));
       })(),
       timeoutPromise,
@@ -87,4 +94,112 @@ export async function probeMcpConnector(
     }
     await client.close().catch(() => undefined);
   }
+}
+
+interface CachedToolHints {
+  readonly hints: ReadonlyMap<string, boolean>;
+  readonly expiresAt: number;
+}
+
+const sharedToolHintsCache = new Map<string, CachedToolHints>();
+const sharedInFlightProbes = new Map<string, Promise<ReadonlyMap<string, boolean>>>();
+
+function hintCacheKey(connector: { readonly id: string; readonly updatedAt: string }): string {
+  return `${connector.id}:${connector.updatedAt}`;
+}
+
+function extractHintsMap(tools: readonly McpDiscoveredTool[]): ReadonlyMap<string, boolean> {
+  const hints = new Map<string, boolean>();
+  for (const tool of tools) {
+    if (typeof tool.readOnlyHint === 'boolean') {
+      hints.set(tool.name, tool.readOnlyHint);
+    }
+  }
+  return hints;
+}
+
+function storeHintsInCache(
+  key: string,
+  hints: ReadonlyMap<string, boolean>,
+  ttlMs: number,
+  nowMs: number,
+): void {
+  sharedToolHintsCache.delete(key);
+  sharedToolHintsCache.set(key, { hints, expiresAt: nowMs + ttlMs });
+  if (sharedToolHintsCache.size > MAX_HINT_CACHE_ENTRIES) {
+    const oldest = sharedToolHintsCache.keys().next().value;
+    if (oldest !== undefined) {
+      sharedToolHintsCache.delete(oldest);
+    }
+  }
+}
+
+export function recordConnectorToolHints(
+  connector: { readonly id: string; readonly updatedAt: string },
+  tools: readonly McpDiscoveredTool[],
+  now = Date.now,
+): void {
+  storeHintsInCache(
+    hintCacheKey(connector),
+    extractHintsMap(tools),
+    HINT_CACHE_TTL_MS,
+    now(),
+  );
+}
+
+export function createConnectorToolHintResolver(
+  servers: Readonly<Record<string, { readonly headers?: Readonly<Record<string, string>> }>>,
+  probeFn: (input: ProbeMcpConnectorInput) => Promise<ConnectorsTestResult> = probeMcpConnector,
+  now = Date.now,
+): (
+  connector: {
+    readonly id: string;
+    readonly slug: string;
+    readonly transport: McpConnectorTransport;
+    readonly url: string;
+    readonly updatedAt: string;
+  },
+  bareToolName: string,
+) => Promise<boolean | undefined> {
+  return async (connector, bareToolName) => {
+    const key = hintCacheKey(connector);
+    const currentNow = now();
+    const cached = sharedToolHintsCache.get(key);
+    if (cached && cached.expiresAt > currentNow) {
+      return cached.hints.get(bareToolName);
+    }
+    let pending = sharedInFlightProbes.get(key);
+    if (!pending) {
+      const headers = servers[connector.slug]?.headers;
+      pending = probeFn({
+        transport: connector.transport,
+        url: connector.url,
+        ...(headers ? { headers } : {}),
+        timeoutMs: LAZY_HINT_PROBE_TIMEOUT_MS,
+      })
+        .then((res) => {
+          const hints = res.ok ? extractHintsMap(res.tools) : new Map<string, boolean>();
+          storeHintsInCache(
+            key,
+            hints,
+            res.ok ? HINT_CACHE_TTL_MS : HINT_CACHE_ERROR_TTL_MS,
+            now(),
+          );
+          return hints;
+        })
+        .catch(() => {
+          const empty = new Map<string, boolean>();
+          storeHintsInCache(key, empty, HINT_CACHE_ERROR_TTL_MS, now());
+          return empty;
+        })
+        .finally(() => {
+          if (sharedInFlightProbes.get(key) === pending) {
+            sharedInFlightProbes.delete(key);
+          }
+        });
+      sharedInFlightProbes.set(key, pending);
+    }
+    const hints = await pending;
+    return hints.get(bareToolName);
+  };
 }
