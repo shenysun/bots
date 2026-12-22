@@ -1,6 +1,9 @@
 export { default as BotsWorkspace } from './components/BotsWorkspace.vue';
 export { default as AuthView } from './components/AuthView.vue';
 export { default as AppShell } from './components/AppShell.vue';
+export { default as ArtifactInlineCard } from './components/ArtifactInlineCard.vue';
+export { default as ArtifactPreviewPanel } from './components/ArtifactPreviewPanel.vue';
+export type { ArtifactUnavailableState } from './components/ArtifactPreviewPanel.vue';
 export { default as BotAvatar } from './components/BotAvatar.vue';
 export { default as GroupAvatar } from './components/GroupAvatar.vue';
 export { default as GroupModal } from './components/GroupModal.vue';
