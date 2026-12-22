@@ -151,6 +151,7 @@ describe('MCP Connectors UI Seam', () => {
           webSearchEnabled: true,
           targetPreference: 'auto',
           connectorIds: ['conn-1'],
+          skillIds: [],
           isDefault: true,
           createdAt: '2026-12-09T00:00:00.000Z',
           updatedAt: '2026-12-09T00:00:00.000Z',

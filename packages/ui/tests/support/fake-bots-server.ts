@@ -70,6 +70,7 @@ export class FakeBotsServer {
     executionEnabled: false,
     webSearchEnabled: false,
     targetPreference: 'auto',
+    skillIds: [],
     isDefault: true,
     createdAt: NOW,
     updatedAt: NOW,

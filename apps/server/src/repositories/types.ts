@@ -24,6 +24,12 @@ import type {
   CreateAttachmentInput,
 } from './attachment-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
+import type {
+  CreateSkillInput,
+  DeleteSkillResult,
+  SkillStore,
+  UpdateSkillPatch,
+} from './skill-types.js';
 
 export type {
   AttachmentRecord,
@@ -35,8 +41,17 @@ export type {
   CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
+  CreateSkillInput,
+  DeleteSkillResult,
+  SkillStore,
+  UpdateSkillPatch,
 };
 export { toAttachmentDto } from './attachment-types.js';
+export {
+  DuplicateSkillSlugError,
+  SkillLimitExceededError,
+  SkillValidationError,
+} from './skill-types.js';
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
@@ -189,7 +204,10 @@ export interface RemoveBotFromGroupsResult {
   deletedGroupIds: string[];
 }
 
-export interface BotsRepository extends ChatRunStore, AttachmentStore {
+export interface BotsRepository
+  extends ChatRunStore,
+    AttachmentStore,
+    SkillStore {
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

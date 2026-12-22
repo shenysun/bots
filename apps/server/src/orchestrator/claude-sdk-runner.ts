@@ -68,6 +68,7 @@ export function computeDisallowedTools(
 export function computeAllowedTools(
   webSearchEnabled: boolean,
   executionEnabled: boolean = false,
+  hasMountedSkills: boolean = false,
 ): string[] {
   return [
     ...SUBAGENT_TOOLS,
@@ -75,6 +76,7 @@ export function computeAllowedTools(
     ...COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
     ...(webSearchEnabled ? WEB_SEARCH_TOOLS : []),
     ...(executionEnabled ? COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS : []),
+    ...(hasMountedSkills ? ['Skill'] : []),
   ];
 }
 
@@ -227,12 +229,15 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
         : {}),
     };
 
+    const mountedSkillSlugs = request.mountedSkillSlugs ?? [];
+    const hasMountedSkills = mountedSkillSlugs.length > 0;
     const options: Options = {
       model: request.model,
       systemPrompt: request.systemPrompt,
       tools: [
         ...SUBAGENT_TOOLS,
         ...(request.bot.webSearchEnabled ? WEB_SEARCH_TOOLS : []),
+        ...(hasMountedSkills ? ['Skill'] : []),
       ],
       disallowedTools: [...request.disallowedTools],
       allowedTools: [...request.allowedTools],
@@ -241,7 +246,9 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
         [SELF_CONFIG_MCP_SERVER_NAME]: request.selfConfigMcpServer,
         [COMPUTER_MCP_SERVER_NAME]: request.computerMcpServer,
       },
-      settingSources: [],
+      settingSources: hasMountedSkills ? ['user'] : [],
+      ...(hasMountedSkills ? { skills: [...mountedSkillSlugs] } : {}),
+      strictMcpConfig: true,
       permissionMode: request.canUseTool ? 'default' : 'dontAsk',
       ...(request.canUseTool ? { canUseTool: request.canUseTool } : {}),
       includePartialMessages: true,

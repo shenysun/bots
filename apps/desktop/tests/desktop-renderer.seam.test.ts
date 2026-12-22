@@ -33,6 +33,7 @@ const DEFAULT_BOT = {
   executionEnabled: true,
   webSearchEnabled: false,
   targetPreference: 'auto' as const,
+  skillIds: [] as string[],
   isDefault: true,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',

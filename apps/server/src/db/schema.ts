@@ -289,3 +289,35 @@ export const botsAttachments = botsTable(
     ),
   ],
 );
+
+export const botsSkills = botsTable(
+  'skills',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    slug: varchar('slug', { length: 64 }).notNull(),
+    description: varchar('description', { length: 500 }).notNull().default(''),
+    content: text('content').notNull(),
+    deletedAt: timestamp('deleted_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_skills_user_id').on(table.userId),
+    index('idx_bots_skills_user_slug').on(table.userId, table.slug),
+  ],
+);
+
+export const botsBotSkills = botsTable(
+  'bot_skills',
+  {
+    botId: varchar('bot_id', { length: 36 }).notNull(),
+    skillId: varchar('skill_id', { length: 36 }).notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_bot_skills_bot_skill').on(table.botId, table.skillId),
+    index('idx_bots_bot_skills_skill_id').on(table.skillId),
+  ],
+);

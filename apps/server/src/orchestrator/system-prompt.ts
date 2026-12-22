@@ -9,10 +9,24 @@ import {
   getSharedWorkspaceDir,
 } from '../execution/workspace-paths.js';
 
+export interface MountedSkillFingerprint {
+  readonly id: string;
+  readonly slug: string;
+  readonly updatedAt: string;
+}
+
 export function computeBotConfigFingerprint(
   bot: BotDto,
   resolvedTargetKey?: string,
+  mountedSkills: readonly MountedSkillFingerprint[] = [],
 ): string {
+  const normalizedSkills = mountedSkills
+    .map((skill) => ({
+      id: skill.id,
+      slug: skill.slug,
+      updatedAt: skill.updatedAt,
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
   return JSON.stringify({
     name: bot.name,
     description: bot.description,
@@ -24,6 +38,8 @@ export function computeBotConfigFingerprint(
     targetPreference: bot.targetPreference,
     preferredMachineId: bot.preferredMachineId ?? null,
     connectorIds: bot.connectorIds ?? [],
+    skillIds: bot.skillIds ?? [],
+    mountedSkills: normalizedSkills,
     resolvedTargetKey: resolvedTargetKey ?? null,
     updatedAt: bot.updatedAt,
   });
