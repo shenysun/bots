@@ -46,6 +46,7 @@ function createFakeRequest(
       executionEnabled: false,
       webSearchEnabled: true,
       targetPreference: 'auto',
+      skillIds: [],
       isDefault: true,
       createdAt: now,
       updatedAt: now,

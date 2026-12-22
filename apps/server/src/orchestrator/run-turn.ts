@@ -44,6 +44,7 @@ import {
   type StreamOutcome,
 } from './run-state.js';
 import type { InterruptedTurnDeps } from './run-transcript.js';
+import { materializeSkillsToConfigDir } from './skill-materializer.js';
 import {
   buildBotSystemPrompt,
   computeBotConfigFingerprint,
@@ -282,16 +283,25 @@ async function openRun(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
 ): Promise<OpenedRun> {
-  const resolvedExecutionTarget = await resolveTurnExecutionTarget(
-    run,
-    deps,
-    sink,
+  const [resolvedExecutionTarget, mountedSkills] = await Promise.all([
+    resolveTurnExecutionTarget(run, deps, sink),
+    run.bot.skillIds.length > 0
+      ? deps.repository.listSkillsByIds(run.userId, run.bot.skillIds)
+      : Promise.resolve([]),
+  ]);
+  const fingerprint = computeBotConfigFingerprint(
+    run.bot,
+    resolvedExecutionTarget?.targetKey,
+    mountedSkills,
   );
   const lease = await deps.leases.acquire(
     run.sessionId,
     run.sdkSessionId,
     run.bot.id,
-    computeBotConfigFingerprint(run.bot, resolvedExecutionTarget?.targetKey),
+    fingerprint,
+    mountedSkills.length > 0
+      ? async (dir) => { await materializeSkillsToConfigDir(dir, mountedSkills); }
+      : undefined,
   );
   const transcript = lease.sdkSessionId
     ? await deps.sessionStore.loadMainTranscript(lease.sdkSessionId)
@@ -326,6 +336,7 @@ async function openRun(
     claudeConfigDir: lease.claudeConfigDir,
     baselineEntryCount: transcript?.length ?? 0,
     resolvedExecutionTarget,
+    mountedSkillSlugs: mountedSkills.map((skill) => skill.slug),
   };
 }
 
@@ -409,6 +420,7 @@ function buildTurnRunnerInput(
     },
   };
   const executionEnabled = Boolean(run.resolvedExecutionTarget);
+  const hasMountedSkills = (run.mountedSkillSlugs?.length ?? 0) > 0;
   const computerCtx = {
     executionEnabled,
     target: run.resolvedExecutionTarget?.target,
@@ -425,14 +437,9 @@ function buildTurnRunnerInput(
     claudeConfigDir: run.claudeConfigDir,
     sessionStore: deps.sessionStore,
     signal: run.controller.signal,
-    disallowedTools: computeDisallowedTools(
-      run.bot.webSearchEnabled,
-      executionEnabled,
-    ),
-    allowedTools: computeAllowedTools(
-      run.bot.webSearchEnabled,
-      executionEnabled,
-    ),
+    disallowedTools: computeDisallowedTools(run.bot.webSearchEnabled, executionEnabled),
+    allowedTools: computeAllowedTools(run.bot.webSearchEnabled, executionEnabled, hasMountedSkills),
+    ...(hasMountedSkills ? { mountedSkillSlugs: run.mountedSkillSlugs } : {}),
     selfConfigMcpServer: createSelfConfigMcpServer(selfConfigCtx),
     selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),
     computerMcpServer: createComputerMcpServer(computerCtx),

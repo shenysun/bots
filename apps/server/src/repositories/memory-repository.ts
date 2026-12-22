@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { BotDto, GroupDto, McpConnectorDto } from '@bots/protocol';
+import type {
+  BotDto,
+  GroupDto,
+  McpConnectorDto,
+  SkillDto,
+} from '@bots/protocol';
 import {
   buildResetBotValues,
   DEFAULT_BOT_CAPABILITIES,
@@ -18,6 +23,7 @@ import { InMemoryAttachmentStore } from './memory-attachments.js';
 import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
+import { InMemorySkillStore } from './memory-skills.js';
 import { InMemoryTranscriptStore } from './memory-transcript.js';
 import {
   DefaultBotProtectedError,
@@ -36,14 +42,17 @@ import {
   type CreateDerivedBotResult,
   type CreateGroupInput,
   type CreateMcpConnectorInput,
+  type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type DeleteSkillResult,
   type DesktopHostRecord,
   type GroupUpdatePatch,
   type McpConnectorRecord,
   type RemoveBotFromGroupsResult,
   type TranscriptEntryInsert,
   type UpdateMcpConnectorPatch,
+  type UpdateSkillPatch,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
   type UserRecord,
@@ -70,6 +79,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly sandboxes = new InMemorySandboxStore();
   private readonly desktopHosts = new InMemoryDesktopHostStore();
   private readonly connectors = new InMemoryConnectorStore();
+  private readonly skills: InMemorySkillStore;
   private readonly attachments = new InMemoryAttachmentStore();
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
@@ -78,17 +88,34 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly chatRuns: InMemoryChatRunStore;
 
   constructor() {
-    this.groups = new InMemoryGroupsStore((botId, userId) => {
+    const isActiveBot = (botId: string, userId: string): boolean => {
       const bot = this.botsById.get(botId);
       return bot !== undefined && bot.userId === userId && bot.deletedAt === null;
-    });
+    };
+    this.skills = new InMemorySkillStore(isActiveBot);
+    this.groups = new InMemoryGroupsStore(isActiveBot);
     this.chatRuns = new InMemoryChatRunStore(async (sessionId, userId) => {
-      const bot = this.botsById.get(sessionId);
-      if (bot !== undefined && bot.userId === userId && bot.deletedAt === null) {
+      if (isActiveBot(sessionId, userId)) {
         return true;
       }
       return this.groups.hasActiveGroup(sessionId, userId);
     });
+  }
+
+  private hydrateBotDto(stored: StoredBot): BotDto {
+    return {
+      ...toBotDto(stored),
+      connectorIds: this.connectors.getBotConnectorIds(stored.id),
+      skillIds: this.skills.getBotSkillIds(stored.id),
+    };
+  }
+
+  private hydrateBotRecord(stored: StoredBot): BotRecord {
+    return {
+      ...toBotRecord(stored),
+      connectorIds: this.connectors.getBotConnectorIds(stored.id),
+      skillIds: this.skills.getBotSkillIds(stored.id),
+    };
   }
 
   async createUserWithDefaultBot(
@@ -115,6 +142,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       id: botId,
       userId,
       ...DEFAULT_PRIME_BOT_CONFIG,
+      skillIds: [],
       isDefault: true,
       sdkSessionId: null,
       deletedAt: null,
@@ -128,7 +156,7 @@ export class InMemoryBotsRepository implements BotsRepository {
 
     return {
       user: { ...user },
-      defaultBot: toBotDto(defaultBot),
+      defaultBot: this.hydrateBotDto(defaultBot),
     };
   }
 
@@ -187,10 +215,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     const result: BotDto[] = [];
     for (const bot of this.botsById.values()) {
       if (bot.userId === userId && bot.deletedAt === null) {
-        result.push({
-          ...toBotDto(bot),
-          connectorIds: this.connectors.getBotConnectorIds(bot.id),
-        });
+        result.push(this.hydrateBotDto(bot));
       }
     }
     return result.sort((a, b) => {
@@ -207,10 +232,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
       return null;
     }
-    return {
-      ...toBotDto(bot),
-      connectorIds: this.connectors.getBotConnectorIds(bot.id),
-    };
+    return this.hydrateBotDto(bot);
   }
 
   async findBotRecordByIdForUser(
@@ -221,10 +243,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
       return null;
     }
-    return {
-      ...toBotRecord(bot),
-      connectorIds: this.connectors.getBotConnectorIds(bot.id),
-    };
+    return this.hydrateBotRecord(bot);
   }
 
   async updateBotSdkSessionId(
@@ -242,10 +261,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return {
-      ...toBotRecord(updated),
-      connectorIds: this.connectors.getBotConnectorIds(botId),
-    };
+    return this.hydrateBotRecord(updated);
   }
 
   async createDerivedBot(
@@ -269,6 +285,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       targetPreference:
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
       preferredMachineId: input.preferredMachineId ?? null,
+      skillIds: [],
       isDefault: false,
       sdkSessionId: null,
       deletedAt: null,
@@ -277,7 +294,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     };
 
     this.botsById.set(botId, storedBot);
-    return { bot: toBotDto(storedBot) };
+    return { bot: this.hydrateBotDto(storedBot) };
   }
 
   async updateBot(
@@ -303,10 +320,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return {
-      ...toBotDto(updated),
-      connectorIds: this.connectors.getBotConnectorIds(botId),
-    };
+    return this.hydrateBotDto(updated);
   }
 
   async resetBotToDefaults(
@@ -324,10 +338,8 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return {
-      ...toBotDto(updated),
-      connectorIds: this.connectors.getBotConnectorIds(botId),
-    };
+    this.skills.clearBotSkills(botId);
+    return this.hydrateBotDto(updated);
   }
 
   async deleteBot(botId: string, userId: string): Promise<boolean> {
@@ -343,226 +355,78 @@ export class InMemoryBotsRepository implements BotsRepository {
       deletedAt: new Date(),
       updatedAt: new Date().toISOString(),
     });
+    this.skills.clearBotSkills(botId);
     return true;
   }
 
-  async listGroupsByUserId(userId: string): Promise<GroupDto[]> {
-    return this.groups.listByUserId(userId);
-  }
+  async listGroupsByUserId(userId: string): Promise<GroupDto[]> { return this.groups.listByUserId(userId); }
+  async findGroupByIdForUser(groupId: string, userId: string): Promise<GroupDto | null> { return this.groups.findByIdForUser(groupId, userId); }
+  async createGroup(input: CreateGroupInput): Promise<GroupDto> { return this.groups.create(input); }
+  async updateGroup(groupId: string, userId: string, patch: GroupUpdatePatch): Promise<GroupDto | null> { return this.groups.update(groupId, userId, patch); }
+  async deleteGroup(groupId: string, userId: string): Promise<boolean> { return this.groups.delete(groupId, userId); }
+  async removeBotFromGroups(botId: string, userId: string): Promise<RemoveBotFromGroupsResult> { return this.groups.removeBotFromGroups(botId, userId); }
 
-  async findGroupByIdForUser(
-    groupId: string,
-    userId: string,
-  ): Promise<GroupDto | null> {
-    return this.groups.findByIdForUser(groupId, userId);
-  }
+  async appendTranscriptEntries(input: { projectKey: string; sessionId: string; subpath: string; entries: TranscriptEntryInsert[] }): Promise<void> { this.transcript.appendEntries(input); }
+  async loadTranscriptEntries(input: { sessionId: string; subpath: string }): Promise<string[] | null> { return this.transcript.loadEntries(input); }
+  async listTranscriptSubkeys(sessionId: string): Promise<string[]> { return this.transcript.listSubkeys(sessionId); }
+  async listTranscriptSessions(projectKey: string): Promise<Array<{ sessionId: string; mtime: number }>> { return this.transcript.listSessions(projectKey); }
+  async deleteTranscriptEntries(input: { sessionId: string; subpath: string }): Promise<void> { this.transcript.deleteEntries(input); }
 
-  async createGroup(input: CreateGroupInput): Promise<GroupDto> {
-    return this.groups.create(input);
-  }
+  async findCloudSandboxByUserId(userId: string): Promise<CloudSandboxRecord | null> { return this.sandboxes.findByUserId(userId); }
+  async upsertCloudSandbox(input: UpsertCloudSandboxInput): Promise<CloudSandboxRecord> { return this.sandboxes.upsert(input); }
+  async updateCloudSandboxStatus(userId: string, status: CloudSandboxStatus): Promise<CloudSandboxRecord | null> { return this.sandboxes.updateStatus(userId, status); }
+  async touchCloudSandboxActivity(userId: string): Promise<void> { this.sandboxes.touchActivity(userId); }
+  async deleteCloudSandboxByUserId(userId: string): Promise<void> { this.sandboxes.deleteByUserId(userId); }
 
-  async updateGroup(
-    groupId: string,
-    userId: string,
-    patch: GroupUpdatePatch,
-  ): Promise<GroupDto | null> {
-    return this.groups.update(groupId, userId, patch);
-  }
+  async listDesktopHostsByUserId(userId: string): Promise<DesktopHostRecord[]> { return this.desktopHosts.listByUserId(userId); }
+  async findDesktopHost(userId: string, machineId: string): Promise<DesktopHostRecord | null> { return this.desktopHosts.find(userId, machineId); }
+  async upsertDesktopHost(input: UpsertDesktopHostInput): Promise<DesktopHostRecord> { return this.desktopHosts.upsert(input); }
+  async updateDesktopHostRemoteUse(userId: string, machineId: string, enabled: boolean): Promise<DesktopHostRecord | null> { return this.desktopHosts.updateRemoteUse(userId, machineId, enabled); }
+  async touchDesktopHostLastSeen(userId: string, machineId: string, seenAt?: Date): Promise<void> { this.desktopHosts.touchLastSeen(userId, machineId, seenAt); }
+  async deleteDesktopHost(userId: string, machineId: string): Promise<boolean> { return this.desktopHosts.delete(userId, machineId); }
 
-  async deleteGroup(groupId: string, userId: string): Promise<boolean> {
-    return this.groups.delete(groupId, userId);
-  }
-
-  async removeBotFromGroups(
-    botId: string,
-    userId: string,
-  ): Promise<RemoveBotFromGroupsResult> {
-    return this.groups.removeBotFromGroups(botId, userId);
-  }
-
-  async appendTranscriptEntries(input: {
-    projectKey: string;
-    sessionId: string;
-    subpath: string;
-    entries: TranscriptEntryInsert[];
-  }): Promise<void> {
-    this.transcript.appendEntries(input);
-  }
-
-  async loadTranscriptEntries(input: {
-    sessionId: string;
-    subpath: string;
-  }): Promise<string[] | null> {
-    return this.transcript.loadEntries(input);
-  }
-
-  async listTranscriptSubkeys(sessionId: string): Promise<string[]> {
-    return this.transcript.listSubkeys(sessionId);
-  }
-
-  async listTranscriptSessions(
-    projectKey: string,
-  ): Promise<Array<{ sessionId: string; mtime: number }>> {
-    return this.transcript.listSessions(projectKey);
-  }
-
-  async deleteTranscriptEntries(input: {
-    sessionId: string;
-    subpath: string;
-  }): Promise<void> {
-    this.transcript.deleteEntries(input);
-  }
-
-  async findCloudSandboxByUserId(
-    userId: string,
-  ): Promise<CloudSandboxRecord | null> {
-    return this.sandboxes.findByUserId(userId);
-  }
-
-  async upsertCloudSandbox(
-    input: UpsertCloudSandboxInput,
-  ): Promise<CloudSandboxRecord> {
-    return this.sandboxes.upsert(input);
-  }
-
-  async updateCloudSandboxStatus(
-    userId: string,
-    status: CloudSandboxStatus,
-  ): Promise<CloudSandboxRecord | null> {
-    return this.sandboxes.updateStatus(userId, status);
-  }
-
-  async touchCloudSandboxActivity(userId: string): Promise<void> {
-    this.sandboxes.touchActivity(userId);
-  }
-
-  async deleteCloudSandboxByUserId(userId: string): Promise<void> {
-    this.sandboxes.deleteByUserId(userId);
-  }
-
-  async listDesktopHostsByUserId(userId: string): Promise<DesktopHostRecord[]> {
-    return this.desktopHosts.listByUserId(userId);
-  }
-
-  async findDesktopHost(
-    userId: string,
-    machineId: string,
-  ): Promise<DesktopHostRecord | null> {
-    return this.desktopHosts.find(userId, machineId);
-  }
-
-  async upsertDesktopHost(
-    input: UpsertDesktopHostInput,
-  ): Promise<DesktopHostRecord> {
-    return this.desktopHosts.upsert(input);
-  }
-
-  async updateDesktopHostRemoteUse(
-    userId: string,
-    machineId: string,
-    enabled: boolean,
-  ): Promise<DesktopHostRecord | null> {
-    return this.desktopHosts.updateRemoteUse(userId, machineId, enabled);
-  }
-
-  async touchDesktopHostLastSeen(
-    userId: string,
-    machineId: string,
-    seenAt?: Date,
-  ): Promise<void> {
-    this.desktopHosts.touchLastSeen(userId, machineId, seenAt);
-  }
-
-  async deleteDesktopHost(userId: string, machineId: string): Promise<boolean> {
-    return this.desktopHosts.delete(userId, machineId);
-  }
-
-  async listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]> {
-    return this.connectors.listByUserId(userId);
-  }
-
-  async listConnectorRecordsByIds(
-    userId: string,
-    connectorIds: readonly string[],
-  ): Promise<McpConnectorRecord[]> {
-    return this.connectors.listRecordsByIds(userId, connectorIds);
-  }
-
-  async findConnectorByIdForUser(
-    connectorId: string,
-    userId: string,
-  ): Promise<McpConnectorDto | null> {
-    return this.connectors.findByIdForUser(connectorId, userId);
-  }
-
-  async createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto> {
-    return this.connectors.create(input);
-  }
-
-  async updateConnector(
-    connectorId: string,
-    userId: string,
-    patch: UpdateMcpConnectorPatch,
-  ): Promise<McpConnectorDto | null> {
-    return this.connectors.update(connectorId, userId, patch);
-  }
-
-  async deleteConnector(connectorId: string, userId: string): Promise<boolean> {
-    return this.connectors.delete(connectorId, userId);
-  }
-
-  async setBotConnectors(
-    botId: string,
-    userId: string,
-    connectorIds: readonly string[],
-  ): Promise<BotDto | null> {
+  async listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]> { return this.connectors.listByUserId(userId); }
+  async listConnectorRecordsByIds(userId: string, connectorIds: readonly string[]): Promise<McpConnectorRecord[]> { return this.connectors.listRecordsByIds(userId, connectorIds); }
+  async findConnectorByIdForUser(connectorId: string, userId: string): Promise<McpConnectorDto | null> { return this.connectors.findByIdForUser(connectorId, userId); }
+  async createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto> { return this.connectors.create(input); }
+  async updateConnector(connectorId: string, userId: string, patch: UpdateMcpConnectorPatch): Promise<McpConnectorDto | null> { return this.connectors.update(connectorId, userId, patch); }
+  async deleteConnector(connectorId: string, userId: string): Promise<boolean> { return this.connectors.delete(connectorId, userId); }
+  async setBotConnectors(botId: string, userId: string, connectorIds: readonly string[]): Promise<BotDto | null> {
     const bot = this.botsById.get(botId);
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
       return null;
     }
-    const nextIds = this.connectors.setBotConnectorIds(botId, userId, connectorIds);
-    return { ...toBotDto(bot), connectorIds: nextIds };
+    this.connectors.setBotConnectorIds(botId, userId, connectorIds);
+    return this.hydrateBotDto(bot);
+  }
+
+  async listSkillsByUserId(userId: string): Promise<SkillDto[]> { return this.skills.listByUserId(userId); }
+  async listSkillsByIds(userId: string, skillIds: readonly string[]): Promise<SkillDto[]> { return this.skills.listByIds(userId, skillIds); }
+  async findSkillByIdForUser(skillId: string, userId: string): Promise<SkillDto | null> { return this.skills.findByIdForUser(skillId, userId); }
+  async findSkillBySlugForUser(slug: string, userId: string): Promise<SkillDto | null> { return this.skills.findBySlugForUser(slug, userId); }
+  async createSkill(input: CreateSkillInput): Promise<SkillDto> { return this.skills.create(input); }
+  async updateSkill(skillId: string, userId: string, patch: UpdateSkillPatch): Promise<SkillDto | null> { return this.skills.update(skillId, userId, patch); }
+  async deleteSkill(skillId: string, userId: string): Promise<DeleteSkillResult> { return this.skills.delete(skillId, userId); }
+  async setBotSkills(botId: string, userId: string, skillIds: readonly string[]): Promise<BotDto | null> {
+    const bot = this.botsById.get(botId);
+    if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
+      return null;
+    }
+    this.skills.setBotSkillIds(botId, userId, skillIds);
+    return this.hydrateBotDto(bot);
   }
 
   async close(): Promise<void> {
     // No external resources to close
   }
 
-  claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> {
-    return this.chatRuns.claimChatRun(input);
-  }
-
-  findChatRunById(runId: string): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findChatRunById(runId);
-  }
-
-  findChatRunByClientMessageId(
-    sessionId: string,
-    clientMessageId: string,
-  ): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findChatRunByClientMessageId(sessionId, clientMessageId);
-  }
-
-  findRunningChatRunBySessionId(
-    sessionId: string,
-  ): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findRunningChatRunBySessionId(sessionId);
-  }
-
-  finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> {
-    return this.chatRuns.finishChatRun(runId, input);
-  }
-
-  touchChatRunHeartbeats(
-    runIds: readonly string[],
-    heartbeatAt: Date,
-  ): Promise<void> {
-    return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt);
-  }
-
-  failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> {
-    return this.chatRuns.failStaleChatRuns(input);
-  }
+  claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> { return this.chatRuns.claimChatRun(input); }
+  findChatRunById(runId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findChatRunById(runId); }
+  findChatRunByClientMessageId(sessionId: string, clientMessageId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findChatRunByClientMessageId(sessionId, clientMessageId); }
+  findRunningChatRunBySessionId(sessionId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findRunningChatRunBySessionId(sessionId); }
+  finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> { return this.chatRuns.finishChatRun(runId, input); }
+  touchChatRunHeartbeats(runIds: readonly string[], heartbeatAt: Date): Promise<void> { return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt); }
+  failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> { return this.chatRuns.failStaleChatRuns(input); }
 
   createAttachment(input: CreateAttachmentInput): Promise<AttachmentRecord> {
     return this.attachments.createAttachment(input);

@@ -37,6 +37,7 @@ function createSandboxUiChannel() {
       executionEnabled: true,
       webSearchEnabled: true,
       targetPreference: 'auto',
+      skillIds: [],
       isDefault: true,
       createdAt: now,
       updatedAt: now,

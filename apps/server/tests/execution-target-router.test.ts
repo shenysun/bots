@@ -27,6 +27,7 @@ function makeBot(overrides: Partial<BotDto> = {}): BotDto {
     executionEnabled: true,
     webSearchEnabled: true,
     targetPreference: 'auto',
+    skillIds: [],
     isDefault: true,
     createdAt: now,
     updatedAt: now,

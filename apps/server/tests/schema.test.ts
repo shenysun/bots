@@ -5,12 +5,14 @@ import { describe, expect, it } from 'vitest';
 import { parseServerEnv } from '../src/config/env.js';
 import {
   botsAuthSessions,
+  botsBotSkills,
   botsBots,
   botsChatRuns,
   botsCloudSandboxes,
   botsDesktopHosts,
   botsGroupMembers,
   botsGroups,
+  botsSkills,
   botsTranscriptEntries,
   botsUsers,
 } from '../src/db/schema.js';
@@ -27,6 +29,8 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsCloudSandboxes,
       botsChatRuns,
       botsDesktopHosts,
+      botsSkills,
+      botsBotSkills,
     ];
 
     for (const table of tables) {
@@ -55,6 +59,8 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     );
     expect(getTableConfig(botsChatRuns).name).toBe('bots_chat_runs');
     expect(getTableConfig(botsDesktopHosts).name).toBe('bots_desktop_hosts');
+    expect(getTableConfig(botsSkills).name).toBe('bots_skills');
+    expect(getTableConfig(botsBotSkills).name).toBe('bots_bot_skills');
   });
 
   it('validates generated SQL migration files only touch bots_* tables', () => {

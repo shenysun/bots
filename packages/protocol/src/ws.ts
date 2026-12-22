@@ -19,6 +19,12 @@ import type {
   MemoriesUpdatedPayloadSchema,
 } from './memories.js';
 import type {
+  SkillsDeleteParamsSchema,
+  SkillsDeleteResultSchema,
+  SkillsListResultSchema,
+  SkillsUpdatedPayloadSchema,
+} from './skills.js';
+import type {
   BotsSetConnectorsParamsSchema,
   BotsSetConnectorsResultSchema,
   ConnectorsCreateParamsSchema,
@@ -462,6 +468,14 @@ export interface WsMethodMap {
     params: z.infer<typeof MemoriesDeleteParamsSchema>;
     result: z.infer<typeof MemoriesDeleteResultSchema>;
   };
+  'skills.list': {
+    params: Record<string, never>;
+    result: z.infer<typeof SkillsListResultSchema>;
+  };
+  'skills.delete': {
+    params: z.infer<typeof SkillsDeleteParamsSchema>;
+    result: z.infer<typeof SkillsDeleteResultSchema>;
+  };
   'chat.stop': {
     params: z.infer<typeof ChatStopParamsSchema>;
     result: z.infer<typeof ChatStopResultSchema>;
@@ -500,6 +514,7 @@ export interface WsEventMap {
     typeof ConnectorsSetupRequestedPayloadSchema
   >;
   'memories.updated': z.infer<typeof MemoriesUpdatedPayloadSchema>;
+  'skills.updated': z.infer<typeof SkillsUpdatedPayloadSchema>;
   'session.revoked': z.infer<typeof SessionRevokedPayloadSchema>;
   'chat.run.started': z.infer<typeof ChatRunStartedPayloadSchema>;
   'chat.thinking.delta': z.infer<typeof ChatThinkingDeltaPayloadSchema>;
