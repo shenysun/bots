@@ -69,6 +69,9 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     connectors: [],
     userMemories: [],
     botMemoriesByBotId: {},
+    artifacts: [],
+    artifactRevisionsByKey: {},
+    lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,
     cloudSandboxStatus: {

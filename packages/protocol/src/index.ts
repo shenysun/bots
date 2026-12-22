@@ -7,3 +7,4 @@ export * from './execution.js';
 export * from './machine.js';
 export * from './self-config.js';
 export * from './target-routing.js';
+export * from './artifacts.js';

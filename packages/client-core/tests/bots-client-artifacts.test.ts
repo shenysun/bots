@@ -1,0 +1,208 @@
+import type { ArtifactDetailDto, ArtifactSummaryDto } from '@bots/protocol';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  artifactRevisionCacheKey,
+  deleteArtifactInClient,
+  getArtifactInClient,
+  listArtifactsInClient,
+  pinArtifactInClient,
+  reduceArtifactDeleted,
+  reduceArtifactUpdated,
+} from '../src/bots-client-artifacts.js';
+import {
+  INITIAL_CLIENT_STATE,
+  type ClientState,
+} from '../src/bots-client-state.js';
+import type { WsClient } from '../src/ws-client.js';
+
+function makeSummary(
+  overrides: Partial<ArtifactSummaryDto> = {},
+): ArtifactSummaryDto {
+  return {
+    id: 'art-1',
+    title: 'Sales Dashboard',
+    kind: 'html',
+    currentVersion: 1,
+    pinned: false,
+    summary: 'v1',
+    sourceSessionId: 'bot-1',
+    creatorBotId: 'bot-1',
+    lastAuthorBotId: 'bot-1',
+    createdAt: '2026-04-01T00:00:00.000Z',
+    updatedAt: '2026-04-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makeDetail(
+  summary: ArtifactSummaryDto,
+  content = '<h1>v1</h1>',
+  availableVersions = [summary.currentVersion],
+): ArtifactDetailDto {
+  return {
+    artifact: summary,
+    revision: {
+      artifactId: summary.id,
+      version: summary.currentVersion,
+      content,
+      summary: summary.summary,
+      authorBotId: summary.lastAuthorBotId,
+      createdAt: summary.updatedAt,
+    },
+    availableVersions,
+  };
+}
+
+function createStoreHarness(
+  wsCallImpl: (method: string, params?: unknown) => Promise<unknown>,
+) {
+  let state: ClientState = { ...INITIAL_CLIENT_STATE };
+  const call = vi.fn(wsCallImpl);
+  const ws = { call } as unknown as WsClient;
+  const ctx = {
+    ws,
+    getState: () => state,
+    updateState: (patch: Partial<ClientState>) => {
+      state = { ...state, ...patch };
+    },
+  };
+  return {
+    ctx,
+    call,
+    getState: () => state,
+  };
+}
+
+describe('@bots/client-core artifacts store', () => {
+  it('lists artifacts immutably and caches lazy getArtifact fetches by (artifactId, version)', async () => {
+    const a1 = makeSummary({
+      id: 'art-1',
+      currentVersion: 2,
+      updatedAt: '2026-04-02T00:00:00.000Z',
+    });
+    const detailV2 = makeDetail(a1, '<h1>v2</h1>', [1, 2]);
+    const detailV1: ArtifactDetailDto = {
+      artifact: a1,
+      revision: {
+        artifactId: 'art-1',
+        version: 1,
+        content: '<h1>v1</h1>',
+        summary: 'v1',
+        authorBotId: 'bot-1',
+        createdAt: '2026-04-01T00:00:00.000Z',
+      },
+      availableVersions: [1, 2],
+    };
+
+    const harness = createStoreHarness(async (method, params) => {
+      if (method === 'artifacts.list') {
+        return { artifacts: [a1] };
+      }
+      if (method === 'artifacts.get') {
+        const p = params as { artifactId: string; version?: number };
+        return p.version === 1 ? detailV1 : detailV2;
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+
+    const beforeArtifacts = harness.getState().artifacts;
+    await listArtifactsInClient(harness.ctx);
+    expect(harness.getState().artifacts).toEqual([a1]);
+    expect(harness.getState().artifacts).not.toBe(beforeArtifacts);
+
+    // First fetch for latest (v2) hits WS and caches under art-1:2
+    const first = await getArtifactInClient(harness.ctx, 'art-1');
+    expect(first.revision.content).toBe('<h1>v2</h1>');
+    expect(
+      harness.getState().artifactRevisionsByKey[
+        artifactRevisionCacheKey('art-1', 2)
+      ]?.revision.content,
+    ).toBe('<h1>v2</h1>');
+
+    // Second fetch for latest (v2) is served from cache (no extra WS call)
+    const callsBefore = harness.call.mock.calls.length;
+    const second = await getArtifactInClient(harness.ctx, 'art-1');
+    expect(second.revision.content).toBe('<h1>v2</h1>');
+    expect(harness.call.mock.calls.length).toBe(callsBefore);
+
+    // Explicit fetch for v1 hits WS and caches under art-1:1
+    const v1 = await getArtifactInClient(harness.ctx, 'art-1', 1);
+    expect(v1.revision.content).toBe('<h1>v1</h1>');
+    expect(harness.call.mock.calls.length).toBe(callsBefore + 1);
+  });
+
+  it('reconciles live artifacts.updated and artifacts.deleted events with cache eviction', () => {
+    const v1 = makeSummary({ id: 'art-1', currentVersion: 1, pinned: false });
+    const v2 = makeSummary({
+      id: 'art-1',
+      currentVersion: 2,
+      pinned: true,
+      updatedAt: '2026-04-03T00:00:00.000Z',
+    });
+    const other = makeSummary({
+      id: 'art-2',
+      title: 'Other',
+      updatedAt: '2026-04-02T00:00:00.000Z',
+    });
+
+    const initial: ClientState = {
+      ...INITIAL_CLIENT_STATE,
+      artifacts: [other, v1],
+      artifactRevisionsByKey: {
+        'art-1:1': makeDetail(v1, '<h1>v1</h1>', [1]),
+        'art-2:1': makeDetail(other, '<h1>other</h1>', [1]),
+      },
+    };
+
+    const updatedPatch = reduceArtifactUpdated(initial, {
+      artifact: v2,
+      sourceSessionId: 'bot-1',
+      runId: 'run-9',
+    });
+    const afterUpdate: ClientState = { ...initial, ...updatedPatch };
+    expect(afterUpdate.artifacts.map((a) => a.id)).toEqual(['art-1', 'art-2']);
+    expect(afterUpdate.artifacts[0]?.pinned).toBe(true);
+    expect(afterUpdate.lastArtifactUpdatedEvent?.runId).toBe('run-9');
+    // Cached revision metadata refreshed immutably
+    expect(afterUpdate.artifactRevisionsByKey['art-1:1']?.artifact.pinned).toBe(
+      true,
+    );
+    expect(initial.artifactRevisionsByKey['art-1:1']?.artifact.pinned).toBe(
+      false,
+    );
+
+    const deletedPatch = reduceArtifactDeleted(afterUpdate, 'art-1');
+    const afterDelete: ClientState = { ...afterUpdate, ...deletedPatch };
+    expect(afterDelete.artifacts.map((a) => a.id)).toEqual(['art-2']);
+    expect(afterDelete.artifactRevisionsByKey['art-1:1']).toBeUndefined();
+    expect(afterDelete.artifactRevisionsByKey['art-2:1']).toBeDefined();
+    expect(afterDelete.lastArtifactUpdatedEvent).toBeNull();
+  });
+
+  it('supports pinArtifact and deleteArtifact RPC methods', async () => {
+    const a1 = makeSummary({ id: 'art-1', pinned: false });
+    const a1Pinned = makeSummary({ id: 'art-1', pinned: true });
+
+    const harness = createStoreHarness(async (method) => {
+      if (method === 'artifacts.pin') {
+        return { artifact: a1Pinned };
+      }
+      if (method === 'artifacts.delete') {
+        return { deleted: true, artifactId: 'art-1' };
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+    harness.ctx.updateState({
+      artifacts: [a1],
+      artifactRevisionsByKey: { 'art-1:1': makeDetail(a1) },
+    });
+
+    const pinned = await pinArtifactInClient(harness.ctx, 'art-1', true);
+    expect(pinned.pinned).toBe(true);
+    expect(harness.getState().artifacts[0]?.pinned).toBe(true);
+
+    await deleteArtifactInClient(harness.ctx, 'art-1');
+    expect(harness.getState().artifacts).toEqual([]);
+    expect(harness.getState().artifactRevisionsByKey['art-1:1']).toBeUndefined();
+  });
+});

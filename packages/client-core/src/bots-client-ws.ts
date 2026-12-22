@@ -1,4 +1,8 @@
 import type { ChatRunEventName } from '@bots/protocol';
+import {
+  reduceArtifactDeleted,
+  reduceArtifactUpdated,
+} from './bots-client-artifacts.js';
 import { reduceMemoriesUpdated } from './bots-client-memories.js';
 import {
   reduceBotCreated,
@@ -90,6 +94,12 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('memories.updated', (payload) => {
       updateState(reduceMemoriesUpdated(getState(), payload));
+    }),
+    ws.onEvent('artifacts.updated', (payload) => {
+      updateState(reduceArtifactUpdated(getState(), payload));
+    }),
+    ws.onEvent('artifacts.deleted', (payload) => {
+      updateState(reduceArtifactDeleted(getState(), payload.artifactId));
     }),
     ws.onEvent('bots.created', (payload) => {
       updateState(reduceBotCreated(getState(), payload));

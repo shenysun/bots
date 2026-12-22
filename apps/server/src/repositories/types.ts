@@ -23,19 +23,35 @@ import type {
   BindAttachmentsInput,
   CreateAttachmentInput,
 } from './attachment-types.js';
+import type {
+  ArtifactStore,
+  CreateArtifactInput,
+  GetArtifactResult,
+  ListArtifactsOptions,
+  UpdateArtifactInput,
+} from './artifact-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
 
 export type {
+  ArtifactStore,
   AttachmentRecord,
   AttachmentScopeType,
   AttachmentStatus,
   AttachmentStore,
   BindAttachmentsInput,
   BotUpdatePatch,
+  CreateArtifactInput,
   CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
+  GetArtifactResult,
+  ListArtifactsOptions,
+  UpdateArtifactInput,
 };
+export {
+  ArtifactContentTooLargeError,
+  assertArtifactContentWithinLimit,
+} from './artifact-types.js';
 export { toAttachmentDto } from './attachment-types.js';
 
 export interface UserRecord extends UserDto {
@@ -189,7 +205,10 @@ export interface RemoveBotFromGroupsResult {
   deletedGroupIds: string[];
 }
 
-export interface BotsRepository extends ChatRunStore, AttachmentStore {
+export interface BotsRepository
+  extends ChatRunStore,
+    AttachmentStore,
+    ArtifactStore {
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

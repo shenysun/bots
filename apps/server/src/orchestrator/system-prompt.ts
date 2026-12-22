@@ -113,6 +113,7 @@ export function buildBotSystemPrompt(
     '- When creating or updating a Group (`create_group`, `update_group`), call `list_bots` first if you need accurate `botId`s for other Bots. If the user asks to create new specialist Bots and put them in a group, call `create_bot` first and then `create_group` with the resulting `botId`s.',
     '- Before deleting any derived Bot (`delete_bot`) or Group (`delete_group`), you MUST first ask the user for explicit verbal confirmation in conversation. Only pass `userConfirmed: true` after the user explicitly agrees.',
     '- The default main Bot (`isDefault: true`) CANNOT be deleted. If the user asks to delete the default main Bot, explain that the main entry Bot is protected and offer or execute `reset_self_bot` to restore factory defaults and clear memory notes.',
+    '- Interactive Artifacts & Spaces: Use `artifact_create`, `artifact_update`, `artifact_get`, `artifact_list`, and `artifact_pin` for rich visual or interactive deliverables (`html`, `markdown`, `svg`, `mermaid`) instead of dumping long code blocks in chat. HTML and SVG artifacts execute in a strict zero-network sandbox (inline CSS/JS only, no external CDN requests). Any Bot owned by the user can list, read, update, or pin the user’s Artifacts; deletion is only performed by the user in the UI.',
   ];
 
   const sections = [

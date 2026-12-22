@@ -9,6 +9,10 @@ import type {
   ToolCallProjection,
 } from '@bots/protocol';
 import {
+  ARTIFACT_ALLOWED_MCP_TOOLS,
+  ARTIFACT_MCP_SERVER_NAME,
+} from '../mcp/artifact-mcp.js';
+import {
   COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS,
   COMPUTER_MCP_SERVER_NAME,
   COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
@@ -72,6 +76,7 @@ export function computeAllowedTools(
   return [
     ...SUBAGENT_TOOLS,
     ...SELF_CONFIG_ALLOWED_MCP_TOOLS,
+    ...ARTIFACT_ALLOWED_MCP_TOOLS,
     ...COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
     ...(webSearchEnabled ? WEB_SEARCH_TOOLS : []),
     ...(executionEnabled ? COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS : []),
@@ -240,6 +245,9 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
         ...(request.externalMcpServers ?? {}),
         [SELF_CONFIG_MCP_SERVER_NAME]: request.selfConfigMcpServer,
         [COMPUTER_MCP_SERVER_NAME]: request.computerMcpServer,
+        ...(request.artifactMcpServer
+          ? { [ARTIFACT_MCP_SERVER_NAME]: request.artifactMcpServer }
+          : {}),
       },
       settingSources: [],
       permissionMode: request.canUseTool ? 'default' : 'dontAsk',

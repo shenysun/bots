@@ -4,6 +4,8 @@ import { getTableConfig } from 'drizzle-orm/mysql-core';
 import { describe, expect, it } from 'vitest';
 import { parseServerEnv } from '../src/config/env.js';
 import {
+  botsArtifactRevisions,
+  botsArtifacts,
   botsAuthSessions,
   botsBots,
   botsChatRuns,
@@ -27,6 +29,8 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsCloudSandboxes,
       botsChatRuns,
       botsDesktopHosts,
+      botsArtifacts,
+      botsArtifactRevisions,
     ];
 
     for (const table of tables) {
@@ -55,6 +59,10 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     );
     expect(getTableConfig(botsChatRuns).name).toBe('bots_chat_runs');
     expect(getTableConfig(botsDesktopHosts).name).toBe('bots_desktop_hosts');
+    expect(getTableConfig(botsArtifacts).name).toBe('bots_artifacts');
+    expect(getTableConfig(botsArtifactRevisions).name).toBe(
+      'bots_artifact_revisions',
+    );
   });
 
   it('validates generated SQL migration files only touch bots_* tables', () => {

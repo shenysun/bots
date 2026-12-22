@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { BotDto, GroupDto, McpConnectorDto } from '@bots/protocol';
+import type {
+  ArtifactDetailDto,
+  ArtifactSummaryDto,
+  BotDto,
+  GroupDto,
+  McpConnectorDto,
+} from '@bots/protocol';
 import {
   buildResetBotValues,
   DEFAULT_BOT_CAPABILITIES,
@@ -14,6 +20,7 @@ import {
   type FinishChatRunInput,
 } from './chat-runs-store.js';
 import { InMemoryGroupsStore } from './groups-store.js';
+import { InMemoryArtifactStore } from './memory-artifacts.js';
 import { InMemoryAttachmentStore } from './memory-attachments.js';
 import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
@@ -31,6 +38,7 @@ import {
   type BotUpdatePatch,
   type CloudSandboxRecord,
   type CloudSandboxStatus,
+  type CreateArtifactInput,
   type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
@@ -39,10 +47,13 @@ import {
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type DesktopHostRecord,
+  type GetArtifactResult,
   type GroupUpdatePatch,
+  type ListArtifactsOptions,
   type McpConnectorRecord,
   type RemoveBotFromGroupsResult,
   type TranscriptEntryInsert,
+  type UpdateArtifactInput,
   type UpdateMcpConnectorPatch,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
@@ -71,6 +82,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly desktopHosts = new InMemoryDesktopHostStore();
   private readonly connectors = new InMemoryConnectorStore();
   private readonly attachments = new InMemoryAttachmentStore();
+  private readonly artifacts = new InMemoryArtifactStore();
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
@@ -528,61 +540,26 @@ export class InMemoryBotsRepository implements BotsRepository {
     // No external resources to close
   }
 
-  claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> {
-    return this.chatRuns.claimChatRun(input);
-  }
+  claimChatRun(input: ClaimChatRunInput): Promise<ClaimChatRunResult> { return this.chatRuns.claimChatRun(input); }
+  findChatRunById(runId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findChatRunById(runId); }
+  findChatRunByClientMessageId(sessionId: string, clientMessageId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findChatRunByClientMessageId(sessionId, clientMessageId); }
+  findRunningChatRunBySessionId(sessionId: string): Promise<ChatRunRecord | null> { return this.chatRuns.findRunningChatRunBySessionId(sessionId); }
+  finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> { return this.chatRuns.finishChatRun(runId, input); }
+  touchChatRunHeartbeats(runIds: readonly string[], heartbeatAt: Date): Promise<void> { return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt); }
+  failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> { return this.chatRuns.failStaleChatRuns(input); }
 
-  findChatRunById(runId: string): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findChatRunById(runId);
-  }
+  createAttachment(input: CreateAttachmentInput): Promise<AttachmentRecord> { return this.attachments.createAttachment(input); }
+  findAttachmentById(id: string): Promise<AttachmentRecord | null> { return this.attachments.findAttachmentById(id); }
+  findAttachmentsByIdsForUser(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> { return this.attachments.findAttachmentsByIdsForUser(userId, ids); }
+  bindAttachmentsToMessage(input: BindAttachmentsInput): Promise<AttachmentRecord[]> { return this.attachments.bindAttachmentsToMessage(input); }
+  listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> { return this.attachments.listAttachmentsByScope(scopeType, scopeId); }
+  listExpiredPendingAttachments(olderThan: Date, limit?: number): Promise<AttachmentRecord[]> { return this.attachments.listExpiredPendingAttachments(olderThan, limit); }
+  deleteAttachmentsByIds(ids: readonly string[]): Promise<number> { return this.attachments.deleteAttachmentsByIds(ids); }
 
-  findChatRunByClientMessageId(
-    sessionId: string,
-    clientMessageId: string,
-  ): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findChatRunByClientMessageId(sessionId, clientMessageId);
-  }
-
-  findRunningChatRunBySessionId(
-    sessionId: string,
-  ): Promise<ChatRunRecord | null> {
-    return this.chatRuns.findRunningChatRunBySessionId(sessionId);
-  }
-
-  finishChatRun(runId: string, input: FinishChatRunInput): Promise<void> {
-    return this.chatRuns.finishChatRun(runId, input);
-  }
-
-  touchChatRunHeartbeats(
-    runIds: readonly string[],
-    heartbeatAt: Date,
-  ): Promise<void> {
-    return this.chatRuns.touchChatRunHeartbeats(runIds, heartbeatAt);
-  }
-
-  failStaleChatRuns(input: FailStaleChatRunsInput): Promise<ChatRunRecord[]> {
-    return this.chatRuns.failStaleChatRuns(input);
-  }
-
-  createAttachment(input: CreateAttachmentInput): Promise<AttachmentRecord> {
-    return this.attachments.createAttachment(input);
-  }
-  findAttachmentById(id: string): Promise<AttachmentRecord | null> {
-    return this.attachments.findAttachmentById(id);
-  }
-  findAttachmentsByIdsForUser(userId: string, ids: readonly string[]): Promise<AttachmentRecord[]> {
-    return this.attachments.findAttachmentsByIdsForUser(userId, ids);
-  }
-  bindAttachmentsToMessage(input: BindAttachmentsInput): Promise<AttachmentRecord[]> {
-    return this.attachments.bindAttachmentsToMessage(input);
-  }
-  listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> {
-    return this.attachments.listAttachmentsByScope(scopeType, scopeId);
-  }
-  listExpiredPendingAttachments(olderThan: Date, limit?: number): Promise<AttachmentRecord[]> {
-    return this.attachments.listExpiredPendingAttachments(olderThan, limit);
-  }
-  deleteAttachmentsByIds(ids: readonly string[]): Promise<number> {
-    return this.attachments.deleteAttachmentsByIds(ids);
-  }
+  createArtifact(input: CreateArtifactInput): Promise<ArtifactDetailDto> { return this.artifacts.createArtifact(input); }
+  updateArtifact(input: UpdateArtifactInput): Promise<ArtifactDetailDto | null> { return this.artifacts.updateArtifact(input); }
+  listArtifactsByUserId(userId: string, options?: ListArtifactsOptions): Promise<ArtifactSummaryDto[]> { return this.artifacts.listArtifactsByUserId(userId, options); }
+  getArtifactForUser(userId: string, artifactId: string, version?: number): Promise<GetArtifactResult> { return this.artifacts.getArtifactForUser(userId, artifactId, version); }
+  setArtifactPinned(userId: string, artifactId: string, pinned: boolean): Promise<ArtifactSummaryDto | null> { return this.artifacts.setArtifactPinned(userId, artifactId, pinned); }
+  deleteArtifactForUser(userId: string, artifactId: string): Promise<boolean> { return this.artifacts.deleteArtifactForUser(userId, artifactId); }
 }
