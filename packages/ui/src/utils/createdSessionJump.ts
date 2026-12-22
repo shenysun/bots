@@ -1,35 +1,13 @@
-import type { BotDto, ChatMessageDto, GroupDto } from '@bots/protocol';
+import {
+  parseSelfConfigCreatedEntity,
+  type BotDto,
+  type ChatMessageDto,
+  type GroupDto,
+} from '@bots/protocol';
 
 export type CreatedSessionJumpTarget =
   | { readonly kind: 'bot'; readonly bot: BotDto }
   | { readonly kind: 'group'; readonly group: GroupDto };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function parseToolOutput(output: unknown): Record<string, unknown> | null {
-  if (isRecord(output)) {
-    return output;
-  }
-  if (typeof output === 'string') {
-    try {
-      const parsed: unknown = JSON.parse(output);
-      return isRecord(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-function isCreateBotTool(name: string): boolean {
-  return name === 'create_bot' || name === 'mcp__self_config__create_bot';
-}
-
-function isCreateGroupTool(name: string): boolean {
-  return name === 'create_group' || name === 'mcp__self_config__create_group';
-}
 
 /**
  * Extracts created Bot / Group jump targets from completed conversational
@@ -50,26 +28,20 @@ export function extractCreatedSessionJumps(
 
   for (const tc of message.toolCalls) {
     if (tc.status !== 'completed' || tc.isError) continue;
-    const parsed = parseToolOutput(tc.output);
-    if (!parsed || parsed.ok !== true || !isRecord(parsed.data)) continue;
+    const created = parseSelfConfigCreatedEntity(tc.name, tc.output);
+    if (!created || seen.has(created.id)) continue;
 
-    if (isCreateBotTool(tc.name) && isRecord(parsed.data.bot)) {
-      const id = parsed.data.bot.id;
-      if (typeof id === 'string' && !seen.has(id)) {
-        const liveBot = botById.get(id);
-        if (liveBot) {
-          seen.add(id);
-          targets.push({ kind: 'bot', bot: liveBot });
-        }
+    if (created.kind === 'bot') {
+      const liveBot = botById.get(created.id);
+      if (liveBot) {
+        seen.add(created.id);
+        targets.push({ kind: 'bot', bot: liveBot });
       }
-    } else if (isCreateGroupTool(tc.name) && isRecord(parsed.data.group)) {
-      const id = parsed.data.group.id;
-      if (typeof id === 'string' && !seen.has(id)) {
-        const liveGroup = groupById.get(id);
-        if (liveGroup) {
-          seen.add(id);
-          targets.push({ kind: 'group', group: liveGroup });
-        }
+    } else {
+      const liveGroup = groupById.get(created.id);
+      if (liveGroup) {
+        seen.add(created.id);
+        targets.push({ kind: 'group', group: liveGroup });
       }
     }
   }

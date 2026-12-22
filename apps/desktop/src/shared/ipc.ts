@@ -15,6 +15,7 @@ export interface DesktopRuntimeInfo {
   readonly serverBaseUrl: string;
   readonly serverWsUrl: string;
   readonly credentialEncryptionAvailable: boolean;
+  readonly pendingNavigateSessionId?: string | null;
 }
 
 export interface DesktopHostBridge {

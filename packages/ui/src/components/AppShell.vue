@@ -48,6 +48,7 @@ const props = defineProps<{
   startConnectorOAuth?: (input: ConnectorsOAuthStartParams) => Promise<ConnectorsOAuthStartResult>;
   revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
   saveInlineConnector?: (payload: InlineConnectorSavePayload) => Promise<boolean>;
+  saveConnectorUpdate?: (payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }) => Promise<boolean>;
   groupError?: string | null;
   isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
@@ -79,7 +80,7 @@ const emit = defineEmits<{
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
   createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
-  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }];
+  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
   deleteConnector: [connectorId: string];
   clearPendingConnectorSetup: [];
   refreshMemories: [payload: { scope: MemoryScope; botId?: string }];
@@ -574,6 +575,7 @@ function handleGroupDelete(groupId: string): void {
       :connectors="props.state.connectors"
       :error="props.connectorError"
       :test-connector="props.testConnector"
+      :save-connector-update="props.saveConnectorUpdate"
       :startOAuth="props.startConnectorOAuth"
       :revokeOAuth="props.revokeConnectorOAuth"
       @close="isConnectorModalOpen = false"

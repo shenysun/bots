@@ -212,6 +212,14 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
               data: { groups: [] },
             });
             break;
+          case 'machines.list':
+            socket.deliver({
+              type: 'res',
+              id: frame.id,
+              ok: true,
+              data: { machines: [] },
+            });
+            break;
           case 'chat.messages.list': {
             const listParams = frame.params as { sessionId: string };
             socket.deliver({
@@ -418,5 +426,30 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
     expect(await credentialStore.getSessionToken()).toBeNull();
     expect(await credentialStore.getOrCreateMachineId()).toBe(machineId);
     wrapper2.unmount();
+
+    // 4. Cold-window boot with pendingNavigateSessionId from getRuntimeInfo() navigates directly to target session
+    activeServerToken = 'desktop-bearer-token-001';
+    await credentialStore.setSessionToken(activeServerToken);
+    let coldPendingSession: string | null = OPS_BOT.id;
+    const coldHostBridge: DesktopHostBridge = {
+      ...hostBridge,
+      getRuntimeInfo: async () => {
+        const base = await hostBridge.getRuntimeInfo();
+        const pending = coldPendingSession;
+        coldPendingSession = null;
+        return { ...base, pendingNavigateSessionId: pending };
+      },
+    };
+    const wrapper3 = mount(App, {
+      props: {
+        hostBridge: coldHostBridge,
+        customFetch: fakeFetch,
+        customCreateWebSocket: createSocket,
+      },
+    });
+    await waitUntil(() =>
+      wrapper3.text().includes('Ops Bot awaiting approval here'),
+    );
+    wrapper3.unmount();
   });
 });

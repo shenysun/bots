@@ -264,6 +264,8 @@ function bootstrapDesktopMain(): void {
         appVersion: app.getVersion(),
         trustedRendererFileUrl: TRUSTED_RENDERER_FILE_URL,
         allowedDevOrigin,
+        consumePendingNavigateSessionId: () =>
+          lifecycle?.consumePendingNavigateSessionId() ?? null,
       });
       machineBridge.start();
       credentialStore.onTokenChange((token) => {

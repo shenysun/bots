@@ -49,9 +49,27 @@ async function initializeDesktopWorkspace(): Promise<void> {
   }
 
   try {
+    let pendingNavigateSessionId: string | null = null;
+    unsubscribeNavigateSession = hostBridge.onNavigateSession((sessionId) => {
+      if (unmounted) {
+        return;
+      }
+      if (
+        client.value &&
+        client.value.getState().authStatus === 'authenticated'
+      ) {
+        void client.value.selectSession(sessionId);
+        return;
+      }
+      pendingNavigateSessionId = sessionId;
+    });
+
     const runtimeInfo = await hostBridge.getRuntimeInfo();
     if (unmounted) {
       return;
+    }
+    if (runtimeInfo.pendingNavigateSessionId && !pendingNavigateSessionId) {
+      pendingNavigateSessionId = runtimeInfo.pendingNavigateSessionId;
     }
 
     const createdClient = createBotsClient({
@@ -61,22 +79,11 @@ async function initializeDesktopWorkspace(): Promise<void> {
     });
 
     client.value = createdClient;
-    let pendingNavigateSessionId: string | null = null;
     unsubscribeSessionCleared = hostBridge.onSessionCleared(() => {
       if (!unmounted) {
         pendingNavigateSessionId = null;
         createdClient.resetSessionState('Desktop credential cleared');
       }
-    });
-    unsubscribeNavigateSession = hostBridge.onNavigateSession((sessionId) => {
-      if (unmounted) {
-        return;
-      }
-      if (createdClient.getState().authStatus === 'authenticated') {
-        void createdClient.selectSession(sessionId);
-        return;
-      }
-      pendingNavigateSessionId = sessionId;
     });
     await createdClient.initialize();
     if (unmounted) {

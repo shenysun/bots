@@ -4,11 +4,7 @@ import {
   McpConnectorTransportSchema,
 } from '@bots/protocol';
 import { z } from 'zod';
-import { decryptConnectorHeaders } from '../connectors/crypto.js';
-import {
-  probeMcpConnector,
-  recordConnectorToolHints,
-} from '../connectors/probe.js';
+import { probeSavedConnector } from '../connectors/probe.js';
 import {
   ConnectorValidationError,
   validateConnectorUrl,
@@ -31,6 +27,7 @@ export const UpdateConnectorShape = {
   transport: McpConnectorTransportSchema.optional(),
   approvalMode: McpConnectorApprovalModeSchema.optional(),
   enabled: z.boolean().optional(),
+  continueAfterApply: z.boolean().optional(),
 };
 
 export const TestConnectorShape = {
@@ -108,6 +105,9 @@ export async function handleUpdateConnector(
       message: `Connector not found: ${parsed.data.connectorId}`,
     };
   }
+  if (parsed.data.continueAfterApply === true) {
+    ctx.onContinuationRequested?.();
+  }
   const connectors = await ctx.repository.listConnectorsByUserId(ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'connectors.updated', {
     connectors,
@@ -145,58 +145,26 @@ export async function handleTestConnector(
     };
   }
 
-  let headers: Record<string, string> = {};
-  if (record.authType === 'oauth2' && ctx.connectorOAuthService) {
-    try {
-      headers = await ctx.connectorOAuthService.resolveConnectorHeaders(record);
-    } catch (err) {
-      return {
-        ok: true,
-        code: 'CONNECTOR_TESTED',
-        message: `Connector "${record.name}" OAuth authorization is invalid or expired.`,
-        data: {
-          ok: false,
-          latencyMs: 0,
-          tools: [],
-          error:
-            err instanceof Error
-              ? err.message
-              : 'OAuth authorization is invalid or expired.',
-        },
-      };
-    }
-  } else if (record.encryptedHeaders && ctx.connectorEncryptionKey) {
-    headers = decryptConnectorHeaders(
-      record.encryptedHeaders,
-      ctx.connectorEncryptionKey,
-    );
-  }
-
-  const result = await probeMcpConnector({
-    transport: record.transport,
-    autoNegotiate: true,
-    url: record.url,
-    headers,
+  const { result, transportUpdated, oauthError } = await probeSavedConnector({
+    record,
+    userId: ctx.userId,
+    repository: ctx.repository,
+    connectorEncryptionKey: ctx.connectorEncryptionKey,
+    connectorOAuthService: ctx.connectorOAuthService,
   });
-  if (result.ok) {
-    if (result.transport && result.transport !== record.transport) {
-      const updated = await ctx.repository.updateConnector(
-        record.id,
-        ctx.userId,
-        { transport: result.transport },
-      );
-      if (updated) {
-        recordConnectorToolHints(updated, result.tools);
-        const connectors = await ctx.repository.listConnectorsByUserId(
-          ctx.userId,
-        );
-        ctx.registry.broadcastToUser(ctx.userId, 'connectors.updated', {
-          connectors,
-        });
-      }
-    } else {
-      recordConnectorToolHints(record, result.tools);
-    }
+  if (oauthError) {
+    return {
+      ok: true,
+      code: 'CONNECTOR_TESTED',
+      message: `Connector "${record.name}" OAuth authorization is invalid or expired.`,
+      data: result,
+    };
+  }
+  if (transportUpdated) {
+    const connectors = await ctx.repository.listConnectorsByUserId(ctx.userId);
+    ctx.registry.broadcastToUser(ctx.userId, 'connectors.updated', {
+      connectors,
+    });
   }
 
   return {

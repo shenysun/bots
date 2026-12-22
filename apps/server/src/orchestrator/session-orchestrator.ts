@@ -284,8 +284,7 @@ export class SessionOrchestrator {
     const tracked = await launchGroupChatTurn({
       runId: claimed.runId, sessionId, userId,
       group: scope.group, members: scope.members,
-      firstBot: prepared.firstBot, responders: prepared.responders,
-      history: prepared.history, content: input.content, uniqueAttIds,
+      prepared, content: input.content, uniqueAttIds,
       runDeps: this.runDeps, host: this.groupRelayHost(),
       onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
     });

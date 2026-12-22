@@ -366,4 +366,39 @@ describe('DesktopLifecycleController', () => {
     expect(win.focused).toBe(true);
     expect(win.navigatedSessionIds).toEqual(['group-ops']);
   });
+
+  it('buffers pendingNavigateSessionId across cold-window recreation on approval notification click', async () => {
+    const env = createFakeDesktopEnv(true);
+    expect(env.controller.start()).toBe(true);
+    await env.triggerReady();
+
+    // Simulate a destroyed window so clicking the notification must cold-create a new window.
+    const firstWin = env.windows[0]!;
+    firstWin.destroyed = true;
+    firstWin.visible = false;
+    firstWin.focused = false;
+
+    env.controller.notifyApprovalRequested({
+      approvalId: 'approval-cold',
+      sessionId: 'bot-ops',
+      toolName: 'shell',
+      category: 'shell',
+      summary: 'npm test',
+    });
+    expect(env.notifications).toHaveLength(1);
+
+    env.notifications[0]!.onClick?.();
+    // Before the cold window finishes booting, the pending session is buffered for getRuntimeInfo().
+    expect(env.controller.consumePendingNavigateSessionId()).toBe('bot-ops');
+    // Consuming clears the pending slot so subsequent calls return null.
+    expect(env.controller.consumePendingNavigateSessionId()).toBeNull();
+
+    await Promise.resolve();
+    expect(env.windows).toHaveLength(2);
+    const coldWin = env.windows[1]!;
+    expect(coldWin.visible).toBe(true);
+    expect(coldWin.focused).toBe(true);
+    // Because the renderer already consumed pendingNavigateSessionId, no duplicate IPC send occurs.
+    expect(coldWin.navigatedSessionIds).toEqual([]);
+  });
 });

@@ -1,4 +1,5 @@
 import {
+  pickPreferredMachine,
   resolveExecutionTargetStatus,
   type BotDto,
   type DesktopPlatform,
@@ -124,12 +125,11 @@ export class ExecutionTargetRouter {
     const authorizedCandidates = candidates.filter(
       (c) => c.record.remoteUseEnabled,
     );
-    const activeDesktop =
-      (bot.preferredMachineId
-        ? authorizedCandidates.find(
-            (c) => c.record.machineId === bot.preferredMachineId,
-          )
-        : undefined) ?? authorizedCandidates[0];
+    const activeDesktop = pickPreferredMachine(
+      authorizedCandidates,
+      bot.preferredMachineId,
+      (c) => c.record.machineId,
+    );
     if (activeDesktop) {
       return this.buildDesktopTarget(userId, activeDesktop, signal, approvalGate);
     }
@@ -141,12 +141,11 @@ export class ExecutionTargetRouter {
     const disabledCandidates = candidates.filter(
       (c) => !c.record.remoteUseEnabled,
     );
-    const onlineDisabled =
-      (bot.preferredMachineId
-        ? disabledCandidates.find(
-            (c) => c.record.machineId === bot.preferredMachineId,
-          )
-        : undefined) ?? disabledCandidates[0];
+    const onlineDisabled = pickPreferredMachine(
+      disabledCandidates,
+      bot.preferredMachineId,
+      (c) => c.record.machineId,
+    );
     return this.buildUnavailableDesktopTarget(onlineDisabled?.record ?? null);
   }
 

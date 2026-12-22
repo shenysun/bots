@@ -49,7 +49,6 @@ export const ConnectorsUpdateParamsSchema = z.object({
   approvalMode: McpConnectorApprovalModeSchema.optional(),
   enabled: z.boolean().optional(),
   mountBotId: z.string().trim().min(1).optional(),
-  sessionId: z.string().trim().min(1).optional(),
 });
 
 export const ConnectorsUpdateResultSchema = z.object({

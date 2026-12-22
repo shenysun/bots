@@ -6,6 +6,12 @@ import type {
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type {
+  BotsRepository,
+  McpConnectorRecord,
+} from '../repositories/types.js';
+import { decryptConnectorHeaders } from './crypto.js';
+import type { ConnectorOAuthService } from './oauth-service.js';
 
 const DEFAULT_PROBE_TIMEOUT_MS = 8_000;
 const LAZY_HINT_PROBE_TIMEOUT_MS = 3_000;
@@ -258,4 +264,79 @@ export function createConnectorToolHintResolver(
     const hints = await pending;
     return hints.get(bareToolName);
   };
+}
+
+export interface ProbeSavedConnectorInput {
+  readonly record: McpConnectorRecord;
+  readonly userId: string;
+  readonly repository: BotsRepository;
+  readonly connectorEncryptionKey?: Buffer;
+  readonly connectorOAuthService?: ConnectorOAuthService;
+  readonly oauthFallbackError?: string;
+}
+
+export interface ProbeSavedConnectorResult {
+  readonly result: ConnectorsTestResult;
+  readonly transportUpdated: boolean;
+  readonly oauthError: boolean;
+}
+
+/**
+ * Probes a persisted connector with auto-negotiation, updates its stored
+ * transport if a different transport succeeded, and caches discovered tool hints.
+ */
+export async function probeSavedConnector(
+  input: ProbeSavedConnectorInput,
+): Promise<ProbeSavedConnectorResult> {
+  const { record, userId, repository } = input;
+  let headers: Record<string, string> = {};
+  if (record.authType === 'oauth2' && input.connectorOAuthService) {
+    try {
+      headers = await input.connectorOAuthService.resolveConnectorHeaders(record);
+    } catch (err) {
+      return {
+        result: {
+          ok: false,
+          latencyMs: 0,
+          tools: [],
+          error:
+            err instanceof Error
+              ? err.message
+              : (input.oauthFallbackError ??
+                'OAuth authorization is invalid or expired.'),
+        },
+        transportUpdated: false,
+        oauthError: true,
+      };
+    }
+  } else if (record.encryptedHeaders && input.connectorEncryptionKey) {
+    headers = decryptConnectorHeaders(
+      record.encryptedHeaders,
+      input.connectorEncryptionKey,
+    );
+  }
+
+  const result = await probeMcpConnector({
+    transport: record.transport,
+    autoNegotiate: true,
+    url: record.url,
+    headers,
+  });
+
+  let transportUpdated = false;
+  if (result.ok) {
+    if (result.transport && result.transport !== record.transport) {
+      const updated = await repository.updateConnector(record.id, userId, {
+        transport: result.transport,
+      });
+      if (updated) {
+        recordConnectorToolHints(updated, result.tools);
+        transportUpdated = true;
+      }
+    } else {
+      recordConnectorToolHints(record, result.tools);
+    }
+  }
+
+  return { result, transportUpdated, oauthError: false };
 }

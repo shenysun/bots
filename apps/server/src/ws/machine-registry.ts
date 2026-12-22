@@ -182,22 +182,25 @@ export class MachineRegistry {
     const closeTimeoutMs =
       options.closeTimeoutMs ?? DEFAULT_REVOKE_CLOSE_TIMEOUT_MS;
 
-    const releasePromise = closeSocketAndWait(
-      current.socket,
-      code,
-      reason,
-      closeTimeoutMs,
-    ).finally(() => {
+    let settleRelease!: () => void;
+    const releasePromise = new Promise<void>((resolve) => {
+      settleRelease = resolve;
+    });
+    // Register the releasing fence before closing so a synchronous `close`
+    // event cannot race into `unregisterIfMatch`.
+    this.releasingByKey.set(key, releasePromise);
+
+    try {
+      await closeSocketAndWait(current.socket, code, reason, closeTimeoutMs);
+    } finally {
       if (this.connectionsByKey.get(key) === current) {
         this.connectionsByKey.delete(key);
       }
       if (this.releasingByKey.get(key) === releasePromise) {
         this.releasingByKey.delete(key);
       }
-    });
-
-    this.releasingByKey.set(key, releasePromise);
-    await releasePromise;
+      settleRelease();
+    }
     return current;
   }
 

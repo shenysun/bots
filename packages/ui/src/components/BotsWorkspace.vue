@@ -340,13 +340,18 @@ async function handleUpdateConnector(payload: {
   headers?: Record<string, string>;
   approvalMode?: McpConnectorApprovalMode;
   enabled?: boolean;
-}): Promise<void> {
+  onSuccess?: () => void;
+}): Promise<boolean> {
   connectorError.value = null;
   try {
-    await props.client.updateConnector(payload);
+    const { onSuccess, ...rpcParams } = payload;
+    await props.client.updateConnector(rpcParams);
+    onSuccess?.();
+    return true;
   } catch (err) {
     connectorError.value =
       err instanceof Error ? err.message : '更新连接器失败，请重试';
+    return false;
   }
 }
 
@@ -454,6 +459,7 @@ async function handleDeleteMemory(payload: {
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
     :save-inline-connector="handleCreateConnector"
+    :save-connector-update="handleUpdateConnector"
     :group-error="groupError"
     :is-saving-group="isSavingGroup"
     :pending-approval-ids="pendingApprovalIds"

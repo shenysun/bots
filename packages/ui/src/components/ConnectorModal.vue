@@ -39,6 +39,15 @@ const props = withDefaults(
             headers?: Record<string, string>;
           },
     ) => Promise<ConnectorsTestResult>;
+    saveConnectorUpdate?: (payload: {
+      connectorId: string;
+      name?: string;
+      transport?: McpConnectorTransport;
+      url?: string;
+      headers?: Record<string, string>;
+      approvalMode?: McpConnectorApprovalMode;
+      enabled?: boolean;
+    }) => Promise<boolean>;
     startOAuth?: (
       input: ConnectorsOAuthStartParams,
     ) => Promise<ConnectorsOAuthStartResult>;
@@ -48,6 +57,7 @@ const props = withDefaults(
     pendingSetup: null,
     error: null,
     testConnector: undefined,
+    saveConnectorUpdate: undefined,
     startOAuth: undefined,
     revokeOAuth: undefined,
   },
@@ -75,6 +85,7 @@ const emit = defineEmits<{
       headers?: Record<string, string>;
       approvalMode?: McpConnectorApprovalMode;
       enabled?: boolean;
+      onSuccess?: () => void;
     },
   ];
   deleteConnector: [connectorId: string];
@@ -187,7 +198,7 @@ function openEditForm(connector: McpConnectorDto): void {
   mode.value = 'form';
 }
 
-function handleFormSubmit(payload: {
+async function handleFormSubmit(payload: {
   connectorId?: string;
   name: string;
   slug?: string;
@@ -195,18 +206,31 @@ function handleFormSubmit(payload: {
   url: string;
   headers?: Record<string, string>;
   approvalMode: McpConnectorApprovalMode;
-}): void {
+}): Promise<void> {
   if (payload.connectorId) {
-    emit('updateConnector', {
-      connectorId: payload.connectorId,
+    const connectorId = payload.connectorId;
+    const updatePayload = {
+      connectorId,
       name: payload.name,
       ...(payload.transport ? { transport: payload.transport } : {}),
       url: payload.url,
       ...(payload.headers ? { headers: payload.headers } : {}),
       approvalMode: payload.approvalMode,
+    };
+    if (props.saveConnectorUpdate) {
+      const ok = await props.saveConnectorUpdate(updatePayload);
+      if (!ok) return;
+      mode.value = 'overview';
+      void runConnectorTest(connectorId);
+      return;
+    }
+    emit('updateConnector', {
+      ...updatePayload,
+      onSuccess: () => {
+        void runConnectorTest(connectorId);
+      },
     });
     mode.value = 'overview';
-    void runConnectorTest(payload.connectorId);
   } else {
     pendingAutoProbe.value = {
       slug: payload.slug,

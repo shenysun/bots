@@ -55,6 +55,12 @@ export interface GroupRelayInput {
   readonly host: GroupRelayHost;
 }
 
+export interface PreparedGroupRelay {
+  readonly history: readonly ChatMessageDto[];
+  readonly responders: readonly BotDto[];
+  readonly firstBot: BotDto;
+}
+
 export async function prepareGroupRelay(input: {
   readonly repository: BotsRepository;
   readonly group: GroupDto;
@@ -65,11 +71,7 @@ export async function prepareGroupRelay(input: {
   readonly mentionAll?: boolean;
   readonly router?: GroupResponderRouter;
   readonly logger?: FastifyBaseLogger;
-}): Promise<{
-  readonly history: readonly ChatMessageDto[];
-  readonly responders: readonly BotDto[];
-  readonly firstBot: BotDto;
-} | null> {
+}): Promise<PreparedGroupRelay | null> {
   if (input.members.length === 0) {
     return null;
   }
@@ -341,9 +343,7 @@ export async function launchGroupChatTurn(input: {
   readonly userId: string;
   readonly group: GroupDto;
   readonly members: readonly BotDto[];
-  readonly firstBot: BotDto;
-  readonly responders: readonly BotDto[];
-  readonly history: readonly ChatMessageDto[];
+  readonly prepared: PreparedGroupRelay;
   readonly content: string;
   readonly uniqueAttIds: readonly string[];
   readonly continuationDepth?: number;
@@ -355,6 +355,7 @@ export async function launchGroupChatTurn(input: {
     continuation?: { readonly depth: number; readonly botId: string },
   ) => void;
 }): Promise<TrackedRun> {
+  const { firstBot, responders, history } = input.prepared;
   const userMessageId = randomUUID();
   const boundAttachments = await bindTurnAttachments(input.host.repository, {
     runId: input.runId,
@@ -371,8 +372,8 @@ export async function launchGroupChatTurn(input: {
     userId: input.userId,
     group: input.group,
     members: input.members,
-    firstBot: input.firstBot,
-    history: input.history,
+    firstBot,
+    history,
     userContent: input.content,
     userMessageId,
     continuationDepth: input.continuationDepth,
@@ -383,8 +384,8 @@ export async function launchGroupChatTurn(input: {
   const done = executeGroupRelayRun({
     group: input.group,
     members: input.members,
-    responders: input.responders,
-    initialHistory: input.history,
+    responders,
+    initialHistory: history,
     initialRun: run,
     runDeps: input.runDeps,
     host: input.host,
@@ -404,5 +405,5 @@ export async function launchGroupChatTurn(input: {
           : undefined,
       ),
     );
-  return { run, done, groupBaselineCount: input.history.length };
+  return { run, done, groupBaselineCount: history.length };
 }

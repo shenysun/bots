@@ -492,4 +492,63 @@ describe('MCP Connectors UI Seam', () => {
       vi.useRealTimers();
     }
   });
+
+  it('awaits saveConnectorUpdate completion before auto-probing edited connectors and skips probe on failure', async () => {
+    const testConnector = vi.fn(async () => ({
+      ok: true,
+      latencyMs: 25,
+      tools: [{ name: 'search_docs' }],
+    }));
+
+    let resolveSave!: (ok: boolean) => void;
+    const saveConnectorUpdate = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    const wrapper = mount(ConnectorModal, {
+      props: {
+        open: true,
+        connectors: [sampleConnector],
+        testConnector,
+        saveConnectorUpdate,
+      },
+    });
+
+    await wrapper
+      .find('[data-testid="connector-edit-conn-1"]')
+      .trigger('click');
+    await wrapper
+      .find('[data-testid="connector-url-input"]')
+      .setValue('https://updated.example.com/mcp');
+    await wrapper
+      .find('[data-testid="connector-create-form"]')
+      .trigger('submit');
+    await flushPromises();
+
+    // Update is still in flight: probe must NOT have fired yet.
+    expect(saveConnectorUpdate).toHaveBeenCalledTimes(1);
+    expect(testConnector).not.toHaveBeenCalled();
+
+    // Complete update successfully -> now auto-probe runs once.
+    resolveSave(true);
+    await flushPromises();
+    expect(testConnector).toHaveBeenCalledTimes(1);
+    expect(testConnector).toHaveBeenCalledWith({ connectorId: 'conn-1' });
+
+    // Failed update must NOT trigger auto-probe.
+    const failingSave = vi.fn(async () => false);
+    await wrapper.setProps({ saveConnectorUpdate: failingSave });
+    await wrapper
+      .find('[data-testid="connector-edit-conn-1"]')
+      .trigger('click');
+    await wrapper
+      .find('[data-testid="connector-create-form"]')
+      .trigger('submit');
+    await flushPromises();
+    expect(failingSave).toHaveBeenCalledTimes(1);
+    expect(testConnector).toHaveBeenCalledTimes(1);
+  });
 });

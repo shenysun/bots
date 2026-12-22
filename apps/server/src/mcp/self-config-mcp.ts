@@ -3,7 +3,10 @@ import {
   tool,
   type McpSdkServerConfigWithInstance,
 } from '@anthropic-ai/claude-agent-sdk';
-import { TargetPreferenceSchema } from '@bots/protocol';
+import {
+  SELF_CONFIG_MCP_SERVER_NAME,
+  TargetPreferenceSchema,
+} from '@bots/protocol';
 import { z } from 'zod';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import type { AttachmentStorage } from '../attachments/types.js';
@@ -48,7 +51,7 @@ import {
   handleMemorySearch,
 } from './self-config-memory-tools.js';
 
-export const SELF_CONFIG_MCP_SERVER_NAME = 'self_config';
+export { SELF_CONFIG_MCP_SERVER_NAME };
 
 export const SELF_CONFIG_TOOL_NAMES = [
   'update_self_bot',
@@ -246,7 +249,7 @@ async function handleCreateBot(
       message: parsed.error.issues.map((i) => i.message).join('; '),
     };
   }
-  const { connectorIds, ...createFields } = parsed.data;
+  const { connectorIds, continueAfterApply, ...createFields } = parsed.data;
   const created = await ctx.repository.createDerivedBot({
     userId: ctx.userId,
     ...createFields,
@@ -261,6 +264,9 @@ async function handleCreateBot(
     if (withConnectors) {
       finalBot = withConnectors;
     }
+  }
+  if (continueAfterApply === true) {
+    ctx.onContinuationRequested?.();
   }
   ctx.registry.broadcastToUser(ctx.userId, 'bots.created', {
     bot: finalBot,

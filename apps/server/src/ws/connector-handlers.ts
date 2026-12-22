@@ -20,6 +20,7 @@ import {
 } from '../connectors/oauth-service.js';
 import {
   probeMcpConnector,
+  probeSavedConnector,
   recordConnectorToolHints,
 } from '../connectors/probe.js';
 import {
@@ -230,13 +231,48 @@ export async function handleConnectorsUpdate(
       ? encryptConnectorHeaders(params.headers, ctx.connectorEncryptionKey)
       : undefined;
 
+  let resolvedTransport = params.transport;
+  let probedTools: readonly McpDiscoveredTool[] | undefined;
+  if (validatedUrl !== undefined && resolvedTransport === undefined) {
+    const existing = (
+      await ctx.repository.listConnectorRecordsByIds(ctx.conn.userId, [
+        params.connectorId,
+      ])
+    )[0];
+    if (!existing) {
+      ctx.reply.error('NOT_FOUND', 'Connector not found');
+      return;
+    }
+    if (existing.authType !== 'oauth2') {
+      const probeHeaders =
+        params.headers ??
+        (existing.encryptedHeaders && ctx.connectorEncryptionKey
+          ? decryptConnectorHeaders(
+              existing.encryptedHeaders,
+              ctx.connectorEncryptionKey,
+            )
+          : undefined);
+      const probeRes = await probeMcpConnector({
+        url: validatedUrl,
+        headers: probeHeaders,
+        timeoutMs: 3_000,
+      });
+      if (probeRes.ok) {
+        if (probeRes.transport) {
+          resolvedTransport = probeRes.transport;
+        }
+        probedTools = probeRes.tools;
+      }
+    }
+  }
+
   const connector = await ctx.repository.updateConnector(
     params.connectorId,
     ctx.conn.userId,
     {
       ...(params.name !== undefined ? { name: params.name } : {}),
-      ...(params.transport !== undefined
-        ? { transport: params.transport }
+      ...(resolvedTransport !== undefined
+        ? { transport: resolvedTransport }
         : {}),
       ...(validatedUrl !== undefined ? { url: validatedUrl } : {}),
       ...(encrypted !== undefined
@@ -254,6 +290,9 @@ export async function handleConnectorsUpdate(
   if (!connector) {
     ctx.reply.error('NOT_FOUND', 'Connector not found');
     return;
+  }
+  if (probedTools) {
+    recordConnectorToolHints(connector, probedTools);
   }
 
   await broadcastConnectorsUpdated(ctx);
@@ -331,48 +370,16 @@ export async function handleConnectorsTest(
       ctx.reply.error('NOT_FOUND', 'Connector not found');
       return;
     }
-    let headers: Record<string, string>;
-    if (record.authType === 'oauth2' && ctx.connectorOAuthService) {
-      try {
-        headers = await ctx.connectorOAuthService.resolveConnectorHeaders(record);
-      } catch (err) {
-        ctx.reply.ok({
-          ok: false,
-          latencyMs: 0,
-          tools: [],
-          error:
-            err instanceof Error
-              ? err.message
-              : 'OAuth 授权无效，请先重新授权。',
-        });
-        return;
-      }
-    } else {
-      headers = decryptConnectorHeaders(
-        record.encryptedHeaders,
-        ctx.connectorEncryptionKey,
-      );
-    }
-    const result = await probeMcpConnector({
-      transport: record.transport,
-      autoNegotiate: true,
-      url: record.url,
-      headers,
+    const { result, transportUpdated } = await probeSavedConnector({
+      record,
+      userId: ctx.conn.userId,
+      repository: ctx.repository,
+      connectorEncryptionKey: ctx.connectorEncryptionKey,
+      connectorOAuthService: ctx.connectorOAuthService,
+      oauthFallbackError: 'OAuth 授权无效，请先重新授权。',
     });
-    if (result.ok) {
-      if (result.transport && result.transport !== record.transport) {
-        const updated = await ctx.repository.updateConnector(
-          record.id,
-          ctx.conn.userId,
-          { transport: result.transport },
-        );
-        if (updated) {
-          recordConnectorToolHints(updated, result.tools);
-          await broadcastConnectorsUpdated(ctx);
-        }
-      } else {
-        recordConnectorToolHints(record, result.tools);
-      }
+    if (transportUpdated) {
+      await broadcastConnectorsUpdated(ctx);
     }
     ctx.reply.ok(result);
     return;

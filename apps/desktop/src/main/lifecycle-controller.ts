@@ -125,6 +125,7 @@ export class DesktopLifecycleController {
   private tray: DesktopTrayAdapter | null = null;
   private unsubscribeBridge: (() => void) | null = null;
   private isQuitting = false;
+  private pendingNavigateSessionId: string | null = null;
   private readonly notifiedApprovalIds = new Set<string>();
 
   constructor(options: DesktopLifecycleControllerOptions) {
@@ -187,6 +188,12 @@ export class DesktopLifecycleController {
     this.app.quit();
   }
 
+  consumePendingNavigateSessionId(): string | null {
+    const target = this.pendingNavigateSessionId;
+    this.pendingNavigateSessionId = null;
+    return target;
+  }
+
   notifySessionCleared(): void {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       this.mainWindow.sendSessionCleared?.();
@@ -211,9 +218,16 @@ export class DesktopLifecycleController {
       title: formatApprovalNotificationTitle(frame.category),
       body: sanitizeNotificationBody(frame.summary),
       onClick: () => {
+        const isCold = !this.mainWindow || this.mainWindow.isDestroyed();
+        if (frame.sessionId && isCold) {
+          this.pendingNavigateSessionId = frame.sessionId;
+        }
         void this.showOrCreateMainWindow()
           .then((win) => {
-            if (frame.sessionId && !win.isDestroyed()) {
+            if (!frame.sessionId || win.isDestroyed()) {
+              return;
+            }
+            if (!isCold || this.pendingNavigateSessionId === frame.sessionId) {
               win.sendNavigateSession?.(frame.sessionId);
             }
           })

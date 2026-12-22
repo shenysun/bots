@@ -15,6 +15,7 @@ import type { WsConnectionRegistry } from '../src/ws/connection.js';
 import {
   handleConnectorsCreate,
   handleConnectorsTest,
+  handleConnectorsUpdate,
 } from '../src/ws/connector-handlers.js';
 
 const openServers: HttpServer[] = [];
@@ -174,6 +175,38 @@ describe('MCP Connector Transport Auto-Negotiation & Lifecycle Seam', () => {
       createReplies[0] as { connector: { id: string; transport: string } }
     ).connector;
     expect(created.transport).toBe('sse');
+
+    // 3. connectors.update with a new URL and omitted transport auto-negotiates and persists transport
+    const httpUrl = await startStreamableHttpMcpServer();
+    const updateToHttpReplies: unknown[] = [];
+    await handleConnectorsUpdate(
+      makeCtx(
+        {
+          connectorId: created.id,
+          url: httpUrl,
+        },
+        updateToHttpReplies,
+      ) as never,
+    );
+    expect(
+      (updateToHttpReplies[0] as { connector: { transport: string } }).connector
+        .transport,
+    ).toBe('http');
+
+    const updateBackToSseReplies: unknown[] = [];
+    await handleConnectorsUpdate(
+      makeCtx(
+        {
+          connectorId: created.id,
+          url: sseUrl,
+        },
+        updateBackToSseReplies,
+      ) as never,
+    );
+    expect(
+      (updateBackToSseReplies[0] as { connector: { transport: string } })
+        .connector.transport,
+    ).toBe('sse');
   });
 
   it('exposes update_connector (approvalMode + enable/disable), test_connector, and delete_connector (userConfirmed: true) via self_config', async () => {
@@ -275,5 +308,58 @@ describe('MCP Connector Transport Auto-Negotiation & Lifecycle Seam', () => {
     expect(prompt).toContain('update_connector');
     expect(prompt).toContain('test_connector');
     expect(prompt).toContain('delete_connector');
+  });
+
+  it('triggers onContinuationRequested when update_connector or create_bot receives continueAfterApply: true', async () => {
+    const repo = new InMemoryBotsRepository();
+    const { user, defaultBot } = await repo.createUserWithDefaultBot({
+      email: 'cont-tools@bots.local',
+      passwordHash: 'hash',
+      displayName: 'Cont Tools User',
+    });
+    const connector = await repo.createConnector({
+      userId: user.id,
+      name: 'Docs',
+      slug: 'docs',
+      transport: 'http',
+      url: 'https://docs.example.com/mcp',
+      encryptedHeaders: '',
+      headerKeys: [],
+      approvalMode: 'write_only',
+      enabled: false,
+    });
+    const fakeRegistry = {
+      broadcastToUser: () => 1,
+    } as unknown as WsConnectionRegistry;
+
+    let continuationCount = 0;
+    const dispatcher = createSelfConfigToolDispatcher({
+      userId: user.id,
+      currentBotId: defaultBot.id,
+      repository: repo,
+      registry: fakeRegistry,
+      onContinuationRequested: () => {
+        continuationCount += 1;
+      },
+    });
+
+    const updateRes = await dispatcher.invoke('update_connector', {
+      connectorId: connector.id,
+      enabled: true,
+      continueAfterApply: true,
+    });
+    expect(updateRes.ok).toBe(true);
+    expect(continuationCount).toBe(1);
+
+    const createBotRes = await dispatcher.invoke('create_bot', {
+      name: 'Research Bot',
+      systemPrompt: 'Research deeply.',
+      continueAfterApply: true,
+    });
+    expect(createBotRes.ok).toBe(true);
+    expect(continuationCount).toBe(2);
+    expect(
+      (createBotRes.data as { bot: Record<string, unknown> }).bot,
+    ).not.toHaveProperty('continueAfterApply');
   });
 });
