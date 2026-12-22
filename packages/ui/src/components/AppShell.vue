@@ -96,6 +96,7 @@ const isSettingsDrawerOpen = ref(false);
 const isConnectorModalOpen = ref(false);
 const isGroupModalOpen = ref(false);
 const editingGroup = ref<GroupDto | null>(null);
+const userSendCount = ref(0);
 
 const enabledConnectorCount = computed(
   () => props.state.connectors.filter((c) => c.enabled).length,
@@ -231,6 +232,7 @@ function handleSelectSession(sessionId: string): void {
 
 function handleSendMessage(payload: SendMessagePayload): void {
   if (!props.state.selectedSessionId) return;
+  userSendCount.value += 1;
   emit('sendMessage', props.state.selectedSessionId, payload);
 }
 
@@ -253,13 +255,10 @@ function handleResolveApproval(payload: {
 }
 
 function handleRetryActionError(): void {
-  if (!props.state.selectedSessionId) return;
-  emit('retryActionError', props.state.selectedSessionId);
+  if (props.state.selectedSessionId) emit('retryActionError', props.state.selectedSessionId);
 }
-
 function handleDismissActionError(): void {
-  if (!props.state.selectedSessionId) return;
-  emit('dismissActionError', props.state.selectedSessionId);
+  if (props.state.selectedSessionId) emit('dismissActionError', props.state.selectedSessionId);
 }
 
 function closeAllOverlays(): void {
@@ -525,6 +524,7 @@ function handleGroupDelete(groupId: string): void {
             :setup="activeInlineConnectorSetup"
             :error="props.connectorError"
             :oauth-result="props.state.lastConnectorOAuthResult"
+            :dismiss-signal="userSendCount"
             :test-connector="props.testConnector"
             :startOAuth="props.startConnectorOAuth"
             :on-save="handleInlineConnectorSave"

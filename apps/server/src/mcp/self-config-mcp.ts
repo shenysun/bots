@@ -89,6 +89,7 @@ export const UpdateSelfBotShape = {
   targetPreference: TargetPreferenceSchema.optional(),
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
+  continueAfterApply: z.boolean().optional(),
 };
 
 export const CreateBotShape = {
@@ -102,11 +103,13 @@ export const CreateBotShape = {
   targetPreference: TargetPreferenceSchema.optional(),
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
+  continueAfterApply: z.boolean().optional(),
 };
 
 export const ResetSelfBotShape = {
   botId: z.string().trim().min(1).max(64).optional(),
   confirmReset: z.literal(true),
+  continueAfterApply: z.boolean().optional(),
 };
 
 export const DeleteBotShape = {
@@ -138,6 +141,7 @@ const DeleteBotSchema = z.object(DeleteBotShape);
 export interface SelfConfigToolContext {
   userId: string;
   currentBotId: string;
+  sessionId?: string;
   repository: BotsRepository;
   registry: WsConnectionRegistry;
   connectorEncryptionKey?: Buffer;
@@ -147,6 +151,11 @@ export interface SelfConfigToolContext {
   attachmentStorage?: AttachmentStorage;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
+  onContinuationRequested?: () => void;
+  onConnectorSetupPrompted?: (info: {
+    sessionId: string;
+    botId: string;
+  }) => void;
 }
 
 export interface SelfConfigToolResult {
@@ -182,7 +191,7 @@ async function handleUpdateSelfBot(
       message: parsed.error.issues.map((i) => i.message).join('; '),
     };
   }
-  const { botId, connectorIds, ...botPatch } = parsed.data;
+  const { botId, connectorIds, continueAfterApply, ...botPatch } = parsed.data;
   const targetBotId = botId ?? ctx.currentBotId;
   const hasBotFields = Object.values(botPatch).some((v) => v !== undefined);
 
@@ -212,6 +221,9 @@ async function handleUpdateSelfBot(
     updated = withConnectors;
   }
   await ctx.onBotMutated?.(updated.id);
+  if (continueAfterApply) {
+    ctx.onContinuationRequested?.();
+  }
   const bots = await ctx.repository.listBotsByUserId(ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
   return {
@@ -288,6 +300,9 @@ async function handleResetSelfBot(
   }
   await ctx.memoryProvider?.clearBotMemories(ctx.userId, reset.id);
   await ctx.onBotMutated?.(reset.id);
+  if (parsed.data.continueAfterApply) {
+    ctx.onContinuationRequested?.();
+  }
   const bots = await ctx.repository.listBotsByUserId(ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
   ctx.registry.broadcastToUser(ctx.userId, 'memories.updated', {
@@ -458,7 +473,7 @@ export function createSelfConfigMcpServer(
     tools: [
       tool(
         'update_self_bot',
-        'Incrementally update any owned Bot configuration (optional botId defaults to the current Bot; supports name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference, preferredMachineId, connectorIds).',
+        'Incrementally update any owned Bot configuration (optional botId defaults to the current Bot; supports name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference, preferredMachineId, connectorIds). Pass continueAfterApply: true when the user asked to immediately perform a task requiring the newly applied capabilities, connectors, or Execution Target.',
         UpdateSelfBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('update_self_bot', args)),
       ),

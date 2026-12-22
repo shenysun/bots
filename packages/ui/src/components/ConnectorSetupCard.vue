@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type {
   ConnectorsOAuthCompletedPayload,
   ConnectorsOAuthStartParams,
@@ -23,6 +23,7 @@ export interface InlineConnectorSavePayload {
   headers?: Record<string, string>;
   approvalMode: McpConnectorApprovalMode;
   mountBotId: string;
+  sessionId?: string;
 }
 
 const props = withDefaults(
@@ -30,6 +31,8 @@ const props = withDefaults(
     setup: ConnectorsSetupRequestedPayload;
     error?: string | null;
     oauthResult?: ConnectorsOAuthCompletedPayload | null;
+    dismissSignal?: number;
+    settledAutoDismissMs?: number;
     testConnector?: (input: {
       transport: McpConnectorTransport;
       url: string;
@@ -43,6 +46,8 @@ const props = withDefaults(
   {
     error: null,
     oauthResult: null,
+    dismissSignal: 0,
+    settledAutoDismissMs: 4000,
     testConnector: undefined,
     startOAuth: undefined,
   },
@@ -79,6 +84,42 @@ const isStartingOAuth = ref(false);
 const isWaitingOAuth = ref(false);
 const oauthConnectorId = ref<string | null>(null);
 const settledName = ref<string | null>(null);
+let settledDismissTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearSettledDismissTimer(): void {
+  if (settledDismissTimer !== null) {
+    clearTimeout(settledDismissTimer);
+    settledDismissTimer = null;
+  }
+}
+
+function dismissCard(): void {
+  clearSettledDismissTimer();
+  emit('dismiss');
+}
+
+watch(settledName, (nextName) => {
+  clearSettledDismissTimer();
+  if (nextName && props.settledAutoDismissMs > 0) {
+    settledDismissTimer = setTimeout(() => {
+      settledDismissTimer = null;
+      emit('dismiss');
+    }, props.settledAutoDismissMs);
+  }
+});
+
+watch(
+  () => props.dismissSignal,
+  () => {
+    if (settledName.value !== null) {
+      dismissCard();
+    }
+  },
+);
+
+onBeforeUnmount(() => {
+  clearSettledDismissTimer();
+});
 
 const hasPrefilledEndpoint = computed(() =>
   Boolean(preset.value?.url || props.setup.url),
@@ -201,6 +242,7 @@ async function handleStartOAuth(): Promise<void> {
       url: trimmedUrl,
       approvalMode: approvalMode.value,
       mountBotId: props.setup.botId,
+      ...(props.setup.sessionId ? { sessionId: props.setup.sessionId } : {}),
       ...(clientOrigin ? { clientOrigin } : {}),
     });
     oauthConnectorId.value = res.connector.id;
@@ -241,6 +283,7 @@ async function handleSubmit(): Promise<void> {
       ...(headers ? { headers } : {}),
       approvalMode: approvalMode.value,
       mountBotId: props.setup.botId,
+      ...(props.setup.sessionId ? { sessionId: props.setup.sessionId } : {}),
     });
     if (ok) {
       settledName.value = trimmedName;
@@ -277,7 +320,7 @@ async function handleSubmit(): Promise<void> {
         data-testid="connector-setup-settled-dismiss"
         aria-label="关闭提示"
         class="rounded-pill px-2.5 py-1 text-[11px] text-ink-secondary hover:text-ink transition-transform duration-150 ease-out active:scale-[0.97]"
-        @click="emit('dismiss')"
+        @click="dismissCard"
       >
         知道了
       </button>
@@ -314,7 +357,7 @@ async function handleSubmit(): Promise<void> {
           data-testid="connector-setup-dismiss"
           aria-label="暂不配置"
           class="w-7 h-7 rounded-pill inline-flex items-center justify-center text-ink-muted hover:bg-[var(--glass-item-hover)] hover:text-ink transition-transform duration-150 ease-out active:scale-[0.97] shrink-0"
-          @click="emit('dismiss')"
+          @click="dismissCard"
         >
           <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />

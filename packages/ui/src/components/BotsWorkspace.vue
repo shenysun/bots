@@ -304,6 +304,7 @@ async function handleCreateConnector(payload: {
   headers?: Record<string, string>;
   approvalMode: McpConnectorApprovalMode;
   mountBotId?: string;
+  sessionId?: string;
 }): Promise<boolean> {
   connectorError.value = null;
   try {
@@ -316,6 +317,7 @@ async function handleCreateConnector(payload: {
       const started = await props.client.startConnectorOAuth({
         connectorId: created.id,
         ...(payload.mountBotId ? { mountBotId: payload.mountBotId } : {}),
+        ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
         ...(clientOrigin ? { clientOrigin } : {}),
       });
       if (typeof window !== 'undefined') {

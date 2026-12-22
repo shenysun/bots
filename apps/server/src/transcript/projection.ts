@@ -5,6 +5,7 @@ import type {
   ToolCallProjection,
 } from '@bots/protocol';
 import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
+import { isAutoContinuationPrompt } from '../orchestrator/auto-continuation.js';
 
 export interface ProjectTranscriptOptions {
   readonly attachmentsById?: ReadonlyMap<string, AttachmentDto>;
@@ -139,6 +140,9 @@ export function projectTranscriptToMessages(
       const content = rawMessage.content;
       const entryId = resolveEntryId(entry, i);
       if (typeof content === 'string') {
+        if (isAutoContinuationPrompt(content)) {
+          continue;
+        }
         const { cleanText, attachmentIds } = stripAttachmentManifest(content);
         const attachments = resolveProjectedAttachments(
           entryId,

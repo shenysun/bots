@@ -264,6 +264,7 @@ export async function buildServer(
   const connectorEncryptionKey = deriveConnectorEncryptionKey(
     options.env.CONNECTOR_ENCRYPTION_KEY ?? options.env.SESSION_SECRET,
   );
+  let orchestratorRef: SessionOrchestrator | undefined;
   const connectorOAuthService = new ConnectorOAuthService({
     repository: options.repository,
     registry: core.registry,
@@ -272,6 +273,10 @@ export async function buildServer(
     publicBaseUrl: options.env.PUBLIC_BASE_URL,
     fallbackPort: options.env.PORT,
     fetchFn: options.connectorOAuthFetchFn,
+    onBotMounted: (botId) => orchestratorRef?.releaseLeasesForBot(botId),
+    onConnectorSetupCompleted: async (info) => {
+      await orchestratorRef?.triggerConnectorSetupContinuation(info);
+    },
   });
   const { cloudSandboxManager, executionTargetRouter } = createExecutionInfra(
     options,
@@ -303,6 +308,7 @@ export async function buildServer(
     memoryProvider,
     attachmentStorage,
   });
+  orchestratorRef = orchestrator;
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.
   await orchestrator.start();
