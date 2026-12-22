@@ -40,6 +40,16 @@ _Avoid_: 媒体, 素材, 临时文件
 对话界面旁可按需展开的极简状态抽屉，用于查看当前 Bot 的人设摘要、启用能力、生效执行目标状态，以及管理账号下已登记 Desktop Host 的远程使用授权开关。
 _Avoid_: 设置中心, 配置表单页
 
+### 自动化与触发
+
+**Routine（例程）**:
+归属于用户、绑定至特定 `Bot`（1v1 `Thread`）或 `Group` 的自动化任务定义；在满足 `Trigger` 条件时自动唤醒目标对话执行指定指令，并在配额与 `Execution Approval` 边界内运行。
+_Avoid_: 定时任务, Cron, Job, Workflow
+
+**Trigger（触发器）**:
+唤醒 `Routine` 执行的触发条件，包含按时间触发的定时触发（一次性或周期）与按外部事件唤醒的 Webhook 触发。
+_Avoid_: 定时器, 调度规则, 回调地址
+
 ### 远端执行
 
 **Execution Target（执行目标）**:

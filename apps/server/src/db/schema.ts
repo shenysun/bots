@@ -289,3 +289,59 @@ export const botsAttachments = botsTable(
     ),
   ],
 );
+
+export const botsRoutines = botsTable(
+  'routines',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    name: varchar('name', { length: 120 }).notNull(),
+    prompt: text('prompt').notNull(),
+    targetType: varchar('target_type', { length: 16 }).notNull(),
+    targetId: varchar('target_id', { length: 36 }).notNull(),
+    mentionBotIdsJson: text('mention_bot_ids_json'),
+    triggerKind: varchar('trigger_kind', { length: 16 }).notNull(),
+    scheduleKind: varchar('schedule_kind', { length: 16 }),
+    cronExpression: varchar('cron_expression', { length: 128 }),
+    runAt: timestamp('run_at', { fsp: 3 }),
+    timezone: varchar('timezone', { length: 100 }),
+    webhookTokenHash: varchar('webhook_token_hash', { length: 64 }),
+    webhookTokenPrefix: varchar('webhook_token_prefix', { length: 32 }),
+    enabled: boolean('enabled').notNull().default(true),
+    nextRunAt: timestamp('next_run_at', { fsp: 3 }),
+    lastRunAt: timestamp('last_run_at', { fsp: 3 }),
+    lastRunStatus: varchar('last_run_status', { length: 32 }),
+    lastError: varchar('last_error', { length: 500 }),
+    consecutiveFailures: int('consecutive_failures').notNull().default(0),
+    deletedAt: timestamp('deleted_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_routines_user_id').on(table.userId),
+    index('idx_bots_routines_target').on(table.targetType, table.targetId),
+    index('idx_bots_routines_due').on(
+      table.enabled,
+      table.triggerKind,
+      table.nextRunAt,
+    ),
+  ],
+);
+
+export const botsRoutineRuns = botsTable(
+  'routine_runs',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    routineId: varchar('routine_id', { length: 36 }).notNull(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    triggerKind: varchar('trigger_kind', { length: 16 }).notNull(),
+    triggeredAt: timestamp('triggered_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_routine_runs_user_triggered').on(
+      table.userId,
+      table.triggeredAt,
+    ),
+    index('idx_bots_routine_runs_routine_id').on(table.routineId),
+  ],
+);

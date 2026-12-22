@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessageDto, ChatRunStatus } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
+import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import type { BotsRepository } from '../repositories/types.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
@@ -12,7 +13,7 @@ import {
   type OpenedRun,
 } from './run-state.js';
 import { persistInterruptedTurn } from './run-transcript.js';
-import type { RunTurnDeps } from './run-turn.js';
+import { streamRunTurn, type RunTurnDeps, type RunTurnSinks } from './run-turn.js';
 import type { SessionLeaseManager } from './session-leases.js';
 
 export type TerminalRunStatus = Exclude<ChatRunStatus, 'running'>;
@@ -183,4 +184,51 @@ async function releaseOrDropLeases(
   }
   // Safe no-op if sessionId's lease was dropped above; releases it if another Bot was mutated.
   leases.release(sessionId);
+}
+
+/**
+ * Streams a single-Bot thread run and settles its terminal outcome. Returns
+ * `true` when the completed turn requested bounded auto-continuation.
+ */
+export async function executeAndSettleThreadRun(
+  host: RunSettlementHost,
+  run: ActiveRun,
+  sinks: RunTurnSinks,
+): Promise<boolean> {
+  try {
+    const result = await streamRunTurn(run, host.runDeps, sinks);
+    if (result.kind === 'completed') {
+      await settleCompletedRun(
+        host,
+        result.run,
+        result.message,
+        result.mutatedBotIds,
+      );
+      return result.continuationRequested === true;
+    }
+    if (result.kind === 'cancelled') {
+      await settleCancelledRun(host, result.run);
+    } else {
+      await settleFailedRun(host, result.run, result.error, result.mutatedBotIds);
+    }
+  } catch (err) {
+    await settleFailedRun(host, run, err, new Set());
+  }
+  return false;
+}
+
+/** Broadcasts a terminal failure notice for a stale run swept on recovery. */
+export function announceStaleChatRun(
+  registry: WsConnectionRegistry,
+  record: ChatRunRecord,
+): void {
+  registry.broadcastToUser(record.userId, 'chat.run.failed', {
+    sessionId: record.sessionId,
+    runId: record.id,
+    error: {
+      code: 'INTERNAL_ERROR',
+      message: record.errorMessage ?? 'The reply was interrupted.',
+      details: { reason: record.errorCode },
+    },
+  });
 }

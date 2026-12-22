@@ -271,12 +271,14 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
     expect(cloudPrompt).toMatch(/plaintext password/i);
 
     const desktopPrompt = buildBotSystemPrompt(bot, {
-      kind: 'desktop_host',
-      available: true,
-      label: 'MacBook Pro',
-      platform: 'darwin',
-      arch: 'arm64',
-      defaultCwd: '/Users/alice',
+      workspaceContext: {
+        kind: 'desktop_host',
+        available: true,
+        label: 'MacBook Pro',
+        platform: 'darwin',
+        arch: 'arm64',
+        defaultCwd: '/Users/alice',
+      },
     });
     expect(desktopPrompt).toContain('# Execution Workspace (Desktop Host)');
     expect(desktopPrompt).toContain('MacBook Pro');
@@ -291,9 +293,11 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
     expect(desktopPrompt).not.toContain('Personal Cloud Sandbox');
 
     const unavailablePrompt = buildBotSystemPrompt(bot, {
-      kind: 'desktop_host',
-      available: false,
-      reason: 'offline',
+      workspaceContext: {
+        kind: 'desktop_host',
+        available: false,
+        reason: 'offline',
+      },
     });
     expect(unavailablePrompt).toContain(
       '# Execution Workspace (Desktop Host — Unavailable)',

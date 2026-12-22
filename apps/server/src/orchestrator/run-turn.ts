@@ -32,6 +32,7 @@ import {
 } from '../mcp/self-config-mcp.js';
 import { recallTurnMemoriesWithTimeout } from '../memory/memory-prompt.js';
 import type { MemoryProvider } from '../memory/types.js';
+import type { RoutineRuntimeConfig } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import {
   computeAllowedTools,
@@ -47,6 +48,7 @@ import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
   buildBotSystemPrompt,
   computeBotConfigFingerprint,
+  resolveEffectiveTimezone,
 } from './system-prompt.js';
 import type { InferenceRunner, InferenceStreamEvent } from './types.js';
 
@@ -64,6 +66,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
+  readonly routineRuntime?: RoutineRuntimeConfig;
   readonly onConnectorSetupPrompted?: (info: {
     userId: string;
     sessionId: string;
@@ -309,12 +312,12 @@ async function openRun(
     recalledMemories.botMemories.length > 0;
   const baseSystemPrompt =
     resolvedExecutionTarget || accountConnectors.length > 0 || hasRecalledMemories
-      ? buildBotSystemPrompt(
-          run.bot,
-          resolvedExecutionTarget?.promptContext,
+      ? buildBotSystemPrompt(run.bot, {
+          workspaceContext: resolvedExecutionTarget?.promptContext,
           accountConnectors,
           recalledMemories,
-        )
+          clientTimezone: run.clientTimezone,
+        })
       : run.systemPrompt;
   const systemPrompt = run.systemPromptSuffix
     ? `${baseSystemPrompt}\n\n${run.systemPromptSuffix}`
@@ -385,6 +388,8 @@ function buildTurnRunnerInput(
   const selfConfigCtx = {
     userId: run.userId,
     currentBotId: run.bot.id,
+    ...(run.groupId ? { currentGroupId: run.groupId } : {}),
+    clientTimezone: resolveEffectiveTimezone(run.clientTimezone),
     sessionId: run.sessionId,
     repository: deps.repository,
     registry: deps.registry,
@@ -392,6 +397,7 @@ function buildTurnRunnerInput(
     connectorOAuthService: deps.connectorOAuthService,
     memoryProvider: deps.memoryProvider,
     attachmentStorage: deps.attachmentStorage,
+    routineRuntime: deps.routineRuntime,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.executionTargetRouter?.broadcastStatus(run.userId);

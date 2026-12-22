@@ -7,6 +7,7 @@ export { default as GroupModal } from './components/GroupModal.vue';
 export { default as MarkdownContent } from './components/MarkdownContent.vue';
 export { default as SidebarContent } from './components/SidebarContent.vue';
 export { default as ProfileDrawer } from './components/ProfileDrawer.vue';
+export { default as RoutinesDrawer } from './components/RoutinesDrawer.vue';
 export { useBotsClient } from './composables/useBotsClient.js';
 export { useTheme } from './composables/useTheme.js';
 export type { ThemeMode, ResolvedTheme, GlassVariant } from './composables/useTheme.js';

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import type {
   BotsClient,
   FetchAttachmentBlobResult,
@@ -35,6 +35,15 @@ const machineError = ref<string | null>(null);
 const connectorError = ref<string | null>(null);
 const memoryError = ref<string | null>(null);
 const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
+const routineError = ref<string | null>(null);
+const busyRoutineIds = ref<Readonly<Record<string, boolean>>>({});
+const routineRunFeedbackById = ref<Readonly<Record<string, string | undefined>>>({});
+const routineFeedbackTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const routineUi = computed(() => ({
+  error: routineError.value,
+  busyIds: busyRoutineIds.value,
+  runFeedbackById: routineRunFeedbackById.value,
+}));
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -427,6 +436,79 @@ async function handleDeleteMemory(payload: {
     deletingMemoryIds.value = rest;
   }
 }
+
+async function runRoutineAction(
+  routineId: string,
+  fallbackError: string,
+  action: () => Promise<void>,
+): Promise<void> {
+  if (busyRoutineIds.value[routineId]) return;
+  routineError.value = null;
+  busyRoutineIds.value = { ...busyRoutineIds.value, [routineId]: true };
+  try {
+    await action();
+  } catch (err) {
+    routineError.value = err instanceof Error ? err.message : fallbackError;
+  } finally {
+    const { [routineId]: _removed, ...rest } = busyRoutineIds.value;
+    busyRoutineIds.value = rest;
+  }
+}
+
+async function handleRefreshRoutines(): Promise<void> {
+  routineError.value = null;
+  try {
+    await props.client.refreshRoutines();
+  } catch (err) {
+    routineError.value =
+      err instanceof Error ? err.message : '加载例程失败，请稍后重试';
+  }
+}
+
+function handleToggleRoutine(routineId: string, enabled: boolean): Promise<void> {
+  return runRoutineAction(routineId, '更新例程状态失败，请重试', async () => {
+    await props.client.toggleRoutine(routineId, enabled);
+  });
+}
+
+function handleRunRoutineNow(routineId: string): Promise<void> {
+  return runRoutineAction(routineId, '触发例程失败，请重试', async () => {
+    await props.client.runRoutineNow(routineId);
+    routineRunFeedbackById.value = {
+      ...routineRunFeedbackById.value,
+      [routineId]: '已触发',
+    };
+    const prevTimer = routineFeedbackTimers.get(routineId);
+    if (prevTimer) clearTimeout(prevTimer);
+    routineFeedbackTimers.set(
+      routineId,
+      setTimeout(() => {
+        routineFeedbackTimers.delete(routineId);
+        const { [routineId]: _removed, ...rest } = routineRunFeedbackById.value;
+        routineRunFeedbackById.value = rest;
+      }, 2500),
+    );
+  });
+}
+
+function handleRotateRoutineWebhook(routineId: string): Promise<void> {
+  return runRoutineAction(routineId, '轮换 Webhook 密钥失败，请重试', async () => {
+    await props.client.rotateRoutineWebhookToken(routineId);
+  });
+}
+
+function handleDeleteRoutine(routineId: string): Promise<void> {
+  return runRoutineAction(routineId, '删除例程失败，请重试', async () => {
+    await props.client.deleteRoutine(routineId);
+  });
+}
+
+onBeforeUnmount(() => {
+  for (const timer of routineFeedbackTimers.values()) {
+    clearTimeout(timer);
+  }
+  routineFeedbackTimers.clear();
+});
 </script>
 
 <template>
@@ -455,6 +537,7 @@ async function handleDeleteMemory(payload: {
     :connector-error="connectorError"
     :memory-error="memoryError"
     :deleting-memory-ids="deletingMemoryIds"
+    :routine-ui="routineUi"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
@@ -484,6 +567,12 @@ async function handleDeleteMemory(payload: {
     @update-connector="handleUpdateConnector"
     @delete-connector="handleDeleteConnector"
     @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
+    @refresh-routines="handleRefreshRoutines"
+    @toggle-routine="handleToggleRoutine"
+    @run-routine-now="handleRunRoutineNow"
+    @rotate-routine-webhook="handleRotateRoutineWebhook"
+    @dismiss-rotated-webhook="props.client.clearRotatedRoutineWebhook()"
+    @delete-routine="handleDeleteRoutine"
     @refresh-memories="handleRefreshMemories"
     @delete-memory="handleDeleteMemory"
     @logout="handleLogout"

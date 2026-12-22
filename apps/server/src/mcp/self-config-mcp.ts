@@ -3,21 +3,23 @@ import {
   tool,
   type McpSdkServerConfigWithInstance,
 } from '@anthropic-ai/claude-agent-sdk';
-import {
-  SELF_CONFIG_MCP_SERVER_NAME,
-  TargetPreferenceSchema,
-} from '@bots/protocol';
-import { z } from 'zod';
-import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
+import { SELF_CONFIG_MCP_SERVER_NAME } from '@bots/protocol';
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { MemoryProvider } from '../memory/types.js';
-import { deleteGroupMessages } from '../orchestrator/group-history.js';
-import {
-  DefaultBotProtectedError,
-  type BotsRepository,
-} from '../repositories/types.js';
+import type { BotsRepository } from '../repositories/types.js';
+import type { RoutineRuntimeConfig } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
+import {
+  CreateBotShape,
+  DeleteBotShape,
+  ResetSelfBotShape,
+  UpdateSelfBotShape,
+  handleCreateBot,
+  handleDeleteBot,
+  handleResetSelfBot,
+  handleUpdateSelfBot,
+} from './self-config-bot-tools.js';
 import {
   createSelfConfigConnectorMcpTools,
   handleDeleteConnector,
@@ -41,7 +43,6 @@ import {
   handleListGroups,
   handleUpdateGroup,
 } from './self-config-group-tools.js';
-
 import {
   MemoryDeleteShape,
   MemorySaveShape,
@@ -50,8 +51,23 @@ import {
   handleMemorySave,
   handleMemorySearch,
 } from './self-config-memory-tools.js';
+import {
+  createSelfConfigRoutineMcpTools,
+  handleCreateRoutine,
+  handleDeleteRoutine,
+  handleListRoutines,
+  handleRotateRoutineWebhookToken,
+  handleToggleRoutine,
+  handleUpdateRoutine,
+} from './self-config-routine-tools.js';
 
-export { SELF_CONFIG_MCP_SERVER_NAME };
+export {
+  CreateBotShape,
+  DeleteBotShape,
+  ResetSelfBotShape,
+  SELF_CONFIG_MCP_SERVER_NAME,
+  UpdateSelfBotShape,
+};
 
 export const SELF_CONFIG_TOOL_NAMES = [
   'update_self_bot',
@@ -72,6 +88,12 @@ export const SELF_CONFIG_TOOL_NAMES = [
   'memory_search',
   'memory_save',
   'memory_delete',
+  'list_routines',
+  'create_routine',
+  'update_routine',
+  'toggle_routine',
+  'rotate_routine_webhook_token',
+  'delete_routine',
 ] as const;
 
 export type SelfConfigToolName = (typeof SELF_CONFIG_TOOL_NAMES)[number];
@@ -80,70 +102,11 @@ export const SELF_CONFIG_ALLOWED_MCP_TOOLS = SELF_CONFIG_TOOL_NAMES.map(
   (name) => `mcp__${SELF_CONFIG_MCP_SERVER_NAME}__${name}`,
 );
 
-export const UpdateSelfBotShape = {
-  botId: z.string().trim().min(1).max(64).optional(),
-  name: z.string().trim().min(1).max(100).optional(),
-  description: z.string().trim().max(500).optional(),
-  avatar: z.string().trim().min(1).max(64).optional(),
-  systemPrompt: z.string().trim().min(1).max(16_000).optional(),
-  memoryNotes: z.string().max(16_000).optional(),
-  executionEnabled: z.boolean().optional(),
-  webSearchEnabled: z.boolean().optional(),
-  targetPreference: TargetPreferenceSchema.optional(),
-  preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
-  connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
-  continueAfterApply: z.boolean().optional(),
-};
-
-export const CreateBotShape = {
-  name: z.string().trim().min(1).max(100),
-  description: z.string().trim().max(500).optional(),
-  avatar: z.string().trim().min(1).max(64).optional(),
-  systemPrompt: z.string().trim().min(1).max(16_000),
-  memoryNotes: z.string().max(16_000).optional(),
-  executionEnabled: z.boolean().optional(),
-  webSearchEnabled: z.boolean().optional(),
-  targetPreference: TargetPreferenceSchema.optional(),
-  preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
-  connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
-  continueAfterApply: z.boolean().optional(),
-};
-
-export const ResetSelfBotShape = {
-  botId: z.string().trim().min(1).max(64).optional(),
-  confirmReset: z.literal(true),
-  continueAfterApply: z.boolean().optional(),
-};
-
-export const DeleteBotShape = {
-  botId: z.string().trim().min(1).max(64),
-  userConfirmed: z.literal(true),
-};
-
-const UpdateSelfBotSchema = z
-  .object(UpdateSelfBotShape)
-  .refine(
-    (v) =>
-      v.name !== undefined ||
-      v.description !== undefined ||
-      v.avatar !== undefined ||
-      v.systemPrompt !== undefined ||
-      v.memoryNotes !== undefined ||
-      v.executionEnabled !== undefined ||
-      v.webSearchEnabled !== undefined ||
-      v.targetPreference !== undefined ||
-      v.preferredMachineId !== undefined ||
-      v.connectorIds !== undefined,
-    { message: 'At least one field must be provided to update_self_bot' },
-  );
-
-const CreateBotSchema = z.object(CreateBotShape);
-const ResetSelfBotSchema = z.object(ResetSelfBotShape);
-const DeleteBotSchema = z.object(DeleteBotShape);
-
 export interface SelfConfigToolContext {
   userId: string;
   currentBotId: string;
+  currentGroupId?: string;
+  clientTimezone?: string;
   sessionId?: string;
   repository: BotsRepository;
   registry: WsConnectionRegistry;
@@ -152,6 +115,7 @@ export interface SelfConfigToolContext {
   allowInsecureLocalhost?: boolean;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
+  routineRuntime?: RoutineRuntimeConfig;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
   onContinuationRequested?: () => void;
@@ -179,244 +143,6 @@ function toMcpResult(result: SelfConfigToolResult) {
   return {
     content: [{ type: 'text' as const, text: JSON.stringify(result) }],
     isError: !result.ok,
-  };
-}
-
-async function handleUpdateSelfBot(
-  rawArgs: unknown,
-  ctx: SelfConfigToolContext,
-): Promise<SelfConfigToolResult> {
-  const parsed = UpdateSelfBotSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      code: 'VALIDATION_ERROR',
-      message: parsed.error.issues.map((i) => i.message).join('; '),
-    };
-  }
-  const { botId, connectorIds, continueAfterApply, ...botPatch } = parsed.data;
-  const targetBotId = botId ?? ctx.currentBotId;
-  const hasBotFields = Object.values(botPatch).some((v) => v !== undefined);
-
-  let updated = hasBotFields
-    ? await ctx.repository.updateBot(targetBotId, ctx.userId, botPatch)
-    : await ctx.repository.findBotByIdForUser(targetBotId, ctx.userId);
-  if (!updated) {
-    return {
-      ok: false,
-      code: 'BOT_NOT_FOUND',
-      message: `Bot not found: ${targetBotId}`,
-    };
-  }
-  if (connectorIds !== undefined) {
-    const withConnectors = await ctx.repository.setBotConnectors(
-      targetBotId,
-      ctx.userId,
-      connectorIds,
-    );
-    if (!withConnectors) {
-      return {
-        ok: false,
-        code: 'BOT_NOT_FOUND',
-        message: `Bot not found: ${targetBotId}`,
-      };
-    }
-    updated = withConnectors;
-  }
-  await ctx.onBotMutated?.(updated.id);
-  if (continueAfterApply) {
-    ctx.onContinuationRequested?.();
-  }
-  const bots = await ctx.repository.listBotsByUserId(ctx.userId);
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
-  return {
-    ok: true,
-    code: 'BOT_UPDATED',
-    message: `Updated Bot "${updated.name}".`,
-    data: { bot: updated },
-  };
-}
-
-async function handleCreateBot(
-  rawArgs: unknown,
-  ctx: SelfConfigToolContext,
-): Promise<SelfConfigToolResult> {
-  const parsed = CreateBotSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      code: 'VALIDATION_ERROR',
-      message: parsed.error.issues.map((i) => i.message).join('; '),
-    };
-  }
-  const { connectorIds, continueAfterApply, ...createFields } = parsed.data;
-  const created = await ctx.repository.createDerivedBot({
-    userId: ctx.userId,
-    ...createFields,
-  });
-  let finalBot = created.bot;
-  if (connectorIds && connectorIds.length > 0) {
-    const withConnectors = await ctx.repository.setBotConnectors(
-      created.bot.id,
-      ctx.userId,
-      connectorIds,
-    );
-    if (withConnectors) {
-      finalBot = withConnectors;
-    }
-  }
-  if (continueAfterApply === true) {
-    ctx.onContinuationRequested?.();
-  }
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.created', {
-    bot: finalBot,
-  });
-  return {
-    ok: true,
-    code: 'BOT_CREATED',
-    message: `Created derived Bot "${finalBot.name}".`,
-    data: { bot: finalBot },
-  };
-}
-
-async function handleResetSelfBot(
-  rawArgs: unknown,
-  ctx: SelfConfigToolContext,
-): Promise<SelfConfigToolResult> {
-  const parsed = ResetSelfBotSchema.safeParse(rawArgs ?? {});
-  if (!parsed.success) {
-    return {
-      ok: false,
-      code: 'USER_CONFIRMATION_REQUIRED',
-      message:
-        'reset_self_bot requires confirmReset: true after explicit verbal confirmation from the user.',
-    };
-  }
-  const targetBotId = parsed.data.botId ?? ctx.currentBotId;
-  const reset = await ctx.repository.resetBotToDefaults(
-    targetBotId,
-    ctx.userId,
-  );
-  if (!reset) {
-    return {
-      ok: false,
-      code: 'BOT_NOT_FOUND',
-      message: `Bot not found: ${targetBotId}`,
-    };
-  }
-  await ctx.memoryProvider?.clearBotMemories(ctx.userId, reset.id);
-  await ctx.onBotMutated?.(reset.id);
-  if (parsed.data.continueAfterApply) {
-    ctx.onContinuationRequested?.();
-  }
-  const bots = await ctx.repository.listBotsByUserId(ctx.userId);
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
-  ctx.registry.broadcastToUser(ctx.userId, 'memories.updated', {
-    scope: 'bot',
-    botId: reset.id,
-    memories: [],
-  });
-  return {
-    ok: true,
-    code: 'BOT_RESET',
-    message: `Reset Bot "${reset.name}" to factory defaults and cleared memoryNotes.`,
-    data: { bot: reset },
-  };
-}
-
-async function handleDeleteBot(
-  rawArgs: unknown,
-  ctx: SelfConfigToolContext,
-): Promise<SelfConfigToolResult> {
-  const parsed = DeleteBotSchema.safeParse(rawArgs);
-  if (!parsed.success) {
-    return {
-      ok: false,
-      code: 'USER_CONFIRMATION_REQUIRED',
-      message:
-        'delete_bot requires a valid botId and userConfirmed: true after explicit verbal confirmation from the user.',
-    };
-  }
-
-  const target = await ctx.repository.findBotByIdForUser(
-    parsed.data.botId,
-    ctx.userId,
-  );
-  if (!target) {
-    return {
-      ok: false,
-      code: 'BOT_NOT_FOUND',
-      message: `Bot not found: ${parsed.data.botId}`,
-    };
-  }
-  if (target.isDefault) {
-    return {
-      ok: false,
-      code: 'DEFAULT_BOT_PROTECTED',
-      message:
-        'The default main Bot cannot be deleted. Offer or run reset_self_bot to restore factory defaults and clear memoryNotes instead.',
-    };
-  }
-
-  try {
-    const deleted = await ctx.repository.deleteBot(target.id, ctx.userId);
-    if (!deleted) {
-      return {
-        ok: false,
-        code: 'BOT_NOT_FOUND',
-        message: `Bot not found: ${target.id}`,
-      };
-    }
-  } catch (err) {
-    if (err instanceof DefaultBotProtectedError) {
-      return {
-        ok: false,
-        code: 'DEFAULT_BOT_PROTECTED',
-        message:
-          'The default main Bot cannot be deleted. Offer or run reset_self_bot to restore factory defaults and clear memoryNotes instead.',
-      };
-    }
-    throw err;
-  }
-
-  await ctx.memoryProvider?.clearBotMemories(ctx.userId, target.id);
-  await ctx.onBotMutated?.(target.id);
-  const { updatedGroups, deletedGroupIds } =
-    await ctx.repository.removeBotFromGroups(target.id, ctx.userId);
-  if (ctx.attachmentStorage) {
-    await purgeAttachmentsForScope('thread', target.id, {
-      repository: ctx.repository,
-      attachmentStorage: ctx.attachmentStorage,
-    });
-  }
-  for (const groupId of deletedGroupIds) {
-    await deleteGroupMessages(ctx.repository, groupId);
-    if (ctx.attachmentStorage) {
-      await purgeAttachmentsForScope('group', groupId, {
-        repository: ctx.repository,
-        attachmentStorage: ctx.attachmentStorage,
-      });
-    }
-  }
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.deleted', {
-    botId: target.id,
-  });
-  ctx.registry.broadcastToUser(ctx.userId, 'memories.updated', {
-    scope: 'bot',
-    botId: target.id,
-    memories: [],
-  });
-  for (const group of updatedGroups) {
-    ctx.registry.broadcastToUser(ctx.userId, 'groups.updated', { group });
-  }
-  for (const groupId of deletedGroupIds) {
-    ctx.registry.broadcastToUser(ctx.userId, 'groups.deleted', { groupId });
-  }
-  return {
-    ok: true,
-    code: 'BOT_DELETED',
-    message: `Soft-deleted derived Bot "${target.name}".`,
-    data: { botId: target.id },
   };
 }
 
@@ -462,6 +188,18 @@ export function createSelfConfigToolDispatcher(
           return handleMemorySave(rawArgs, ctx);
         case 'memory_delete':
           return handleMemoryDelete(rawArgs, ctx);
+        case 'list_routines':
+          return handleListRoutines(rawArgs, ctx);
+        case 'create_routine':
+          return handleCreateRoutine(rawArgs, ctx);
+        case 'update_routine':
+          return handleUpdateRoutine(rawArgs, ctx);
+        case 'toggle_routine':
+          return handleToggleRoutine(rawArgs, ctx);
+        case 'rotate_routine_webhook_token':
+          return handleRotateRoutineWebhookToken(rawArgs, ctx);
+        case 'delete_routine':
+          return handleDeleteRoutine(rawArgs, ctx);
       }
     },
   };
@@ -553,6 +291,7 @@ export function createSelfConfigMcpServer(
         async (args) =>
           toMcpResult(await dispatcher.invoke('memory_delete', args)),
       ),
+      ...createSelfConfigRoutineMcpTools(dispatcher, toMcpResult),
     ],
   });
 }
