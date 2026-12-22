@@ -35,6 +35,8 @@ sandbox:
   # idleTimeoutMs: 600000
   e2b:
     # apiKey: ""
+    # 可选：自定义 E2B 模板 ID/名称；如需在 Cloud Sandbox 中启用内置持久化无头浏览器，
+    # 请按 infra/e2b-browser/README.md 构建模板并在此填写模板名（例如 bots-browser）
     # template: ""
     # timeoutMs: 300000
 

@@ -1,7 +1,14 @@
-import { globToRegExp } from '@bots/protocol';
-import path from 'node:path';
 import {
+  ExecutionErrorCodeSchema,
+  globToRegExp,
+  MachineToolResultSchemas,
+} from '@bots/protocol';
+import path from 'node:path';
+import type { z } from 'zod';
+import {
+  assertBrowserHttpUrl,
   assertCommandLength,
+  assertToolArgsBudget,
   assertWriteContentBudget,
   IGNORED_WALK_DIRS,
   MAX_FIND_FILES,
@@ -15,8 +22,17 @@ import {
 } from './guards.js';
 import {
   ExecutionTargetError,
+  type BrowserActInput,
+  type BrowserActResult,
+  type BrowserNavigateInput,
+  type BrowserNavigateResult,
+  type BrowserScreenshotInput,
+  type BrowserScreenshotResult,
+  type BrowserSnapshotInput,
+  type BrowserSnapshotResult,
   type EditFileInput,
   type EditFileResult,
+  type ExecutionErrorCode,
   type ExecutionTarget,
   type FindFilesInput,
   type FindFilesResult,
@@ -38,6 +54,70 @@ import {
   resolveWorkspacePath,
   WORKSPACE_ROOT,
 } from './workspace-paths.js';
+
+export const SANDBOX_BROWSER_CLIENT_PATH =
+  '/opt/bots-browser/browser-client.mjs';
+const SANDBOX_BROWSER_COMMAND_TIMEOUT_MS = 65_000;
+
+type SandboxBrowserMethod =
+  | 'browser_navigate'
+  | 'browser_snapshot'
+  | 'browser_screenshot'
+  | 'browser_act';
+
+function parseDaemonErrorCode(rawCode: unknown): ExecutionErrorCode {
+  const parsed = ExecutionErrorCodeSchema.safeParse(rawCode);
+  return parsed.success ? parsed.data : 'EXECUTION_ERROR';
+}
+
+function parseBrowserDaemonStdout(
+  stdout: string,
+  stderr: string,
+  exitCode: number,
+): { ok: true; result: unknown } | { ok: false; code: ExecutionErrorCode; message: string } {
+  const trimmed = stdout.trim();
+  if (trimmed.length > 0) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        ok?: unknown;
+        result?: unknown;
+        error?: { code?: unknown; message?: unknown };
+      };
+      if (parsed && parsed.ok === true) {
+        return { ok: true, result: parsed.result };
+      }
+      if (parsed && parsed.ok === false) {
+        return {
+          ok: false,
+          code: parseDaemonErrorCode(parsed.error?.code),
+          message:
+            typeof parsed.error?.message === 'string' &&
+            parsed.error.message.length > 0
+              ? parsed.error.message
+              : 'Cloud Sandbox browser daemon returned an error.',
+        };
+      }
+    } catch {
+      // Fall through to non-JSON error handling below.
+    }
+  }
+  const detail = stderr.trim() || trimmed || `exit code ${exitCode}`;
+  if (
+    exitCode === 127 ||
+    /cannot find (module|package)|playwright|chromium|enoent/i.test(detail)
+  ) {
+    return {
+      ok: false,
+      code: 'BROWSER_UNAVAILABLE',
+      message: `Cloud Sandbox browser runtime is unavailable: ${detail}`,
+    };
+  }
+  return {
+    ok: false,
+    code: 'EXECUTION_ERROR',
+    message: `Cloud Sandbox browser command failed: ${detail}`,
+  };
+}
 
 export type SandboxOperationRunner = <T>(
   operation: (
@@ -330,33 +410,90 @@ export function createBotExecutionTarget(
       return result;
     },
 
-    // shortcut: temporary stub until Cloud Sandbox browser daemon lands in #48.
-    async browserNavigate(): Promise<never> {
-      throw new ExecutionTargetError(
-        'BROWSER_UNAVAILABLE',
-        'Browser tools are not yet available in Cloud Sandbox.',
+    async browserNavigate(
+      input: BrowserNavigateInput,
+    ): Promise<BrowserNavigateResult> {
+      if (input.url !== undefined) {
+        assertBrowserHttpUrl(input.url);
+      }
+      return invokeSandboxBrowser(
+        'browser_navigate',
+        input,
+        MachineToolResultSchemas.browser_navigate,
       );
     },
 
-    async browserSnapshot(): Promise<never> {
-      throw new ExecutionTargetError(
-        'BROWSER_UNAVAILABLE',
-        'Browser tools are not yet available in Cloud Sandbox.',
+    async browserSnapshot(
+      input: BrowserSnapshotInput,
+    ): Promise<BrowserSnapshotResult> {
+      return invokeSandboxBrowser(
+        'browser_snapshot',
+        input,
+        MachineToolResultSchemas.browser_snapshot,
       );
     },
 
-    async browserScreenshot(): Promise<never> {
-      throw new ExecutionTargetError(
-        'BROWSER_UNAVAILABLE',
-        'Browser tools are not yet available in Cloud Sandbox.',
+    async browserScreenshot(
+      input: BrowserScreenshotInput,
+    ): Promise<BrowserScreenshotResult> {
+      return invokeSandboxBrowser(
+        'browser_screenshot',
+        input,
+        MachineToolResultSchemas.browser_screenshot,
       );
     },
 
-    async browserAct(): Promise<never> {
-      throw new ExecutionTargetError(
-        'BROWSER_UNAVAILABLE',
-        'Browser tools are not yet available in Cloud Sandbox.',
+    async browserAct(input: BrowserActInput): Promise<BrowserActResult> {
+      return invokeSandboxBrowser(
+        'browser_act',
+        input,
+        MachineToolResultSchemas.browser_act,
       );
     },
   };
+
+  async function invokeSandboxBrowser<T>(
+    method: SandboxBrowserMethod,
+    args: Record<string, unknown>,
+    resultSchema: z.ZodType<T>,
+  ): Promise<T> {
+    assertToolArgsBudget(args);
+    const payloadBase64 = Buffer.from(
+      JSON.stringify({ method, args }),
+      'utf8',
+    ).toString('base64');
+    const command = `node ${SANDBOX_BROWSER_CLIENT_PATH} '${payloadBase64}'`;
+
+    const { result: raw } = await runWithRecovery(async (instance) => {
+      const hasClient = await instance.exists(SANDBOX_BROWSER_CLIENT_PATH);
+      if (!hasClient) {
+        throw new ExecutionTargetError(
+          'BROWSER_UNAVAILABLE',
+          'Cloud Sandbox browser daemon is not installed in the active sandbox template. Configure sandbox.e2b.template using infra/e2b-browser/e2b.Dockerfile.',
+        );
+      }
+      return instance.runCommand(command, {
+        cwd: botDir,
+        timeoutMs: SANDBOX_BROWSER_COMMAND_TIMEOUT_MS,
+      });
+    });
+
+    const decoded = parseBrowserDaemonStdout(
+      raw.stdout,
+      raw.stderr,
+      raw.exitCode,
+    );
+    if (!decoded.ok) {
+      throw new ExecutionTargetError(decoded.code, decoded.message);
+    }
+
+    const validated = resultSchema.safeParse(decoded.result);
+    if (!validated.success) {
+      throw new ExecutionTargetError(
+        'EXECUTION_ERROR',
+        `Invalid result payload returned by Cloud Sandbox browser daemon for tool "${method}".`,
+      );
+    }
+    return validated.data;
+  }
 }
