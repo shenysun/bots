@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { ArtifactDetailDto, ArtifactKind } from '@bots/protocol';
-import { ARTIFACT_KIND_LABELS } from '../utils/artifactCards.js';
+import {
+  ARTIFACT_KIND_LABELS,
+  formatArtifactUpdatedAt,
+} from '../utils/artifactCards.js';
 import ArtifactPreviewContent from './ArtifactPreviewContent.vue';
 
 export interface ArtifactUnavailableState {
@@ -19,6 +22,7 @@ const props = withDefaults(
     loading?: boolean;
     unavailable?: ArtifactUnavailableState | null;
     mode?: 'split' | 'full';
+    showSidebarToggle?: boolean;
     fallbackTitle?: string;
     fallbackKind?: ArtifactKind;
   }>(),
@@ -26,6 +30,7 @@ const props = withDefaults(
     loading: false,
     unavailable: null,
     mode: 'split',
+    showSidebarToggle: false,
     fallbackTitle: undefined,
     fallbackKind: undefined,
   },
@@ -33,6 +38,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: [];
+  openSidebar: [];
   selectVersion: [version: number];
 }>();
 
@@ -70,6 +76,10 @@ const sortedVersions = computed(() => {
 
 const currentRevisionVersion = computed(
   () => props.detail?.revision.version ?? null,
+);
+
+const formattedUpdatedAt = computed(() =>
+  props.detail ? formatArtifactUpdatedAt(props.detail.artifact.updatedAt) : null,
 );
 
 function handleVersionChange(event: Event): void {
@@ -144,6 +154,20 @@ onBeforeUnmount(() => {
     >
       <div class="flex items-center gap-2 min-w-0 flex-1">
         <button
+          v-if="props.mode === 'full' && props.showSidebarToggle"
+          type="button"
+          data-testid="space-sidebar-toggle-btn"
+          aria-label="展开侧边栏"
+          class="w-9 h-9 md:w-8 md:h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors shrink-0"
+          @click="emit('openSidebar')"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <path stroke-linecap="round" d="M9 4v16" />
+          </svg>
+        </button>
+
+        <button
           v-if="props.mode === 'split'"
           type="button"
           data-testid="artifact-preview-back-btn"
@@ -170,6 +194,16 @@ onBeforeUnmount(() => {
         >
           {{ ARTIFACT_KIND_LABELS[displayKind] }}
         </span>
+
+        <time
+          v-if="props.detail && formattedUpdatedAt"
+          data-testid="artifact-updated-at"
+          :datetime="props.detail.artifact.updatedAt"
+          :title="`最近更新：${props.detail.artifact.updatedAt}`"
+          class="hidden sm:inline-block shrink-0 text-[11px] text-ink-muted"
+        >
+          更新于 {{ formattedUpdatedAt }}
+        </time>
       </div>
 
       <div class="flex items-center gap-1.5 shrink-0">

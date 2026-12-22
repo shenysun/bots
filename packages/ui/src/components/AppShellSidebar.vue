@@ -10,6 +10,7 @@ const props = defineProps<{
   state: ClientState;
   isDesktopCollapsed: boolean;
   isMobileOpen: boolean;
+  activeSpaceId?: string | null;
   sessionVisualStatesById: Readonly<Record<string, BotVisualState>>;
   activeBotIdBySessionId: Readonly<Record<string, string | undefined>>;
   connectorCount: number;
@@ -17,6 +18,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectSession: [sessionId: string];
+  selectSpace: [artifactId: string];
   createGroup: [];
   editGroup: [group: GroupDto];
   openConnectors: [];
@@ -56,12 +58,15 @@ useDialogFocusTrap({
         :user="props.state.user"
         :bots="props.state.bots"
         :groups="props.state.groups"
+        :artifacts="props.state.artifacts"
         :selected-session-id="props.state.selectedSessionId"
+        :active-space-id="props.activeSpaceId ?? null"
         :ws-status="props.state.wsStatus"
         :bot-states="props.sessionVisualStatesById"
         :active-bot-id-by-session-id="props.activeBotIdBySessionId"
         :connector-count="props.connectorCount"
         @select-session="(id) => emit('selectSession', id)"
+        @select-space="(id) => emit('selectSpace', id)"
         @create-group="emit('createGroup')"
         @edit-group="(g) => emit('editGroup', g)"
         @open-connectors="emit('openConnectors')"
@@ -102,13 +107,16 @@ useDialogFocusTrap({
       :user="props.state.user"
       :bots="props.state.bots"
       :groups="props.state.groups"
+      :artifacts="props.state.artifacts"
       :selected-session-id="props.state.selectedSessionId"
+      :active-space-id="props.activeSpaceId ?? null"
       :ws-status="props.state.wsStatus"
       :bot-states="props.sessionVisualStatesById"
       :active-bot-id-by-session-id="props.activeBotIdBySessionId"
       :connector-count="props.connectorCount"
       :show-close-button="true"
       @select-session="(id) => emit('selectSession', id)"
+      @select-space="(id) => emit('selectSpace', id)"
       @create-group="emit('createGroup')"
       @edit-group="(g) => emit('editGroup', g)"
       @open-connectors="emit('openConnectors')"

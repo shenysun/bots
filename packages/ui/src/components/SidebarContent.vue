@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { BotDto, GroupDto, UserDto } from '@bots/protocol';
+import type {
+  ArtifactSummaryDto,
+  BotDto,
+  GroupDto,
+  UserDto,
+} from '@bots/protocol';
 import type { WsConnectionStatus } from '@bots/client-core';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
+import SidebarSpacesSection from './SidebarSpacesSection.vue';
 import {
   formatBotStateLabel,
   formatWsStatusLabel,
@@ -15,7 +21,9 @@ const props = withDefaults(
     user: UserDto;
     bots: BotDto[];
     groups?: GroupDto[];
+    artifacts?: ArtifactSummaryDto[];
     selectedSessionId: string | null;
+    activeSpaceId?: string | null;
     wsStatus: WsConnectionStatus;
     botStates?: Readonly<Record<string, BotVisualState>>;
     activeBotIdBySessionId?: Readonly<Record<string, string | undefined>>;
@@ -24,12 +32,15 @@ const props = withDefaults(
   }>(),
   {
     groups: () => [],
+    artifacts: () => [],
+    activeSpaceId: null,
     connectorCount: 0,
   },
 );
 
 const emit = defineEmits<{
   selectSession: [sessionId: string];
+  selectSpace: [artifactId: string];
   createGroup: [];
   editGroup: [group: GroupDto];
   openConnectors: [];
@@ -44,6 +55,10 @@ const searchQuery = ref('');
 const activeFilter = ref<FilterTab>('all');
 
 const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
+
+const pinnedArtifacts = computed(() =>
+  props.artifacts.filter((artifact) => artifact.pinned),
+);
 
 const botById = computed(() => {
   const map = new Map<string, BotDto>();
@@ -291,6 +306,12 @@ function stateBadgeClass(state: BotVisualState): string {
 
     <!-- Unified Flat Session List (Bots + Groups side-by-side) -->
     <div class="flex-1 overflow-y-auto px-3 pb-4">
+      <SidebarSpacesSection
+        v-if="pinnedArtifacts.length > 0"
+        :artifacts="pinnedArtifacts"
+        :active-space-id="props.activeSpaceId"
+        @select-space="(id) => emit('selectSpace', id)"
+      />
       <section class="space-y-1.5">
         <div
           class="px-2 text-[11px] font-medium uppercase tracking-wider text-ink-muted"
@@ -324,7 +345,7 @@ function stateBadgeClass(state: BotVisualState): string {
               data-testid="bot-item"
               class="liquid-interactive w-full flex items-center justify-between gap-2 rounded-item px-2.5 py-2 text-left text-sm transition-[background-color,color,box-shadow] duration-200 ease-liquid"
               :class="
-                item.id === props.selectedSessionId
+                !props.activeSpaceId && item.id === props.selectedSessionId
                   ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm ring-1 ring-inset ring-white/40 dark:ring-white/10'
                   : 'text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink'
               "

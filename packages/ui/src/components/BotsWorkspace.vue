@@ -468,6 +468,8 @@ async function handleDeleteMemory(payload: {
     :upload-attachment="handleUploadAttachment"
     :fetch-attachment-blob="handleFetchAttachmentBlob"
     :get-artifact="(id, version) => props.client.getArtifact(id, version)"
+    :pin-artifact="(id, pinned) => props.client.pinArtifact(id, pinned)"
+    :delete-artifact="(id) => props.client.deleteArtifact(id)"
     @select-session="(id) => void props.client.selectSession(id)"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"

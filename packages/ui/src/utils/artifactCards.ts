@@ -3,7 +3,9 @@ import {
   type ArtifactKind,
   type ArtifactToolCardRef,
   type ArtifactsUpdatedPayload,
+  type BotDto,
   type ChatMessageDto,
+  type GroupDto,
 } from '@bots/protocol';
 import type { ActiveSessionRun } from '@bots/client-core';
 
@@ -72,4 +74,30 @@ export function isDesktopViewport(): boolean {
     return window.matchMedia('(min-width: 768px)').matches;
   }
   return window.innerWidth >= 768;
+}
+
+export function formatArtifactUpdatedAt(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function resolveEditInChatSessionId(params: {
+  readonly sourceSessionId: string | null;
+  readonly bots: readonly BotDto[];
+  readonly groups: readonly GroupDto[];
+}): { readonly sessionId: string | null; readonly isFallback: boolean } {
+  const { sourceSessionId, bots, groups } = params;
+  if (
+    sourceSessionId &&
+    (bots.some((b) => b.id === sourceSessionId) ||
+      groups.some((g) => g.id === sourceSessionId))
+  ) {
+    return { sessionId: sourceSessionId, isFallback: false };
+  }
+  const fallbackBot = bots.find((b) => b.isDefault) ?? bots[0] ?? null;
+  return { sessionId: fallbackBot?.id ?? null, isFallback: true };
 }
