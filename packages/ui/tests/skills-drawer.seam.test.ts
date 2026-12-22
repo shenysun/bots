@@ -174,9 +174,10 @@ describe('Skills Drawer UI — AccountSettingsDrawer skills list, preview & conf
   });
 
   it('lists all user skills with mounted Bot badges, previews rendered Markdown, and requires confirmation before emitting deleteSkill', async () => {
+    // Deliberately reverse mountedBotIds relative to props.bots to verify deterministic ordering
     const sharedSkill: SkillDto = {
       ...SKILL_REVIEW,
-      mountedBotIds: ['bot-prime', 'bot-coder'],
+      mountedBotIds: ['bot-coder', 'bot-prime'],
     };
     const wrapper = mount(AccountSettingsDrawer, {
       attachTo: document.body,
@@ -193,30 +194,26 @@ describe('Skills Drawer UI — AccountSettingsDrawer skills list, preview & conf
     expect(wrapper.get('[data-testid="account-skills-count"]').text().trim()).toBe('2');
     expect(wrapper.findAll('input, textarea, select, form').length).toBe(0);
 
-    // Mounted Bot badges on shared skill
-    expect(
-      wrapper.get('[data-testid="account-skill-bot-badge-skill-review-bot-prime"]').text(),
-    ).toContain('Prime');
-    expect(
-      wrapper.get('[data-testid="account-skill-bot-badge-skill-review-bot-coder"]').text(),
-    ).toContain('Coder');
+    // Mounted Bot badges on shared skill render in deterministic bots order (Prime, then Coder)
+    const listBadges = wrapper
+      .findAll('[data-testid^="account-skill-bot-badge-skill-review-"]')
+      .map((el) => el.text().trim());
+    expect(listBadges).toEqual(['Prime', 'Coder']);
     // Unmounted skill indicates not mounted
     expect(
       wrapper.get('[data-testid="account-skill-item-skill-release"]').text(),
     ).toContain('未挂载');
 
-    // Click to preview rendered Markdown + mounted Bot badges
+    // Click to preview rendered Markdown + mounted Bot badges in the same deterministic order
     await wrapper.get('[data-testid="account-skill-preview-skill-review"]').trigger('click');
     await flushPromises();
 
     const modal = document.body.querySelector('[data-testid="skill-preview-modal"]');
     expect(modal).not.toBeNull();
-    expect(
-      modal?.querySelector('[data-testid="skill-preview-mounted-bots"]')?.textContent,
-    ).toContain('Prime');
-    expect(
-      modal?.querySelector('[data-testid="skill-preview-mounted-bots"]')?.textContent,
-    ).toContain('Coder');
+    const modalBadges = Array.from(
+      modal?.querySelectorAll('[data-testid="skill-preview-mounted-bots"] span.rounded-pill') ?? [],
+    ).map((el) => el.textContent?.trim());
+    expect(modalBadges).toEqual(['Prime', 'Coder']);
     expect(
       modal?.querySelector('[data-testid="skill-preview-content"] h1')?.textContent,
     ).toBe('代码评审');

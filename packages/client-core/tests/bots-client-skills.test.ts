@@ -353,14 +353,27 @@ describe('BotsClient skills hydration, live WS events, and deleteSkill', () => {
     expect(client.getState().skills.map((s) => s.id)).toEqual(['skill-2']);
     expect(client.getState().bots[0]?.skillIds).toEqual(['skill-2']);
 
-    // Explicit refreshSkills hydrates fresh server snapshot
+    // Explicit refreshSkills hydrates fresh server snapshot and returns an isolated clone
     const refreshed = [
-      makeSkill({ id: 'skill-3', name: 'SQL Audit', slug: 'sql-audit', mountedBotIds: [] }),
+      makeSkill({
+        id: 'skill-3',
+        name: 'SQL Audit',
+        slug: 'sql-audit',
+        mountedBotIds: ['bot-1'],
+      }),
     ];
     server.setSkills(refreshed);
     const result = await client.refreshSkills();
     expect(result).toEqual(refreshed);
     expect(client.getState().skills.map((s) => s.id)).toEqual(['skill-3']);
+
+    // Mutating returned array/objects must not mutate ClientState.skills
+    result[0]!.name = 'Mutated Locally';
+    result[0]!.mountedBotIds.push('bot-injected');
+    result.push(makeSkill({ id: 'skill-injected' }));
+    expect(client.getState().skills).toHaveLength(1);
+    expect(client.getState().skills[0]?.name).toBe('SQL Audit');
+    expect(client.getState().skills[0]?.mountedBotIds).toEqual(['bot-1']);
   });
 
   it('does not block login when skills.list fails on older/fake servers', async () => {

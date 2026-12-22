@@ -12,6 +12,7 @@ import {
   type ThemeMode,
 } from '../composables/useTheme.js';
 import { formatWsStatusLabel } from '../utils/botVisualState.js';
+import { resolveMountedBots } from '../utils/resolveMountedBots.js';
 
 const props = withDefaults(
   defineProps<{
@@ -62,9 +63,7 @@ const activePreviewSkill = computed(
 
 const previewMountedBots = computed(() => {
   const skill = activePreviewSkill.value;
-  if (!skill) return [];
-  const ids = new Set(skill.mountedBotIds);
-  return props.bots.filter((bot) => ids.has(bot.id));
+  return skill ? resolveMountedBots(skill, props.bots) : [];
 });
 
 const isPreviewOpen = computed(() => activePreviewSkill.value !== null);

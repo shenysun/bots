@@ -1,14 +1,13 @@
 import {
-  getUtf8ByteLength,
   MAX_SKILLS_PER_BOT,
   MAX_SKILLS_PER_USER,
-  SKILL_CONTENT_MAX_BYTES,
-  SKILL_DESCRIPTION_MAX_LENGTH,
-  SKILL_NAME_MAX_LENGTH,
-  SKILL_SLUG_PATTERN,
+  SkillContentSchema,
+  SkillDtoSchema,
+  SkillSlugSchema,
   type BotDto,
   type SkillDto,
 } from '@bots/protocol';
+import type { ZodType } from 'zod';
 
 export class DuplicateSkillSlugError extends Error {
   constructor(slug: string) {
@@ -87,57 +86,31 @@ export interface NormalizedSkillFields {
   content: string;
 }
 
-function validateName(raw: string): string {
-  const name = raw.trim();
-  if (name.length === 0 || name.length > SKILL_NAME_MAX_LENGTH) {
+function parseSkillField<T>(schema: ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) {
     throw new SkillValidationError(
-      `Skill name must be between 1 and ${SKILL_NAME_MAX_LENGTH} characters`,
+      result.error.issues.map((issue) => issue.message).join('; '),
     );
   }
-  return name;
+  return result.data;
 }
 
-function validateSlug(raw: string): string {
-  const slug = raw.trim();
-  if (!SKILL_SLUG_PATTERN.test(slug)) {
-    throw new SkillValidationError(
-      `Invalid skill slug "${slug}": must match ${SKILL_SLUG_PATTERN.source}`,
-    );
-  }
-  return slug;
-}
-
-function validateDescription(raw: string): string {
-  const description = raw.trim();
-  if (description.length > SKILL_DESCRIPTION_MAX_LENGTH) {
-    throw new SkillValidationError(
-      `Skill description must not exceed ${SKILL_DESCRIPTION_MAX_LENGTH} characters`,
-    );
-  }
-  return description;
-}
-
-function validateContent(raw: string): string {
-  if (raw.trim().length === 0) {
-    throw new SkillValidationError('Skill content must not be empty');
-  }
-  const byteLength = getUtf8ByteLength(raw);
-  if (byteLength > SKILL_CONTENT_MAX_BYTES) {
-    throw new SkillValidationError(
-      `Skill content (${byteLength} bytes) exceeds ${SKILL_CONTENT_MAX_BYTES} byte limit`,
-    );
-  }
-  return raw;
+function parseSkillDescription(raw: string): string {
+  return parseSkillField(
+    SkillDtoSchema.shape.description,
+    typeof raw === 'string' ? raw.trim() : raw,
+  );
 }
 
 export function validateCreateSkillFields(
   input: Pick<CreateSkillInput, 'name' | 'slug' | 'description' | 'content'>,
 ): NormalizedSkillFields {
   return {
-    name: validateName(input.name),
-    slug: validateSlug(input.slug),
-    description: validateDescription(input.description),
-    content: validateContent(input.content),
+    name: parseSkillField(SkillDtoSchema.shape.name, input.name),
+    slug: parseSkillField(SkillSlugSchema, input.slug),
+    description: parseSkillDescription(input.description),
+    content: parseSkillField(SkillContentSchema, input.content),
   };
 }
 
@@ -145,13 +118,17 @@ export function validateUpdateSkillPatch(
   patch: UpdateSkillPatch,
 ): Partial<NormalizedSkillFields> {
   return {
-    ...(patch.name !== undefined ? { name: validateName(patch.name) } : {}),
-    ...(patch.slug !== undefined ? { slug: validateSlug(patch.slug) } : {}),
+    ...(patch.name !== undefined
+      ? { name: parseSkillField(SkillDtoSchema.shape.name, patch.name) }
+      : {}),
+    ...(patch.slug !== undefined
+      ? { slug: parseSkillField(SkillSlugSchema, patch.slug) }
+      : {}),
     ...(patch.description !== undefined
-      ? { description: validateDescription(patch.description) }
+      ? { description: parseSkillDescription(patch.description) }
       : {}),
     ...(patch.content !== undefined
-      ? { content: validateContent(patch.content) }
+      ? { content: parseSkillField(SkillContentSchema, patch.content) }
       : {}),
   };
 }

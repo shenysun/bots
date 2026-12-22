@@ -68,7 +68,6 @@ export function computeDisallowedTools(
 export function computeAllowedTools(
   webSearchEnabled: boolean,
   executionEnabled: boolean = false,
-  hasMountedSkills: boolean = false,
 ): string[] {
   return [
     ...SUBAGENT_TOOLS,
@@ -76,7 +75,6 @@ export function computeAllowedTools(
     ...COMPUTER_READONLY_ALLOWED_MCP_TOOLS,
     ...(webSearchEnabled ? WEB_SEARCH_TOOLS : []),
     ...(executionEnabled ? COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS : []),
-    ...(hasMountedSkills ? ['Skill'] : []),
   ];
 }
 
@@ -248,6 +246,8 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       },
       settingSources: hasMountedSkills ? ['user'] : [],
       ...(hasMountedSkills ? { skills: [...mountedSkillSlugs] } : {}),
+      // ADR-0001: never execute inline !`cmd` shell syntax from user-authored SKILL.md on the cloud Brain host.
+      settings: { disableSkillShellExecution: true },
       strictMcpConfig: true,
       permissionMode: request.canUseTool ? 'default' : 'dontAsk',
       ...(request.canUseTool ? { canUseTool: request.canUseTool } : {}),

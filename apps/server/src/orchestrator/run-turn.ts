@@ -439,7 +439,7 @@ function buildTurnRunnerInput(
     sessionStore: deps.sessionStore,
     signal: run.controller.signal,
     disallowedTools: computeDisallowedTools(run.bot.webSearchEnabled, executionEnabled),
-    allowedTools: computeAllowedTools(run.bot.webSearchEnabled, executionEnabled, hasMountedSkills),
+    allowedTools: computeAllowedTools(run.bot.webSearchEnabled, executionEnabled),
     ...(hasMountedSkills ? { mountedSkillSlugs: run.mountedSkillSlugs } : {}),
     selfConfigMcpServer: createSelfConfigMcpServer(selfConfigCtx),
     selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),

@@ -80,7 +80,7 @@ function createFakeInferenceRequest(
     claudeConfigDir: '/tmp/bots-skill-runner-test',
     sessionStore: {} as InferenceRunRequest['sessionStore'],
     disallowedTools: computeDisallowedTools(true, false),
-    allowedTools: computeAllowedTools(true, false, Boolean(overrides.mountedSkillSlugs?.length)),
+    allowedTools: computeAllowedTools(true, false),
     selfConfigMcpServer: {} as InferenceRunRequest['selfConfigMcpServer'],
     selfConfigTools: {} as InferenceRunRequest['selfConfigTools'],
     computerMcpServer: {} as InferenceRunRequest['computerMcpServer'],
@@ -230,6 +230,8 @@ describe('Skill Materialization, Lease Lifecycle & Native SDK Loading', () => {
     expect(captured[0]?.settingSources).toEqual([]);
     expect(captured[0]?.skills).toBeUndefined();
     expect(captured[0]?.tools).not.toContain('Skill');
+    expect(captured[0]?.allowedTools).not.toContain('Skill');
+    expect(captured[0]?.settings).toEqual({ disableSkillShellExecution: true });
     expect(captured[0]?.strictMcpConfig).toBe(true);
 
     // 2. With mounted skills
@@ -243,7 +245,8 @@ describe('Skill Materialization, Lease Lifecycle & Native SDK Loading', () => {
     expect(captured[1]?.settingSources).toEqual(['user']);
     expect(captured[1]?.skills).toEqual(['code-review', 'release-notes']);
     expect(captured[1]?.tools).toContain('Skill');
-    expect(captured[1]?.allowedTools).toContain('Skill');
+    expect(captured[1]?.allowedTools).not.toContain('Skill');
+    expect(captured[1]?.settings).toEqual({ disableSkillShellExecution: true });
     expect(captured[1]?.strictMcpConfig).toBe(true);
   });
 
@@ -381,7 +384,7 @@ describe('Skill Materialization, Lease Lifecycle & Native SDK Loading', () => {
 
     expect(observed).toHaveLength(1);
     expect(observed[0]?.mountedSkillSlugs).toEqual(['deploy-checklist']);
-    expect(observed[0]?.allowedTools).toContain('Skill');
+    expect(observed[0]?.allowedTools).not.toContain('Skill');
     expect(observed[0]?.skillFileContent).toContain('# Deploy v1');
 
     // Update Skill content in DB -> Turn 2 automatically invalidates fingerprint & rematerializes v2

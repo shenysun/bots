@@ -43,7 +43,7 @@ export async function refreshSkillsInClient(
   const { skills } = await ctx.ws.call('skills.list', {});
   const next = skills.map(cloneSkill);
   ctx.updateState({ skills: next });
-  return next;
+  return next.map(cloneSkill);
 }
 
 export async function deleteSkillInClient(

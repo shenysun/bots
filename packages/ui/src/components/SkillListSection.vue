@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { BotDto, SkillDto } from '@bots/protocol';
+import { resolveMountedBots } from '../utils/resolveMountedBots.js';
 
 const props = withDefaults(
   defineProps<{
@@ -24,10 +25,10 @@ const emit = defineEmits<{
 
 const confirmingDeleteSkillId = ref<string | null>(null);
 
-const botById = computed(() => {
-  const map = new Map<string, BotDto>();
-  for (const bot of props.bots) {
-    map.set(bot.id, bot);
+const mountedBotsBySkillId = computed(() => {
+  const map = new Map<string, BotDto[]>();
+  for (const skill of props.skills) {
+    map.set(skill.id, resolveMountedBots(skill, props.bots));
   }
   return map;
 });
@@ -43,17 +44,6 @@ watch(
     }
   },
 );
-
-function resolveMountedBots(skill: SkillDto): BotDto[] {
-  const result: BotDto[] = [];
-  for (const id of skill.mountedBotIds) {
-    const bot = botById.value.get(id);
-    if (bot) {
-      result.push(bot);
-    }
-  }
-  return result;
-}
 
 function handleConfirmDelete(skillId: string): void {
   confirmingDeleteSkillId.value = null;
@@ -123,9 +113,9 @@ function handleConfirmDelete(skillId: string): void {
               {{ skill.description }}
             </p>
             <div class="flex items-center gap-1 flex-wrap pt-0.5">
-              <template v-if="resolveMountedBots(skill).length > 0">
+              <template v-if="(mountedBotsBySkillId.get(skill.id)?.length ?? 0) > 0">
                 <span
-                  v-for="bot in resolveMountedBots(skill)"
+                  v-for="bot in mountedBotsBySkillId.get(skill.id)"
                   :key="bot.id"
                   :data-testid="`account-skill-bot-badge-${skill.id}-${bot.id}`"
                   class="rounded-pill bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent"

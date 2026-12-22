@@ -148,6 +148,39 @@ function mapSkillRepoError(err: unknown): SelfConfigToolResult | null {
   return null;
 }
 
+async function notifySkillMutation(
+  ctx: SelfConfigToolContext,
+  options: {
+    readonly affectedBotIds: readonly string[];
+    readonly broadcastBots: boolean;
+    readonly botsFirst?: boolean;
+    readonly continueAfterApply?: boolean;
+  },
+): Promise<void> {
+  for (const botId of options.affectedBotIds) {
+    await ctx.onBotMutated?.(botId);
+  }
+  if (options.continueAfterApply === true) {
+    ctx.onContinuationRequested?.();
+  }
+
+  const [skills, bots] = await Promise.all([
+    ctx.repository.listSkillsByUserId(ctx.userId),
+    options.broadcastBots
+      ? ctx.repository.listBotsByUserId(ctx.userId)
+      : Promise.resolve(null),
+  ]);
+  if (bots && options.botsFirst) {
+    ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
+    ctx.registry.broadcastToUser(ctx.userId, 'skills.updated', { skills });
+    return;
+  }
+  ctx.registry.broadcastToUser(ctx.userId, 'skills.updated', { skills });
+  if (bots) {
+    ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
+  }
+}
+
 export async function handleListSkills(
   rawArgs: unknown,
   ctx: SelfConfigToolContext,
@@ -255,23 +288,11 @@ export async function handleCreateSkill(
     throw err;
   }
 
-  for (const botId of created.mountedBotIds) {
-    await ctx.onBotMutated?.(botId);
-  }
-  if (parsed.data.continueAfterApply === true) {
-    ctx.onContinuationRequested?.();
-  }
-
-  const [skills, bots] = await Promise.all([
-    ctx.repository.listSkillsByUserId(ctx.userId),
-    created.mountedBotIds.length > 0
-      ? ctx.repository.listBotsByUserId(ctx.userId)
-      : Promise.resolve(null),
-  ]);
-  ctx.registry.broadcastToUser(ctx.userId, 'skills.updated', { skills });
-  if (bots) {
-    ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
-  }
+  await notifySkillMutation(ctx, {
+    affectedBotIds: created.mountedBotIds,
+    broadcastBots: created.mountedBotIds.length > 0,
+    continueAfterApply: parsed.data.continueAfterApply,
+  });
 
   return {
     ok: true,
@@ -320,15 +341,11 @@ export async function handleUpdateSkill(
     };
   }
 
-  for (const botId of updated.mountedBotIds) {
-    await ctx.onBotMutated?.(botId);
-  }
-  if (parsed.data.continueAfterApply === true) {
-    ctx.onContinuationRequested?.();
-  }
-
-  const skills = await ctx.repository.listSkillsByUserId(ctx.userId);
-  ctx.registry.broadcastToUser(ctx.userId, 'skills.updated', { skills });
+  await notifySkillMutation(ctx, {
+    affectedBotIds: updated.mountedBotIds,
+    broadcastBots: false,
+    continueAfterApply: parsed.data.continueAfterApply,
+  });
 
   return {
     ok: true,
@@ -368,20 +385,10 @@ export async function handleDeleteSkill(
     };
   }
 
-  for (const botId of affectedBotIds) {
-    await ctx.onBotMutated?.(botId);
-  }
-
-  const [skills, bots] = await Promise.all([
-    ctx.repository.listSkillsByUserId(ctx.userId),
-    affectedBotIds.length > 0
-      ? ctx.repository.listBotsByUserId(ctx.userId)
-      : Promise.resolve(null),
-  ]);
-  ctx.registry.broadcastToUser(ctx.userId, 'skills.updated', { skills });
-  if (bots) {
-    ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
-  }
+  await notifySkillMutation(ctx, {
+    affectedBotIds,
+    broadcastBots: affectedBotIds.length > 0,
+  });
 
   return {
     ok: true,
@@ -454,17 +461,12 @@ export async function handleSetBotSkills(
     };
   }
 
-  await ctx.onBotMutated?.(updated.id);
-  if (parsed.data.continueAfterApply === true) {
-    ctx.onContinuationRequested?.();
-  }
-
-  const [bots, skills] = await Promise.all([
-    ctx.repository.listBotsByUserId(ctx.userId),
-    ctx.repository.listSkillsByUserId(ctx.userId),
-  ]);
-  ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
-  ctx.registry.broadcastToUser(ctx.userId, 'skills.updated', { skills });
+  await notifySkillMutation(ctx, {
+    affectedBotIds: [updated.id],
+    broadcastBots: true,
+    botsFirst: true,
+    continueAfterApply: parsed.data.continueAfterApply,
+  });
 
   return {
     ok: true,
