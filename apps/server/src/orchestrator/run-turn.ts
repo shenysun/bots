@@ -418,6 +418,7 @@ function buildTurnRunnerInput(
   const computerCtx = {
     executionEnabled,
     target: run.resolvedExecutionTarget?.target,
+    threadId: run.sessionId,
     listMachines: buildListMachinesQuery(run, deps),
   };
   return {

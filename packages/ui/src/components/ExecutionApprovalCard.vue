@@ -1,8 +1,16 @@
 <script setup lang="ts">
 import type {
+  ExecutionApprovalCategory,
   ExecutionApprovalDecision,
   ToolCallProjection,
 } from '@bots/protocol';
+
+const CATEGORY_LABELS: Record<ExecutionApprovalCategory, string> = {
+  shell: 'Shell',
+  file_write: '写入文件',
+  external_mcp: '外部 MCP',
+  browser_action: '浏览器操作',
+};
 
 const props = defineProps<{
   toolCalls: readonly ToolCallProjection[];
@@ -58,13 +66,7 @@ function submitDecision(
           <span
             class="rounded-pill bg-warn-soft px-2 py-0.5 text-[10px] font-semibold text-warn-foreground shrink-0"
           >
-            {{
-              tool.approval!.category === 'shell'
-                ? 'Shell'
-                : tool.approval!.category === 'external_mcp'
-                  ? '外部 MCP'
-                  : '写入文件'
-            }}
+            {{ CATEGORY_LABELS[tool.approval!.category] }}
           </span>
           <span class="font-semibold text-ink truncate">
             {{ tool.approval!.machineLabel }}

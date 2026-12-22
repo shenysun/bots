@@ -6,6 +6,7 @@ import {
   type DesktopTrayMenuItem,
   type DesktopWindowAdapter,
 } from '../src/main/lifecycle-controller.js';
+import type { MachineBridgeSnapshot } from '../src/main/machine-bridge-client.js';
 
 class FakeWindow implements DesktopWindowAdapter {
   visible = true;
@@ -135,7 +136,7 @@ function createFakeDesktopEnv(singleInstanceGranted = true) {
   let readyHandler: (() => void | Promise<void>) | null = null;
   let secondInstanceHandler: (() => void) | null = null;
   let activateHandler: (() => void) | null = null;
-  let beforeQuitHandler: (() => void) | null = null;
+  let beforeQuitHandler: (() => void | Promise<void>) | null = null;
   let windowAllClosedHandler: (() => void) | null = null;
 
   const app: DesktopAppAdapter = {
@@ -400,5 +401,98 @@ describe('DesktopLifecycleController', () => {
     expect(coldWin.focused).toBe(true);
     // Because the renderer already consumed pendingNavigateSessionId, no duplicate IPC send occurs.
     expect(coldWin.navigatedSessionIds).toEqual([]);
+  });
+
+  it('tears down BrowserController on remoteUseEnabled=false transition and awaits close() in before-quit', async () => {
+    const callbacks: {
+      beforeQuit: (() => void | Promise<void>) | null;
+      ready: (() => void | Promise<void>) | null;
+      bridgeListener: ((snapshot: MachineBridgeSnapshot) => void) | null;
+    } = {
+      beforeQuit: null,
+      ready: null,
+      bridgeListener: null,
+    };
+
+    let remoteUseEnabled = true;
+    let browserCloseCount = 0;
+    let resolveDeferredClose: (() => void) | null = null;
+    let deferNextClose = false;
+
+    const makeSnapshot = (enabled: boolean): MachineBridgeSnapshot => ({
+      status: 'connected',
+      remoteUseEnabled: enabled,
+      machine: null,
+    });
+
+    const app: DesktopAppAdapter = {
+      requestSingleInstanceLock: () => true,
+      quit: () => {
+        void callbacks.beforeQuit?.();
+      },
+      onReady: (fn) => {
+        callbacks.ready = fn;
+      },
+      onSecondInstance: () => {},
+      onActivate: () => {},
+      onBeforeQuit: (fn) => {
+        callbacks.beforeQuit = fn;
+      },
+      onWindowAllClosed: () => {},
+    };
+
+    const controller = new DesktopLifecycleController({
+      app,
+      machineBridge: {
+        getSnapshot: () => makeSnapshot(remoteUseEnabled),
+        subscribe: (listener) => {
+          callbacks.bridgeListener = listener;
+          return () => {
+            callbacks.bridgeListener = null;
+          };
+        },
+        setRemoteUseEnabled: (enabled) => {
+          remoteUseEnabled = enabled;
+          return true;
+        },
+        dispose: () => {},
+      },
+      browserController: {
+        close: async () => {
+          browserCloseCount += 1;
+          if (deferNextClose) {
+            await new Promise<void>((resolve) => {
+              resolveDeferredClose = resolve;
+            });
+          }
+        },
+      },
+      createMainWindow: async () => new FakeWindow(),
+      createTray: () => new FakeTray(),
+    });
+
+    expect(controller.start()).toBe(true);
+    await callbacks.ready?.();
+
+    // Toggling remoteUseEnabled to false closes the browser immediately
+    remoteUseEnabled = false;
+    callbacks.bridgeListener?.(makeSnapshot(false));
+    expect(browserCloseCount).toBe(1);
+
+    // Electron before-quit awaits browserController.close() before settling
+    deferNextClose = true;
+    let beforeQuitSettled = false;
+    const beforeQuitPromise = Promise.resolve(callbacks.beforeQuit?.()).then(
+      () => {
+        beforeQuitSettled = true;
+      },
+    );
+    await Promise.resolve();
+    expect(browserCloseCount).toBe(2);
+    expect(beforeQuitSettled).toBe(false);
+
+    resolveDeferredClose!();
+    await beforeQuitPromise;
+    expect(beforeQuitSettled).toBe(true);
   });
 });

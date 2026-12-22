@@ -1,0 +1,281 @@
+import { describe, expect, it, vi } from 'vitest';
+import { InMemoryCloudSandboxDriver } from '../src/execution/memory-sandbox-driver.js';
+import { createBotExecutionTarget } from '../src/execution/sandbox-target-adapter.js';
+import { ExecutionTargetError } from '../src/execution/types.js';
+
+const CLIENT_PATH = '/opt/bots-browser/browser-client.mjs';
+
+function decodeClientCommand(command: string): {
+  method: string;
+  args: Record<string, unknown>;
+} {
+  const match = /browser-client\.mjs\s+'([A-Za-z0-9+/=]+)'/.exec(command);
+  if (!match?.[1]) {
+    throw new Error(`Unexpected browser client command: ${command}`);
+  }
+  return JSON.parse(Buffer.from(match[1], 'base64').toString('utf8')) as {
+    method: string;
+    args: Record<string, unknown>;
+  };
+}
+
+describe('SandboxTargetAdapter browser integration', () => {
+  it('enforces http:/https: URL scheme guard before invoking runWithRecovery', async () => {
+    const runWithRecovery = vi.fn();
+    const target = createBotExecutionTarget('bot-1', runWithRecovery);
+
+    for (const badUrl of [
+      'file:///etc/passwd',
+      'chrome://settings',
+      'javascript:alert(1)',
+      'data:text/html,<h1>x</h1>',
+      'ftp://example.com',
+      'not-a-url',
+    ]) {
+      await expect(
+        target.browserNavigate({ action: 'goto', url: badUrl }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    }
+
+    expect(runWithRecovery).not.toHaveBeenCalled();
+  });
+
+  it('returns BROWSER_UNAVAILABLE when the active sandbox template lacks the browser daemon', async () => {
+    const driver = new InMemoryCloudSandboxDriver();
+    const sandbox = await driver.createSandbox();
+    const target = createBotExecutionTarget('bot-1', async (op) => ({
+      result: await op(sandbox, { recreated: false }),
+      recreated: false,
+    }));
+
+    await expect(
+      target.browserNavigate({ action: 'goto', url: 'https://example.com' }),
+    ).rejects.toMatchObject({ code: 'BROWSER_UNAVAILABLE' });
+    await expect(target.browserSnapshot({})).rejects.toMatchObject({
+      code: 'BROWSER_UNAVAILABLE',
+    });
+    expect(
+      driver.getInstance(sandbox.sandboxId)?.executedCommands,
+    ).toHaveLength(0);
+  });
+
+  it('dispatches all four browser tools to the in-sandbox browser client and validates responses', async () => {
+    const driver = new InMemoryCloudSandboxDriver();
+    const received: Array<{ method: string; args: Record<string, unknown> }> = [];
+
+    driver.setCommandHandler((command) => {
+      const payload = decodeClientCommand(command);
+      received.push(payload);
+
+      switch (payload.method) {
+        case 'browser_navigate':
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                url: 'https://example.com',
+                title: 'Example',
+                activeTabId: 'tab-1',
+                tabs: [
+                  {
+                    tabId: 'tab-1',
+                    url: 'https://example.com',
+                    title: 'Example',
+                    active: true,
+                  },
+                ],
+              },
+            }),
+            stderr: '',
+          };
+        case 'browser_snapshot':
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                url: 'https://example.com',
+                title: 'Example',
+                activeTabId: 'tab-1',
+                tabs: [
+                  {
+                    tabId: 'tab-1',
+                    url: 'https://example.com',
+                    title: 'Example',
+                    active: true,
+                  },
+                ],
+                snapshot: '- button "Go" [ref=e1]',
+                truncated: false,
+              },
+            }),
+            stderr: '',
+          };
+        case 'browser_screenshot':
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                url: 'https://example.com',
+                title: 'Example',
+                mimeType: 'image/jpeg',
+                base64: 'ZmFrZQ==',
+                width: 1280,
+                height: 720,
+              },
+            }),
+            stderr: '',
+          };
+        case 'browser_act':
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                action: 'click',
+                url: 'https://example.com/next',
+                title: 'Next',
+                activeTabId: 'tab-1',
+              },
+            }),
+            stderr: '',
+          };
+        default:
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: false,
+              error: { code: 'VALIDATION_ERROR', message: 'unexpected' },
+            }),
+            stderr: '',
+          };
+      }
+    });
+
+    const sandbox = await driver.createSandbox();
+    await sandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+
+    const target = createBotExecutionTarget('bot-1', async (op) => ({
+      result: await op(sandbox, { recreated: false }),
+      recreated: false,
+    }));
+
+    const nav = await target.browserNavigate({
+      action: 'goto',
+      url: 'https://example.com',
+      threadId: 'thread-1',
+    });
+    expect(nav.activeTabId).toBe('tab-1');
+
+    const snap = await target.browserSnapshot({ threadId: 'thread-1' });
+    expect(snap.snapshot).toContain('[ref=e1]');
+
+    const shot = await target.browserScreenshot({
+      fullPage: true,
+      threadId: 'thread-1',
+    });
+    expect(shot.mimeType).toBe('image/jpeg');
+    expect(shot.width).toBe(1280);
+
+    const act = await target.browserAct({
+      action: 'click',
+      ref: 'e1',
+      threadId: 'thread-1',
+    });
+    expect(act.action).toBe('click');
+    expect(received.map((r) => r.method)).toEqual([
+      'browser_navigate',
+      'browser_snapshot',
+      'browser_screenshot',
+      'browser_act',
+    ]);
+  });
+
+  it('recovers transparently from SANDBOX_EXPIRED via runWithRecovery', async () => {
+    const driver = new InMemoryCloudSandboxDriver();
+    driver.setCommandHandler((command) => {
+      decodeClientCommand(command);
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            url: 'https://recovered.example.com',
+            title: 'Recovered',
+            activeTabId: 'tab-1',
+            tabs: [
+              {
+                tabId: 'tab-1',
+                url: 'https://recovered.example.com',
+                title: 'Recovered',
+                active: true,
+              },
+            ],
+          },
+        }),
+        stderr: '',
+      };
+    });
+
+    const expiredSandbox = await driver.createSandbox();
+    await expiredSandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+    driver.expireSandbox(expiredSandbox.sandboxId);
+
+    const freshSandbox = await driver.createSandbox();
+    await freshSandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+
+    let attempts = 0;
+    const target = createBotExecutionTarget('bot-1', async (op) => {
+      attempts += 1;
+      try {
+        return {
+          result: await op(expiredSandbox, { recreated: false }),
+          recreated: false,
+        };
+      } catch (err) {
+        if (
+          err instanceof ExecutionTargetError &&
+          err.code === 'SANDBOX_EXPIRED'
+        ) {
+          return {
+            result: await op(freshSandbox, { recreated: true }),
+            recreated: true,
+          };
+        }
+        throw err;
+      }
+    });
+
+    const res = await target.browserNavigate({
+      action: 'goto',
+      url: 'https://recovered.example.com',
+    });
+    expect(attempts).toBe(1);
+    expect(res.url).toBe('https://recovered.example.com');
+    expect(
+      driver.getInstance(freshSandbox.sandboxId)?.executedCommands,
+    ).toHaveLength(1);
+  });
+
+  it('maps daemon BROWSER_UNAVAILABLE and missing-runtime exit codes cleanly', async () => {
+    const driver = new InMemoryCloudSandboxDriver();
+    driver.setCommandHandler(() => ({
+      exitCode: 127,
+      stdout: '',
+      stderr: 'sh: 1: node: not found\n',
+    }));
+    const sandbox = await driver.createSandbox();
+    await sandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+
+    const target = createBotExecutionTarget('bot-1', async (op) => ({
+      result: await op(sandbox, { recreated: false }),
+      recreated: false,
+    }));
+
+    await expect(target.browserSnapshot({})).rejects.toMatchObject({
+      code: 'BROWSER_UNAVAILABLE',
+    });
+  });
+});

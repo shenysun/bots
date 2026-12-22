@@ -122,10 +122,15 @@ export function classifyToolApprovalCategory(
     case 'write_file':
     case 'edit_file':
       return 'file_write';
+    case 'browser_act':
+      return 'browser_action';
     case 'read_file':
     case 'list_directory':
     case 'find_files':
     case 'search_content':
+    case 'browser_navigate':
+    case 'browser_snapshot':
+    case 'browser_screenshot':
       return null;
     default:
       return null;
@@ -163,6 +168,19 @@ export function summarizeApprovalToolCall(
     typeof args.path === 'string'
   ) {
     return sanitizeApprovalSummaryText(`${tool} ${args.path}`);
+  }
+  if (tool === 'browser_act' && typeof args.action === 'string') {
+    const detail =
+      typeof args.ref === 'string'
+        ? `ref=${args.ref}`
+        : typeof args.key === 'string'
+          ? args.key
+          : typeof args.direction === 'string'
+            ? args.direction
+            : '';
+    return sanitizeApprovalSummaryText(
+      detail ? `browser_act ${args.action} ${detail}` : `browser_act ${args.action}`,
+    );
   }
   return sanitizeApprovalSummaryText(tool);
 }

@@ -15,6 +15,7 @@ import {
 } from 'electron';
 import { DESKTOP_IPC_CHANNELS } from '../shared/ipc.js';
 import { DesktopCredentialStore } from './credential-store.js';
+import { BrowserController } from './executor/browser-controller.js';
 import {
   BROWSER_WINDOW_SECURITY_PREFERENCES,
   resolveDesktopServerEndpoints,
@@ -39,6 +40,7 @@ const MAIN_DIR = dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = join(MAIN_DIR, '../preload/index.cjs');
 const RENDERER_INDEX_PATH = join(MAIN_DIR, '../renderer/index.html');
 const TRUSTED_RENDERER_FILE_URL = pathToFileURL(RENDERER_INDEX_PATH).href;
+const BEFORE_QUIT_TEARDOWN_TIMEOUT_MS = 5_000;
 
 function createElectronAppAdapter(): DesktopAppAdapter {
   return {
@@ -65,7 +67,31 @@ function createElectronAppAdapter(): DesktopAppAdapter {
       app.on('activate', () => handler());
     },
     onBeforeQuit: (handler) => {
-      app.on('before-quit', () => handler());
+      let isQuitting = false;
+      app.on('before-quit', (event) => {
+        if (isQuitting) {
+          return;
+        }
+        isQuitting = true;
+        event.preventDefault();
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const timeout = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, BEFORE_QUIT_TEARDOWN_TIMEOUT_MS);
+        });
+        void Promise.race([
+          Promise.resolve()
+            .then(() => handler())
+            .catch((error) => {
+              console.error('Desktop before-quit teardown failed:', error);
+            }),
+          timeout,
+        ]).finally(() => {
+          if (timer !== null) {
+            clearTimeout(timer);
+          }
+          app.quit();
+        });
+      });
     },
     onWindowAllClosed: (handler) => {
       app.on('window-all-closed', () => handler());
@@ -233,9 +259,28 @@ function bootstrapDesktopMain(): void {
     });
   });
 
+  const userDataDir = app.getPath('userData');
   const credentialStore = new DesktopCredentialStore({
-    storageDir: app.getPath('userData'),
+    storageDir: userDataDir,
     safeStorage,
+  });
+
+  const browserController = new BrowserController({
+    profileDir: join(userDataDir, 'browser-profile'),
+    resizeJpeg: (buffer, maxWidth, quality) => {
+      const image = nativeImage.createFromBuffer(buffer);
+      const size = image.getSize();
+      if (size.width > maxWidth) {
+        const resized = image.resize({ width: maxWidth });
+        const resizedSize = resized.getSize();
+        return {
+          buffer: resized.toJPEG(quality),
+          width: resizedSize.width,
+          height: resizedSize.height,
+        };
+      }
+      return { buffer, width: size.width, height: size.height };
+    },
   });
 
   let lifecycle: DesktopLifecycleController | null = null;
@@ -243,6 +288,7 @@ function bootstrapDesktopMain(): void {
     serverBaseUrl: endpoints.serverBaseUrl,
     serverMachineWsUrl: endpoints.serverMachineWsUrl,
     credentialStore,
+    browserController,
     appVersion: app.getVersion(),
     onApprovalRequested: (frame) => {
       lifecycle?.notifyApprovalRequested(frame);
@@ -252,6 +298,7 @@ function bootstrapDesktopMain(): void {
   lifecycle = new DesktopLifecycleController({
     app: createElectronAppAdapter(),
     machineBridge,
+    browserController,
     notification: createElectronNotificationAdapter(),
     onReadySetup: () => {
       session.defaultSession.setPermissionRequestHandler(
@@ -270,6 +317,7 @@ function bootstrapDesktopMain(): void {
       machineBridge.start();
       credentialStore.onTokenChange((token) => {
         if (token === null) {
+          void browserController.close();
           lifecycle?.notifySessionCleared();
         }
       });
