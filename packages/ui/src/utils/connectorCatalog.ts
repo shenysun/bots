@@ -95,3 +95,19 @@ export const CONNECTOR_CATALOG: readonly ConnectorCatalogTemplate[] = [
     authHint: '在 Supabase Account → Access Tokens 生成令牌（以 Bearer 开头）。',
   },
 ];
+
+/**
+ * Auto-prepends `Bearer ` when a user pastes a raw token (no whitespace) into
+ * an `Authorization` header, consistent across inline setup cards and forms.
+ */
+export function normalizeConnectorHeaderValue(
+  key: string,
+  raw: string,
+): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (key.trim().toLowerCase() === 'authorization' && !/\s/.test(trimmed)) {
+    return `Bearer ${trimmed}`;
+  }
+  return trimmed;
+}
