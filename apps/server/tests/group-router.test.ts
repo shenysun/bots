@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BotDto, ChatMessageDto, GroupDto } from '@bots/protocol';
 import {
+  AnthropicHttpGroupResponderRouter,
+  DEFAULT_GROUP_ROUTER_TIMEOUT_MS,
   extractInlineMentionBotIds,
   parseRouterBotIdsJson,
   resolveGroupResponders,
@@ -158,5 +160,168 @@ describe('group-router', () => {
       parseRouterBotIdsJson('```json\n{"botIds":["bot-1","bot-3"]}\n```'),
     ).toEqual(['bot-1', 'bot-3']);
     expect(parseRouterBotIdsJson('not json')).toEqual([]);
+  });
+
+  it('uses an 8-second default timeout', () => {
+    expect(DEFAULT_GROUP_ROUTER_TIMEOUT_MS).toBe(8_000);
+  });
+
+  it('calls Anthropic Messages HTTP API with apiKey, custom baseUrl, and capability-aware prompt', async () => {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const fetchFn: typeof globalThis.fetch = async (input, init) => {
+      calls.push({ url: String(input), init });
+      return new Response(
+        JSON.stringify({
+          content: [{ type: 'text', text: '{"botIds":["bot-2"]}' }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const membersWithCaps: BotDto[] = [
+      {
+        ...makeBot('bot-1', 'Prime', 'General coordinator'),
+        executionEnabled: false,
+        webSearchEnabled: true,
+        targetPreference: 'cloud_only',
+      },
+      {
+        ...makeBot('bot-2', 'Coder', 'TypeScript & backend engineer'),
+        executionEnabled: true,
+        webSearchEnabled: false,
+        targetPreference: 'prefer_desktop',
+        connectorIds: ['conn-linear', 'conn-github'],
+      },
+    ];
+
+    const router = new AnthropicHttpGroupResponderRouter({
+      model: 'claude-haiku-4-5',
+      apiKey: 'sk-ant-test-key',
+      baseUrl: 'https://proxy.example.com/',
+      fetchFn,
+    });
+
+    const responders = await resolveGroupResponders({
+      group: GROUP,
+      members: membersWithCaps,
+      recentMessages: [],
+      userMessage: 'Check our Linear issues and run local tests',
+      connectorNamesById: {
+        'conn-linear': 'Linear',
+        'conn-github': 'GitHub',
+      },
+      router,
+    });
+
+    expect(responders.map((b) => b.id)).toEqual(['bot-2']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://proxy.example.com/v1/messages');
+    const headers = new Headers(calls[0]?.init?.headers);
+    expect(headers.get('x-api-key')).toBe('sk-ant-test-key');
+    expect(headers.get('anthropic-version')).toBe('2023-06-01');
+
+    const body = JSON.parse(String(calls[0]?.init?.body)) as {
+      model: string;
+      messages: Array<{ content: string }>;
+    };
+    expect(body.model).toBe('claude-haiku-4-5');
+    const prompt = body.messages[0]?.content ?? '';
+    expect(prompt).toContain('TypeScript & backend engineer');
+    expect(prompt).toContain('execution');
+    expect(prompt).toContain('web_search');
+    expect(prompt).toContain('prefer_desktop');
+    expect(prompt).toContain('cloud_only');
+    expect(prompt).toContain('Linear');
+    expect(prompt).toContain('GitHub');
+  });
+
+  it('supports ANTHROPIC_AUTH_TOKEN bearer auth and skips fetch when no credentials are configured', async () => {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const fetchFn: typeof globalThis.fetch = async (input, init) => {
+      calls.push({ url: String(input), init });
+      return new Response(
+        JSON.stringify({
+          content: [{ type: 'text', text: '{"botIds":["bot-3"]}' }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const tokenRouter = new AnthropicHttpGroupResponderRouter({
+      model: 'claude-sonnet-4-6',
+      authToken: 'my-auth-token',
+      baseUrl: 'http://127.0.0.1:3425/v1',
+      fetchFn,
+    });
+
+    const routed = await resolveGroupResponders({
+      group: GROUP,
+      members: MEMBERS,
+      recentMessages: [],
+      userMessage: 'Polish the hero card',
+      router: tokenRouter,
+    });
+    expect(routed.map((b) => b.id)).toEqual(['bot-3']);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('http://127.0.0.1:3425/v1/messages');
+    const headers = new Headers(calls[0]?.init?.headers);
+    expect(headers.get('authorization')).toBe('Bearer my-auth-token');
+    expect(headers.get('x-api-key')).toBeNull();
+
+    const noCredsRouter = new AnthropicHttpGroupResponderRouter({
+      model: 'claude-sonnet-4-6',
+      fetchFn,
+    });
+    const fallback = await resolveGroupResponders({
+      group: GROUP,
+      members: MEMBERS,
+      recentMessages: [],
+      userMessage: 'No creds configured',
+      router: noCredsRouter,
+    });
+    expect(fallback.map((b) => b.id)).toEqual(['bot-1']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('falls back cleanly when Anthropic HTTP API returns non-2xx or aborts on timeout', async () => {
+    const errorFetch: typeof globalThis.fetch = async () =>
+      new Response('upstream error', { status: 502 });
+    const errorRouter = new AnthropicHttpGroupResponderRouter({
+      model: 'claude-sonnet-4-6',
+      apiKey: 'sk-test',
+      fetchFn: errorFetch,
+    });
+    const fallbackOnError = await resolveGroupResponders({
+      group: GROUP,
+      members: MEMBERS,
+      recentMessages: [],
+      userMessage: 'Hello',
+      router: errorRouter,
+    });
+    expect(fallbackOnError.map((b) => b.id)).toEqual(['bot-1']);
+
+    let aborted = false;
+    const hangingFetch: typeof globalThis.fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true;
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    const slowRouter = new AnthropicHttpGroupResponderRouter({
+      model: 'claude-sonnet-4-6',
+      apiKey: 'sk-test',
+      fetchFn: hangingFetch,
+    });
+    const fallbackOnTimeout = await resolveGroupResponders({
+      group: GROUP,
+      members: MEMBERS,
+      recentMessages: [],
+      userMessage: 'Hello',
+      router: slowRouter,
+      timeoutMs: 25,
+    });
+    expect(fallbackOnTimeout.map((b) => b.id)).toEqual(['bot-1']);
+    expect(aborted).toBe(true);
   });
 });
