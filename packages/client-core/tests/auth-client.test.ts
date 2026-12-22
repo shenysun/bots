@@ -101,6 +101,15 @@ class AutoReadySocket implements WebSocketLike {
             data: { connectors: [] },
           }),
         });
+      } else if (req.method === 'routines.list') {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'res',
+            id: req.id,
+            ok: true,
+            data: { routines: [] },
+          }),
+        });
       }
     });
   }

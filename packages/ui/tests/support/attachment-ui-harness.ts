@@ -166,6 +166,8 @@ export function createAttachmentUiHarness(
         this.reply(req.id, { machines: [] });
       } else if (req.method === 'connectors.list') {
         this.reply(req.id, { connectors: [] });
+      } else if (req.method === 'routines.list') {
+        this.reply(req.id, { routines: [] });
       } else if (req.method === 'memories.list') {
         this.reply(req.id, { memories: [] });
       } else if (req.method === 'chat.messages.list') {
