@@ -47,6 +47,7 @@ const BotsYamlConfigSchema = z
     llm: z
       .object({
         model: OptionalNonEmptyStringSchema,
+        routerModel: OptionalNonEmptyStringSchema,
         anthropic: z
           .object({
             baseUrl: OptionalNonEmptyStringSchema,
@@ -205,6 +206,7 @@ function yamlConfigToEnvMap(
         : undefined,
     MYSQL_URL: config.database?.mysqlUrl,
     BOTS_LLM_MODEL: config.llm?.model,
+    BOTS_GROUP_ROUTER_MODEL: config.llm?.routerModel,
     ANTHROPIC_BASE_URL: config.llm?.anthropic?.baseUrl,
     ANTHROPIC_API_KEY: config.llm?.anthropic?.apiKey,
     ANTHROPIC_AUTH_TOKEN: config.llm?.anthropic?.authToken,
