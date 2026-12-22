@@ -611,7 +611,7 @@ describe('Issue #15 hardening interactions & accessibility', () => {
     expect(wrapper.find('[data-testid="profile-drawer"]').exists()).toBe(false);
     expect(document.activeElement).toBe(profileBtn.element);
 
-    // 4. Group edit button is NOT display:none (no 'hidden' class) and opens modal directly; delete has no secondary confirmation
+    // 4. Group edit button is NOT display:none (no 'hidden' class) and opens modal directly; delete requires lightweight confirmation
     const editBtn = wrapper.get('[data-testid="edit-group-btn"]');
     expect(editBtn.classes()).not.toContain('hidden');
     expect(editBtn.classes()).toContain('w-11');
@@ -622,9 +622,14 @@ describe('Issue #15 hardening interactions & accessibility', () => {
     await flushPromises();
     expect(document.body.querySelector('[data-testid="group-modal"]')).not.toBeNull();
 
-    // One-click delete directly invokes groups.delete without secondary confirmation
+    // First click opens lightweight confirmation; second click confirms deletion
     document.body
       .querySelector<HTMLButtonElement>('[data-testid="group-delete-btn"]')!
+      .click();
+    await flushPromises();
+    expect(channel.getCounts().deleteAttempts).toBe(0);
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="group-delete-confirm-btn"]')!
       .click();
     await flushPromises();
     expect(channel.getCounts().deleteAttempts).toBe(1);

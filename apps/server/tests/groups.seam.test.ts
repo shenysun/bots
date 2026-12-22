@@ -297,4 +297,88 @@ describe('Group Chat Seam (CRUD, Cascade Delete, Routing & Serial Relay)', () =>
     turn3.complete();
     await settledAs(rig, interrupted.dispatchedRunId!, 'completed');
   });
+
+  it('auto-routes via direct Anthropic HTTP API using app config credentials, fast router model, and mounted connector names', async () => {
+    let docsBotId = '';
+    const fetchCalls: Array<{ url: string; headers: Headers; body: string }> = [];
+    const groupRouterFetchFn: typeof globalThis.fetch = async (input, init) => {
+      fetchCalls.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body: String(init?.body ?? ''),
+      });
+      return new Response(
+        JSON.stringify({
+          content: [{ type: 'text', text: JSON.stringify({ botIds: [docsBotId] }) }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const rig = await startChatRig({
+      groupRouterFetchFn,
+      envOverrides: {
+        ANTHROPIC_AUTH_TOKEN: 'seam-auth-token',
+        ANTHROPIC_BASE_URL: 'https://anthropic-proxy.local',
+        BOTS_GROUP_ROUTER_MODEL: 'claude-haiku-4-5',
+      },
+      seed: async ({ repository, userId }) => {
+        const connector = await repository.createConnector({
+          userId,
+          name: 'Notion Workspace',
+          slug: 'notion',
+          transport: 'http',
+          url: 'https://mcp.notion.com/mcp',
+          encryptedHeaders: '',
+          headerKeys: [],
+          approvalMode: 'write_only',
+          enabled: true,
+        });
+        const { bot: docsBot } = await repository.createDerivedBot({
+          userId,
+          name: 'DocsBot',
+          description: 'Knowledge base specialist',
+          avatar: 'book',
+          systemPrompt: 'You manage docs.',
+          webSearchEnabled: true,
+          targetPreference: 'cloud_only',
+        });
+        await repository.setBotConnectors(docsBot.id, userId, [connector.id]);
+        docsBotId = docsBot.id;
+      },
+    });
+    rigs.push(rig);
+
+    const group = await rig.first.client.createGroup({
+      name: 'Ops Group',
+      memberBotIds: [rig.botId, docsBotId],
+    });
+    await rig.first.client.selectSession(group.id);
+
+    const sendPromise = rig.first.client.ws.call('chat.send', {
+      sessionId: group.id,
+      content: 'Find the onboarding doc in Notion',
+    });
+
+    await waitFor(() => rig.runner.turns.length === 1);
+    expect(rig.runner.turns[0]?.request.bot.id).toBe(docsBotId);
+    rig.runner.turns[0]!.bindSession('group-http-router-1');
+    rig.runner.turns[0]!.text('Found the onboarding doc in Notion.');
+    rig.runner.turns[0]!.complete();
+
+    const { runId } = await sendPromise;
+    await settledAs(rig, runId!, 'completed');
+
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]?.url).toBe('https://anthropic-proxy.local/v1/messages');
+    expect(fetchCalls[0]?.headers.get('authorization')).toBe('Bearer seam-auth-token');
+    const parsedBody = JSON.parse(fetchCalls[0]!.body) as {
+      model: string;
+      messages: Array<{ content: string }>;
+    };
+    expect(parsedBody.model).toBe('claude-haiku-4-5');
+    expect(parsedBody.messages[0]?.content).toContain('Notion Workspace');
+    expect(parsedBody.messages[0]?.content).toContain('web_search');
+    expect(parsedBody.messages[0]?.content).toContain('cloud_only');
+  });
 });

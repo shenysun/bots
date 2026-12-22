@@ -155,6 +155,7 @@ function registerHelloConnection(
       state.conn.userId,
       frame.machineId,
       'Machine connection superseded by newer connection',
+      { clearExemptions: false },
     );
   }
   state.registered = connection;
@@ -346,6 +347,7 @@ function handleSocketClose(state: MachineSocketState): void {
     active.userId,
     active.machineId,
     'Machine bridge disconnected',
+    { clearExemptions: false },
   );
   void state.deps.repository
     .touchDesktopHostLastSeen(active.userId, active.machineId)

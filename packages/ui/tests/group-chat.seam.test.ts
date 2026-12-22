@@ -75,6 +75,7 @@ function createGroupUiChannel() {
   ];
 
   let groups: GroupDto[] = [];
+  const deletedGroupIds: string[] = [];
   const messagesBySession: Record<string, ChatMessageDto[]> = {
     'bot-prime': [],
     'bot-coder': [],
@@ -146,6 +147,12 @@ function createGroupUiChannel() {
         messagesBySession[created.id] = [];
         this.emitEvent('groups.created', { group: created });
         this.reply(req.id, { group: created });
+      } else if (req.method === 'groups.delete') {
+        const { groupId } = req.params as { groupId: string };
+        deletedGroupIds.push(groupId);
+        groups = groups.filter((g) => g.id !== groupId);
+        this.emitEvent('groups.deleted', { groupId });
+        this.reply(req.id, { deleted: true });
       } else if (req.method === 'chat.messages.list') {
         const sessionId = (req.params as { sessionId: string }).sessionId;
         this.reply(req.id, {
@@ -288,7 +295,7 @@ function createGroupUiChannel() {
     randomUUID: () => `uuid-${sentPayloads.length + 1}`,
   };
 
-  return { bridge, sentPayloads };
+  return { bridge, sentPayloads, deletedGroupIds };
 }
 
 describe('Group Chat UI Seam (Flat Sidebar, GroupModal, @Mention Pills & Speaker Attribution)', () => {
@@ -396,5 +403,191 @@ describe('Group Chat UI Seam (Flat Sidebar, GroupModal, @Mention Pills & Speaker
       content: 'Sync everyone',
       mentionAll: true,
     });
+  });
+
+  it('offers lightweight @mention autocomplete in group composer and parses typed @BotName and @全员 on submit', async () => {
+    const channel = createGroupUiChannel();
+    const client = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: channel.bridge,
+    });
+    clients.push(client);
+
+    const wrapper = mount(BotsWorkspace, {
+      props: { client },
+      attachTo: document.body,
+    });
+    mountedWrappers.push(wrapper);
+
+    await client.initialize();
+    await flushPromises();
+
+    // Create a group with Prime, Coder, and Muse
+    await wrapper.get('[data-testid="create-group-btn"]').trigger('click');
+    await flushPromises();
+    const nameInput = document.body.querySelector(
+      '[data-testid="group-name-input"]',
+    ) as HTMLInputElement;
+    nameInput.value = 'Mention Crew';
+    nameInput.dispatchEvent(new Event('input'));
+    const memberOptions = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="group-member-option"]',
+      ),
+    );
+    memberOptions.find((el) => el.textContent?.includes('Muse'))!.click();
+    await flushPromises();
+    document.body
+      .querySelector<HTMLFormElement>('[data-testid="group-modal"] form')!
+      .dispatchEvent(new Event('submit', { cancelable: true }));
+    await flushPromises();
+
+    const input = wrapper.get('[data-testid="chat-input"]');
+    const textarea = input.element as HTMLTextAreaElement;
+
+    // 1. Type "@Co" -> autocomplete shows Coder, Enter completes "@Coder " without submitting
+    await input.setValue('@Co');
+    textarea.selectionStart = 3;
+    textarea.selectionEnd = 3;
+    await input.trigger('input');
+    await flushPromises();
+
+    const popover = wrapper.find('[data-testid="mention-autocomplete"]');
+    expect(popover.exists()).toBe(true);
+    const items = wrapper.findAll('[data-testid="mention-autocomplete-item"]');
+    expect(items).toHaveLength(1);
+    expect(items[0]?.text()).toContain('Coder');
+
+    await input.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+
+    expect(channel.sentPayloads).toHaveLength(0);
+    expect(textarea.value).toBe('@Coder ');
+    expect(wrapper.find('[data-testid="mention-autocomplete"]').exists()).toBe(false);
+
+    // Finish typing and submit -> parses mentionBotIds
+    await input.setValue('@Coder check types');
+    await wrapper.get('[data-testid="chat-send-btn"]').trigger('submit');
+    await flushPromises();
+
+    expect(channel.sentPayloads).toHaveLength(1);
+    expect(channel.sentPayloads[0]).toMatchObject({
+      sessionId: 'group-design-eng',
+      content: '@Coder check types',
+      mentionBotIds: ['bot-coder'],
+    });
+
+    // 2. Type "@全" -> autocomplete shows @全员, clicking inserts "@全员 " and submit sets mentionAll
+    await input.setValue('@全');
+    textarea.selectionStart = 2;
+    textarea.selectionEnd = 2;
+    await input.trigger('input');
+    await flushPromises();
+
+    const allItems = wrapper.findAll('[data-testid="mention-autocomplete-item"]');
+    expect(allItems.some((item) => item.text().includes('全员'))).toBe(true);
+    await allItems.find((item) => item.text().includes('全员'))!.trigger('click');
+    await flushPromises();
+    expect(textarea.value).toBe('@全员 ');
+
+    await input.setValue('@全员 同步一下进度');
+    await wrapper.get('[data-testid="chat-send-btn"]').trigger('submit');
+    await flushPromises();
+
+    expect(channel.sentPayloads).toHaveLength(2);
+    expect(channel.sentPayloads[1]).toMatchObject({
+      sessionId: 'group-design-eng',
+      content: '@全员 同步一下进度',
+      mentionAll: true,
+    });
+
+    // 3. Direct multi-mention typing without pills or autocomplete parses in order
+    await input.setValue('Please check @Muse and @Coder');
+    await wrapper.get('[data-testid="chat-send-btn"]').trigger('submit');
+    await flushPromises();
+
+    expect(channel.sentPayloads).toHaveLength(3);
+    expect(channel.sentPayloads[2]).toMatchObject({
+      sessionId: 'group-design-eng',
+      content: 'Please check @Muse and @Coder',
+      mentionBotIds: ['bot-muse', 'bot-coder'],
+    });
+  });
+
+  it('allows creating a group with an empty name (auto-defaulting from selected members and switching into it) and requires confirmation before deleting', async () => {
+    const channel = createGroupUiChannel();
+    const client = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: channel.bridge,
+    });
+    clients.push(client);
+
+    const wrapper = mount(BotsWorkspace, {
+      props: { client },
+      attachTo: document.body,
+    });
+    mountedWrappers.push(wrapper);
+
+    await client.initialize();
+    await flushPromises();
+
+    // Open GroupModal, leave name empty (Prime & Coder are pre-selected)
+    await wrapper.get('[data-testid="create-group-btn"]').trigger('click');
+    await flushPromises();
+
+    const submitBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="group-submit-btn"]',
+    )!;
+    expect(submitBtn.disabled).toBe(false);
+
+    submitBtn.click();
+    await flushPromises();
+
+    // Group created with default concatenated member name and automatically selected
+    expect(client.getState().selectedSessionId).toBe('group-design-eng');
+    const createdGroup = client
+      .getState()
+      .groups.find((g) => g.id === 'group-design-eng');
+    expect(createdGroup?.name).toBe('Prime、Coder');
+
+    // Open edit modal and click delete -> requires lightweight confirmation first
+    await wrapper.get('[data-testid="edit-group-btn"]').trigger('click');
+    await flushPromises();
+
+    const deleteBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="group-delete-btn"]',
+    )!;
+    deleteBtn.click();
+    await flushPromises();
+
+    expect(channel.deletedGroupIds).toHaveLength(0);
+    expect(
+      document.body.querySelector('[data-testid="group-delete-confirm-btn"]'),
+    ).not.toBeNull();
+
+    // Cancel confirmation keeps modal open and does not delete
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="group-delete-cancel-btn"]')!
+      .click();
+    await flushPromises();
+    expect(channel.deletedGroupIds).toHaveLength(0);
+    expect(
+      document.body.querySelector('[data-testid="group-delete-confirm-btn"]'),
+    ).toBeNull();
+
+    // Click delete again and confirm -> deletes group and closes modal
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="group-delete-btn"]')!
+      .click();
+    await flushPromises();
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="group-delete-confirm-btn"]')!
+      .click();
+    await flushPromises();
+
+    expect(channel.deletedGroupIds).toEqual(['group-design-eng']);
+    expect(document.body.querySelector('[data-testid="group-modal"]')).toBeNull();
   });
 });
