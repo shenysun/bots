@@ -77,6 +77,7 @@ export const ConnectorsTestParamsSchema = z.union([
 export const McpDiscoveredToolSchema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
+  readOnlyHint: z.boolean().optional(),
 });
 
 export type McpDiscoveredTool = z.infer<typeof McpDiscoveredToolSchema>;

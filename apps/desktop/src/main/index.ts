@@ -165,6 +165,11 @@ function toElectronWindowAdapter(win: BrowserWindow): DesktopWindowAdapter {
         win.webContents.send(DESKTOP_IPC_CHANNELS.SESSION_CLEARED);
       }
     },
+    sendNavigateSession: (sessionId: string) => {
+      if (!win.isDestroyed()) {
+        win.webContents.send(DESKTOP_IPC_CHANNELS.NAVIGATE_SESSION, sessionId);
+      }
+    },
   };
 }
 

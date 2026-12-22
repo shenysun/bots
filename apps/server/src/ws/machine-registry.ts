@@ -128,6 +128,17 @@ export class MachineRegistry {
     return true;
   }
 
+  broadcastToUser(userId: string, frame: ServerToMachineFrame): number {
+    let sent = 0;
+    for (const conn of this.connectionsByKey.values()) {
+      if (conn.userId === userId && isOpen(conn.socket)) {
+        sendMachineFrame(conn.socket, frame);
+        sent += 1;
+      }
+    }
+    return sent;
+  }
+
   touchActivity(userId: string, machineId: string, now = Date.now()): void {
     const key = keyOf(userId, machineId);
     const current = this.connectionsByKey.get(key);
