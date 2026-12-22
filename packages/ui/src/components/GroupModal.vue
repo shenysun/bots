@@ -29,10 +29,19 @@ const dialogRef = ref<HTMLElement | null>(null);
 const name = ref('');
 const description = ref('');
 const selectedIds = ref<string[]>([]);
+const confirmingDelete = ref(false);
 
 const isEditing = computed(() => Boolean(props.editingGroup));
 const isOpenRef = computed(() => props.open);
 const isCloseDisabled = computed(() => Boolean(props.submitting));
+
+const defaultGroupName = computed(() => {
+  const botById = new Map(props.bots.map((b) => [b.id, b.name]));
+  const names = selectedIds.value
+    .map((id) => botById.get(id))
+    .filter((botName): botName is string => Boolean(botName));
+  return names.join('、').slice(0, 100);
+});
 
 function handleRequestClose(): void {
   if (props.submitting) return;
@@ -49,6 +58,7 @@ useDialogFocusTrap({
 watch(
   () => [props.open, props.editingGroup] as const,
   ([isOpen, group]) => {
+    confirmingDelete.value = false;
     if (!isOpen) return;
     if (group) {
       name.value = group.name;
@@ -63,12 +73,12 @@ watch(
   { immediate: true },
 );
 
-const canSubmit = computed(
-  () =>
-    !props.submitting &&
-    name.value.trim().length > 0 &&
-    selectedIds.value.length > 0,
-);
+const canSubmit = computed(() => {
+  if (props.submitting || selectedIds.value.length === 0) {
+    return false;
+  }
+  return isEditing.value ? name.value.trim().length > 0 : true;
+});
 
 function toggleMember(botId: string): void {
   if (selectedIds.value.includes(botId)) {
@@ -80,15 +90,23 @@ function toggleMember(botId: string): void {
 
 function handleSubmit(): void {
   if (!canSubmit.value) return;
+  const resolvedName =
+    name.value.trim() || (!isEditing.value ? defaultGroupName.value : '');
+  if (!resolvedName) return;
   emit('submit', {
     ...(props.editingGroup ? { groupId: props.editingGroup.id } : {}),
-    name: name.value.trim(),
+    name: resolvedName,
     description: description.value.trim(),
     memberBotIds: [...selectedIds.value],
   });
 }
 
-function handleDelete(): void {
+function handleRequestDelete(): void {
+  if (!props.editingGroup || props.submitting) return;
+  confirmingDelete.value = true;
+}
+
+function handleConfirmDelete(): void {
   if (!props.editingGroup || props.submitting) return;
   emit('delete', props.editingGroup.id);
 }
@@ -132,14 +150,18 @@ function handleDelete(): void {
         <form class="space-y-4" @submit.prevent="handleSubmit">
           <div class="space-y-1.5">
             <label class="block text-xs font-medium text-ink-secondary">
-              群组名称
+              {{ isEditing ? '群组名称' : '群组名称（可选）' }}
             </label>
             <input
               v-model="name"
               data-testid="group-name-input"
               type="text"
               maxlength="100"
-              placeholder="例如：架构评审组"
+              :placeholder="
+                !isEditing && defaultGroupName
+                  ? `留空则默认「${defaultGroupName}」`
+                  : '例如：架构评审组'
+              "
               class="w-full rounded-control bg-ink/[0.045] ring-1 ring-inset ring-hairline px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-accent/50"
             />
           </div>
@@ -217,14 +239,44 @@ function handleDelete(): void {
             {{ props.error }}
           </div>
 
+          <div
+            v-if="isEditing && confirmingDelete"
+            data-testid="group-delete-confirm"
+            class="flex items-center justify-between gap-2 rounded-item bg-danger-soft/70 px-3 py-2 ring-1 ring-inset ring-danger/25"
+          >
+            <span class="text-xs text-danger-foreground truncate">
+              确认删除「{{ props.editingGroup?.name }}」？
+            </span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="group-delete-cancel-btn"
+                :disabled="props.submitting"
+                class="rounded-pill px-2.5 py-1 text-xs font-medium text-ink-secondary hover:bg-ink/[0.06] disabled:opacity-40"
+                @click="confirmingDelete = false"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="group-delete-confirm-btn"
+                :disabled="props.submitting"
+                class="rounded-pill px-3 py-1 text-xs font-medium bg-danger text-white hover:opacity-90 disabled:opacity-40"
+                @click="handleConfirmDelete"
+              >
+                确认删除
+              </button>
+            </div>
+          </div>
+
           <div class="flex items-center justify-between gap-2 pt-1">
             <button
-              v-if="isEditing"
+              v-if="isEditing && !confirmingDelete"
               type="button"
               data-testid="group-delete-btn"
               :disabled="props.submitting"
               class="min-h-[44px] md:min-h-0 rounded-pill px-3.5 py-2 text-xs font-medium text-danger-foreground bg-danger-soft hover:opacity-90 disabled:opacity-40 disabled:pointer-events-none transition-opacity"
-              @click="handleDelete"
+              @click="handleRequestDelete"
             >
               删除群组
             </button>

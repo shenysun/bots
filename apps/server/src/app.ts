@@ -21,7 +21,7 @@ import { createMemoryProviderFromEnv } from './memory/memory-prompt.js';
 import type { MemoryProvider } from './memory/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
 import {
-  ClaudeSdkGroupResponderRouter,
+  AnthropicHttpGroupResponderRouter,
   type GroupResponderRouter,
 } from './orchestrator/group-router.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
@@ -51,6 +51,7 @@ export interface BuildServerOptions {
   sandboxIdleTimeoutMs?: number;
   approvalCoordinator?: ApprovalCoordinator;
   groupResponderRouter?: GroupResponderRouter;
+  groupRouterFetchFn?: typeof globalThis.fetch;
   connectorOAuthFetchFn?: FetchLike;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
@@ -220,7 +221,13 @@ function createServerOrchestrator(
     attachmentMaxPerMessage: env.ATTACHMENT_MAX_PER_MESSAGE,
     groupResponderRouter:
       options.groupResponderRouter ??
-      new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
+      new AnthropicHttpGroupResponderRouter({
+        model: env.BOTS_GROUP_ROUTER_MODEL ?? env.BOTS_LLM_MODEL,
+        apiKey: env.ANTHROPIC_API_KEY,
+        authToken: env.ANTHROPIC_AUTH_TOKEN,
+        baseUrl: env.ANTHROPIC_BASE_URL,
+        fetchFn: options.groupRouterFetchFn,
+      }),
   });
 }
 
