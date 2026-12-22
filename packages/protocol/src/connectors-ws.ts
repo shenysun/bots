@@ -27,7 +27,7 @@ export const ConnectorsCreateParamsSchema = z.object({
     .max(64)
     .regex(/^[a-z0-9][a-z0-9_-]*$/, 'slug must be lowercase alphanumeric with - or _')
     .optional(),
-  transport: McpConnectorTransportSchema,
+  transport: McpConnectorTransportSchema.optional(),
   url: z.string().trim().min(1).max(2048),
   headers: McpConnectorHeadersInputSchema.optional(),
   approvalMode: McpConnectorApprovalModeSchema.optional(),
@@ -68,7 +68,7 @@ export const ConnectorsTestParamsSchema = z.union([
     connectorId: z.string().trim().min(1),
   }),
   z.object({
-    transport: McpConnectorTransportSchema,
+    transport: McpConnectorTransportSchema.optional(),
     url: z.string().trim().min(1).max(2048),
     headers: McpConnectorHeadersInputSchema.optional(),
   }),
@@ -86,6 +86,7 @@ export const ConnectorsTestResultSchema = z.object({
   ok: z.boolean(),
   latencyMs: z.number().int().nonnegative(),
   tools: z.array(McpDiscoveredToolSchema),
+  transport: McpConnectorTransportSchema.optional(),
   error: z.string().optional(),
 });
 
@@ -125,7 +126,7 @@ export const ConnectorsOAuthStartParamsSchema = z.union([
         'slug must be lowercase alphanumeric with - or _',
       )
       .optional(),
-    transport: McpConnectorTransportSchema,
+    transport: McpConnectorTransportSchema.optional(),
     url: z.string().trim().min(1).max(2048),
     approvalMode: McpConnectorApprovalModeSchema.optional(),
     mountBotId: z.string().trim().min(1).optional(),

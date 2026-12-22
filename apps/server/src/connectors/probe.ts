@@ -15,7 +15,8 @@ const MAX_HINT_CACHE_ENTRIES = 500;
 const MAX_REPORTED_TOOLS = 100;
 
 export interface ProbeMcpConnectorInput {
-  readonly transport: McpConnectorTransport;
+  readonly transport?: McpConnectorTransport;
+  readonly autoNegotiate?: boolean;
   readonly url: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly timeoutMs?: number;
@@ -28,26 +29,28 @@ function formatProbeError(err: unknown): string {
   return 'Failed to connect to MCP server';
 }
 
-/**
- * Performs a real MCP handshake (`initialize` + `tools/list`) against a remote
- * HTTP or SSE MCP server with a bounded timeout and deterministic teardown.
- */
-export async function probeMcpConnector(
-  input: ProbeMcpConnectorInput,
-): Promise<ConnectorsTestResult> {
-  const startedAt = Date.now();
-  const timeoutMs = input.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
-  const endpoint = new URL(input.url);
-  const headers = input.headers ? { ...input.headers } : undefined;
-  const hasHeaders = Boolean(headers && Object.keys(headers).length > 0);
-  const requestInit = hasHeaders ? { headers } : undefined;
+function isAuthFailureError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? (err as { code?: unknown }).code : undefined;
+  if (code === 401 || code === 403) return true;
+  if (err instanceof Error) {
+    return /\b(401|403)\b|unauthorized|forbidden/i.test(err.message);
+  }
+  return false;
+}
 
+async function probeSingleTransport(
+  transportKind: McpConnectorTransport,
+  endpoint: URL,
+  requestInit: RequestInit | undefined,
+  timeoutMs: number,
+): Promise<{ ok: true; tools: McpDiscoveredTool[] } | { ok: false; err: unknown }> {
   const client = new Client(
     { name: 'bots-connector-probe', version: '0.1.0' },
     { capabilities: {} },
   );
   const transport =
-    input.transport === 'sse'
+    transportKind === 'sse'
       ? new SSEClientTransport(endpoint, requestInit ? { requestInit } : undefined)
       : new StreamableHTTPClientTransport(
           endpoint,
@@ -76,24 +79,77 @@ export async function probeMcpConnector(
       })(),
       timeoutPromise,
     ]);
-    return {
-      ok: true,
-      latencyMs: Math.max(0, Date.now() - startedAt),
-      tools,
-    };
+    return { ok: true, tools };
   } catch (err) {
-    return {
-      ok: false,
-      latencyMs: Math.max(0, Date.now() - startedAt),
-      tools: [],
-      error: formatProbeError(err),
-    };
+    return { ok: false, err };
   } finally {
     if (timer) {
       clearTimeout(timer);
     }
     await client.close().catch(() => undefined);
   }
+}
+
+/**
+ * Performs a real MCP handshake (`initialize` + `tools/list`) against a remote
+ * HTTP or SSE MCP server with a bounded timeout and deterministic teardown.
+ * When `transport` is omitted (or `autoNegotiate` is true), attempts Streamable
+ * HTTP first and automatically falls back to SSE on transport mismatch.
+ */
+export async function probeMcpConnector(
+  input: ProbeMcpConnectorInput,
+): Promise<ConnectorsTestResult> {
+  const startedAt = Date.now();
+  const timeoutMs = input.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
+  const endpoint = new URL(input.url);
+  const headers = input.headers ? { ...input.headers } : undefined;
+  const hasHeaders = Boolean(headers && Object.keys(headers).length > 0);
+  const requestInit = hasHeaders ? { headers } : undefined;
+
+  const shouldNegotiate =
+    input.autoNegotiate ?? input.transport === undefined;
+  const primary: McpConnectorTransport = input.transport ?? 'http';
+  const primaryRes = await probeSingleTransport(
+    primary,
+    endpoint,
+    requestInit,
+    timeoutMs,
+  );
+  if (primaryRes.ok) {
+    return {
+      ok: true,
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      tools: primaryRes.tools,
+      transport: primary,
+    };
+  }
+
+  if (shouldNegotiate && !isAuthFailureError(primaryRes.err)) {
+    const elapsed = Date.now() - startedAt;
+    const remainingMs = Math.max(1_500, timeoutMs - elapsed);
+    const fallback: McpConnectorTransport = primary === 'http' ? 'sse' : 'http';
+    const fallbackRes = await probeSingleTransport(
+      fallback,
+      endpoint,
+      requestInit,
+      remainingMs,
+    );
+    if (fallbackRes.ok) {
+      return {
+        ok: true,
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        tools: fallbackRes.tools,
+        transport: fallback,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    latencyMs: Math.max(0, Date.now() - startedAt),
+    tools: [],
+    error: formatProbeError(primaryRes.err),
+  };
 }
 
 interface CachedToolHints {

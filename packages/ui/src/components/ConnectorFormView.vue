@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import type {
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
@@ -9,25 +9,26 @@ import type {
   McpConnectorDto,
   McpConnectorTransport,
 } from '@bots/protocol';
-import type { ConnectorCatalogTemplate } from '../utils/connectorCatalog.js';
-import type { ParsedMcpConnectorEntry } from '../utils/parseMcpJson.js';
-import ConnectorJsonImport from './ConnectorJsonImport.vue';
+import {
+  normalizeConnectorHeaderValue,
+  type ConnectorCatalogTemplate,
+} from '../utils/connectorCatalog.js';
 
 interface HeaderRow {
   key: string;
   value: string;
 }
 
+type FormTransport = 'auto' | McpConnectorTransport;
+
 const props = defineProps<{
   editingConnector?: McpConnectorDto | null;
   template?: ConnectorCatalogTemplate | null;
-  testConnector?: (
-    input: {
-      transport: McpConnectorTransport;
-      url: string;
-      headers?: Record<string, string>;
-    },
-  ) => Promise<ConnectorsTestResult>;
+  testConnector?: (input: {
+    transport?: McpConnectorTransport;
+    url: string;
+    headers?: Record<string, string>;
+  }) => Promise<ConnectorsTestResult>;
   startOAuth?: (
     input: ConnectorsOAuthStartParams,
   ) => Promise<ConnectorsOAuthStartResult>;
@@ -39,24 +40,18 @@ const emit = defineEmits<{
       connectorId?: string;
       name: string;
       slug?: string;
-      transport: McpConnectorTransport;
+      transport?: McpConnectorTransport;
       url: string;
       headers?: Record<string, string>;
       approvalMode: McpConnectorApprovalMode;
     },
   ];
   oauthStarted: [connector: McpConnectorDto];
-  importJson: [entries: ParsedMcpConnectorEntry[]];
 }>();
-
-const inputTab = ref<'form' | 'json'>('form');
-const canUseJsonTab = computed(
-  () => !props.editingConnector && !props.template,
-);
 
 const name = ref('');
 const slug = ref('');
-const transport = ref<McpConnectorTransport>('http');
+const transport = ref<FormTransport>('auto');
 const url = ref('');
 const approvalMode = ref<McpConnectorApprovalMode>('write_only');
 const authType = ref<McpConnectorAuthType>('headers');
@@ -72,7 +67,6 @@ const testResult = ref<ConnectorsTestResult | null>(null);
 watch(
   () => [props.editingConnector, props.template] as const,
   ([editing, tpl]) => {
-    inputTab.value = 'form';
     formError.value = null;
     testResult.value = null;
     if (editing) {
@@ -87,7 +81,7 @@ watch(
     } else {
       name.value = tpl?.name ?? '';
       slug.value = tpl?.slug ?? '';
-      transport.value = tpl?.transport ?? 'http';
+      transport.value = 'auto';
       url.value = tpl?.url ?? '';
       authType.value = tpl?.authType ?? 'headers';
       approvalMode.value = 'write_only';
@@ -108,7 +102,7 @@ function buildHeadersMap(): Record<string, string> {
   const result: Record<string, string> = {};
   for (const row of headerRows.value) {
     const k = row.key.trim();
-    const v = row.value.trim();
+    const v = normalizeConnectorHeaderValue(k, row.value);
     if (k && v) result[k] = v;
   }
   return result;
@@ -120,6 +114,10 @@ function addHeaderRow(): void {
 
 function removeHeaderRow(index: number): void {
   headerRows.value = headerRows.value.filter((_, i) => i !== index);
+}
+
+function resolvedTransportOverride(): McpConnectorTransport | undefined {
+  return transport.value === 'auto' ? undefined : transport.value;
 }
 
 async function handleOAuthStart(): Promise<void> {
@@ -137,6 +135,7 @@ async function handleOAuthStart(): Promise<void> {
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : undefined;
+    const transportOverride = resolvedTransportOverride();
     const res = await props.startOAuth(
       props.editingConnector
         ? {
@@ -152,7 +151,7 @@ async function handleOAuthStart(): Promise<void> {
         : {
             name: trimmedName,
             ...(slug.value.trim() ? { slug: slug.value.trim() } : {}),
-            transport: transport.value,
+            ...(transportOverride ? { transport: transportOverride } : {}),
             url: trimmedUrl,
             approvalMode: approvalMode.value,
             ...(clientOrigin ? { clientOrigin } : {}),
@@ -189,30 +188,20 @@ function handleSubmit(): void {
   }
   formError.value = null;
   const headers = buildHeadersMap();
+  const transportOverride = resolvedTransportOverride();
   emit('submit', {
-    ...(props.editingConnector ? { connectorId: props.editingConnector.id } : {}),
+    ...(props.editingConnector
+      ? { connectorId: props.editingConnector.id }
+      : {}),
     name: trimmedName,
     ...(!props.editingConnector && slug.value.trim()
       ? { slug: slug.value.trim() }
       : {}),
-    transport: transport.value,
+    ...(transportOverride ? { transport: transportOverride } : {}),
     url: trimmedUrl,
     ...(Object.keys(headers).length > 0 ? { headers } : {}),
     approvalMode: approvalMode.value,
   });
-}
-
-function applyJsonEntryToForm(first: ParsedMcpConnectorEntry): void {
-  name.value = first.name;
-  slug.value = first.slug;
-  transport.value = first.transport;
-  url.value = first.url;
-  authType.value = 'headers';
-  headerRows.value = first.headers
-    ? Object.entries(first.headers).map(([key, value]) => ({ key, value }))
-    : [];
-  formError.value = null;
-  inputTab.value = 'form';
 }
 
 async function handleTest(): Promise<void> {
@@ -227,8 +216,9 @@ async function handleTest(): Promise<void> {
   testResult.value = null;
   try {
     const headers = buildHeadersMap();
+    const transportOverride = resolvedTransportOverride();
     testResult.value = await props.testConnector({
-      transport: transport.value,
+      ...(transportOverride ? { transport: transportOverride } : {}),
       url: trimmedUrl,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
     });
@@ -246,50 +236,8 @@ async function handleTest(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-3.5">
-    <!-- Custom Mode Switcher: Form vs mcp.json -->
-    <div
-      v-if="canUseJsonTab"
-      class="grid grid-cols-2 gap-1 rounded-control bg-ink/[0.045] p-1 ring-1 ring-inset ring-hairline"
-    >
-      <button
-        type="button"
-        data-testid="connector-tab-form"
-        class="rounded-lg py-1.5 text-[11px] font-medium transition-colors"
-        :class="
-          inputTab === 'form'
-            ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm'
-            : 'text-ink-secondary hover:text-ink'
-        "
-        @click="inputTab = 'form'"
-      >
-        表单填写
-      </button>
-      <button
-        type="button"
-        data-testid="connector-tab-json"
-        class="rounded-lg py-1.5 text-[11px] font-medium transition-colors"
-        :class="
-          inputTab === 'json'
-            ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm'
-            : 'text-ink-secondary hover:text-ink'
-        "
-        @click="inputTab = 'json'"
-      >
-        粘贴 mcp.json
-      </button>
-    </div>
-
-    <!-- mcp.json Import View -->
-    <ConnectorJsonImport
-      v-if="canUseJsonTab && inputTab === 'json'"
-      @fill-form="applyJsonEntryToForm"
-      @import-json="(entries) => emit('importJson', entries)"
-    />
-
-    <form
-      v-else
-      data-testid="connector-create-form"
+  <form
+    data-testid="connector-create-form"
     class="space-y-3.5"
     @submit.prevent="handleSubmit"
   >
@@ -319,28 +267,17 @@ async function handleTest(): Promise<void> {
       />
     </div>
 
-    <div class="grid grid-cols-4 gap-2">
-      <div class="space-y-1">
-        <label class="text-[11px] font-medium text-ink-muted">协议</label>
-        <select
-          v-model="transport"
-          data-testid="connector-transport-select"
-          class="w-full rounded-control border border-hairline bg-panel px-2.5 py-2 text-xs text-ink focus:outline-none"
-        >
-          <option value="http">HTTP</option>
-          <option value="sse">SSE</option>
-        </select>
-      </div>
-      <div class="col-span-3 space-y-1">
-        <label class="text-[11px] font-medium text-ink-muted">远程 MCP URL</label>
-        <input
-          v-model="url"
-          data-testid="connector-url-input"
-          type="url"
-          placeholder="https://mcp.example.com/mcp"
-          class="w-full rounded-control border border-hairline bg-panel px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:ring-1 focus:ring-accent font-mono"
-        />
-      </div>
+    <div class="space-y-1">
+      <label class="text-[11px] font-medium text-ink-muted">
+        远程 MCP URL（自动协商 HTTP / SSE）
+      </label>
+      <input
+        v-model="url"
+        data-testid="connector-url-input"
+        type="url"
+        placeholder="https://mcp.example.com/mcp"
+        class="w-full rounded-control border border-hairline bg-panel px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:ring-1 focus:ring-accent font-mono"
+      />
     </div>
 
     <div
@@ -380,7 +317,7 @@ async function handleTest(): Promise<void> {
     <div v-else class="space-y-1.5">
       <div class="flex items-center justify-between">
         <label class="text-[11px] font-medium text-ink-muted">
-          鉴权 Headers（留空自动识别免鉴权或 OAuth 2.1）
+          鉴权 Headers（Authorization 自动补 Bearer，留空自动识别免鉴权或 OAuth）
         </label>
         <button
           type="button"
@@ -413,7 +350,7 @@ async function handleTest(): Promise<void> {
           v-model="row.value"
           :data-testid="`connector-header-value-${idx}`"
           type="password"
-          :placeholder="props.template?.tokenPlaceholder ?? 'Bearer ...'"
+          :placeholder="props.template?.tokenPlaceholder ?? '粘贴 Token（自动补 Bearer）'"
           class="col-span-7 rounded-control border border-hairline bg-panel px-2.5 py-1.5 text-xs text-ink font-mono focus:outline-none"
         />
         <button
@@ -430,22 +367,37 @@ async function handleTest(): Promise<void> {
     <div>
       <button
         type="button"
+        data-testid="connector-advanced-toggle"
         class="text-[11px] text-ink-muted hover:text-ink transition-colors"
         @click="showAdvanced = !showAdvanced"
       >
-        {{ showAdvanced ? '▾ 收起高级选项' : '▸ 高级选项（默认：写操作需审批）' }}
+        {{ showAdvanced ? '▾ 收起高级选项' : '▸ 高级选项（协议覆盖 / 审批策略）' }}
       </button>
-      <div v-if="showAdvanced" class="mt-2 space-y-1">
-        <label class="text-[11px] font-medium text-ink-muted">工具审批策略</label>
-        <select
-          v-model="approvalMode"
-          data-testid="connector-approval-select"
-          class="w-full rounded-control border border-hairline bg-panel px-2.5 py-2 text-xs text-ink focus:outline-none"
-        >
-          <option value="write_only">写操作需审批（推荐）</option>
-          <option value="always_ask">每次均需审批</option>
-          <option value="auto_allow">自动放行</option>
-        </select>
+      <div v-if="showAdvanced" class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div class="space-y-1">
+          <label class="text-[11px] font-medium text-ink-muted">传输协议</label>
+          <select
+            v-model="transport"
+            data-testid="connector-transport-select"
+            class="w-full rounded-control border border-hairline bg-panel px-2.5 py-2 text-xs text-ink focus:outline-none"
+          >
+            <option value="auto">自动协商（优先 HTTP，回退 SSE）</option>
+            <option value="http">Streamable HTTP</option>
+            <option value="sse">SSE</option>
+          </select>
+        </div>
+        <div class="space-y-1">
+          <label class="text-[11px] font-medium text-ink-muted">工具审批策略</label>
+          <select
+            v-model="approvalMode"
+            data-testid="connector-approval-select"
+            class="w-full rounded-control border border-hairline bg-panel px-2.5 py-2 text-xs text-ink focus:outline-none"
+          >
+            <option value="write_only">写操作需审批（推荐）</option>
+            <option value="always_ask">每次均需审批</option>
+            <option value="auto_allow">自动放行</option>
+          </select>
+        </div>
       </div>
     </div>
 
@@ -460,7 +412,7 @@ async function handleTest(): Promise<void> {
       "
     >
       <template v-if="testResult.ok">
-        已连接 · 发现 {{ testResult.tools.length }} 个工具 ({{ testResult.latencyMs }}ms)
+        已连接{{ testResult.transport ? ` (${testResult.transport.toUpperCase()})` : '' }} · 发现 {{ testResult.tools.length }} 个工具 ({{ testResult.latencyMs }}ms)
       </template>
       <template v-else>
         连接失败：{{ testResult.error }}（仍可强制保存）
@@ -496,5 +448,4 @@ async function handleTest(): Promise<void> {
       </button>
     </div>
   </form>
-  </div>
 </template>
