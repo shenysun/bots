@@ -42,7 +42,7 @@ export interface DesktopAppAdapter {
   onReady(handler: () => void | Promise<void>): void;
   onSecondInstance(handler: () => void): void;
   onActivate(handler: () => void): void;
-  onBeforeQuit(handler: () => void): void;
+  onBeforeQuit(handler: () => void | Promise<void>): void;
   onWindowAllClosed(handler: () => void): void;
 }
 
@@ -154,14 +154,14 @@ export class DesktopLifecycleController {
       return false;
     }
 
-    this.app.onBeforeQuit(() => {
+    this.app.onBeforeQuit(async () => {
       this.isQuitting = true;
       this.unsubscribeBridge?.();
       this.unsubscribeBridge = null;
       this.machineBridge?.dispose();
-      void this.browserController?.close();
       this.tray?.destroy();
       this.tray = null;
+      await this.browserController?.close();
     });
 
     this.app.onWindowAllClosed(() => {

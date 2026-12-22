@@ -1,144 +1,43 @@
 import http from 'node:http';
+import {
+  assertHttpUrl,
+  assertScreenshotPayloadBudget,
+  BrowserDaemonError,
+  DEFAULT_ACT_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_MS,
+  DEFAULT_MAX_TABS,
+  DEFAULT_NAV_TIMEOUT_MS,
+  DEFAULT_PROFILE_DIR,
+  DEFAULT_VIEWPORT,
+  defaultResizeJpeg,
+  EXECUTION_RESULT_MAX_BYTES,
+  MAX_RPC_BODY_BYTES,
+  MAX_SNAPSHOT_BYTES,
+  normalizeThreadId,
+  performBrowserAction,
+  readJpegDimensions,
+  SCREENSHOT_JPEG_QUALITY,
+  SCREENSHOT_MAX_DIMENSION,
+  truncateSnapshot,
+} from './browser-helpers.mjs';
 
-export const DEFAULT_PROFILE_DIR = '/home/user/.bots-browser';
-export const DEFAULT_MAX_TABS = 10;
-export const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
-export const DEFAULT_NAV_TIMEOUT_MS = 30_000;
-export const DEFAULT_ACT_TIMEOUT_MS = 15_000;
-export const DEFAULT_VIEWPORT = { width: 1280, height: 720 };
-export const MAX_SNAPSHOT_BYTES = 64 * 1024;
-export const SCREENSHOT_MAX_DIMENSION = 1280;
-export const SCREENSHOT_JPEG_QUALITY = 75;
-export const MAX_RPC_BODY_BYTES = 512 * 1024;
-
-export function readJpegDimensions(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) {
-    return { width: DEFAULT_VIEWPORT.width, height: DEFAULT_VIEWPORT.height };
-  }
-  let offset = 2;
-  while (offset + 8 < buffer.length) {
-    if (buffer[offset] !== 0xff) {
-      offset += 1;
-      continue;
-    }
-    const marker = buffer[offset + 1];
-    if (marker === 0xd9 || marker === 0xda) break;
-    const segmentLength = buffer.readUInt16BE(offset + 2);
-    if (segmentLength < 2) break;
-    // SOF0 / SOF1 / SOF2 markers carry frame height & width
-    if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
-      const height = buffer.readUInt16BE(offset + 5);
-      const width = buffer.readUInt16BE(offset + 7);
-      return { width, height };
-    }
-    offset += 2 + segmentLength;
-  }
-  return { width: DEFAULT_VIEWPORT.width, height: DEFAULT_VIEWPORT.height };
-}
-
-const REF_ROLES = new Set([
-  'button',
-  'link',
-  'textbox',
-  'searchbox',
-  'combobox',
-  'checkbox',
-  'radio',
-  'menuitem',
-  'menuitemcheckbox',
-  'menuitemradio',
-  'tab',
-  'option',
-  'switch',
-  'slider',
-  'spinbutton',
-  'heading',
-  'img',
-  'treeitem',
-  'cell',
-  'row',
-  'listitem',
-]);
-
-const ARIA_LINE_RE = /^(\s*-\s+)([a-zA-Z][\w-]*)(?:\s+"((?:\\.|[^"\\])*)")?(.*)$/;
-
-function annotateAriaSnapshot(rawSnapshot) {
-  const refs = new Map();
-  const seenCounts = new Map();
-  let refSeq = 0;
-  const annotatedLines = [];
-
-  for (const line of rawSnapshot.split('\n')) {
-    const match = ARIA_LINE_RE.exec(line);
-    if (!match) {
-      annotatedLines.push(line);
-      continue;
-    }
-    const [, prefix, role, rawName, rest] = match;
-    if (!REF_ROLES.has(role)) {
-      annotatedLines.push(line);
-      continue;
-    }
-    const name =
-      rawName !== undefined
-        ? rawName.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
-        : undefined;
-    const key = `${role}\0${name ?? ''}`;
-    const nth = seenCounts.get(key) ?? 0;
-    seenCounts.set(key, nth + 1);
-    const refId = `e${++refSeq}`;
-    refs.set(refId, { role, name, nth });
-
-    const trailingColon = rest.endsWith(':') ? ':' : '';
-    const bodyRest = trailingColon ? rest.slice(0, -1) : rest;
-    const namePart = rawName !== undefined ? ` "${rawName}"` : '';
-    annotatedLines.push(
-      `${prefix}${role}${namePart}${bodyRest} [ref=${refId}]${trailingColon}`,
-    );
-  }
-
-  let text = annotatedLines.join('\n');
-  let truncated = false;
-  if (Buffer.byteLength(text, 'utf8') > MAX_SNAPSHOT_BYTES) {
-    text = Buffer.from(text, 'utf8')
-      .subarray(0, MAX_SNAPSHOT_BYTES)
-      .toString('utf8');
-    truncated = true;
-  }
-  return { snapshot: text, refs, truncated };
-}
-
-export class BrowserDaemonError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.name = 'BrowserDaemonError';
-    this.code = code;
-  }
-}
-
-export function assertHttpUrl(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new BrowserDaemonError(
-      'VALIDATION_ERROR',
-      'Browser navigation URL must be a valid http: or https: URL.',
-    );
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new BrowserDaemonError(
-      'VALIDATION_ERROR',
-      `Disallowed URL scheme "${parsed.protocol}". Only http: and https: URLs are permitted.`,
-    );
-  }
-}
-
-function normalizeThreadId(threadId) {
-  return typeof threadId === 'string' && threadId.trim().length > 0
-    ? threadId.trim()
-    : 'default';
-}
+export {
+  assertHttpUrl,
+  assertScreenshotPayloadBudget,
+  BrowserDaemonError,
+  DEFAULT_ACT_TIMEOUT_MS,
+  DEFAULT_IDLE_TIMEOUT_MS,
+  DEFAULT_MAX_TABS,
+  DEFAULT_NAV_TIMEOUT_MS,
+  DEFAULT_PROFILE_DIR,
+  DEFAULT_VIEWPORT,
+  EXECUTION_RESULT_MAX_BYTES,
+  MAX_RPC_BODY_BYTES,
+  MAX_SNAPSHOT_BYTES,
+  readJpegDimensions,
+  SCREENSHOT_JPEG_QUALITY,
+  SCREENSHOT_MAX_DIMENSION,
+};
 
 export function createBrowserDaemonHandler(options) {
   const profileDir = options.profileDir ?? DEFAULT_PROFILE_DIR;
@@ -148,13 +47,15 @@ export function createBrowserDaemonHandler(options) {
   const resizeJpeg = options.resizeJpeg;
 
   let context = null;
+  let launching = null;
   let releasing = null;
+  let closeGeneration = 0;
   let idleTimer = null;
   let inFlight = 0;
   let tabSeq = 0;
   let queue = Promise.resolve();
 
-  /** @type {Map<string, { tabId: string; page: any; claimedByThread: string | null; refs: Map<string, { role: string; name?: string; nth: number }> }>} */
+  /** @type {Map<string, { tabId: string; page: any; claimedByThread: string | null }>} */
   const tabs = new Map();
   /** @type {Map<string, string>} */
   const threadActiveTab = new Map();
@@ -186,18 +87,40 @@ export function createBrowserDaemonHandler(options) {
     threadActiveTab.clear();
   }
 
+  function removeTab(tabId) {
+    tabs.delete(tabId);
+    for (const [tid, active] of threadActiveTab.entries()) {
+      if (active === tabId) {
+        threadActiveTab.delete(tid);
+      }
+    }
+  }
+
   async function closeBrowserContext() {
     clearIdleTimer();
     if (releasing) {
       await releasing;
       return;
     }
+    closeGeneration += 1;
     const target = context;
-    if (!target) return;
+    const inFlightLaunch = launching;
+    if (!target && !inFlightLaunch) {
+      resetContextState();
+      return;
+    }
     resetContextState();
     const releasePromise = (async () => {
       try {
-        await target.close();
+        if (target) {
+          await target.close();
+        }
+        if (inFlightLaunch) {
+          const launchedCtx = await inFlightLaunch.catch(() => null);
+          if (launchedCtx && launchedCtx !== target) {
+            await launchedCtx.close();
+          }
+        }
       } catch {
         // Ignore teardown errors when browser already exited.
       }
@@ -218,53 +141,60 @@ export function createBrowserDaemonHandler(options) {
       tabId,
       page,
       claimedByThread,
-      refs: new Map(),
     };
     tabs.set(tabId, entry);
     if (typeof page.on === 'function') {
       page.on('close', () => {
-        tabs.delete(tabId);
-        for (const [tid, active] of threadActiveTab.entries()) {
-          if (active === tabId) {
-            threadActiveTab.delete(tid);
-          }
-        }
+        removeTab(tabId);
       });
     }
     return entry;
   }
 
   function pruneClosedTabs() {
-    for (const [tabId, entry] of tabs.entries()) {
+    for (const [tabId, entry] of [...tabs.entries()]) {
       if (typeof entry.page.isClosed === 'function' && entry.page.isClosed()) {
-        tabs.delete(tabId);
-        for (const [tid, active] of threadActiveTab.entries()) {
-          if (active === tabId) {
-            threadActiveTab.delete(tid);
-          }
-        }
+        removeTab(tabId);
       }
     }
   }
 
   async function ensureContext() {
-    if (releasing) {
+    while (releasing) {
       await releasing;
     }
     if (context) {
       pruneClosedTabs();
       return context;
     }
-    let launched;
-    try {
-      launched = await launchPersistentContext(profileDir, {
+    const launchGen = closeGeneration;
+    const launchPromise = Promise.resolve().then(() =>
+      launchPersistentContext(profileDir, {
         headless: true,
         viewport: DEFAULT_VIEWPORT,
-      });
+      }),
+    );
+    launching = launchPromise;
+    let launched;
+    try {
+      launched = await launchPromise;
     } catch (err) {
       throw new BrowserDaemonError(
         'BROWSER_UNAVAILABLE',
         `Failed to launch headless Chromium: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      if (launching === launchPromise) {
+        launching = null;
+      }
+    }
+    if (closeGeneration !== launchGen || releasing) {
+      if (releasing) {
+        await releasing;
+      }
+      throw new BrowserDaemonError(
+        'EXECUTION_ERROR',
+        'Browser was closed during launch.',
       );
     }
     context = launched;
@@ -275,7 +205,8 @@ export function createBrowserDaemonHandler(options) {
         }
       });
     }
-    const existingPages = typeof launched.pages === 'function' ? launched.pages() : [];
+    const existingPages =
+      typeof launched.pages === 'function' ? launched.pages() : [];
     for (const page of existingPages) {
       if (!page.isClosed?.()) {
         registerPage(page, null);
@@ -374,7 +305,6 @@ export function createBrowserDaemonHandler(options) {
           waitUntil: 'domcontentloaded',
           timeout: DEFAULT_NAV_TIMEOUT_MS,
         });
-        entry.refs.clear();
       }
       return {
         url: entry.page.url() || 'about:blank',
@@ -406,12 +336,7 @@ export function createBrowserDaemonHandler(options) {
     if (action === 'close_tab') {
       const { entry } = await resolveTab(args);
       await entry.page.close();
-      tabs.delete(entry.tabId);
-      for (const [tid, active] of threadActiveTab.entries()) {
-        if (active === entry.tabId) {
-          threadActiveTab.delete(tid);
-        }
-      }
+      removeTab(entry.tabId);
       const fallback = tabs.values().next().value ?? null;
       if (fallback) {
         threadActiveTab.set(threadId, fallback.tabId);
@@ -432,25 +357,21 @@ export function createBrowserDaemonHandler(options) {
         waitUntil: 'domcontentloaded',
         timeout: DEFAULT_NAV_TIMEOUT_MS,
       });
-      entry.refs.clear();
     } else if (action === 'back') {
       await entry.page.goBack({
         waitUntil: 'domcontentloaded',
         timeout: DEFAULT_NAV_TIMEOUT_MS,
       });
-      entry.refs.clear();
     } else if (action === 'forward') {
       await entry.page.goForward({
         waitUntil: 'domcontentloaded',
         timeout: DEFAULT_NAV_TIMEOUT_MS,
       });
-      entry.refs.clear();
     } else if (action === 'reload') {
       await entry.page.reload({
         waitUntil: 'domcontentloaded',
         timeout: DEFAULT_NAV_TIMEOUT_MS,
       });
-      entry.refs.clear();
     } else if (action !== 'list_tabs') {
       throw new BrowserDaemonError(
         'VALIDATION_ERROR',
@@ -468,11 +389,11 @@ export function createBrowserDaemonHandler(options) {
 
   async function handleSnapshot(args = {}) {
     const { entry } = await resolveTab(args);
-    const rawSnapshot = await entry.page.locator('body').ariaSnapshot();
-    const { snapshot, refs, truncated } = annotateAriaSnapshot(
-      typeof rawSnapshot === 'string' ? rawSnapshot : '',
-    );
-    entry.refs = refs;
+    const rawSnapshot = await entry.page.ariaSnapshot({
+      mode: 'ai',
+      timeout: DEFAULT_NAV_TIMEOUT_MS,
+    });
+    const { snapshot, truncated } = truncateSnapshot(rawSnapshot);
     return {
       url: entry.page.url() || 'about:blank',
       title: (await entry.page.title().catch(() => '')) || '',
@@ -483,180 +404,21 @@ export function createBrowserDaemonHandler(options) {
     };
   }
 
-  function resolveRefLocator(entry, ref) {
-    if (!ref || typeof ref !== 'string') {
-      throw new BrowserDaemonError(
-        'VALIDATION_ERROR',
-        'This browser_act action requires a valid "ref" from browser_snapshot.',
-      );
-    }
-    const target = entry.refs.get(ref);
-    if (!target) {
-      throw new BrowserDaemonError(
-        'NOT_FOUND',
-        `Browser ref "${ref}" not found on active tab. Call browser_snapshot first to refresh refs.`,
-      );
-    }
-    const locator =
-      target.name !== undefined
-        ? entry.page.getByRole(target.role, { name: target.name, exact: true })
-        : entry.page.getByRole(target.role);
-    return locator.nth(target.nth);
-  }
-
   async function handleAct(args = {}) {
     const { entry } = await resolveTab(args);
-    const action = args.action;
     const timeout = Math.min(
       typeof args.timeoutMs === 'number' && args.timeoutMs > 0
         ? args.timeoutMs
         : DEFAULT_ACT_TIMEOUT_MS,
       60_000,
     );
-
-    switch (action) {
-      case 'click': {
-        await resolveRefLocator(entry, args.ref).click({ timeout });
-        break;
-      }
-      case 'fill': {
-        if (typeof args.text !== 'string') {
-          throw new BrowserDaemonError(
-            'VALIDATION_ERROR',
-            'browser_act "fill" requires string "text".',
-          );
-        }
-        await resolveRefLocator(entry, args.ref).fill(args.text, { timeout });
-        break;
-      }
-      case 'type': {
-        if (typeof args.text !== 'string') {
-          throw new BrowserDaemonError(
-            'VALIDATION_ERROR',
-            'browser_act "type" requires string "text".',
-          );
-        }
-        await resolveRefLocator(entry, args.ref).pressSequentially(args.text, {
-          timeout,
-        });
-        break;
-      }
-      case 'press': {
-        if (typeof args.key !== 'string' || args.key.length === 0) {
-          throw new BrowserDaemonError(
-            'VALIDATION_ERROR',
-            'browser_act "press" requires non-empty "key".',
-          );
-        }
-        if (args.ref) {
-          await resolveRefLocator(entry, args.ref).press(args.key, { timeout });
-        } else {
-          await entry.page.keyboard.press(args.key);
-        }
-        break;
-      }
-      case 'select': {
-        if (typeof args.value !== 'string') {
-          throw new BrowserDaemonError(
-            'VALIDATION_ERROR',
-            'browser_act "select" requires string "value".',
-          );
-        }
-        await resolveRefLocator(entry, args.ref).selectOption(args.value, {
-          timeout,
-        });
-        break;
-      }
-      case 'hover': {
-        await resolveRefLocator(entry, args.ref).hover({ timeout });
-        break;
-      }
-      case 'scroll': {
-        const direction = args.direction ?? 'down';
-        const amount =
-          typeof args.amount === 'number' && Number.isFinite(args.amount) && args.amount > 0
-            ? args.amount
-            : 500;
-        const dx =
-          direction === 'left' ? -amount : direction === 'right' ? amount : 0;
-        const dy =
-          direction === 'up' ? -amount : direction === 'down' ? amount : 0;
-        await entry.page.mouse.wheel(dx, dy);
-        break;
-      }
-      case 'wait': {
-        const ms = Math.min(
-          typeof args.timeoutMs === 'number' && args.timeoutMs > 0
-            ? args.timeoutMs
-            : 1000,
-          30_000,
-        );
-        await new Promise((resolve) => setTimeout(resolve, ms));
-        break;
-      }
-      default:
-        throw new BrowserDaemonError(
-          'VALIDATION_ERROR',
-          `Unsupported browser_act action "${String(action)}".`,
-        );
-    }
-
+    await performBrowserAction(entry.page, args, timeout);
     return {
-      action,
+      action: args.action,
       url: entry.page.url() || 'about:blank',
       title: (await entry.page.title().catch(() => '')) || '',
       activeTabId: entry.tabId,
     };
-  }
-
-  async function defaultResizeJpeg(buffer, maxDimension) {
-    const dims = readJpegDimensions(buffer);
-    if (dims.width <= maxDimension && dims.height <= maxDimension) {
-      return { buffer, width: dims.width, height: dims.height };
-    }
-    const scale = maxDimension / Math.max(dims.width, dims.height);
-    const targetWidth = Math.max(1, Math.round(dims.width * scale));
-    const targetHeight = Math.max(1, Math.round(dims.height * scale));
-    // Downscale in-browser via an offscreen canvas on a scratch page to avoid native deps.
-    if (context && typeof context.newPage === 'function') {
-      const scratch = await context.newPage();
-      try {
-        const dataUrl = `data:image/jpeg;base64,${buffer.toString('base64')}`;
-        const resizedBase64 = await scratch.evaluate(
-          async ({ src, w, h, q }) => {
-            const img = new Image();
-            await new Promise((resolve, reject) => {
-              img.onload = resolve;
-              img.onerror = reject;
-              img.src = src;
-            });
-            const canvas = document.createElement('canvas');
-            canvas.width = w;
-            canvas.height = h;
-            const ctx2d = canvas.getContext('2d');
-            if (!ctx2d) throw new Error('2D canvas unavailable');
-            ctx2d.drawImage(img, 0, 0, w, h);
-            return canvas.toDataURL('image/jpeg', q).split(',')[1] ?? '';
-          },
-          {
-            src: dataUrl,
-            w: targetWidth,
-            h: targetHeight,
-            q: SCREENSHOT_JPEG_QUALITY / 100,
-          },
-        );
-        if (typeof resizedBase64 === 'string' && resizedBase64.length > 0) {
-          return {
-            buffer: Buffer.from(resizedBase64, 'base64'),
-            width: targetWidth,
-            height: targetHeight,
-          };
-        }
-      } finally {
-        await scratch.close().catch(() => undefined);
-      }
-    }
-    return { buffer, width: dims.width, height: dims.height };
   }
 
   async function handleScreenshot(args = {}) {
@@ -670,12 +432,14 @@ export function createBrowserDaemonHandler(options) {
     const buf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
     const resized = resizeJpeg
       ? await resizeJpeg(buf, SCREENSHOT_MAX_DIMENSION)
-      : await defaultResizeJpeg(buf, SCREENSHOT_MAX_DIMENSION);
+      : await defaultResizeJpeg(context, buf, SCREENSHOT_MAX_DIMENSION);
+    const base64 = resized.buffer.toString('base64');
+    assertScreenshotPayloadBudget(base64);
     return {
       url: entry.page.url() || 'about:blank',
       title: (await entry.page.title().catch(() => '')) || '',
       mimeType: 'image/jpeg',
-      base64: resized.buffer.toString('base64'),
+      base64,
       width: resized.width,
       height: resized.height,
     };
@@ -744,7 +508,7 @@ export function createBrowserDaemonHandler(options) {
       };
     },
     async dispose() {
-      await enqueue(() => closeBrowserContext());
+      await closeBrowserContext();
     },
   };
 }

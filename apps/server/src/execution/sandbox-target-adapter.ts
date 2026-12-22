@@ -4,7 +4,7 @@ import {
   MachineToolResultSchemas,
 } from '@bots/protocol';
 import path from 'node:path';
-import type { z } from 'zod';
+import { z } from 'zod';
 import {
   assertBrowserHttpUrl,
   assertCommandLength,
@@ -65,6 +65,22 @@ type SandboxBrowserMethod =
   | 'browser_screenshot'
   | 'browser_act';
 
+const SandboxBrowserDaemonResponseSchema = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    result: z.unknown(),
+  }),
+  z.object({
+    ok: z.literal(false),
+    error: z
+      .object({
+        code: z.unknown().optional(),
+        message: z.string().optional(),
+      })
+      .optional(),
+  }),
+]);
+
 function parseDaemonErrorCode(rawCode: unknown): ExecutionErrorCode {
   const parsed = ExecutionErrorCodeSchema.safeParse(rawCode);
   return parsed.success ? parsed.data : 'EXECUTION_ERROR';
@@ -78,22 +94,18 @@ function parseBrowserDaemonStdout(
   const trimmed = stdout.trim();
   if (trimmed.length > 0) {
     try {
-      const parsed = JSON.parse(trimmed) as {
-        ok?: unknown;
-        result?: unknown;
-        error?: { code?: unknown; message?: unknown };
-      };
-      if (parsed && parsed.ok === true) {
-        return { ok: true, result: parsed.result };
-      }
-      if (parsed && parsed.ok === false) {
+      const rawJson: unknown = JSON.parse(trimmed);
+      const parsed = SandboxBrowserDaemonResponseSchema.safeParse(rawJson);
+      if (parsed.success) {
+        if (parsed.data.ok) {
+          return { ok: true, result: parsed.data.result };
+        }
         return {
           ok: false,
-          code: parseDaemonErrorCode(parsed.error?.code),
+          code: parseDaemonErrorCode(parsed.data.error?.code),
           message:
-            typeof parsed.error?.message === 'string' &&
-            parsed.error.message.length > 0
-              ? parsed.error.message
+            parsed.data.error?.message && parsed.data.error.message.length > 0
+              ? parsed.data.error.message
               : 'Cloud Sandbox browser daemon returned an error.',
         };
       }

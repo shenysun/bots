@@ -136,7 +136,7 @@ function createFakeDesktopEnv(singleInstanceGranted = true) {
   let readyHandler: (() => void | Promise<void>) | null = null;
   let secondInstanceHandler: (() => void) | null = null;
   let activateHandler: (() => void) | null = null;
-  let beforeQuitHandler: (() => void) | null = null;
+  let beforeQuitHandler: (() => void | Promise<void>) | null = null;
   let windowAllClosedHandler: (() => void) | null = null;
 
   const app: DesktopAppAdapter = {
@@ -403,9 +403,9 @@ describe('DesktopLifecycleController', () => {
     expect(coldWin.navigatedSessionIds).toEqual([]);
   });
 
-  it('tears down BrowserController on remoteUseEnabled=false transition and before-quit', async () => {
+  it('tears down BrowserController on remoteUseEnabled=false transition and awaits close() in before-quit', async () => {
     const callbacks: {
-      beforeQuit: (() => void) | null;
+      beforeQuit: (() => void | Promise<void>) | null;
       ready: (() => void | Promise<void>) | null;
       bridgeListener: ((snapshot: MachineBridgeSnapshot) => void) | null;
     } = {
@@ -416,6 +416,8 @@ describe('DesktopLifecycleController', () => {
 
     let remoteUseEnabled = true;
     let browserCloseCount = 0;
+    let resolveDeferredClose: (() => void) | null = null;
+    let deferNextClose = false;
 
     const makeSnapshot = (enabled: boolean): MachineBridgeSnapshot => ({
       status: 'connected',
@@ -426,7 +428,7 @@ describe('DesktopLifecycleController', () => {
     const app: DesktopAppAdapter = {
       requestSingleInstanceLock: () => true,
       quit: () => {
-        callbacks.beforeQuit?.();
+        void callbacks.beforeQuit?.();
       },
       onReady: (fn) => {
         callbacks.ready = fn;
@@ -458,6 +460,11 @@ describe('DesktopLifecycleController', () => {
       browserController: {
         close: async () => {
           browserCloseCount += 1;
+          if (deferNextClose) {
+            await new Promise<void>((resolve) => {
+              resolveDeferredClose = resolve;
+            });
+          }
         },
       },
       createMainWindow: async () => new FakeWindow(),
@@ -472,8 +479,20 @@ describe('DesktopLifecycleController', () => {
     callbacks.bridgeListener?.(makeSnapshot(false));
     expect(browserCloseCount).toBe(1);
 
-    // Electron before-quit also closes the browser
-    controller.requestQuit();
+    // Electron before-quit awaits browserController.close() before settling
+    deferNextClose = true;
+    let beforeQuitSettled = false;
+    const beforeQuitPromise = Promise.resolve(callbacks.beforeQuit?.()).then(
+      () => {
+        beforeQuitSettled = true;
+      },
+    );
+    await Promise.resolve();
     expect(browserCloseCount).toBe(2);
+    expect(beforeQuitSettled).toBe(false);
+
+    resolveDeferredClose!();
+    await beforeQuitPromise;
+    expect(beforeQuitSettled).toBe(true);
   });
 });

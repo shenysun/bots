@@ -15,14 +15,13 @@ const BROWSER_CORE_PATH = path.join(
 );
 
 interface FakeLocator {
-  ariaSnapshot(): Promise<string>;
-  nth(index: number): FakeLocator;
   click(opts?: { timeout?: number }): Promise<void>;
   fill(value: string, opts?: { timeout?: number }): Promise<void>;
   pressSequentially(text: string, opts?: { timeout?: number }): Promise<void>;
   press(key: string, opts?: { timeout?: number }): Promise<void>;
   selectOption(value: string, opts?: { timeout?: number }): Promise<void>;
   hover(opts?: { timeout?: number }): Promise<void>;
+  waitFor(opts?: { state?: string; timeout?: number }): Promise<void>;
 }
 
 interface FakePage {
@@ -31,6 +30,7 @@ interface FakePage {
   currentTitle: string;
   closed: boolean;
   snapshotText: string;
+  screenshotBuffer: Buffer;
   readonly actions: Array<Record<string, unknown>>;
   url(): string;
   title(): Promise<string>;
@@ -42,9 +42,12 @@ interface FakePage {
   close(): Promise<void>;
   isClosed(): boolean;
   on(event: string, listener: () => void): void;
-  locator(selector: string): FakeLocator;
-  getByRole(role: string, opts?: { name?: string; exact?: boolean }): FakeLocator;
-  keyboard: { press(key: string): Promise<void> };
+  ariaSnapshot(opts?: { mode?: string; timeout?: number }): Promise<string>;
+  getByRef(ref: string): FakeLocator;
+  keyboard: {
+    press(key: string): Promise<void>;
+    type(text: string): Promise<void>;
+  };
   mouse: { wheel(dx: number, dy: number): Promise<void> };
   screenshot(opts?: Record<string, unknown>): Promise<Buffer>;
 }
@@ -76,6 +79,7 @@ interface BrowserDaemonHandler {
 }
 
 interface BrowserCoreModule {
+  readJpegDimensions(buffer: Buffer): { width: number; height: number };
   createBrowserDaemonHandler(options: {
     profileDir?: string;
     maxTabs?: number;
@@ -102,30 +106,27 @@ function createFakePage(id: string): FakePage {
   const listeners = new Map<string, Array<() => void>>();
   const actions: Array<Record<string, unknown>> = [];
 
-  const makeLocator = (target: Record<string, unknown>): FakeLocator => ({
-    async ariaSnapshot() {
-      return page.snapshotText;
-    },
-    nth(index: number) {
-      return makeLocator({ ...target, nth: index });
-    },
+  const makeLocator = (ref: string): FakeLocator => ({
     async click() {
-      actions.push({ op: 'click', ...target });
+      actions.push({ op: 'click', ref });
     },
     async fill(value: string) {
-      actions.push({ op: 'fill', value, ...target });
+      actions.push({ op: 'fill', ref, value });
     },
     async pressSequentially(text: string) {
-      actions.push({ op: 'type', text, ...target });
+      actions.push({ op: 'type', ref, text });
     },
     async press(key: string) {
-      actions.push({ op: 'press', key, ...target });
+      actions.push({ op: 'press', ref, key });
     },
     async selectOption(value: string) {
-      actions.push({ op: 'select', value, ...target });
+      actions.push({ op: 'select', ref, value });
     },
     async hover() {
-      actions.push({ op: 'hover', ...target });
+      actions.push({ op: 'hover', ref });
+    },
+    async waitFor(opts?: { state?: string; timeout?: number }) {
+      actions.push({ op: 'waitFor', ref, state: opts?.state });
     },
   });
 
@@ -134,7 +135,8 @@ function createFakePage(id: string): FakePage {
     currentUrl: 'about:blank',
     currentTitle: '',
     closed: false,
-    snapshotText: '- heading "Example" [level=1]\n- button "Sign in"',
+    snapshotText: '- heading "Example" [level=1] [ref=e1]\n- button "Sign in" [ref=e2]',
+    screenshotBuffer: Buffer.from('fake-jpeg-bytes'),
     actions,
     url() {
       return page.currentUrl;
@@ -172,15 +174,19 @@ function createFakePage(id: string): FakePage {
       list.push(listener);
       listeners.set(event, list);
     },
-    locator(selector: string) {
-      return makeLocator({ selector });
+    async ariaSnapshot(opts?: { mode?: string; timeout?: number }) {
+      actions.push({ op: 'ariaSnapshot', mode: opts?.mode });
+      return page.snapshotText;
     },
-    getByRole(role: string, opts?: { name?: string; exact?: boolean }) {
-      return makeLocator({ role, name: opts?.name, exact: opts?.exact });
+    getByRef(ref: string) {
+      return makeLocator(ref);
     },
     keyboard: {
       async press(key: string) {
         actions.push({ op: 'keyboard.press', key });
+      },
+      async type(text: string) {
+        actions.push({ op: 'keyboard.type', text });
       },
     },
     mouse: {
@@ -190,7 +196,7 @@ function createFakePage(id: string): FakePage {
     },
     async screenshot(opts?: Record<string, unknown>) {
       actions.push({ op: 'screenshot', opts });
-      return Buffer.from('fake-jpeg-bytes');
+      return page.screenshotBuffer;
     },
   };
 
@@ -308,7 +314,7 @@ describe('Cloud Sandbox browser daemon core', () => {
     await handler.dispose();
   });
 
-  it('captures Playwright ariaSnapshot with stable refs and executes browser_act actions against resolved refs', async () => {
+  it('captures Playwright native ariaSnapshot (mode=ai) and executes browser_act actions via getByRef with Desktop parity', async () => {
     const { createBrowserDaemonHandler } = await loadBrowserCore();
     const { launchPersistentContext, contexts } = createFakeLauncher();
     const handler = createBrowserDaemonHandler({ launchPersistentContext });
@@ -320,10 +326,10 @@ describe('Cloud Sandbox browser daemon core', () => {
 
     const page = contexts[0]!.openPages[0]!;
     page.snapshotText = [
-      '- heading "Sign in" [level=1]',
-      '- textbox "Email"',
-      '- button "Continue"',
-      '- button "Continue"',
+      '- heading "Sign in" [level=1] [ref=e1]',
+      '- textbox "Email" [ref=e2]',
+      '- button "Continue" [ref=e3]',
+      '- combobox "Role" [ref=e4]',
     ].join('\n');
 
     const snap = await handler.handleRpc({
@@ -332,25 +338,42 @@ describe('Cloud Sandbox browser daemon core', () => {
     });
     expect(snap.ok).toBe(true);
     expect(snap.result?.truncated).toBe(false);
-    const snapshotText = String(snap.result?.snapshot ?? '');
-    expect(snapshotText).toContain('- textbox "Email" [ref=e2]');
-    expect(snapshotText).toContain('- button "Continue" [ref=e3]');
-    expect(snapshotText).toContain('- button "Continue" [ref=e4]');
+    expect(String(snap.result?.snapshot ?? '')).toContain('- textbox "Email" [ref=e2]');
 
-    // Fill textbox via ref e2
+    // Fill textbox via value fallback (Desktop parity)
     const fillRes = await handler.handleRpc({
       method: 'browser_act',
-      args: { action: 'fill', ref: 'e2', text: 'alice@example.com', threadId: 't-1' },
+      args: { action: 'fill', ref: 'e2', value: 'alice@example.com', threadId: 't-1' },
     });
     expect(fillRes.ok).toBe(true);
-    expect(fillRes.result?.action).toBe('fill');
 
-    // Click second "Continue" button via ref e4 (verifies nth=1 disambiguation)
+    // Click via native getByRef
     const clickRes = await handler.handleRpc({
       method: 'browser_act',
-      args: { action: 'click', ref: 'e4', threadId: 't-1' },
+      args: { action: 'click', ref: 'e3', threadId: 't-1' },
     });
     expect(clickRes.ok).toBe(true);
+
+    // Type without ref falls back to keyboard.type (Desktop parity)
+    const typeNoRefRes = await handler.handleRpc({
+      method: 'browser_act',
+      args: { action: 'type', text: 'hello', threadId: 't-1' },
+    });
+    expect(typeNoRefRes.ok).toBe(true);
+
+    // Select with text fallback (Desktop parity)
+    const selectRes = await handler.handleRpc({
+      method: 'browser_act',
+      args: { action: 'select', ref: 'e4', text: 'admin', threadId: 't-1' },
+    });
+    expect(selectRes.ok).toBe(true);
+
+    // Wait with ref calls waitFor({ state: 'visible' }) (Desktop parity)
+    const waitRefRes = await handler.handleRpc({
+      method: 'browser_act',
+      args: { action: 'wait', ref: 'e3', threadId: 't-1' },
+    });
+    expect(waitRefRes.ok).toBe(true);
 
     // Scroll and keyboard press without ref
     const scrollRes = await handler.handleRpc({
@@ -365,24 +388,98 @@ describe('Cloud Sandbox browser daemon core', () => {
     });
     expect(pressRes.ok).toBe(true);
 
-    // Unknown ref fails cleanly
-    const unknownRef = await handler.handleRpc({
-      method: 'browser_act',
-      args: { action: 'click', ref: 'e999', threadId: 't-1' },
-    });
-    expect(unknownRef.ok).toBe(false);
-    expect(unknownRef.error?.code).toBe('NOT_FOUND');
-
     expect(page.actions).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ op: 'fill', role: 'textbox', name: 'Email', nth: 0, value: 'alice@example.com' }),
-        expect.objectContaining({ op: 'click', role: 'button', name: 'Continue', nth: 1 }),
+        expect.objectContaining({ op: 'ariaSnapshot', mode: 'ai' }),
+        expect.objectContaining({ op: 'fill', ref: 'e2', value: 'alice@example.com' }),
+        expect.objectContaining({ op: 'click', ref: 'e3' }),
+        expect.objectContaining({ op: 'keyboard.type', text: 'hello' }),
+        expect.objectContaining({ op: 'select', ref: 'e4', value: 'admin' }),
+        expect.objectContaining({ op: 'waitFor', ref: 'e3', state: 'visible' }),
         expect.objectContaining({ op: 'mouse.wheel', dx: 0, dy: 300 }),
         expect.objectContaining({ op: 'keyboard.press', key: 'Enter' }),
       ]),
     );
 
     await handler.dispose();
+  });
+
+  it('parses JPEG dimensions across 0xFF padding, standalone markers, and SOF2/SOF3, and enforces EXECUTION_RESULT_MAX_BYTES', async () => {
+    const { readJpegDimensions, createBrowserDaemonHandler } =
+      await loadBrowserCore();
+
+    // JPEG with SOI + 0xFF padding + standalone RST0 (0xD0) + TEM (0x01) + APP0 + SOF2 (0xC2)
+    const jpegWithPaddingAndRst = Buffer.from([
+      0xff, 0xd8, // SOI
+      0xff, 0xff, 0xd0, // padding + RST0 (standalone)
+      0xff, 0x01, // TEM (standalone)
+      0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, // APP0 length=4
+      0xff, 0xff, 0xc2, // padding + SOF2 (progressive)
+      0x00, 0x0b, // length=11
+      0x08, // precision
+      0x04, 0x38, // height = 1080
+      0x07, 0x80, // width = 1920
+      0x01, 0x01, 0x11, 0x00,
+      0xff, 0xd9, // EOI
+    ]);
+    expect(readJpegDimensions(jpegWithPaddingAndRst)).toEqual({
+      width: 1920,
+      height: 1080,
+    });
+
+    // Oversized screenshot exceeds EXECUTION_RESULT_MAX_BYTES -> PAYLOAD_TOO_LARGE
+    const { launchPersistentContext } = createFakeLauncher();
+    const hugeBuffer = Buffer.alloc(3_500_000, 0x41); // ~4.67 MiB as base64
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      resizeJpeg: async () => ({
+        buffer: hugeBuffer,
+        width: 1280,
+        height: 720,
+      }),
+    });
+    const shot = await handler.handleRpc({
+      method: 'browser_screenshot',
+      args: { threadId: 't-big' },
+    });
+    expect(shot.ok).toBe(false);
+    expect(shot.error?.code).toBe('PAYLOAD_TOO_LARGE');
+
+    await handler.dispose();
+  });
+
+  it('coordinates dispose() with an in-flight browser launch without leaking context', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const { launchPersistentContext: makeCtx } = createFakeLauncher();
+    let resolveLaunch!: (ctx: FakeContext) => void;
+    const launchPersistentContext = vi.fn(
+      () =>
+        new Promise<FakeContext>((resolve) => {
+          resolveLaunch = resolve;
+        }),
+    );
+
+    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const navPromise = handler.handleRpc({
+      method: 'browser_navigate',
+      args: { action: 'goto', url: 'https://inflight.example.com', threadId: 't-1' },
+    });
+
+    await vi.waitFor(() => {
+      expect(launchPersistentContext).toHaveBeenCalledTimes(1);
+    });
+
+    const disposePromise = handler.dispose();
+    const realCtx = await makeCtx('/home/user/.bots-browser', { headless: true });
+    resolveLaunch(realCtx);
+
+    await disposePromise;
+    expect(realCtx.closed).toBe(true);
+    expect(handler.getHealth().running).toBe(false);
+
+    const navRes = await navPromise;
+    expect(navRes.ok).toBe(false);
+    expect(navRes.error?.code).toBe('EXECUTION_ERROR');
   });
 
   it('captures JPEG screenshots at quality 75 and enforces <=1280px max dimension', async () => {

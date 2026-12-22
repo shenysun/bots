@@ -1,11 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type {
-  BrowserTabSummary,
-  MachineToolArgsSchemas,
-  MachineToolResultSchemas,
-} from '@bots/protocol';
+import type { BrowserTabSummary } from '@bots/protocol';
 import {
   assertDesktopBrowserHttpUrl,
   assertScreenshotPayloadBudget,
@@ -21,9 +17,16 @@ import {
   parseJpegDimensions,
   performBrowserAction,
   type BrowserActArgs,
+  type BrowserActResult,
   type BrowserContextLike,
   type BrowserLauncherLike,
+  type BrowserNavigateArgs,
+  type BrowserNavigateResult,
   type BrowserPageLike,
+  type BrowserScreenshotArgs,
+  type BrowserScreenshotResult,
+  type BrowserSnapshotArgs,
+  type BrowserSnapshotResult,
   type JpegResizer,
 } from './browser-helpers.js';
 import {
@@ -33,30 +36,21 @@ import {
 } from './types.js';
 
 export type {
+  BrowserActArgs,
+  BrowserActResult,
   BrowserContextLike,
   BrowserLaunchOptions,
   BrowserLauncherLike,
   BrowserLocatorLike,
+  BrowserNavigateArgs,
+  BrowserNavigateResult,
   BrowserPageLike,
+  BrowserScreenshotArgs,
+  BrowserScreenshotResult,
+  BrowserSnapshotArgs,
+  BrowserSnapshotResult,
   JpegResizer,
 } from './browser-helpers.js';
-
-export type BrowserNavigateArgs =
-  (typeof MachineToolArgsSchemas)['browser_navigate']['_output'];
-export type BrowserNavigateResult =
-  (typeof MachineToolResultSchemas)['browser_navigate']['_output'];
-export type BrowserSnapshotArgs =
-  (typeof MachineToolArgsSchemas)['browser_snapshot']['_output'];
-export type BrowserSnapshotResult =
-  (typeof MachineToolResultSchemas)['browser_snapshot']['_output'];
-export type BrowserScreenshotArgs =
-  (typeof MachineToolArgsSchemas)['browser_screenshot']['_output'];
-export type BrowserScreenshotResult =
-  (typeof MachineToolResultSchemas)['browser_screenshot']['_output'];
-export type BrowserActResult =
-  (typeof MachineToolResultSchemas)['browser_act']['_output'];
-
-export type { BrowserActArgs };
 
 export interface BrowserControllerOptions {
   readonly profileDir?: string;
@@ -82,7 +76,9 @@ export class BrowserController {
   private readonly resizeJpeg?: JpegResizer;
 
   private context: BrowserContextLike | null = null;
+  private launching: Promise<BrowserContextLike> | null = null;
   private releasing: Promise<void> | null = null;
+  private closeGeneration = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private queueTail: Promise<void> = Promise.resolve();
   private activeOperations = 0;
@@ -135,11 +131,13 @@ export class BrowserController {
       if (action === 'new_tab') {
         const entry = await this.createTab(context, threadKey);
         if (validatedUrl) {
-          await entry.page.goto(validatedUrl, {
-            waitUntil: 'domcontentloaded',
-            timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
-            signal,
-          });
+          await this.runPageNav('new_tab', signal, () =>
+            entry.page.goto(validatedUrl, {
+              waitUntil: 'domcontentloaded',
+              timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
+              signal,
+            }),
+          );
         }
         return this.buildNavigateResult(entry);
       }
@@ -165,48 +163,45 @@ export class BrowserController {
         await target.page.close();
         this.removeTab(target.tabId);
         this.pruneClosedTabs();
-        const remaining = [...this.tabs.values()];
-        const nextActive = remaining[0] ?? (await this.createTab(context, threadKey));
+        const nextActive =
+          this.tabs.values().next().value ?? (await this.createTab(context, threadKey));
         this.activeTabId = nextActive.tabId;
         return this.buildNavigateResult(nextActive);
       }
 
       const entry = await this.resolveOrCreateTab(context, threadKey, args.tabId);
-      try {
+      const navOpts = { timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS, signal };
+      await this.runPageNav(action, signal, () => {
         switch (action) {
           case 'goto':
-            await entry.page.goto(validatedUrl!, {
+            return entry.page.goto(validatedUrl!, {
               waitUntil: 'domcontentloaded',
-              timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
-              signal,
+              ...navOpts,
             });
-            break;
           case 'back':
-            await entry.page.goBack({
-              timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
-              signal,
-            });
-            break;
+            return entry.page.goBack(navOpts);
           case 'forward':
-            await entry.page.goForward({
-              timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
-              signal,
-            });
-            break;
+            return entry.page.goForward(navOpts);
           case 'reload':
-            await entry.page.reload({
-              timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
-              signal,
-            });
-            break;
+            return entry.page.reload(navOpts);
         }
-      } catch (err) {
-        assertAborted(signal);
-        throw normalizeBrowserError(err, `Browser navigation "${action}" failed.`);
-      }
+      });
 
       return this.buildNavigateResult(entry);
     }, signal);
+  }
+
+  private async runPageNav(
+    action: string,
+    signal: AbortSignal | undefined,
+    op: () => Promise<unknown>,
+  ): Promise<void> {
+    try {
+      await op();
+    } catch (err) {
+      assertAborted(signal);
+      throw normalizeBrowserError(err, `Browser navigation "${action}" failed.`);
+    }
   }
 
   async snapshot(
@@ -323,9 +318,11 @@ export class BrowserController {
     if (this.releasing) {
       return this.releasing;
     }
+    this.closeGeneration += 1;
     this.clearIdleTimer();
     const ctx = this.context;
-    if (!ctx) {
+    const inFlightLaunch = this.launching;
+    if (!ctx && !inFlightLaunch) {
       this.resetTabState();
       return Promise.resolve();
     }
@@ -335,7 +332,15 @@ export class BrowserController {
     let releasePromise: Promise<void> | null = null;
     releasePromise = (async () => {
       try {
-        await ctx.close();
+        if (ctx) {
+          await ctx.close();
+        }
+        if (inFlightLaunch) {
+          const launchedCtx = await inFlightLaunch.catch(() => null);
+          if (launchedCtx && launchedCtx !== ctx) {
+            await launchedCtx.close();
+          }
+        }
       } catch {
         // Ignore teardown errors from an already-exited browser process.
       } finally {
@@ -385,12 +390,33 @@ export class BrowserController {
       return this.context;
     }
 
+    const launchGen = this.closeGeneration;
     await mkdir(this.profileDir, { recursive: true });
-    const ctx = await launchBrowserWithFallback(
+    await this.assertNotClosedDuringLaunch(launchGen);
+    assertAborted(signal);
+
+    const launchPromise = launchBrowserWithFallback(
       this.launcher,
       this.profileDir,
       this.env,
     );
+    this.launching = launchPromise;
+    let ctx: BrowserContextLike;
+    try {
+      ctx = await launchPromise;
+    } finally {
+      if (this.launching === launchPromise) {
+        this.launching = null;
+      }
+    }
+
+    // If close() was called while launch was in flight, close() owns closing ctx.
+    await this.assertNotClosedDuringLaunch(launchGen);
+    if (signal?.aborted) {
+      await ctx.close().catch(() => undefined);
+      assertAborted(signal);
+    }
+
     this.context = ctx;
     this.resetTabState();
 
@@ -409,6 +435,18 @@ export class BrowserController {
     });
 
     return ctx;
+  }
+
+  private async assertNotClosedDuringLaunch(launchGen: number): Promise<void> {
+    if (this.closeGeneration !== launchGen || this.releasing) {
+      if (this.releasing) {
+        await this.releasing;
+      }
+      throw new DesktopToolError(
+        'EXECUTION_ERROR',
+        'Browser was closed during launch.',
+      );
+    }
   }
 
   private registerPage(

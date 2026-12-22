@@ -2,11 +2,26 @@ import {
   EXECUTION_RESULT_MAX_BYTES,
   utf8ByteLength,
   type MachineToolArgsSchemas,
+  type MachineToolResultSchemas,
 } from '@bots/protocol';
 import { assertAborted, DesktopToolError } from './types.js';
 
+export type BrowserNavigateArgs =
+  (typeof MachineToolArgsSchemas)['browser_navigate']['_output'];
+export type BrowserNavigateResult =
+  (typeof MachineToolResultSchemas)['browser_navigate']['_output'];
+export type BrowserSnapshotArgs =
+  (typeof MachineToolArgsSchemas)['browser_snapshot']['_output'];
+export type BrowserSnapshotResult =
+  (typeof MachineToolResultSchemas)['browser_snapshot']['_output'];
+export type BrowserScreenshotArgs =
+  (typeof MachineToolArgsSchemas)['browser_screenshot']['_output'];
+export type BrowserScreenshotResult =
+  (typeof MachineToolResultSchemas)['browser_screenshot']['_output'];
 export type BrowserActArgs =
   (typeof MachineToolArgsSchemas)['browser_act']['_output'];
+export type BrowserActResult =
+  (typeof MachineToolResultSchemas)['browser_act']['_output'];
 
 const DEFAULT_SCROLL_AMOUNT = 600;
 const DEFAULT_WAIT_MS = 1000;

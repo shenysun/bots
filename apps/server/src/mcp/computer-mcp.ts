@@ -4,9 +4,10 @@ import {
   type McpSdkServerConfigWithInstance,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
-  BrowserActActionSchema,
-  BrowserNavigateActionSchema,
-  BrowserScrollDirectionSchema,
+  MachineBrowserActArgsSchema,
+  MachineBrowserNavigateArgsSchema,
+  MachineBrowserScreenshotArgsSchema,
+  MachineBrowserSnapshotArgsSchema,
   type DesktopHostDto,
   type TargetPreference,
 } from '@bots/protocol';
@@ -24,6 +25,21 @@ export const COMPUTER_MCP_SERVER_NAME = 'computer';
 
 export const COMPUTER_READONLY_TOOL_NAMES = ['list_machines'] as const;
 
+export const BROWSER_TOOL_NAMES = [
+  'browser_navigate',
+  'browser_snapshot',
+  'browser_screenshot',
+  'browser_act',
+] as const;
+
+export type BrowserToolName = (typeof BROWSER_TOOL_NAMES)[number];
+
+const BROWSER_TOOL_NAME_SET: ReadonlySet<string> = new Set(BROWSER_TOOL_NAMES);
+
+export function isBrowserToolName(name: string): name is BrowserToolName {
+  return BROWSER_TOOL_NAME_SET.has(name);
+}
+
 export const COMPUTER_EXECUTION_TOOL_NAMES = [
   'shell',
   'read_file',
@@ -32,10 +48,7 @@ export const COMPUTER_EXECUTION_TOOL_NAMES = [
   'list_directory',
   'find_files',
   'search_content',
-  'browser_navigate',
-  'browser_snapshot',
-  'browser_screenshot',
-  'browser_act',
+  ...BROWSER_TOOL_NAMES,
 ] as const;
 
 export const COMPUTER_TOOL_NAMES = [
@@ -106,36 +119,13 @@ export const SearchContentShape = {
   caseSensitive: z.boolean().optional(),
 };
 
-export const BrowserNavigateShape = {
-  action: BrowserNavigateActionSchema.optional(),
-  url: z.string().min(1).optional(),
-  tabId: z.string().min(1).optional(),
-  threadId: z.string().min(1).optional(),
-};
+export const BrowserNavigateShape = MachineBrowserNavigateArgsSchema.shape;
 
-export const BrowserSnapshotShape = {
-  tabId: z.string().min(1).optional(),
-  threadId: z.string().min(1).optional(),
-};
+export const BrowserSnapshotShape = MachineBrowserSnapshotArgsSchema.shape;
 
-export const BrowserScreenshotShape = {
-  tabId: z.string().min(1).optional(),
-  threadId: z.string().min(1).optional(),
-  fullPage: z.boolean().optional(),
-};
+export const BrowserScreenshotShape = MachineBrowserScreenshotArgsSchema.shape;
 
-export const BrowserActShape = {
-  action: BrowserActActionSchema,
-  ref: z.string().min(1).optional(),
-  text: z.string().optional(),
-  key: z.string().min(1).optional(),
-  value: z.string().optional(),
-  direction: BrowserScrollDirectionSchema.optional(),
-  amount: z.number().finite().positive().optional(),
-  timeoutMs: z.number().int().positive().max(60_000).optional(),
-  tabId: z.string().min(1).optional(),
-  threadId: z.string().min(1).optional(),
-};
+export const BrowserActShape = MachineBrowserActArgsSchema.shape;
 
 const ListMachinesSchema = z.object(ListMachinesShape).strict();
 const ShellSchema = z.object(ShellShape);
@@ -145,10 +135,10 @@ const EditFileSchema = z.object(EditFileShape);
 const ListDirectorySchema = z.object(ListDirectoryShape);
 const FindFilesSchema = z.object(FindFilesShape);
 const SearchContentSchema = z.object(SearchContentShape);
-const BrowserNavigateSchema = z.object(BrowserNavigateShape);
-const BrowserSnapshotSchema = z.object(BrowserSnapshotShape);
-const BrowserScreenshotSchema = z.object(BrowserScreenshotShape);
-const BrowserActSchema = z.object(BrowserActShape);
+const BrowserNavigateSchema = MachineBrowserNavigateArgsSchema;
+const BrowserSnapshotSchema = MachineBrowserSnapshotArgsSchema;
+const BrowserScreenshotSchema = MachineBrowserScreenshotArgsSchema;
+const BrowserActSchema = MachineBrowserActArgsSchema;
 
 export type ActiveComputerTargetSummary =
   | {
@@ -270,11 +260,7 @@ async function handleListMachines(
 }
 
 async function dispatchBrowserTool(
-  name:
-    | 'browser_navigate'
-    | 'browser_snapshot'
-    | 'browser_screenshot'
-    | 'browser_act',
+  name: BrowserToolName,
   rawArgs: unknown,
   target: ExecutionTarget,
   defaultThreadId?: string,
@@ -335,14 +321,7 @@ async function dispatchBrowserTool(
 }
 
 async function dispatchFileOrSearchTool(
-  name: Exclude<
-    ComputerExecutionToolName,
-    | 'shell'
-    | 'browser_navigate'
-    | 'browser_snapshot'
-    | 'browser_screenshot'
-    | 'browser_act'
-  >,
+  name: Exclude<ComputerExecutionToolName, 'shell' | BrowserToolName>,
   rawArgs: unknown,
   target: ExecutionTarget,
 ): Promise<ComputerToolResult> {
@@ -437,12 +416,7 @@ async function dispatchExecutionTool(
       data,
     };
   }
-  if (
-    name === 'browser_navigate' ||
-    name === 'browser_snapshot' ||
-    name === 'browser_screenshot' ||
-    name === 'browser_act'
-  ) {
+  if (isBrowserToolName(name)) {
     return dispatchBrowserTool(name, rawArgs, ctx.target, ctx.threadId);
   }
   return dispatchFileOrSearchTool(name, rawArgs, ctx.target);
