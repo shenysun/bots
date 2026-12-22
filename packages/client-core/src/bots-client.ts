@@ -45,6 +45,7 @@ import {
   type ClientState,
 } from './bots-client-state.js';
 import {
+  detectClientTimezone,
   followSessionRun,
   readSessionMessagesFromServer,
   showSessionInClient,
@@ -381,40 +382,29 @@ export class BotsClient {
       attachmentIds?: string[];
       mentionBotIds?: string[];
       mentionAll?: boolean;
+      clientTimezone?: string;
     },
   ): Promise<void> {
     const trimmed = content.trim();
-    const attachmentIds = options?.attachmentIds
-      ?.map((id) => id.trim())
-      .filter((id) => id.length > 0);
-    if (!trimmed && (!attachmentIds || attachmentIds.length === 0)) {
-      return;
-    }
-    const clientMessageId =
-      options?.clientMessageId ?? this.bridge.randomUUID();
+    const attachmentIds = options?.attachmentIds?.map((id) => id.trim()).filter(Boolean);
+    if (!trimmed && (!attachmentIds || attachmentIds.length === 0)) return;
+    const clientMessageId = options?.clientMessageId ?? this.bridge.randomUUID();
+    const clientTimezone = options?.clientTimezone?.trim() || detectClientTimezone();
     try {
       const result = await this.ws.call('chat.send', {
         sessionId,
         content: trimmed,
-        ...(attachmentIds && attachmentIds.length > 0
-          ? { attachmentIds }
-          : {}),
+        ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
         clientMessageId,
-        ...(options?.mentionBotIds && options.mentionBotIds.length > 0
-          ? { mentionBotIds: options.mentionBotIds }
-          : {}),
+        ...(options?.mentionBotIds?.length ? { mentionBotIds: options.mentionBotIds } : {}),
         ...(options?.mentionAll ? { mentionAll: true } : {}),
+        ...(clientTimezone ? { clientTimezone } : {}),
       });
-      if (result.deduplicated) {
-        followSessionRun(this.sessionContext(), sessionId);
-      }
+      if (result.deduplicated) followSessionRun(this.sessionContext(), sessionId);
     } catch (err) {
       if (err instanceof WsRpcError && err.code === 'SESSION_BUSY') {
         this.updateState({
-          chatErrorBySessionId: {
-            ...this.state.chatErrorBySessionId,
-            [sessionId]: err.message,
-          },
+          chatErrorBySessionId: { ...this.state.chatErrorBySessionId, [sessionId]: err.message },
         });
         followSessionRun(this.sessionContext(), sessionId);
       }

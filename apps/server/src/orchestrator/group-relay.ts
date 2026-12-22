@@ -100,6 +100,7 @@ export interface CreateInitialGroupRunInput {
   readonly userMessageId?: string;
   readonly attachments?: readonly AttachmentRecord[];
   readonly routineMeta?: RoutineTriggerMeta;
+  readonly clientTimezone?: string;
   readonly buffer: RunBuffer;
 }
 
@@ -123,7 +124,15 @@ export function createInitialGroupRun(
     userId: input.userId,
     botId: input.firstBot.id,
     bot: input.firstBot,
-    systemPrompt: buildBotSystemPrompt(input.firstBot),
+    groupId: input.group.id,
+    ...(input.clientTimezone ? { clientTimezone: input.clientTimezone } : {}),
+    systemPrompt: buildBotSystemPrompt(
+      input.firstBot,
+      undefined,
+      undefined,
+      undefined,
+      input.clientTimezone,
+    ),
     systemPromptSuffix: buildGroupSystemPromptAddon(
       input.group,
       input.members,
@@ -157,7 +166,13 @@ function buildStepRun(
     ...baseRun,
     botId: bot.id,
     bot,
-    systemPrompt: buildBotSystemPrompt(bot),
+    systemPrompt: buildBotSystemPrompt(
+      bot,
+      undefined,
+      undefined,
+      undefined,
+      baseRun.clientTimezone,
+    ),
     systemPromptSuffix: buildGroupSystemPromptAddon(group, members, bot),
     persistBotSdkSession: false,
     prompt: buildGroupTurnPrompt({

@@ -19,6 +19,10 @@ export interface ActiveRun {
   readonly userId: string;
   readonly botId: string;
   readonly bot: BotDto;
+  /** Present when this run executes inside a multi-Bot Group conversation. */
+  readonly groupId?: string;
+  /** Validated IANA timezone sent by the client for this turn, if any. */
+  readonly clientTimezone?: string;
   readonly systemPrompt: string;
   /** Optional extra system prompt section appended even when target context rebuilds the base prompt. */
   readonly systemPromptSuffix?: string;

@@ -30,6 +30,7 @@ import type { BotsRepository } from './repositories/types.js';
 import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
+import { registerRoutineWebhookRoutes } from './routes/routine-webhooks.js';
 import {
   buildWebhookUrl,
   RoutineDispatcher,
@@ -134,6 +135,7 @@ async function registerPluginsAndRoutes(
   app: FastifyInstance,
   ctx: Omit<BotsServerContext, 'app'>,
   options: BuildServerOptions,
+  buildRoutineWebhookUrl: (routineId: string) => string,
 ): Promise<void> {
   const { env, repository } = options;
   await app.register(fastifyCookie);
@@ -171,6 +173,11 @@ async function registerPluginsAndRoutes(
     nowMs: options.attachmentNowMs,
   });
   registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
+  await registerRoutineWebhookRoutes(app, {
+    repository,
+    routineDispatcher: ctx.routineDispatcher,
+    routineScheduler: ctx.routineScheduler,
+  });
   registerWsGateway(app, {
     repository,
     wsTicketStore: ctx.wsTicketStore,
@@ -186,6 +193,9 @@ async function registerPluginsAndRoutes(
     connectorOAuthService: ctx.connectorOAuthService,
     memoryProvider: ctx.memoryProvider,
     attachmentStorage: ctx.attachmentStorage,
+    routineScheduler: ctx.routineScheduler,
+    buildRoutineWebhookUrl,
+    routineNowMs: options.routineNowMs,
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -204,6 +214,7 @@ function createServerOrchestrator(
     connectorOAuthService: ConnectorOAuthService;
     memoryProvider: MemoryProvider;
     attachmentStorage: AttachmentStorage;
+    buildRoutineWebhookUrl: (routineId: string) => string;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
@@ -232,6 +243,8 @@ function createServerOrchestrator(
     groupResponderRouter:
       options.groupResponderRouter ??
       new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
+    buildRoutineWebhookUrl: infra.buildRoutineWebhookUrl,
+    routineNowMs: options.routineNowMs,
   });
 }
 
@@ -298,6 +311,11 @@ export async function buildServer(
     nowMs: options.attachmentNowMs,
     logger: core.app.log,
   });
+  const buildRoutineWebhookUrl = (routineId: string) =>
+    buildWebhookUrl(routineId, {
+      publicBaseUrl: options.env.PUBLIC_BASE_URL,
+      fallbackPort: options.env.PORT,
+    });
   const orchestrator = createServerOrchestrator(options, {
     ...core,
     cloudSandboxManager,
@@ -306,12 +324,8 @@ export async function buildServer(
     connectorOAuthService,
     memoryProvider,
     attachmentStorage,
+    buildRoutineWebhookUrl,
   });
-  const buildRoutineWebhookUrl = (routineId: string) =>
-    buildWebhookUrl(routineId, {
-      publicBaseUrl: options.env.PUBLIC_BASE_URL,
-      fallbackPort: options.env.PORT,
-    });
   const routineDispatcher = new RoutineDispatcher({
     repository: options.repository,
     sessionStore: core.sessionStore,
@@ -353,7 +367,7 @@ export async function buildServer(
     routineDispatcher,
     routineScheduler,
   };
-  await registerPluginsAndRoutes(core.app, context, options);
+  await registerPluginsAndRoutes(core.app, context, options, buildRoutineWebhookUrl);
 
   core.app.addHook('onClose', async () => {
     core.approvalCoordinator.dispose();

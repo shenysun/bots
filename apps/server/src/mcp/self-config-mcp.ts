@@ -13,7 +13,10 @@ import {
   DefaultBotProtectedError,
   type BotsRepository,
 } from '../repositories/types.js';
-import { broadcastUserRoutinesIfChanged } from '../routines/routine-broadcast.js';
+import {
+  broadcastUserRoutinesIfChanged,
+  type WebhookUrlBuilder,
+} from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
 import {
   ListConnectorsShape,
@@ -44,6 +47,15 @@ import {
   handleMemorySave,
   handleMemorySearch,
 } from './self-config-memory-tools.js';
+import {
+  createSelfConfigRoutineMcpTools,
+  handleCreateRoutine,
+  handleDeleteRoutine,
+  handleListRoutines,
+  handleRotateRoutineWebhookToken,
+  handleToggleRoutine,
+  handleUpdateRoutine,
+} from './self-config-routine-tools.js';
 
 export const SELF_CONFIG_MCP_SERVER_NAME = 'self_config';
 
@@ -63,6 +75,12 @@ export const SELF_CONFIG_TOOL_NAMES = [
   'memory_search',
   'memory_save',
   'memory_delete',
+  'list_routines',
+  'create_routine',
+  'update_routine',
+  'toggle_routine',
+  'rotate_routine_webhook_token',
+  'delete_routine',
 ] as const;
 
 export type SelfConfigToolName = (typeof SELF_CONFIG_TOOL_NAMES)[number];
@@ -126,10 +144,14 @@ const DeleteBotSchema = z.object(DeleteBotShape);
 export interface SelfConfigToolContext {
   userId: string;
   currentBotId: string;
+  currentGroupId?: string;
+  clientTimezone?: string;
   repository: BotsRepository;
   registry: WsConnectionRegistry;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
+  buildWebhookUrlForId?: WebhookUrlBuilder;
+  routineNowMs?: () => number;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
 }
@@ -365,6 +387,7 @@ async function handleDeleteBot(
     ctx.registry,
     ctx.userId,
     previousRoutineCount,
+    ctx.buildWebhookUrlForId,
   );
   return {
     ok: true,
@@ -410,6 +433,18 @@ export function createSelfConfigToolDispatcher(
           return handleMemorySave(rawArgs, ctx);
         case 'memory_delete':
           return handleMemoryDelete(rawArgs, ctx);
+        case 'list_routines':
+          return handleListRoutines(rawArgs, ctx);
+        case 'create_routine':
+          return handleCreateRoutine(rawArgs, ctx);
+        case 'update_routine':
+          return handleUpdateRoutine(rawArgs, ctx);
+        case 'toggle_routine':
+          return handleToggleRoutine(rawArgs, ctx);
+        case 'rotate_routine_webhook_token':
+          return handleRotateRoutineWebhookToken(rawArgs, ctx);
+        case 'delete_routine':
+          return handleDeleteRoutine(rawArgs, ctx);
       }
     },
   };
@@ -520,6 +555,7 @@ export function createSelfConfigMcpServer(
         async (args) =>
           toMcpResult(await dispatcher.invoke('memory_delete', args)),
       ),
+      ...createSelfConfigRoutineMcpTools(dispatcher, toMcpResult),
     ],
   });
 }
