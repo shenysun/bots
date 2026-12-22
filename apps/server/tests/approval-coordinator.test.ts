@@ -391,4 +391,135 @@ describe('ApprovalCoordinator', () => {
 
     coordinator.dispose();
   });
+
+  it('preserves exemptions when invalidateMachine uses clearExemptions: false, clears on explicit deny, and enforces 30-minute idle TTL', async () => {
+    let nowMs = 1_700_000_000_000;
+    const coordinator = new ApprovalCoordinator({
+      approvalTimeoutMs: 5_000,
+      now: () => nowMs,
+    });
+    const requestedIds: string[] = [];
+
+    // 1. Grant allow_for_session on shell
+    const grantReq = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'echo hi' },
+      onRequested: (ev) => requestedIds.push(ev.approvalId),
+    });
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      approvalId: requestedIds[0]!,
+      decision: 'allow_for_session',
+    });
+    await grantReq;
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'shell')).toBe(
+      true,
+    );
+
+    // 2. Transient disconnect cancels pending approvals but retains exemptions
+    const pendingWrite = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'write_file',
+      args: { path: 'a.txt', content: 'x' },
+    });
+    coordinator.invalidateMachine('u-1', 'm-1', 'Machine bridge disconnected', {
+      clearExemptions: false,
+    });
+    await expect(pendingWrite).rejects.toMatchObject({
+      name: 'ExecutionTargetError',
+      code: 'SANDBOX_UNAVAILABLE',
+    });
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'shell')).toBe(
+      true,
+    );
+
+    // 3. Using the exemption refreshes the 30-minute idle TTL
+    nowMs += 20 * 60 * 1_000;
+    await expect(
+      coordinator.requestApproval({
+        userId: 'u-1',
+        sessionId: 't-1',
+        runId: 'r-2',
+        machineId: 'm-1',
+        machineLabel: 'MacBook Pro',
+        tool: 'shell',
+        args: { command: 'echo still-active' },
+        onRequested: (ev) => requestedIds.push(ev.approvalId),
+      }),
+    ).resolves.toBeUndefined();
+    expect(requestedIds).toHaveLength(1);
+
+    // 20 more minutes (40m since grant, 20m since last use) -> still valid
+    nowMs += 20 * 60 * 1_000;
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'shell')).toBe(
+      true,
+    );
+
+    // 10 more minutes (30m idle since last use) -> expired
+    nowMs += 10 * 60 * 1_000;
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'shell')).toBe(
+      false,
+    );
+
+    // 4. Explicit deny on a concurrent pending approval clears the category exemption
+    const concurrentIds: string[] = [];
+    const reqA = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-3',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'echo a' },
+      onRequested: (ev) => concurrentIds.push(ev.approvalId),
+    });
+    const reqB = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-3',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'shell',
+      args: { command: 'echo b' },
+      onRequested: (ev) => concurrentIds.push(ev.approvalId),
+    });
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-3',
+      approvalId: concurrentIds[0]!,
+      decision: 'allow_for_session',
+    });
+    await reqA;
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'shell')).toBe(
+      true,
+    );
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-3',
+      approvalId: concurrentIds[1]!,
+      decision: 'deny',
+    });
+    await expect(reqB).rejects.toMatchObject({
+      name: 'ExecutionTargetError',
+      code: 'APPROVAL_DENIED',
+    });
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'shell')).toBe(
+      false,
+    );
+
+    coordinator.dispose();
+  });
 });

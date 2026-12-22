@@ -16,6 +16,7 @@ export interface DesktopWindowAdapter {
   onClose(handler: (event: { preventDefault: () => void }) => void): void;
   onClosed(handler: () => void): void;
   sendSessionCleared?(): void;
+  sendNavigateSession?(sessionId: string): void;
 }
 
 export interface DesktopTrayMenuItem {
@@ -84,6 +85,19 @@ function sanitizeNotificationBody(raw: string): string {
     return cleaned;
   }
   return `${cleaned.slice(0, MAX_NOTIFICATION_BODY_CHARS - 3)}...`;
+}
+
+function formatApprovalNotificationTitle(
+  category: MachineApprovalRequestedFrame['category'],
+): string {
+  switch (category) {
+    case 'shell':
+      return 'Approval required: Shell command';
+    case 'file_write':
+      return 'Approval required: File write';
+    case 'external_mcp':
+      return 'Approval required: External tool';
+  }
 }
 
 function formatBridgeStatusLabel(status: MachineBridgeStatus): string {
@@ -182,7 +196,7 @@ export class DesktopLifecycleController {
   notifyApprovalRequested(
     frame: Pick<
       MachineApprovalRequestedFrame,
-      'approvalId' | 'toolName' | 'category' | 'summary'
+      'approvalId' | 'sessionId' | 'toolName' | 'category' | 'summary'
     >,
   ): void {
     if (!this.notification || this.isMainWindowForeground()) {
@@ -193,20 +207,22 @@ export class DesktopLifecycleController {
     }
     this.rememberNotifiedApprovalId(frame.approvalId);
 
-    const title =
-      frame.category === 'shell'
-        ? 'Approval required: Shell command'
-        : 'Approval required: File write';
     this.notification.show({
-      title,
+      title: formatApprovalNotificationTitle(frame.category),
       body: sanitizeNotificationBody(frame.summary),
       onClick: () => {
-        void this.showOrCreateMainWindow().catch((error) => {
-          console.error(
-            'Failed to open main window from approval notification:',
-            error,
-          );
-        });
+        void this.showOrCreateMainWindow()
+          .then((win) => {
+            if (frame.sessionId && !win.isDestroyed()) {
+              win.sendNavigateSession?.(frame.sessionId);
+            }
+          })
+          .catch((error) => {
+            console.error(
+              'Failed to open main window from approval notification:',
+              error,
+            );
+          });
       },
     });
   }
