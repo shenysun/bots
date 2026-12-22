@@ -52,6 +52,10 @@ import {
   handleMemoriesList,
 } from './memory-handlers.js';
 import {
+  handleSkillsDelete,
+  handleSkillsList,
+} from './skill-handlers.js';
+import {
   sendError,
   sendFrame,
   type ActiveConnection,
@@ -475,6 +479,8 @@ const handlers: Record<string, RequestHandler> = {
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
   'memories.list': (_req, ctx) => handleMemoriesList(ctx),
   'memories.delete': (_req, ctx) => handleMemoriesDelete(ctx),
+  'skills.list': (_req, ctx) => handleSkillsList(ctx),
+  'skills.delete': (_req, ctx) => handleSkillsDelete(ctx),
 };
 
 /**

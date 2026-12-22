@@ -405,6 +405,7 @@ function buildTurnRunnerInput(
     attachmentStorage: deps.attachmentStorage,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
+      await deps.leases.dropByBotId(mutatedBotId);
       await deps.executionTargetRouter?.broadcastStatus(run.userId);
     },
     onGroupDeleted: async (deletedGroupId: string) => {
