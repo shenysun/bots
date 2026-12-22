@@ -9,6 +9,7 @@ import {
   type McpConnectorDto,
   type MemoryDto,
   type RoutineDto,
+  type SkillDto,
   type UserDto,
 } from '@bots/protocol';
 import type { RotatedRoutineWebhookSecret } from './bots-client-routines.js';
@@ -33,6 +34,7 @@ export interface ClientState extends RunSyncState {
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
   connectors: McpConnectorDto[];
+  skills: SkillDto[];
   routines: RoutineDto[];
   rotatedRoutineWebhook: RotatedRoutineWebhookSecret | null;
   userMemories: MemoryDto[];
@@ -75,6 +77,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
   connectors: [],
+  skills: [],
   routines: [],
   rotatedRoutineWebhook: null,
   userMemories: [],
@@ -110,6 +113,14 @@ export function reduceBotDeleted(
   return {
     patch: {
       bots: nextBots,
+      skills: state.skills.map((skill) =>
+        skill.mountedBotIds.includes(botId)
+          ? {
+              ...skill,
+              mountedBotIds: skill.mountedBotIds.filter((id) => id !== botId),
+            }
+          : skill,
+      ),
       selectedSessionId: nextSelectedSessionId,
       messagesBySessionId: omitKeys(state.messagesBySessionId, [botId]),
       activeRunBySessionId: omitKeys(state.activeRunBySessionId, [botId]),
@@ -365,6 +376,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],
     connectors: [],
+    skills: [],
     routines: [],
     rotatedRoutineWebhook: null,
     userMemories: [],

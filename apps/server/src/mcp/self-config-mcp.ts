@@ -60,6 +60,11 @@ import {
   handleToggleRoutine,
   handleUpdateRoutine,
 } from './self-config-routine-tools.js';
+import {
+  SELF_CONFIG_SKILL_TOOL_NAMES,
+  createSelfConfigSkillMcpTools,
+  handleSelfConfigSkillTool,
+} from './self-config-skill-tools.js';
 
 export {
   CreateBotShape,
@@ -88,6 +93,7 @@ export const SELF_CONFIG_TOOL_NAMES = [
   'memory_search',
   'memory_save',
   'memory_delete',
+  ...SELF_CONFIG_SKILL_TOOL_NAMES,
   'list_routines',
   'create_routine',
   'update_routine',
@@ -188,6 +194,12 @@ export function createSelfConfigToolDispatcher(
           return handleMemorySave(rawArgs, ctx);
         case 'memory_delete':
           return handleMemoryDelete(rawArgs, ctx);
+        case 'list_skills':
+        case 'create_skill':
+        case 'update_skill':
+        case 'delete_skill':
+        case 'set_bot_skills':
+          return handleSelfConfigSkillTool(name, rawArgs, ctx);
         case 'list_routines':
           return handleListRoutines(rawArgs, ctx);
         case 'create_routine':
@@ -270,6 +282,7 @@ export function createSelfConfigMcpServer(
         async (args) => toMcpResult(await dispatcher.invoke('delete_group', args)),
       ),
       ...createSelfConfigConnectorMcpTools(dispatcher, toMcpResult),
+      ...createSelfConfigSkillMcpTools(dispatcher, toMcpResult),
       tool(
         'memory_search',
         'Search or list long-term memories across User Memory (shared across all of the user’s Bots) and Bot Memory (private to the current Bot).',

@@ -22,6 +22,7 @@ const BOT: BotDto = {
   executionEnabled: true,
   webSearchEnabled: true,
   targetPreference: 'auto',
+  skillIds: [],
   isDefault: false,
   createdAt: '2026-12-18T00:00:00.000Z',
   updatedAt: '2026-12-18T00:00:00.000Z',

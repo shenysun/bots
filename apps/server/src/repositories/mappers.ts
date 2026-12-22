@@ -6,9 +6,15 @@ import {
   type McpConnectorApprovalMode,
   type McpConnectorDto,
   type McpConnectorTransport,
+  type SkillDto,
   type TargetPreference,
 } from '@bots/protocol';
-import type { botsBots, botsMcpConnectors, botsUsers } from '../db/schema.js';
+import type {
+  botsBots,
+  botsMcpConnectors,
+  botsSkills,
+  botsUsers,
+} from '../db/schema.js';
 import type {
   BotRecord,
   McpConnectorRecord,
@@ -33,6 +39,7 @@ export function toUserRecord(row: typeof botsUsers.$inferSelect): UserRecord {
 export function toBotDto(
   row: typeof botsBots.$inferSelect,
   connectorIds: string[] = [],
+  skillIds: string[] = [],
 ): BotDto {
   return {
     id: row.id,
@@ -46,7 +53,8 @@ export function toBotDto(
     webSearchEnabled: row.webSearchEnabled,
     targetPreference: parseTargetPreference(row.targetPreference),
     preferredMachineId: row.preferredMachineId ?? null,
-    connectorIds,
+    connectorIds: [...connectorIds],
+    skillIds: [...skillIds],
     isDefault: row.isDefault,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -56,10 +64,27 @@ export function toBotDto(
 export function toBotRecord(
   row: typeof botsBots.$inferSelect,
   connectorIds: string[] = [],
+  skillIds: string[] = [],
 ): BotRecord {
   return {
-    ...toBotDto(row, connectorIds),
+    ...toBotDto(row, connectorIds, skillIds),
     sdkSessionId: row.sdkSessionId ?? null,
+  };
+}
+
+export function toSkillDto(
+  row: typeof botsSkills.$inferSelect,
+  mountedBotIds: string[] = [],
+): SkillDto {
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description,
+    content: row.content,
+    mountedBotIds: [...mountedBotIds],
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 

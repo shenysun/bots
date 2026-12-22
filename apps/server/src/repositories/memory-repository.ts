@@ -4,6 +4,7 @@ import type {
   GroupDto,
   McpConnectorDto,
   RoutineTargetType,
+  SkillDto,
 } from '@bots/protocol';
 import {
   buildResetBotValues,
@@ -24,6 +25,7 @@ import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
 import { InMemoryRoutineStore } from './memory-routines.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
+import { InMemorySkillStore } from './memory-skills.js';
 import { InMemoryTranscriptStore } from './memory-transcript.js';
 import {
   DefaultBotProtectedError,
@@ -45,8 +47,10 @@ import {
   type CreateGroupInput,
   type CreateMcpConnectorInput,
   type CreateRoutineInput,
+  type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type DeleteSkillResult,
   type DesktopHostRecord,
   type GroupUpdatePatch,
   type McpConnectorRecord,
@@ -57,6 +61,7 @@ import {
   type TranscriptEntryInsert,
   type UpdateMcpConnectorPatch,
   type UpdateRoutinePatch,
+  type UpdateSkillPatch,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
   type UserRecord,
@@ -83,6 +88,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly sandboxes = new InMemorySandboxStore();
   private readonly desktopHosts = new InMemoryDesktopHostStore();
   private readonly connectors = new InMemoryConnectorStore();
+  private readonly skills: InMemorySkillStore;
   private readonly attachments = new InMemoryAttachmentStore();
   private readonly routines = new InMemoryRoutineStore();
   private readonly transcript = new InMemoryTranscriptStore();
@@ -92,17 +98,34 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly chatRuns: InMemoryChatRunStore;
 
   constructor() {
-    this.groups = new InMemoryGroupsStore((botId, userId) => {
+    const isActiveBot = (botId: string, userId: string): boolean => {
       const bot = this.botsById.get(botId);
       return bot !== undefined && bot.userId === userId && bot.deletedAt === null;
-    });
+    };
+    this.skills = new InMemorySkillStore(isActiveBot);
+    this.groups = new InMemoryGroupsStore(isActiveBot);
     this.chatRuns = new InMemoryChatRunStore(async (sessionId, userId) => {
-      const bot = this.botsById.get(sessionId);
-      if (bot !== undefined && bot.userId === userId && bot.deletedAt === null) {
+      if (isActiveBot(sessionId, userId)) {
         return true;
       }
       return this.groups.hasActiveGroup(sessionId, userId);
     });
+  }
+
+  private hydrateBotDto(stored: StoredBot): BotDto {
+    return {
+      ...toBotDto(stored),
+      connectorIds: this.connectors.getBotConnectorIds(stored.id),
+      skillIds: this.skills.getBotSkillIds(stored.id),
+    };
+  }
+
+  private hydrateBotRecord(stored: StoredBot): BotRecord {
+    return {
+      ...toBotRecord(stored),
+      connectorIds: this.connectors.getBotConnectorIds(stored.id),
+      skillIds: this.skills.getBotSkillIds(stored.id),
+    };
   }
 
   async createUserWithDefaultBot(
@@ -129,6 +152,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       id: botId,
       userId,
       ...DEFAULT_PRIME_BOT_CONFIG,
+      skillIds: [],
       isDefault: true,
       sdkSessionId: null,
       deletedAt: null,
@@ -142,7 +166,7 @@ export class InMemoryBotsRepository implements BotsRepository {
 
     return {
       user: { ...user },
-      defaultBot: toBotDto(defaultBot),
+      defaultBot: this.hydrateBotDto(defaultBot),
     };
   }
 
@@ -201,10 +225,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     const result: BotDto[] = [];
     for (const bot of this.botsById.values()) {
       if (bot.userId === userId && bot.deletedAt === null) {
-        result.push({
-          ...toBotDto(bot),
-          connectorIds: this.connectors.getBotConnectorIds(bot.id),
-        });
+        result.push(this.hydrateBotDto(bot));
       }
     }
     return result.sort((a, b) => {
@@ -221,10 +242,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
       return null;
     }
-    return {
-      ...toBotDto(bot),
-      connectorIds: this.connectors.getBotConnectorIds(bot.id),
-    };
+    return this.hydrateBotDto(bot);
   }
 
   async findBotRecordByIdForUser(
@@ -235,10 +253,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
       return null;
     }
-    return {
-      ...toBotRecord(bot),
-      connectorIds: this.connectors.getBotConnectorIds(bot.id),
-    };
+    return this.hydrateBotRecord(bot);
   }
 
   async updateBotSdkSessionId(
@@ -256,10 +271,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return {
-      ...toBotRecord(updated),
-      connectorIds: this.connectors.getBotConnectorIds(botId),
-    };
+    return this.hydrateBotRecord(updated);
   }
 
   async createDerivedBot(
@@ -283,6 +295,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       targetPreference:
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
       preferredMachineId: input.preferredMachineId ?? null,
+      skillIds: [],
       isDefault: false,
       sdkSessionId: null,
       deletedAt: null,
@@ -291,7 +304,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     };
 
     this.botsById.set(botId, storedBot);
-    return { bot: toBotDto(storedBot) };
+    return { bot: this.hydrateBotDto(storedBot) };
   }
 
   async updateBot(
@@ -317,10 +330,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return {
-      ...toBotDto(updated),
-      connectorIds: this.connectors.getBotConnectorIds(botId),
-    };
+    return this.hydrateBotDto(updated);
   }
 
   async resetBotToDefaults(
@@ -338,10 +348,8 @@ export class InMemoryBotsRepository implements BotsRepository {
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
-    return {
-      ...toBotDto(updated),
-      connectorIds: this.connectors.getBotConnectorIds(botId),
-    };
+    this.skills.clearBotSkills(botId);
+    return this.hydrateBotDto(updated);
   }
 
   async deleteBot(botId: string, userId: string): Promise<boolean> {
@@ -358,6 +366,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       deletedAt: now,
       updatedAt: now.toISOString(),
     });
+    this.skills.clearBotSkills(botId);
     await this.routines.cascadeDeleteRoutinesByTarget('bot', botId, userId, now);
     return true;
   }
@@ -407,8 +416,22 @@ export class InMemoryBotsRepository implements BotsRepository {
   async setBotConnectors(botId: string, userId: string, connectorIds: readonly string[]): Promise<BotDto | null> {
     const bot = this.botsById.get(botId);
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) return null;
-    const nextIds = this.connectors.setBotConnectorIds(botId, userId, connectorIds);
-    return { ...toBotDto(bot), connectorIds: nextIds };
+    this.connectors.setBotConnectorIds(botId, userId, connectorIds);
+    return this.hydrateBotDto(bot);
+  }
+
+  async listSkillsByUserId(userId: string): Promise<SkillDto[]> { return this.skills.listByUserId(userId); }
+  async listSkillsByIds(userId: string, skillIds: readonly string[]): Promise<SkillDto[]> { return this.skills.listByIds(userId, skillIds); }
+  async findSkillByIdForUser(skillId: string, userId: string): Promise<SkillDto | null> { return this.skills.findByIdForUser(skillId, userId); }
+  async findSkillBySlugForUser(slug: string, userId: string): Promise<SkillDto | null> { return this.skills.findBySlugForUser(slug, userId); }
+  async createSkill(input: CreateSkillInput): Promise<SkillDto> { return this.skills.create(input); }
+  async updateSkill(skillId: string, userId: string, patch: UpdateSkillPatch): Promise<SkillDto | null> { return this.skills.update(skillId, userId, patch); }
+  async deleteSkill(skillId: string, userId: string): Promise<DeleteSkillResult> { return this.skills.delete(skillId, userId); }
+  async setBotSkills(botId: string, userId: string, skillIds: readonly string[]): Promise<BotDto | null> {
+    const bot = this.botsById.get(botId);
+    if (!bot || bot.userId !== userId || bot.deletedAt !== null) return null;
+    this.skills.setBotSkillIds(botId, userId, skillIds);
+    return this.hydrateBotDto(bot);
   }
 
   async close(): Promise<void> {}

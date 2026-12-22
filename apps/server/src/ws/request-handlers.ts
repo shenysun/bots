@@ -1,4 +1,4 @@
-import type { DesktopHostDto, ErrorCode, WsReqFrame } from '@bots/protocol';
+import type { ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
   ChatApprovalResolveParamsSchema,
   ChatMessagesListParamsSchema,
@@ -10,8 +10,6 @@ import {
   GroupsCreateParamsSchema,
   GroupsDeleteParamsSchema,
   GroupsUpdateParamsSchema,
-  MachinesRemoveParamsSchema,
-  MachinesToggleRemoteUseParamsSchema,
   SystemPingParamsSchema,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
@@ -34,7 +32,6 @@ import type { MemoryProvider } from '../memory/types.js';
 import {
   InvalidGroupMembersError,
   type BotsRepository,
-  type DesktopHostRecord,
 } from '../repositories/types.js';
 import {
   captureRoutineBroadcastOnChange,
@@ -64,12 +61,20 @@ import {
   handleRoutinesToggle,
 } from './routine-handlers.js';
 import {
+  handleSkillsDelete,
+  handleSkillsList,
+} from './skill-handlers.js';
+import {
+  handleMachinesList,
+  handleMachinesRemove,
+  handleMachinesToggleRemoteUse,
+} from './machine-handlers.js';
+import {
   sendError,
   sendFrame,
   type ActiveConnection,
   type WsConnectionRegistry,
 } from './connection.js';
-import { broadcastMachinesUpdated } from './machine-gateway.js';
 import type { MachineCallCoordinator } from './machine-call-coordinator.js';
 import type { MachineRegistry } from './machine-registry.js';
 
@@ -384,116 +389,9 @@ const handlers: Record<string, RequestHandler> = {
     reply.ok({ status, cloudSandboxStatus: status });
   },
 
-  async 'machines.list'(_, { conn, repository, machineRegistry, reply }) {
-    const records = await repository.listDesktopHostsByUserId(conn.userId);
-    const machines = records.map((record) =>
-      toDesktopHostDto(record, machineRegistry),
-    );
-    reply.ok({ machines });
-  },
-
-  async 'machines.toggleRemoteUse'(_, ctx) {
-    const {
-      conn,
-      repository,
-      machineRegistry,
-      machineCallCoordinator,
-      approvalCoordinator,
-      reply,
-    } = ctx;
-    const params = reply.params(
-      MachinesToggleRemoteUseParamsSchema,
-      'Invalid machines.toggleRemoteUse params',
-    );
-    if (!params) {
-      return;
-    }
-    const updated = await repository.updateDesktopHostRemoteUse(
-      conn.userId,
-      params.machineId,
-      params.enabled,
-    );
-    if (!updated) {
-      reply.error('NOT_FOUND', 'Machine not found');
-      return;
-    }
-    machineRegistry?.sendToMachine(conn.userId, params.machineId, {
-      type: 'machine.remoteUse.updated',
-      machineId: params.machineId,
-      remoteUseEnabled: updated.remoteUseEnabled,
-    });
-    if (!updated.remoteUseEnabled) {
-      machineCallCoordinator?.abortMachineCalls(conn.userId, params.machineId, {
-        reason: 'Remote use disabled by client',
-        sendCancel: true,
-      });
-      approvalCoordinator?.invalidateMachine(
-        conn.userId,
-        params.machineId,
-        'Remote use disabled by client',
-      );
-    }
-    await notifyMachineStateChanged(ctx);
-    reply.ok({ machine: toDesktopHostDto(updated, machineRegistry) });
-  },
-
-  async 'machines.remove'(
-    _,
-    {
-      conn,
-      repository,
-      registry,
-      machineRegistry,
-      machineCallCoordinator,
-      approvalCoordinator,
-      executionTargetRouter,
-      reply,
-    },
-  ) {
-    const params = reply.params(
-      MachinesRemoveParamsSchema,
-      'Invalid machines.remove params',
-    );
-    if (!params) {
-      return;
-    }
-    const activeConn = machineRegistry?.getConnection(
-      conn.userId,
-      params.machineId,
-    );
-    const deleted = await repository.deleteDesktopHost(
-      conn.userId,
-      params.machineId,
-    );
-    if (!deleted && !activeConn) {
-      reply.error('NOT_FOUND', 'Machine not found');
-      return;
-    }
-    const removalReason = 'Desktop host removed';
-    machineCallCoordinator?.abortMachineCalls(conn.userId, params.machineId, {
-      reason: removalReason,
-      sendCancel: true,
-    });
-    approvalCoordinator?.invalidateMachine(
-      conn.userId,
-      params.machineId,
-      removalReason,
-    );
-    await machineRegistry?.revokeMachine(conn.userId, params.machineId, {
-      code: 4001,
-      reason: removalReason,
-    });
-    if (machineRegistry) {
-      await broadcastMachinesUpdated(
-        conn.userId,
-        repository,
-        machineRegistry,
-        registry,
-      );
-    }
-    await executionTargetRouter?.broadcastStatus(conn.userId);
-    reply.ok({ removed: true as const, machineId: params.machineId });
-  },
+  'machines.list': (_req, ctx) => handleMachinesList(ctx),
+  'machines.toggleRemoteUse': (_req, ctx) => handleMachinesToggleRemoteUse(ctx),
+  'machines.remove': (_req, ctx) => handleMachinesRemove(ctx),
   'connectors.list': (_req, ctx) => handleConnectorsList(ctx),
   'connectors.create': (_req, ctx) => handleConnectorsCreate(ctx),
   'connectors.update': (_req, ctx) => handleConnectorsUpdate(ctx),
@@ -504,6 +402,8 @@ const handlers: Record<string, RequestHandler> = {
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
   'memories.list': (_req, ctx) => handleMemoriesList(ctx),
   'memories.delete': (_req, ctx) => handleMemoriesDelete(ctx),
+  'skills.list': (_req, ctx) => handleSkillsList(ctx),
+  'skills.delete': (_req, ctx) => handleSkillsDelete(ctx),
   'routines.list': (_req, ctx) => handleRoutinesList(ctx),
   'routines.toggle': (_req, ctx) => handleRoutinesToggle(ctx),
   'routines.runNow': (_req, ctx) => handleRoutinesRunNow(ctx),
@@ -551,29 +451,6 @@ async function rejectUnknownMethod(
   { reply }: Pick<RequestContext, 'reply'>,
 ): Promise<void> {
   reply.error('NOT_FOUND', `Unknown method: ${req.method}`);
-}
-
-async function notifyMachineStateChanged(ctx: RequestContext): Promise<void> {
-  if (ctx.machineRegistry) {
-    await broadcastMachinesUpdated(
-      ctx.conn.userId,
-      ctx.repository,
-      ctx.machineRegistry,
-      ctx.registry,
-    );
-  }
-  await ctx.executionTargetRouter?.broadcastStatus(ctx.conn.userId);
-}
-
-function toDesktopHostDto(
-  record: DesktopHostRecord,
-  machineRegistry?: MachineRegistry,
-): DesktopHostDto {
-  if (machineRegistry) {
-    return machineRegistry.toDto(record);
-  }
-  const { userId: _userId, ...rest } = record;
-  return { ...rest, online: false };
 }
 
 function createReply(socket: WebSocket, req: WsReqFrame): Reply {

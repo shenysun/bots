@@ -39,7 +39,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function summarizeToolCall(name: string, input: unknown): string {
   if (isRecord(input)) {
-    for (const key of ['query', 'url', 'path', 'file_path', 'command', 'title']) {
+    for (const key of ['query', 'url', 'path', 'file_path', 'command', 'title', 'skill']) {
       const val = input[key];
       if (typeof val === 'string' && val.trim().length > 0) {
         const trimmed = val.trim();

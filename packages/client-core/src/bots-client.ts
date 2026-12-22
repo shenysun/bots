@@ -14,6 +14,7 @@ import type {
   MemoryScope,
   RegisterRequest,
   RoutineDto,
+  SkillDto,
   UserDto,
   WsMethodMap,
 } from '@bots/protocol';
@@ -51,6 +52,10 @@ import {
   toggleRoutineInClient,
   type RotatedRoutineWebhookSecret,
 } from './bots-client-routines.js';
+import {
+  deleteSkillInClient,
+  refreshSkillsInClient,
+} from './bots-client-skills.js';
 import {
   INITIAL_CLIENT_STATE,
   applyClientStatePatch,
@@ -315,6 +320,12 @@ export class BotsClient {
   deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> {
     return deleteMemoryInClient(this.sessionContext(), input);
   }
+  refreshSkills(): Promise<SkillDto[]> {
+    return refreshSkillsInClient(this.sessionContext());
+  }
+  deleteSkill(skillId: string): Promise<void> {
+    return deleteSkillInClient(this.sessionContext(), skillId);
+  }
   uploadAttachment(file: Blob, options?: UploadAttachmentOptions): Promise<AttachmentDto> {
     return uploadAttachmentViaBridge(this.baseUrl, this.bridge, file, options);
   }
@@ -484,6 +495,7 @@ export class BotsClient {
       void this.refreshConnectors().catch(() => []);
       void this.refreshRoutines().catch(() => []);
       void this.refreshMemories({ scope: 'user' }).catch(() => []);
+      void this.refreshSkills().catch(() => []);
     } finally {
       if (!this.disposed) {
         this.updateState({ isLoadingWorkspace: false });
@@ -516,6 +528,7 @@ export class BotsClient {
     void this.refreshConnectors().catch(() => undefined);
     void this.refreshRoutines().catch(() => undefined);
     void this.refreshMemories({ scope: 'user' }).catch(() => undefined);
+    void this.refreshSkills().catch(() => undefined);
   }
 
   private applyBotDeleted(botId: string): void {

@@ -181,6 +181,18 @@ export async function handleResetSelfBot(
     };
   }
   const targetBotId = parsed.data.botId ?? ctx.currentBotId;
+  const existing = await ctx.repository.findBotByIdForUser(
+    targetBotId,
+    ctx.userId,
+  );
+  if (!existing) {
+    return {
+      ok: false,
+      code: 'BOT_NOT_FOUND',
+      message: `Bot not found: ${targetBotId}`,
+    };
+  }
+  const hadSkills = existing.skillIds.length > 0;
   const reset = await ctx.repository.resetBotToDefaults(
     targetBotId,
     ctx.userId,
@@ -197,13 +209,21 @@ export async function handleResetSelfBot(
   if (parsed.data.continueAfterApply) {
     ctx.onContinuationRequested?.();
   }
-  const bots = await ctx.repository.listBotsByUserId(ctx.userId);
+  const [bots, skills] = await Promise.all([
+    ctx.repository.listBotsByUserId(ctx.userId),
+    hadSkills
+      ? ctx.repository.listSkillsByUserId(ctx.userId)
+      : Promise.resolve(null),
+  ]);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
   ctx.registry.broadcastToUser(ctx.userId, 'memories.updated', {
     scope: 'bot',
     botId: reset.id,
     memories: [],
   });
+  if (skills) {
+    ctx.registry.broadcastToUser(ctx.userId, 'skills.updated', { skills });
+  }
   return {
     ok: true,
     code: 'BOT_RESET',
@@ -292,6 +312,10 @@ export async function handleDeleteBot(
       });
     }
   }
+  const skills =
+    target.skillIds.length > 0
+      ? await ctx.repository.listSkillsByUserId(ctx.userId)
+      : null;
   ctx.registry.broadcastToUser(ctx.userId, 'bots.deleted', {
     botId: target.id,
   });
@@ -300,6 +324,9 @@ export async function handleDeleteBot(
     botId: target.id,
     memories: [],
   });
+  if (skills) {
+    ctx.registry.broadcastToUser(ctx.userId, 'skills.updated', { skills });
+  }
   for (const group of updatedGroups) {
     ctx.registry.broadcastToUser(ctx.userId, 'groups.updated', { group });
   }

@@ -34,6 +34,12 @@ import type {
   RoutineStore,
   UpdateRoutinePatch,
 } from './routine-types.js';
+import type {
+  CreateSkillInput,
+  DeleteSkillResult,
+  SkillStore,
+  UpdateSkillPatch,
+} from './skill-types.js';
 
 export type {
   AttachmentRecord,
@@ -48,11 +54,15 @@ export type {
   CreateDerivedBotInput,
   CreateDerivedBotResult,
   CreateRoutineInput,
+  CreateSkillInput,
+  DeleteSkillResult,
   RecordRoutineOutcomeInput,
   RotateRoutineWebhookTokenInput,
   RoutineRecord,
   RoutineStore,
+  SkillStore,
   UpdateRoutinePatch,
+  UpdateSkillPatch,
 };
 export { toAttachmentDto } from './attachment-types.js';
 export {
@@ -63,6 +73,11 @@ export {
   MAX_AUTO_RUNS_PER_HOUR_PER_USER,
   toRoutineDto,
 } from './routine-types.js';
+export {
+  DuplicateSkillSlugError,
+  SkillLimitExceededError,
+  SkillValidationError,
+} from './skill-types.js';
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
@@ -218,6 +233,7 @@ export interface RemoveBotFromGroupsResult {
 export interface BotsRepository
   extends ChatRunStore,
     AttachmentStore,
+    SkillStore,
     RoutineStore {
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,

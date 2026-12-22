@@ -8,6 +8,7 @@ export interface AppShellOverlayCallbacks {
   readonly onRefreshBotMemories: (botId: string) => void;
   readonly onRefreshUserMemories: () => void;
   readonly onRefreshRoutines: () => void;
+  readonly onRefreshSkills: () => void;
 }
 
 /**
@@ -46,6 +47,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isProfileDrawerOpen.value = nextOpen;
     if (nextOpen && callbacks.activeBot.value) {
       callbacks.onRefreshBotMemories(callbacks.activeBot.value.id);
+      callbacks.onRefreshSkills();
     }
   }
 
@@ -55,6 +57,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isSettingsDrawerOpen.value = nextOpen;
     if (nextOpen) {
       callbacks.onRefreshUserMemories();
+      callbacks.onRefreshSkills();
     }
   }
 

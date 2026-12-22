@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { ref } from 'vue';
 import type {
   BotsClient,
   FetchAttachmentBlobResult,
@@ -16,6 +16,7 @@ import type {
   MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
+import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useTheme } from '../composables/useTheme.js';
 import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
@@ -35,15 +36,16 @@ const machineError = ref<string | null>(null);
 const connectorError = ref<string | null>(null);
 const memoryError = ref<string | null>(null);
 const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
-const routineError = ref<string | null>(null);
-const busyRoutineIds = ref<Readonly<Record<string, boolean>>>({});
-const routineRunFeedbackById = ref<Readonly<Record<string, string | undefined>>>({});
-const routineFeedbackTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const routineUi = computed(() => ({
-  error: routineError.value,
-  busyIds: busyRoutineIds.value,
-  runFeedbackById: routineRunFeedbackById.value,
-}));
+const skillError = ref<string | null>(null);
+const deletingSkillIds = ref<Readonly<Record<string, boolean>>>({});
+const {
+  routineUi,
+  handleRefreshRoutines,
+  handleToggleRoutine,
+  handleRunRoutineNow,
+  handleRotateRoutineWebhook,
+  handleDeleteRoutine,
+} = useRoutineActions(() => props.client);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -437,78 +439,32 @@ async function handleDeleteMemory(payload: {
   }
 }
 
-async function runRoutineAction(
-  routineId: string,
-  fallbackError: string,
-  action: () => Promise<void>,
-): Promise<void> {
-  if (busyRoutineIds.value[routineId]) return;
-  routineError.value = null;
-  busyRoutineIds.value = { ...busyRoutineIds.value, [routineId]: true };
+async function handleRefreshSkills(): Promise<void> {
+  skillError.value = null;
   try {
-    await action();
+    await props.client.refreshSkills();
   } catch (err) {
-    routineError.value = err instanceof Error ? err.message : fallbackError;
+    skillError.value =
+      err instanceof Error ? err.message : '加载技能失败，请稍后重试';
+  }
+}
+
+async function handleDeleteSkill(skillId: string): Promise<void> {
+  skillError.value = null;
+  deletingSkillIds.value = {
+    ...deletingSkillIds.value,
+    [skillId]: true,
+  };
+  try {
+    await props.client.deleteSkill(skillId);
+  } catch (err) {
+    skillError.value =
+      err instanceof Error ? err.message : '删除技能失败，请重试';
   } finally {
-    const { [routineId]: _removed, ...rest } = busyRoutineIds.value;
-    busyRoutineIds.value = rest;
+    const { [skillId]: _removed, ...rest } = deletingSkillIds.value;
+    deletingSkillIds.value = rest;
   }
 }
-
-async function handleRefreshRoutines(): Promise<void> {
-  routineError.value = null;
-  try {
-    await props.client.refreshRoutines();
-  } catch (err) {
-    routineError.value =
-      err instanceof Error ? err.message : '加载例程失败，请稍后重试';
-  }
-}
-
-function handleToggleRoutine(routineId: string, enabled: boolean): Promise<void> {
-  return runRoutineAction(routineId, '更新例程状态失败，请重试', async () => {
-    await props.client.toggleRoutine(routineId, enabled);
-  });
-}
-
-function handleRunRoutineNow(routineId: string): Promise<void> {
-  return runRoutineAction(routineId, '触发例程失败，请重试', async () => {
-    await props.client.runRoutineNow(routineId);
-    routineRunFeedbackById.value = {
-      ...routineRunFeedbackById.value,
-      [routineId]: '已触发',
-    };
-    const prevTimer = routineFeedbackTimers.get(routineId);
-    if (prevTimer) clearTimeout(prevTimer);
-    routineFeedbackTimers.set(
-      routineId,
-      setTimeout(() => {
-        routineFeedbackTimers.delete(routineId);
-        const { [routineId]: _removed, ...rest } = routineRunFeedbackById.value;
-        routineRunFeedbackById.value = rest;
-      }, 2500),
-    );
-  });
-}
-
-function handleRotateRoutineWebhook(routineId: string): Promise<void> {
-  return runRoutineAction(routineId, '轮换 Webhook 密钥失败，请重试', async () => {
-    await props.client.rotateRoutineWebhookToken(routineId);
-  });
-}
-
-function handleDeleteRoutine(routineId: string): Promise<void> {
-  return runRoutineAction(routineId, '删除例程失败，请重试', async () => {
-    await props.client.deleteRoutine(routineId);
-  });
-}
-
-onBeforeUnmount(() => {
-  for (const timer of routineFeedbackTimers.values()) {
-    clearTimeout(timer);
-  }
-  routineFeedbackTimers.clear();
-});
 </script>
 
 <template>
@@ -537,6 +493,8 @@ onBeforeUnmount(() => {
     :connector-error="connectorError"
     :memory-error="memoryError"
     :deleting-memory-ids="deletingMemoryIds"
+    :skill-error="skillError"
+    :deleting-skill-ids="deletingSkillIds"
     :routine-ui="routineUi"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
@@ -575,6 +533,8 @@ onBeforeUnmount(() => {
     @delete-routine="handleDeleteRoutine"
     @refresh-memories="handleRefreshMemories"
     @delete-memory="handleDeleteMemory"
+    @refresh-skills="handleRefreshSkills"
+    @delete-skill="handleDeleteSkill"
     @logout="handleLogout"
   />
 </template>

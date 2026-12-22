@@ -57,6 +57,7 @@ export interface OpenedRun extends ActiveRun {
   /** Transcript length when the run opened: the turn's entries follow. */
   readonly baselineEntryCount: number;
   readonly resolvedExecutionTarget?: ResolvedExecutionTarget | null;
+  readonly mountedSkillSlugs?: readonly string[];
 }
 
 /** Whether a run has opened its lease, from when its own entries start. */

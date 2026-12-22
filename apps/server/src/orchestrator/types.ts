@@ -90,6 +90,7 @@ export interface InferenceRunRequest {
   computerMcpServer: McpSdkServerConfigWithInstance;
   computerTools: ComputerToolDispatcher;
   externalMcpServers?: Record<string, McpHttpServerConfig | McpSSEServerConfig>;
+  mountedSkillSlugs?: readonly string[];
   canUseTool?: CanUseTool;
   signal?: AbortSignal;
 }

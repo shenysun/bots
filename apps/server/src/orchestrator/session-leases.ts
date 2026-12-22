@@ -38,6 +38,7 @@ export class SessionLeaseManager {
     persistedSessionId: string | null,
     botId = '',
     botConfigFingerprint = '',
+    onLeaseCreated?: (claudeConfigDir: string) => Promise<void>,
   ): Promise<SessionLease> {
     const releasing = this.releasingLeases.get(sessionId);
     if (releasing) {
@@ -63,6 +64,16 @@ export class SessionLeaseManager {
     const claudeConfigDir = await realpath(
       await mkdtemp(join(tmpdir(), 'bots-claude-cfg-')),
     );
+    if (onLeaseCreated) {
+      try {
+        await onLeaseCreated(claudeConfigDir);
+      } catch (err) {
+        await rm(claudeConfigDir, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+        throw err;
+      }
+    }
     const created: SessionLease = {
       sessionId,
       botId,

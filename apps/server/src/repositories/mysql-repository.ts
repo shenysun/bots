@@ -7,8 +7,14 @@ import type {
   GroupDto,
   McpConnectorDto,
   RoutineTargetType,
+  SkillDto,
 } from '@bots/protocol';
-import { botsAuthSessions, botsBots, botsUsers } from '../db/schema.js';
+import {
+  botsAuthSessions,
+  botsBotSkills,
+  botsBots,
+  botsUsers,
+} from '../db/schema.js';
 import { MySqlChatRunStore } from './chat-runs-store.js';
 import type {
   ChatRunRecord,
@@ -32,6 +38,7 @@ import {
   MysqlRoutineStore,
 } from './mysql-routines.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
+import { MysqlSkillStore } from './mysql-skills.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
   DefaultBotProtectedError,
@@ -53,8 +60,10 @@ import {
   type CreateGroupInput,
   type CreateMcpConnectorInput,
   type CreateRoutineInput,
+  type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type DeleteSkillResult,
   type DesktopHostRecord,
   type GroupUpdatePatch,
   type McpConnectorRecord,
@@ -65,6 +74,7 @@ import {
   type TranscriptEntryInsert,
   type UpdateMcpConnectorPatch,
   type UpdateRoutinePatch,
+  type UpdateSkillPatch,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
   type UserRecord,
@@ -77,6 +87,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly sandboxes: MySqlSandboxHelpers;
   private readonly desktopHosts: MySqlDesktopHostHelpers;
   private readonly connectors: MysqlConnectorStore;
+  private readonly skills: MysqlSkillStore;
   private readonly attachments: MysqlAttachmentStore;
   private readonly routines: MysqlRoutineStore;
   private readonly groups: MySqlGroupsStore;
@@ -89,6 +100,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.sandboxes = new MySqlSandboxHelpers(this.db);
     this.desktopHosts = new MySqlDesktopHostHelpers(this.db);
     this.connectors = new MysqlConnectorStore(this.db);
+    this.skills = new MysqlSkillStore(this.db);
     this.attachments = new MysqlAttachmentStore(this.db);
     this.routines = new MysqlRoutineStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
@@ -236,8 +248,14 @@ export class MySqlBotsRepository implements BotsRepository {
       .from(botsBots)
       .where(and(eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
       .orderBy(desc(botsBots.isDefault), asc(botsBots.createdAt));
-    const map = await this.connectors.loadBotConnectorIdsMap(rows.map((r) => r.id));
-    return rows.map((r) => toBotDto(r, map.get(r.id) ?? []));
+    const botIds = rows.map((r) => r.id);
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap(botIds),
+      this.skills.loadBotSkillIdsMap(botIds),
+    ]);
+    return rows.map((r) =>
+      toBotDto(r, connectorMap.get(r.id) ?? [], skillMap.get(r.id) ?? []),
+    );
   }
 
   async findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null> {
@@ -247,8 +265,15 @@ export class MySqlBotsRepository implements BotsRepository {
       .where(and(eq(botsBots.id, botId), eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
       .limit(1);
     if (!rows[0]) return null;
-    const map = await this.connectors.loadBotConnectorIdsMap([rows[0].id]);
-    return toBotDto(rows[0], map.get(rows[0].id) ?? []);
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap([rows[0].id]),
+      this.skills.loadBotSkillIdsMap([rows[0].id]),
+    ]);
+    return toBotDto(
+      rows[0],
+      connectorMap.get(rows[0].id) ?? [],
+      skillMap.get(rows[0].id) ?? [],
+    );
   }
 
   async findBotRecordByIdForUser(botId: string, userId: string): Promise<BotRecord | null> {
@@ -258,8 +283,15 @@ export class MySqlBotsRepository implements BotsRepository {
       .where(and(eq(botsBots.id, botId), eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
       .limit(1);
     if (!rows[0]) return null;
-    const map = await this.connectors.loadBotConnectorIdsMap([rows[0].id]);
-    return toBotRecord(rows[0], map.get(rows[0].id) ?? []);
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap([rows[0].id]),
+      this.skills.loadBotSkillIdsMap([rows[0].id]),
+    ]);
+    return toBotRecord(
+      rows[0],
+      connectorMap.get(rows[0].id) ?? [],
+      skillMap.get(rows[0].id) ?? [],
+    );
   }
 
   async updateBotSdkSessionId(
@@ -267,7 +299,7 @@ export class MySqlBotsRepository implements BotsRepository {
     userId: string,
     sdkSessionId: string,
   ): Promise<BotRecord | null> {
-    return this.db.transaction(async (tx) => {
+    const updatedRow = await this.db.transaction(async (tx) => {
       const rows = await tx
         .select()
         .from(botsBots)
@@ -288,8 +320,18 @@ export class MySqlBotsRepository implements BotsRepository {
         .update(botsBots)
         .set({ sdkSessionId, updatedAt: now })
         .where(eq(botsBots.id, botId));
-      return toBotRecord({ ...existing, sdkSessionId, updatedAt: now });
+      return { ...existing, sdkSessionId, updatedAt: now };
     });
+    if (!updatedRow) return null;
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap([botId]),
+      this.skills.loadBotSkillIdsMap([botId]),
+    ]);
+    return toBotRecord(
+      updatedRow,
+      connectorMap.get(botId) ?? [],
+      skillMap.get(botId) ?? [],
+    );
   }
 
   async createDerivedBot(
@@ -371,8 +413,15 @@ export class MySqlBotsRepository implements BotsRepository {
         updatedAt: now,
       };
       await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
-      const map = await this.connectors.loadBotConnectorIdsMap([botId]);
-      return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? []);
+      const [connectorMap, skillMap] = await Promise.all([
+        this.connectors.loadBotConnectorIdsMap([botId]),
+        this.skills.loadBotSkillIdsMap([botId]),
+      ]);
+      return toBotDto(
+        { ...existing, ...nextValues },
+        connectorMap.get(botId) ?? [],
+        skillMap.get(botId) ?? [],
+      );
     });
   }
 
@@ -403,8 +452,9 @@ export class MySqlBotsRepository implements BotsRepository {
         updatedAt: now,
       };
       await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
+      await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
       const map = await this.connectors.loadBotConnectorIdsMap([botId]);
-      return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? []);
+      return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? [], []);
     });
   }
 
@@ -434,6 +484,7 @@ export class MySqlBotsRepository implements BotsRepository {
         .update(botsBots)
         .set({ deletedAt: now, updatedAt: now })
         .where(eq(botsBots.id, botId));
+      await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
       await cascadeDeleteRoutinesByTargetTx(tx, 'bot', botId, userId, now);
       return true;
     });
@@ -474,8 +525,36 @@ export class MySqlBotsRepository implements BotsRepository {
   async setBotConnectors(botId: string, userId: string, connectorIds: readonly string[]): Promise<BotDto | null> {
     const row = await this.connectors.setBotConnectors(botId, userId, connectorIds);
     if (!row) return null;
-    const map = await this.connectors.loadBotConnectorIdsMap([row.id]);
-    return toBotDto(row, map.get(row.id) ?? []);
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap([row.id]),
+      this.skills.loadBotSkillIdsMap([row.id]),
+    ]);
+    return toBotDto(
+      row,
+      connectorMap.get(row.id) ?? [],
+      skillMap.get(row.id) ?? [],
+    );
+  }
+
+  listSkillsByUserId(userId: string): Promise<SkillDto[]> { return this.skills.listByUserId(userId); }
+  listSkillsByIds(userId: string, ids: readonly string[]): Promise<SkillDto[]> { return this.skills.listByIds(userId, ids); }
+  findSkillByIdForUser(id: string, userId: string): Promise<SkillDto | null> { return this.skills.findByIdForUser(id, userId); }
+  findSkillBySlugForUser(slug: string, userId: string): Promise<SkillDto | null> { return this.skills.findBySlugForUser(slug, userId); }
+  createSkill(input: CreateSkillInput): Promise<SkillDto> { return this.skills.create(input); }
+  updateSkill(id: string, userId: string, patch: UpdateSkillPatch): Promise<SkillDto | null> { return this.skills.update(id, userId, patch); }
+  deleteSkill(id: string, userId: string): Promise<DeleteSkillResult> { return this.skills.delete(id, userId); }
+  async setBotSkills(botId: string, userId: string, skillIds: readonly string[]): Promise<BotDto | null> {
+    const row = await this.skills.setBotSkills(botId, userId, skillIds);
+    if (!row) return null;
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap([row.id]),
+      this.skills.loadBotSkillIdsMap([row.id]),
+    ]);
+    return toBotDto(
+      row,
+      connectorMap.get(row.id) ?? [],
+      skillMap.get(row.id) ?? [],
+    );
   }
 
   async close(): Promise<void> { await this.pool.end(); }
