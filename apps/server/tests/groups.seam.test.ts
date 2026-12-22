@@ -8,6 +8,7 @@ import {
   startChatRig,
   type ChatRig,
 } from './support/chat-rig.js';
+import { startedTurn } from './support/controlled-inference-runner.js';
 
 describe('Group Chat Seam (CRUD, Cascade Delete, Routing & Serial Relay)', () => {
   const rigs: ChatRig[] = [];
@@ -164,7 +165,7 @@ describe('Group Chat Seam (CRUD, Cascade Delete, Routing & Serial Relay)', () =>
     turn2.complete();
 
     const { runId } = await sendPromise;
-    await settledAs(rig, runId, 'completed');
+    await settledAs(rig, runId!, 'completed');
     expect(selectResponders).not.toHaveBeenCalled();
 
     // Client message history has user prompt + Coder reply + Muse reply with senderBotId
@@ -198,7 +199,7 @@ describe('Group Chat Seam (CRUD, Cascade Delete, Routing & Serial Relay)', () =>
     turn3.complete();
 
     const { runId: runId2 } = await sendPromise2;
-    await settledAs(rig, runId2, 'completed');
+    await settledAs(rig, runId2!, 'completed');
     await waitFor(() => messagesOf(rig.first.client, group.id).length === 5);
 
     // 3. Stopping mid-relay cancels current turn and skips remaining bots
@@ -217,9 +218,84 @@ describe('Group Chat Seam (CRUD, Cascade Delete, Routing & Serial Relay)', () =>
 
     const { runId: runId3 } = await sendPromise3;
     await rig.first.client.stopRun(group.id);
-    await settledAs(rig, runId3, 'cancelled');
+    await settledAs(rig, runId3!, 'cancelled');
     // Only turn 4 ran; remaining bots in @all were NOT started
     expect(rig.runner.turns.length).toBe(4);
+  });
+
+  it('queues a pending message while a Group run is active, auto-drains on completion, and supports interrupt-and-send', async () => {
+    const rig = await startChatRig();
+    rigs.push(rig);
+    const { bot: botB } = await rig.repository.createDerivedBot({
+      userId: rig.userId,
+      name: 'Beta',
+      description: 'Second bot',
+      avatar: 'bot',
+      systemPrompt: 'Beta prompt',
+      executionEnabled: true,
+      webSearchEnabled: false,
+      targetPreference: 'auto',
+    });
+
+    const { group } = await rig.first.client.ws.call('groups.create', {
+      name: 'Pending Group',
+      memberBotIds: [rig.botId, botB.id],
+    });
+
+    const first = await rig.first.client.ws.call('chat.send', {
+      sessionId: group.id,
+      content: 'First group message',
+      mentionBotIds: [rig.botId],
+    });
+    const turn1 = await startedTurn(rig.runner, 0);
+
+    // Queue a follow-up while Group run is active.
+    const queued = await rig.first.client.ws.call('chat.send', {
+      sessionId: group.id,
+      content: 'Follow-up for Beta',
+      mentionBotIds: [botB.id],
+    });
+    expect(queued).toMatchObject({
+      runId: null,
+      sessionId: group.id,
+      queued: true,
+      pendingMessage: {
+        sessionId: group.id,
+        content: 'Follow-up for Beta',
+        mentionBotIds: [botB.id],
+      },
+    });
+    expect(rig.runner.turns).toHaveLength(1);
+
+    // Completing turn 1 automatically drains the queued message to Beta.
+    turn1.bindSession('group-ephemeral-1');
+    turn1.text('Reply from Prime');
+    turn1.complete();
+    await settledAs(rig, first.runId!, 'completed');
+
+    const turn2 = await startedTurn(rig.runner, 1);
+    turn2.bindSession('group-ephemeral-2');
+    expect(turn2.request.userMessage).toContain('Follow-up for Beta');
+
+    // Queue another message and explicitly interrupt-and-send.
+    await rig.first.client.ws.call('chat.send', {
+      sessionId: group.id,
+      content: 'Urgent redirect',
+      mentionBotIds: [rig.botId],
+    });
+    const interrupted = await rig.first.client.ws.call(
+      'chat.pending.interrupt',
+      { sessionId: group.id },
+    );
+    expect(interrupted.interruptedRunId).toBeTruthy();
+    expect(interrupted.dispatchedRunId).toBeTruthy();
+
+    const turn3 = await startedTurn(rig.runner, 2);
+    turn3.bindSession('group-ephemeral-3');
+    expect(turn3.request.userMessage).toContain('Urgent redirect');
+    turn3.text('Handled immediately');
+    turn3.complete();
+    await settledAs(rig, interrupted.dispatchedRunId!, 'completed');
   });
 
   it('auto-routes via direct Anthropic HTTP API using app config credentials, fast router model, and mounted connector names', async () => {
@@ -291,7 +367,7 @@ describe('Group Chat Seam (CRUD, Cascade Delete, Routing & Serial Relay)', () =>
     rig.runner.turns[0]!.complete();
 
     const { runId } = await sendPromise;
-    await settledAs(rig, runId, 'completed');
+    await settledAs(rig, runId!, 'completed');
 
     expect(fetchCalls).toHaveLength(1);
     expect(fetchCalls[0]?.url).toBe('https://anthropic-proxy.local/v1/messages');

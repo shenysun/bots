@@ -6,10 +6,10 @@ import {
 } from '../repositories/attachment-types.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import {
-  createInitialGroupRun,
-  executeGroupRelayRun,
+  launchGroupChatTurn,
   prepareGroupRelay,
 } from './group-relay.js';
+import { PendingMessageCoordinator } from './pending-messages.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
   settleCancelledRun,
@@ -60,6 +60,8 @@ type ChatSendParams = WsMethodMap['chat.send']['params'];
 type ChatSendInput = ChatSendParams & { readonly userId: string };
 type ChatSendResult = WsMethodMap['chat.send']['result'];
 type ChatStopResult = WsMethodMap['chat.stop']['result'];
+type ChatPendingInterruptResult =
+  WsMethodMap['chat.pending.interrupt']['result'];
 type ChatSubscribeParams = WsMethodMap['chat.subscribe']['params'];
 
 /** Run events kept in memory for subscribers that reconnect mid-stream. */
@@ -74,6 +76,7 @@ export class SessionOrchestrator {
   private readonly instanceId: string;
   private readonly runLog = new RunEventLog(RUN_BUFFER_CAPACITY);
   private readonly activeRuns = new Map<string, TrackedRun>();
+  private readonly pending: PendingMessageCoordinator;
   private readonly leases: SessionLeaseManager;
   private readonly sweeper: ChatRunSweeper;
   private readonly runDeps: RunTurnDeps;
@@ -83,12 +86,9 @@ export class SessionOrchestrator {
     this.instanceId = options.instanceId ?? randomUUID();
     this.leases = new SessionLeaseManager(options.leaseTtlMs);
     this.runDeps = {
-      repository: options.repository,
-      sessionStore: options.sessionStore,
-      runner: options.runner,
-      registry: options.registry,
-      model: options.model,
-      leases: this.leases,
+      repository: options.repository, sessionStore: options.sessionStore,
+      runner: options.runner, registry: options.registry,
+      model: options.model, leases: this.leases,
       cloudSandboxManager: options.cloudSandboxManager,
       executionTargetRouter: options.executionTargetRouter,
       approvalCoordinator: options.approvalCoordinator,
@@ -99,10 +99,18 @@ export class SessionOrchestrator {
       attachmentStorage: options.attachmentStorage,
       attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
     };
+    this.pending = new PendingMessageCoordinator({
+      registry: options.registry,
+      logger: options.logger,
+      hasActiveRun: (sessionId) => this.activeRuns.has(sessionId),
+      activeRunOf: (sessionId) => this.activeRuns.get(sessionId),
+      dispatchTurn: (input) => this.startChatTurn(input),
+    });
     this.runSource = {
       repository: options.repository,
       logOf: (sessionId) => this.runLog.get(sessionId),
       activeRunOf: (sessionId) => this.activeRuns.get(sessionId)?.run ?? null,
+      pendingMessageOf: (sessionId) => this.pending.getDto(sessionId),
     };
     this.sweeper = new ChatRunSweeper(
       {
@@ -132,6 +140,10 @@ export class SessionOrchestrator {
 
   hasActiveLease(sessionId: string): boolean {
     return this.leases.has(sessionId);
+  }
+
+  hasPendingMessage(sessionId: string): boolean {
+    return this.pending.has(sessionId);
   }
 
   /**
@@ -164,9 +176,8 @@ export class SessionOrchestrator {
   }
 
   /**
-   * Starts the Session's next turn. A Session runs one turn at a time: a second
-   * turn is refused with `SessionBusyError` instead of being queued, unless it
-   * resends the `clientMessageId` of the running turn, which is idempotent.
+   * Starts the Session's next turn, or stores it in the single-slot pending
+   * buffer if a run is already active on this instance.
    */
   async startChatTurn(input: ChatSendInput): Promise<ChatSendResult> {
     const { sessionId, userId } = input;
@@ -181,38 +192,53 @@ export class SessionOrchestrator {
         input.clientMessageId,
       );
       if (existing) return { runId: existing.id, sessionId, deduplicated: true };
+      const dupPending = this.pending.findDuplicate(
+        sessionId,
+        input.clientMessageId,
+      );
+      if (dupPending) return dupPending;
     }
 
     const { uniqueIds, pendingRecords } = await prepareTurnAttachments(
-      this.deps.repository, userId, input.attachmentIds, this.deps.attachmentMaxPerMessage,
+      this.deps.repository,
+      userId,
+      input.attachmentIds,
+      this.deps.attachmentMaxPerMessage,
     );
+
+    if (this.activeRuns.has(sessionId)) {
+      return this.pending.enqueue({
+        sessionId,
+        userId,
+        content: input.content,
+        attachmentIds: uniqueIds,
+        attachments: pendingRecords.map(toAttachmentDto),
+        mentionBotIds: input.mentionBotIds,
+        mentionAll: input.mentionAll,
+        clientMessageId: input.clientMessageId,
+      });
+    }
 
     if (scope.kind === 'group') {
       return this.startGroupChatTurn(scope, input, uniqueIds, pendingRecords);
     }
 
-    const claimed = await this.claimRun(sessionId, scope.bot.id, userId, input.clientMessageId);
-    if (claimed.deduplicated) return claimed;
+    const claimed = await this.claimRun(
+      sessionId, scope.bot.id, userId, input.clientMessageId,
+    );
+    if (claimed.deduplicated || !claimed.runId) return claimed;
 
     const userMessageId = randomUUID();
     const boundAttachments = await bindTurnAttachments(this.deps.repository, {
-      runId: claimed.runId,
-      userId,
-      scopeType: 'thread',
-      sessionId,
-      messageId: userMessageId,
-      attachmentIds: uniqueIds,
+      runId: claimed.runId, userId, scopeType: 'thread',
+      sessionId, messageId: userMessageId, attachmentIds: uniqueIds,
     });
 
     this.launchRun({
-      runId: claimed.runId,
-      sessionId,
-      userId,
-      botId: scope.bot.id,
-      bot: scope.bot,
+      runId: claimed.runId, sessionId, userId,
+      botId: scope.bot.id, bot: scope.bot,
       systemPrompt: buildBotSystemPrompt(scope.bot),
-      prompt: input.content,
-      userMessageId,
+      prompt: input.content, userMessageId,
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
       sdkSessionId: scope.botRecord.sdkSessionId,
     });
@@ -227,61 +253,30 @@ export class SessionOrchestrator {
   ): Promise<ChatSendResult> {
     const { sessionId, userId } = input;
     const prepared = await prepareGroupRelay({
-      repository: this.deps.repository,
-      group: scope.group,
-      members: scope.members,
+      repository: this.deps.repository, group: scope.group, members: scope.members,
       userContent: input.content,
       ...(pendingAttachments.length > 0
         ? { attachments: pendingAttachments.map(toAttachmentDto) }
         : {}),
-      mentionBotIds: input.mentionBotIds,
-      mentionAll: input.mentionAll,
-      router: this.deps.groupResponderRouter,
-      logger: this.deps.logger,
+      mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
+      router: this.deps.groupResponderRouter, logger: this.deps.logger,
     });
-    if (!prepared) {
-      throw new SessionNotFoundError(sessionId);
-    }
+    if (!prepared) throw new SessionNotFoundError(sessionId);
 
     const claimed = await this.claimRun(
       sessionId, prepared.firstBot.id, userId, input.clientMessageId,
     );
-    if (claimed.deduplicated) {
-      return claimed;
-    }
-    const userMessageId = randomUUID();
-    const boundAttachments = await bindTurnAttachments(this.deps.repository, {
-      runId: claimed.runId,
-      userId,
-      scopeType: 'group',
-      sessionId,
-      messageId: userMessageId,
-      attachmentIds: uniqueAttIds,
-    });
-    const buffer = this.runLog.begin(sessionId, claimed.runId);
-    const run = createInitialGroupRun({
+    if (claimed.deduplicated || !claimed.runId) return claimed;
+    const tracked = await launchGroupChatTurn({
       runId: claimed.runId, sessionId, userId,
-      group: scope.group, members: scope.members, firstBot: prepared.firstBot,
-      history: prepared.history, userContent: input.content,
-      userMessageId, attachments: boundAttachments, buffer,
+      group: scope.group, members: scope.members,
+      firstBot: prepared.firstBot, responders: prepared.responders,
+      history: prepared.history, content: input.content, uniqueAttIds,
+      runDeps: this.runDeps, host: this.groupRelayHost(),
+      onSettled: (sid, rid) => this.pending.scheduleDrain(sid, rid),
     });
-    const done = executeGroupRelayRun({
-      group: scope.group,
-      members: scope.members,
-      responders: prepared.responders,
-      initialHistory: prepared.history,
-      initialRun: run,
-      runDeps: this.runDeps,
-      host: this.groupRelayHost(),
-    }).catch((err: unknown) => {
-      this.deps.logger.error({ err, runId: run.runId }, 'Group chat run crashed');
-    });
-    this.activeRuns.set(sessionId, {
-      run,
-      done,
-      groupBaselineCount: prepared.history.length,
-    });
-    this.publishRunStarted(run);
+    this.activeRuns.set(sessionId, tracked);
+    this.publishRunStarted(tracked.run);
     return claimed;
   }
 
@@ -364,9 +359,22 @@ export class SessionOrchestrator {
     );
   }
 
+  /** Aborts the active run (if any) and immediately dispatches the pending message. */
+  async interruptAndSendPending(input: {
+    userId: string;
+    sessionId: string;
+  }): Promise<ChatPendingInterruptResult> {
+    const scope = await this.resolveScope(input.sessionId, input.userId);
+    if (!scope) {
+      throw new SessionNotFoundError(input.sessionId);
+    }
+    return this.pending.interruptAndSend(input.sessionId);
+  }
+
   /** Drops the Session's lease, stopping a run that is still going first. */
   async releaseLease(sessionId: string): Promise<void> {
     const tracked = this.activeRuns.get(sessionId);
+    this.pending.clearForSession(sessionId, tracked?.run.runId);
     if (tracked) {
       tracked.run.controller.abort();
       await tracked.done;
@@ -380,6 +388,7 @@ export class SessionOrchestrator {
   }
 
   async dispose(): Promise<void> {
+    this.pending.dispose();
     this.sweeper.stop();
     const tracked = [...this.activeRuns.values()];
     for (const { run } of tracked) {
@@ -408,9 +417,11 @@ export class SessionOrchestrator {
       buffer,
       projection: EMPTY_RUN_PROJECTION,
     };
-    const done = this.executeRun(run).catch((err: unknown) => {
-      this.deps.logger.error({ err, runId: run.runId }, 'Chat run crashed');
-    });
+    const done = this.executeRun(run)
+      .catch((err: unknown) => {
+        this.deps.logger.error({ err, runId: run.runId }, 'Chat run crashed');
+      })
+      .finally(() => this.pending.scheduleDrain(run.sessionId, run.runId));
     // Tracked before anything is published, so a stop can reach it at once.
     this.activeRuns.set(run.sessionId, { run, done });
     this.publishRunStarted(run);
@@ -461,13 +472,9 @@ export class SessionOrchestrator {
 
   private settlementHost(): RunSettlementHost {
     return {
-      repository: this.deps.repository,
-      sessionStore: this.deps.sessionStore,
-      registry: this.deps.registry,
-      logger: this.deps.logger,
-      leases: this.leases,
-      runLog: this.runLog,
-      runDeps: this.runDeps,
+      repository: this.deps.repository, sessionStore: this.deps.sessionStore,
+      registry: this.deps.registry, logger: this.deps.logger,
+      leases: this.leases, runLog: this.runLog, runDeps: this.runDeps,
       publishOutcome: (run, status, envelope) =>
         this.publishOutcome(run, status, envelope),
       finish: (run, status, failure) => this.finish(run, status, failure),

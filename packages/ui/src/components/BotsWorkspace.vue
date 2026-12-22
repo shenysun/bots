@@ -143,6 +143,23 @@ async function handleStopRun(sessionId: string): Promise<void> {
   }
 }
 
+async function handleInterruptAndSend(sessionId: string): Promise<void> {
+  clearSessionActionError(sessionId);
+  try {
+    await props.client.interruptAndSendPending(sessionId);
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : '打断并发送失败，请重试';
+    setSessionActionError(sessionId, {
+      message,
+      retryLabel: '重试发送',
+      retry: () => handleInterruptAndSend(sessionId),
+    });
+  }
+}
+
 async function handleRetryActionError(sessionId: string): Promise<void> {
   const current = actionErrorBySessionId.value[sessionId];
   if (!current) return;
@@ -445,6 +462,7 @@ async function handleDeleteMemory(payload: {
     @select-session="(id) => void props.client.selectSession(id)"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"
+    @interrupt-and-send="handleInterruptAndSend"
     @resolve-approval="handleResolveApproval"
     @retry-action-error="handleRetryActionError"
     @dismiss-action-error="clearSessionActionError"

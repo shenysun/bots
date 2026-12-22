@@ -35,6 +35,8 @@ import {
 } from './run-state.js';
 import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
+import type { TrackedRun } from './session-orchestrator-types.js';
+import { bindTurnAttachments } from './turn-attachments.js';
 import type { InferenceStreamEvent } from './types.js';
 
 export interface GroupRelayHost extends RunSettlementHost {
@@ -237,6 +239,7 @@ export async function executeGroupRelayRun(
           await appendGroupMessage(host.repository, group.id, partialMessage);
         }
         await host.leases.drop(currentRun.sessionId);
+        await host.finish(result.run, 'cancelled');
         host.publishOutcome(result.run, 'cancelled', {
           event: 'chat.run.cancelled',
           payload: {
@@ -245,7 +248,6 @@ export async function executeGroupRelayRun(
             message: partialMessage,
           },
         });
-        await host.finish(result.run, 'cancelled');
         return;
       }
 
@@ -300,6 +302,7 @@ export async function executeGroupRelayRun(
       }
 
       await host.sessionStore.settle();
+      await host.finish(result.run, 'completed');
       host.publishOutcome(result.run, 'completed', {
         event: 'chat.run.completed',
         payload: {
@@ -308,10 +311,63 @@ export async function executeGroupRelayRun(
           message: completedMessage,
         },
       });
-      await host.finish(result.run, 'completed');
       return;
     }
   } catch (err) {
     await settleFailedRun(host, currentRun, err, new Set());
   }
+}
+
+export async function launchGroupChatTurn(input: {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly userId: string;
+  readonly group: GroupDto;
+  readonly members: readonly BotDto[];
+  readonly firstBot: BotDto;
+  readonly responders: readonly BotDto[];
+  readonly history: readonly ChatMessageDto[];
+  readonly content: string;
+  readonly uniqueAttIds: readonly string[];
+  readonly runDeps: RunTurnDeps;
+  readonly host: GroupRelayHost;
+  readonly onSettled: (sessionId: string, runId: string) => void;
+}): Promise<TrackedRun> {
+  const userMessageId = randomUUID();
+  const boundAttachments = await bindTurnAttachments(input.host.repository, {
+    runId: input.runId,
+    userId: input.userId,
+    scopeType: 'group',
+    sessionId: input.sessionId,
+    messageId: userMessageId,
+    attachmentIds: input.uniqueAttIds,
+  });
+  const buffer = input.host.runLog.begin(input.sessionId, input.runId);
+  const run = createInitialGroupRun({
+    runId: input.runId,
+    sessionId: input.sessionId,
+    userId: input.userId,
+    group: input.group,
+    members: input.members,
+    firstBot: input.firstBot,
+    history: input.history,
+    userContent: input.content,
+    userMessageId,
+    attachments: boundAttachments,
+    buffer,
+  });
+  const done = executeGroupRelayRun({
+    group: input.group,
+    members: input.members,
+    responders: input.responders,
+    initialHistory: input.history,
+    initialRun: run,
+    runDeps: input.runDeps,
+    host: input.host,
+  })
+    .catch((err: unknown) => {
+      input.host.logger.error({ err, runId: run.runId }, 'Group chat run crashed');
+    })
+    .finally(() => input.onSettled(input.sessionId, run.runId));
+  return { run, done, groupBaselineCount: input.history.length };
 }

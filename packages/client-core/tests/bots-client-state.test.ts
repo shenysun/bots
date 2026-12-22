@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import type { BotDto, DesktopHostDto, ExecutionTargetStatus } from '@bots/protocol';
+import type {
+  BotDto,
+  DesktopHostDto,
+  ExecutionTargetStatus,
+  PendingChatMessage,
+} from '@bots/protocol';
 import {
   INITIAL_CLIENT_STATE,
   applyClientStatePatch,
+  createUnauthenticatedStatePatch,
+  reduceBotDeleted,
   reduceConnectionReadyExecution,
+  reduceGroupDeleted,
   resolveClientExecutionTargetStatus,
   type ClientState,
 } from '../src/bots-client-state.js';
+import { pendingUpdated } from '../src/run-events.js';
 
 function makeBot(overrides: Partial<BotDto> = {}): BotDto {
   const ts = '2026-01-01T00:00:00.000Z';
@@ -105,5 +114,80 @@ describe('bots-client-state target status resolution', () => {
     expect(patch).not.toBeNull();
     const next = applyClientStatePatch(staleState, patch!, false);
     expect(next.executionTargetStatus).toEqual(cloudReady);
+  });
+});
+
+describe('bots-client-state single-slot pending message transitions', () => {
+  const pending1: PendingChatMessage = {
+    id: 'pending-1',
+    sessionId: 'bot-1',
+    content: 'First queued message',
+    createdAt: '2026-01-01T00:00:01.000Z',
+  };
+  const pending2: PendingChatMessage = {
+    id: 'pending-2',
+    sessionId: 'bot-1',
+    content: 'Replacement queued message',
+    createdAt: '2026-01-01T00:00:02.000Z',
+  };
+
+  it('sets, replaces, and clears pendingMessageBySessionId immutably via pendingUpdated', () => {
+    const initial = INITIAL_CLIENT_STATE;
+    const afterSet = applyClientStatePatch(
+      initial,
+      pendingUpdated(initial, { sessionId: 'bot-1', pendingMessage: pending1 }),
+      false,
+    );
+    expect(afterSet.pendingMessageBySessionId['bot-1']).toEqual(pending1);
+    expect(initial.pendingMessageBySessionId['bot-1']).toBeUndefined();
+
+    const afterReplace = applyClientStatePatch(
+      afterSet,
+      pendingUpdated(afterSet, { sessionId: 'bot-1', pendingMessage: pending2 }),
+      false,
+    );
+    expect(afterReplace.pendingMessageBySessionId['bot-1']).toEqual(pending2);
+    expect(afterSet.pendingMessageBySessionId['bot-1']).toEqual(pending1);
+
+    const afterClear = applyClientStatePatch(
+      afterReplace,
+      pendingUpdated(afterReplace, { sessionId: 'bot-1', pendingMessage: null }),
+      false,
+    );
+    expect(afterClear.pendingMessageBySessionId['bot-1']).toBeUndefined();
+    expect('bot-1' in afterClear.pendingMessageBySessionId).toBe(false);
+  });
+
+  it('clears pendingMessageBySessionId on bot delete, group delete, and unauthenticated reset', () => {
+    const state: ClientState = {
+      ...INITIAL_CLIENT_STATE,
+      bots: [makeBot({ id: 'bot-1' })],
+      groups: [
+        {
+          id: 'group-1',
+          userId: 'user-1',
+          name: 'Team',
+          description: '',
+          memberBotIds: ['bot-1'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      pendingMessageBySessionId: {
+        'bot-1': pending1,
+        'group-1': { ...pending2, sessionId: 'group-1' },
+      },
+    };
+
+    const botDeleted = reduceBotDeleted(state, 'bot-1');
+    expect(botDeleted.patch.pendingMessageBySessionId?.['bot-1']).toBeUndefined();
+    expect(botDeleted.patch.pendingMessageBySessionId?.['group-1']).toBeDefined();
+
+    const groupDeleted = reduceGroupDeleted(state, 'group-1');
+    expect(groupDeleted.patch.pendingMessageBySessionId?.['group-1']).toBeUndefined();
+    expect(groupDeleted.patch.pendingMessageBySessionId?.['bot-1']).toBeDefined();
+
+    const unauth = createUnauthenticatedStatePatch();
+    expect(unauth.pendingMessageBySessionId).toEqual({});
   });
 });

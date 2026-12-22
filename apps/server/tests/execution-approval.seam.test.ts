@@ -626,6 +626,51 @@ sessionId: threadId,
     expect(turns[0]).toBe('post-approval-ok');
   });
 
+  it('preserves an awaiting Execution Approval when queueing a pending message, and cancels it only on explicit interrupt-and-send', async () => {
+    const resolvedEvents: Array<{ approvalId: string; outcome: string }> = [];
+    const { baseUrl, turns } = await bootServer(async (input) => {
+      if (input.userMessage.startsWith('run-shell')) {
+        const res = await input.computerTools.invoke('shell', {
+          command: `echo ${input.userMessage}`,
+        });
+        return res?.ok ? `ok:${input.userMessage}` : `err:${res?.code}`;
+      }
+      return `plain:${input.userMessage}`;
+    }, 5_000);
+    const { client, getToken } = await registerClient(baseUrl, 'pending-approval@bots.local');
+    client.ws.onEvent('chat.tool.approval.resolved', (payload) => {
+      resolvedEvents.push({ approvalId: payload.approvalId, outcome: payload.outcome });
+    });
+    const threadId = client.getState().selectedSessionId!;
+    await connectDesktopHost(baseUrl, client, getToken(), async () => ({
+      stdout: 'ok\n', stderr: '', exitCode: 0, stdoutTruncated: false, stderrTruncated: false, cwd: '/Users/test/repo',
+    }));
+
+    await client.sendMessage(threadId, 'run-shell-1');
+    await waitFor(() => findPendingApproval(client, threadId) !== null);
+    const firstApproval = findPendingApproval(client, threadId)!;
+    const queued1 = await client.ws.call('chat.send', { sessionId: threadId, content: 'follow-up-after-approval' });
+    expect(queued1).toMatchObject({ runId: null, queued: true });
+    expect(resolvedEvents).toHaveLength(0);
+    expect(findPendingApproval(client, threadId)?.approval.approvalId).toBe(firstApproval.approval.approvalId);
+    await client.resolveExecutionApproval({
+      sessionId: threadId, runId: firstApproval.runId, approvalId: firstApproval.approval.approvalId, decision: 'allow_once',
+    });
+    await waitFor(() => turns.length === 2);
+    expect(turns).toEqual(['ok:run-shell-1', 'plain:follow-up-after-approval']);
+
+    await client.sendMessage(threadId, 'run-shell-2');
+    await waitFor(() => findPendingApproval(client, threadId) !== null);
+    const secondApproval = findPendingApproval(client, threadId)!;
+    await client.ws.call('chat.send', { sessionId: threadId, content: 'interrupt-now' });
+    expect(findPendingApproval(client, threadId)?.approval.approvalId).toBe(secondApproval.approval.approvalId);
+    const interrupted = await client.ws.call('chat.pending.interrupt', { sessionId: threadId });
+    expect(interrupted.interruptedRunId).toBe(secondApproval.runId);
+    expect(interrupted.dispatchedRunId).toBeTruthy();
+    await waitFor(() => turns.includes('plain:interrupt-now'));
+    expect(resolvedEvents).toContainEqual({ approvalId: secondApproval.approval.approvalId, outcome: 'cancelled' });
+  });
+
   it('retains allow_for_session exemptions across transient Machine Bridge disconnect/reconnect and clears on machines.remove', async () => {
     const { baseUrl, turns } = await bootServer(async (input) => {
       const res = await input.computerTools.invoke('shell', {
@@ -633,103 +678,45 @@ sessionId: threadId,
       });
       return res?.ok ? `ok:${input.userMessage}` : `err:${res?.code}`;
     }, 5_000);
-
-    const { client, getToken } = await registerClient(
-      baseUrl,
-      'reconnect-exempt@bots.local',
-    );
+    const { client, getToken } = await registerClient(baseUrl, 'reconnect-exempt@bots.local');
     const token = getToken();
     const threadId = client.getState().selectedSessionId!;
     const toolHandler: MachineToolCallHandler = async () => ({
-      stdout: 'ok\n',
-      stderr: '',
-      exitCode: 0,
-      stdoutTruncated: false,
-      stderrTruncated: false,
-      cwd: '/Users/test/repo',
+      stdout: 'ok\n', stderr: '', exitCode: 0, stdoutTruncated: false, stderrTruncated: false, cwd: '/Users/test/repo',
     });
+    const firstConn = await connectDesktopHost(baseUrl, client, token, toolHandler);
 
-    const firstConn = await connectDesktopHost(
-      baseUrl,
-      client,
-      token,
-      toolHandler,
-    );
-
-    // 1. Grant allow_for_session on shell
     await client.sendMessage(threadId, 'before-disconnect');
-    await waitFor(
-      () => findPendingApproval(client, threadId) !== null,
-      'pending before-disconnect',
-    );
+    await waitFor(() => findPendingApproval(client, threadId) !== null, 'pending before-disconnect');
     const pending1 = findPendingApproval(client, threadId)!;
     await client.resolveExecutionApproval({
-      sessionId: threadId,
-      runId: pending1.runId,
-      approvalId: pending1.approval.approvalId,
-      decision: 'allow_for_session',
+      sessionId: threadId, runId: pending1.runId, approvalId: pending1.approval.approvalId, decision: 'allow_for_session',
     });
     await waitFor(() => turns.length === 1);
     expect(turns[0]).toBe('ok:before-disconnect');
 
-    // 2. Simulate transient Machine Bridge disconnect & reconnect with same machineId
     firstConn.bridge.dispose();
     await waitFor(
-      () =>
-        client
-          .getState()
-          .machines.some(
-            (m) => m.machineId === firstConn.machineId && !m.online,
-          ),
+      () => client.getState().machines.some((m) => m.machineId === firstConn.machineId && !m.online),
       'machine offline after disconnect',
     );
-
-    const secondConn = await connectDesktopHost(
-      baseUrl,
-      client,
-      token,
-      toolHandler,
-      undefined,
-      firstConn.machineId,
-    );
-
-    // 3. Shell tool executes without re-prompting after reconnect
+    const secondConn = await connectDesktopHost(baseUrl, client, token, toolHandler, undefined, firstConn.machineId);
     await client.sendMessage(threadId, 'after-reconnect');
     await waitFor(() => turns.length === 2);
     expect(turns[1]).toBe('ok:after-reconnect');
 
-    // 4. Removing the Desktop Host clears the exemption
     secondConn.bridge.dispose();
     await waitFor(
-      () =>
-        client
-          .getState()
-          .machines.some(
-            (m) => m.machineId === firstConn.machineId && !m.online,
-          ),
+      () => client.getState().machines.some((m) => m.machineId === firstConn.machineId && !m.online),
       'machine offline before remove',
     );
     await client.removeMachine(firstConn.machineId);
-
-    await connectDesktopHost(
-      baseUrl,
-      client,
-      token,
-      toolHandler,
-      undefined,
-      firstConn.machineId,
-    );
+    await connectDesktopHost(baseUrl, client, token, toolHandler, undefined, firstConn.machineId);
     await client.sendMessage(threadId, 'after-remove');
-    await waitFor(
-      () => findPendingApproval(client, threadId) !== null,
-      'prompts again after machine removal',
-    );
+    await waitFor(() => findPendingApproval(client, threadId) !== null, 'prompts again after machine removal');
     const pendingAfterRemove = findPendingApproval(client, threadId)!;
     await client.resolveExecutionApproval({
-      sessionId: threadId,
-      runId: pendingAfterRemove.runId,
-      approvalId: pendingAfterRemove.approval.approvalId,
-      decision: 'allow_once',
+      sessionId: threadId, runId: pendingAfterRemove.runId, approvalId: pendingAfterRemove.approval.approvalId, decision: 'allow_once',
     });
     await waitFor(() => turns.length === 3);
     expect(turns[2]).toBe('ok:after-remove');
