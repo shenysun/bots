@@ -88,6 +88,7 @@ export const ListConnectorsShape = {};
 export const SetBotConnectorsShape = {
   botId: z.string().trim().min(1).optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50),
+  continueAfterApply: z.boolean().optional(),
 };
 
 export const SetupConnectorShape = {
@@ -102,6 +103,7 @@ export const SetupConnectorShape = {
   requiresAuth: z.boolean().optional(),
   botId: z.string().trim().min(1).optional(),
   reason: z.string().trim().max(300).optional(),
+  continueAfterApply: z.boolean().optional(),
 };
 
 const SetBotConnectorsSchema = z.object(SetBotConnectorsShape);
@@ -161,6 +163,9 @@ export async function handleSetBotConnectors(
     };
   }
   await ctx.onBotMutated?.(updated.id);
+  if (parsed.data.continueAfterApply) {
+    ctx.onContinuationRequested?.();
+  }
   const bots = await ctx.repository.listBotsByUserId(ctx.userId);
   ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
   return {
@@ -263,6 +268,9 @@ export async function handleSetupConnector(
     const existing = existingList.find((c) => c.slug === slug);
     if (existing) {
       await mountConnectorOnBot(targetBotId, existing.id, ctx);
+      if (parsed.data.continueAfterApply) {
+        ctx.onContinuationRequested?.();
+      }
       return {
         ok: true,
         code: 'CONNECTOR_MOUNTED',
@@ -302,6 +310,9 @@ export async function handleSetupConnector(
       connectors,
     });
     await mountConnectorOnBot(targetBotId, created.id, ctx);
+    if (parsed.data.continueAfterApply) {
+      ctx.onContinuationRequested?.();
+    }
     return {
       ok: true,
       code: 'CONNECTOR_CREATED_AND_MOUNTED',
@@ -312,9 +323,15 @@ export async function handleSetupConnector(
 
   // 3. Requires credentials (or custom URL input): open prefilled secure dialog in UI.
   const requestId = randomUUID();
+  const originSessionId = ctx.sessionId ?? targetBotId;
+  ctx.onConnectorSetupPrompted?.({
+    sessionId: originSessionId,
+    botId: targetBotId,
+  });
   ctx.registry.broadcastToUser(ctx.userId, 'connectors.setup.requested', {
     requestId,
     botId: targetBotId,
+    sessionId: originSessionId,
     ...(preset ? { templateId: preset.id } : {}),
     ...(name ? { name } : {}),
     ...(slug ? { slug } : {}),

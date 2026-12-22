@@ -30,12 +30,14 @@ import {
   DuplicateConnectorSlugError,
   type BotsRepository,
 } from '../repositories/types.js';
+import type { SessionOrchestrator } from '../orchestrator/session-orchestrator.js';
 import { type ActiveConnection, type WsConnectionRegistry } from './connection.js';
 
 export interface ConnectorHandlerContext {
   readonly conn: ActiveConnection;
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
+  readonly orchestrator?: SessionOrchestrator;
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
   readonly allowInsecureLocalhost?: boolean;
@@ -140,6 +142,7 @@ export async function handleConnectorsCreate(
           nextIds,
         );
         if (updatedBot) {
+          await ctx.orchestrator?.releaseLeasesForBot(updatedBot.id);
           const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
           ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', {
             bots,
@@ -149,6 +152,17 @@ export async function handleConnectorsCreate(
     }
     await broadcastConnectorsUpdated(ctx);
     ctx.reply.ok({ connector });
+    if (
+      params.mountBotId &&
+      (connector.authType !== 'oauth2' || connector.oauthStatus === 'connected')
+    ) {
+      void ctx.orchestrator?.triggerConnectorSetupContinuation({
+        userId: ctx.conn.userId,
+        sessionId: params.sessionId ?? params.mountBotId,
+        botId: params.mountBotId,
+        connectorName: connector.name,
+      });
+    }
   } catch (err) {
     if (err instanceof DuplicateConnectorSlugError) {
       ctx.reply.error('CONFLICT', err.message);
@@ -428,10 +442,19 @@ export async function handleConnectorsOAuthStart(
   }
 
   try {
+    const originSessionId = params.sessionId ?? params.mountBotId;
+    const userMessageSeq = originSessionId
+      ? ctx.orchestrator?.resolveSetupUserMessageSeq(
+          ctx.conn.userId,
+          originSessionId,
+        )
+      : undefined;
     const result = await ctx.connectorOAuthService.startAuthorizationFlow({
       userId: ctx.conn.userId,
       connector: record,
       mountBotId: params.mountBotId,
+      sessionId: originSessionId,
+      userMessageSeq,
       clientOrigin: params.clientOrigin,
       scope: params.scope,
       clientId: params.clientId,

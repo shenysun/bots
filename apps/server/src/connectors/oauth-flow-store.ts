@@ -19,6 +19,8 @@ export interface PendingOAuthFlow {
   readonly clientInformation: OAuthClientInformationMixed;
   readonly resourceUrl?: string;
   readonly mountBotId?: string;
+  readonly sessionId?: string;
+  readonly userMessageSeq?: number;
   readonly expiresAt: number;
 }
 

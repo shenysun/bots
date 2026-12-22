@@ -64,11 +64,17 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
+  readonly onConnectorSetupPrompted?: (info: {
+    userId: string;
+    sessionId: string;
+    botId: string;
+  }) => void;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
   readonly run: Run;
   readonly mutatedBotIds: ReadonlySet<string>;
+  readonly continuationRequested?: boolean;
 };
 
 /**
@@ -190,6 +196,7 @@ export async function streamRunTurn(
   sinks: RunTurnSinks,
 ): Promise<TurnResult> {
   const mutatedBotIds = new Set<string>();
+  const continuationState = { requested: false };
   let latestRun: OpenedRun | null = null;
   const liveSink: LiveApprovalSink = {
     getToolCalls: () => latestRun?.projection.toolCalls ?? [],
@@ -221,6 +228,7 @@ export async function streamRunTurn(
         return latestRun;
       },
       mutatedBotIds,
+      continuationState,
       () => latestRun ?? opened,
     );
   } catch (error) {
@@ -371,11 +379,13 @@ function buildTurnRunnerInput(
   run: OpenedRun,
   deps: RunTurnDeps,
   mutatedBotIds: Set<string>,
+  continuationState: { requested: boolean },
   multimodal?: MultimodalUserContent,
 ) {
   const selfConfigCtx = {
     userId: run.userId,
     currentBotId: run.bot.id,
+    sessionId: run.sessionId,
     repository: deps.repository,
     registry: deps.registry,
     memoryProvider: deps.memoryProvider,
@@ -388,6 +398,12 @@ function buildTurnRunnerInput(
       if (deletedGroupId !== run.sessionId) {
         await deps.leases.drop(deletedGroupId);
       }
+    },
+    onContinuationRequested: () => {
+      continuationState.requested = true;
+    },
+    onConnectorSetupPrompted: (info: { sessionId: string; botId: string }) => {
+      deps.onConnectorSetupPrompted?.({ userId: run.userId, ...info });
     },
   };
   const executionEnabled = Boolean(run.resolvedExecutionTarget);
@@ -453,43 +469,28 @@ async function resolveExternalMcpSetup(
     resolveToolReadOnlyHint: createConnectorToolHintResolver(runtime.servers),
     onRequested: (notice) => {
       const toolCallId = findMatchingToolCallId(
-        sink.getToolCalls(),
-        notice.toolName,
-        notice.approvalId,
+        sink.getToolCalls(), notice.toolName, notice.approvalId,
       );
       toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
       sink.emit({
-        type: 'tool_approval_requested',
-        toolCallId,
-        approvalId: notice.approvalId,
-        category: notice.category,
-        machineId: notice.machineId,
-        machineLabel: notice.machineLabel,
-        toolName: notice.toolName,
-        summary: notice.summary,
-        input: notice.input,
-        expiresAt: notice.expiresAt,
+        type: 'tool_approval_requested', toolCallId,
+        approvalId: notice.approvalId, category: notice.category,
+        machineId: notice.machineId, machineLabel: notice.machineLabel,
+        toolName: notice.toolName, summary: notice.summary,
+        input: notice.input, expiresAt: notice.expiresAt,
       });
       deps.machineRegistry?.broadcastToUser(run.userId, {
-        type: 'machine.approval.requested',
-        approvalId: notice.approvalId,
-        sessionId: run.sessionId,
-        runId: run.runId,
-        toolName: notice.toolName,
-        category: notice.category,
-        summary: notice.summary,
-        expiresAt: notice.expiresAt,
+        type: 'machine.approval.requested', approvalId: notice.approvalId,
+        sessionId: run.sessionId, runId: run.runId, toolName: notice.toolName,
+        category: notice.category, summary: notice.summary, expiresAt: notice.expiresAt,
       });
     },
     onResolved: (notice) => {
-      const toolCallId =
-        toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
+      const toolCallId = toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
       toolCallIdByApprovalId.delete(notice.approvalId);
       sink.emit({
-        type: 'tool_approval_resolved',
-        toolCallId,
-        approvalId: notice.approvalId,
-        outcome: notice.outcome,
+        type: 'tool_approval_resolved', toolCallId,
+        approvalId: notice.approvalId, outcome: notice.outcome,
       });
     },
   });
@@ -506,6 +507,7 @@ async function pumpTurn(
   onEvent: RunTurnSinks['onEvent'],
   onSessionBound: (sdkSessionId: string) => OpenedRun,
   mutatedBotIds: Set<string>,
+  continuationState: { requested: boolean },
   getLatestRun: () => OpenedRun,
 ): Promise<TurnResult> {
   let run = initial;
@@ -524,7 +526,7 @@ async function pumpTurn(
         : Promise.resolve(undefined),
     ]);
     const stream = deps.runner.runTurn({
-      ...buildTurnRunnerInput(run, deps, mutatedBotIds, multimodal),
+      ...buildTurnRunnerInput(run, deps, mutatedBotIds, continuationState, multimodal),
       ...externalMcp,
     });
     for await (const event of stream) {
@@ -563,6 +565,7 @@ async function pumpTurn(
     run,
     message: finalMessage,
     mutatedBotIds,
+    continuationRequested: continuationState.requested,
   };
 }
 

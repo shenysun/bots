@@ -238,13 +238,20 @@ export const runStarted: RunReducer<'chat.run.started'> = (
     toolCalls: [],
     subagents: [],
   };
+  const hasPromptMessage =
+    run.prompt.content.trim().length > 0 ||
+    (run.prompt.attachments?.length ?? 0) > 0;
   return {
     state: {
-      messagesBySessionId: withEntry(
-        state.messagesBySessionId,
-        sessionId,
-        appendOnce(messagesOf(state, sessionId), run.prompt),
-      ),
+      ...(hasPromptMessage
+        ? {
+            messagesBySessionId: withEntry(
+              state.messagesBySessionId,
+              sessionId,
+              appendOnce(messagesOf(state, sessionId), run.prompt),
+            ),
+          }
+        : {}),
       activeRunBySessionId: withEntry(
         state.activeRunBySessionId,
         sessionId,

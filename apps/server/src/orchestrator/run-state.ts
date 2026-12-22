@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   BotDto,
   ChatMessageDto,
@@ -5,7 +6,10 @@ import type {
   ToolCallProjection,
 } from '@bots/protocol';
 import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
-import type { AttachmentRecord } from '../repositories/attachment-types.js';
+import {
+  toAttachmentDto,
+  type AttachmentRecord,
+} from '../repositories/attachment-types.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import type { InferenceStreamEvent } from './types.js';
 
@@ -26,6 +30,8 @@ export interface ActiveRun {
   readonly persistBotSdkSession?: boolean;
   /** The turn's prompt, as sent to the model. */
   readonly prompt: string;
+  /** Number of consecutive auto-continuation hops (0 = user turn, max 1). */
+  readonly continuationDepth?: number;
   /** Bound attachments for this turn, if any. */
   readonly attachments?: readonly AttachmentRecord[];
   readonly userMessage: ChatMessageDto;
@@ -69,6 +75,33 @@ export const EMPTY_RUN_PROJECTION: RunProjection = {
   toolCalls: [],
   subagents: [],
 };
+
+export function createActiveRun(
+  seed: Omit<
+    ActiveRun,
+    'userMessage' | 'controller' | 'buffer' | 'projection'
+  > & { readonly userMessageId?: string },
+  buffer: RunBuffer,
+): ActiveRun {
+  const { userMessageId, ...rest } = seed;
+  const isContinuation = (seed.continuationDepth ?? 0) > 0;
+  const attachmentDtos = seed.attachments?.map(toAttachmentDto);
+  return {
+    ...rest,
+    userMessage: {
+      id: userMessageId ?? randomUUID(),
+      role: 'user',
+      content: isContinuation ? '' : seed.prompt,
+      ...(attachmentDtos && attachmentDtos.length > 0
+        ? { attachments: attachmentDtos }
+        : {}),
+      createdAt: new Date().toISOString(),
+    },
+    controller: new AbortController(),
+    buffer,
+    projection: EMPTY_RUN_PROJECTION,
+  };
+}
 
 function upsertSubagent(
   subagents: readonly SubagentTaskProjection[],

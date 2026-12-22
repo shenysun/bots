@@ -112,6 +112,7 @@ export interface CreateInitialGroupRunInput {
   readonly history: readonly ChatMessageDto[];
   readonly userContent: string;
   readonly userMessageId?: string;
+  readonly continuationDepth?: number;
   readonly attachments?: readonly AttachmentRecord[];
   readonly buffer: RunBuffer;
 }
@@ -119,11 +120,12 @@ export interface CreateInitialGroupRunInput {
 export function createInitialGroupRun(
   input: CreateInitialGroupRunInput,
 ): ActiveRun {
+  const isContinuation = (input.continuationDepth ?? 0) > 0;
   const attachmentDtos = input.attachments?.map(toAttachmentDto);
   const userMessage: ChatMessageDto = {
     id: input.userMessageId ?? randomUUID(),
     role: 'user',
-    content: input.userContent,
+    content: isContinuation ? '' : input.userContent,
     ...(attachmentDtos && attachmentDtos.length > 0
       ? { attachments: attachmentDtos }
       : {}),
@@ -147,6 +149,9 @@ export function createInitialGroupRun(
       history: input.history,
       userContent: input.userContent,
     }),
+    ...(input.continuationDepth !== undefined
+      ? { continuationDepth: input.continuationDepth }
+      : {}),
     ...(input.attachments && input.attachments.length > 0
       ? { attachments: input.attachments }
       : {}),
@@ -189,18 +194,24 @@ function buildStepRun(
  */
 export async function executeGroupRelayRun(
   input: GroupRelayInput,
-): Promise<void> {
+): Promise<{ readonly continuationBotId?: string }> {
   const { group, members, responders, runDeps, host } = input;
   const history: ChatMessageDto[] = [...input.initialHistory];
   let currentRun = input.initialRun;
+  let continuationBotId: string | undefined;
 
   try {
-    await appendGroupMessage(
-      host.repository,
-      group.id,
-      currentRun.userMessage,
-    );
-    history.push(currentRun.userMessage);
+    if (
+      currentRun.userMessage.content.length > 0 ||
+      (currentRun.userMessage.attachments?.length ?? 0) > 0
+    ) {
+      await appendGroupMessage(
+        host.repository,
+        group.id,
+        currentRun.userMessage,
+      );
+      history.push(currentRun.userMessage);
+    }
 
     for (let i = 0; i < responders.length; i += 1) {
       const bot = responders[i]!;
@@ -248,7 +259,7 @@ export async function executeGroupRelayRun(
             message: partialMessage,
           },
         });
-        return;
+        return {};
       }
 
       if (result.kind === 'failed') {
@@ -258,7 +269,11 @@ export async function executeGroupRelayRun(
           result.error,
           result.mutatedBotIds,
         );
-        return;
+        return {};
+      }
+
+      if (result.continuationRequested) {
+        continuationBotId = bot.id;
       }
 
       const completedMessage: ChatMessageDto = {
@@ -311,10 +326,12 @@ export async function executeGroupRelayRun(
           message: completedMessage,
         },
       });
-      return;
+      return { continuationBotId };
     }
+    return { continuationBotId };
   } catch (err) {
     await settleFailedRun(host, currentRun, err, new Set());
+    return {};
   }
 }
 
@@ -329,9 +346,14 @@ export async function launchGroupChatTurn(input: {
   readonly history: readonly ChatMessageDto[];
   readonly content: string;
   readonly uniqueAttIds: readonly string[];
+  readonly continuationDepth?: number;
   readonly runDeps: RunTurnDeps;
   readonly host: GroupRelayHost;
-  readonly onSettled: (sessionId: string, runId: string) => void;
+  readonly onSettled: (
+    sessionId: string,
+    runId: string,
+    continuation?: { readonly depth: number; readonly botId: string },
+  ) => void;
 }): Promise<TrackedRun> {
   const userMessageId = randomUUID();
   const boundAttachments = await bindTurnAttachments(input.host.repository, {
@@ -353,9 +375,11 @@ export async function launchGroupChatTurn(input: {
     history: input.history,
     userContent: input.content,
     userMessageId,
+    continuationDepth: input.continuationDepth,
     attachments: boundAttachments,
     buffer,
   });
+  let continuationBotId: string | undefined;
   const done = executeGroupRelayRun({
     group: input.group,
     members: input.members,
@@ -365,9 +389,20 @@ export async function launchGroupChatTurn(input: {
     runDeps: input.runDeps,
     host: input.host,
   })
+    .then((outcome) => {
+      continuationBotId = outcome.continuationBotId;
+    })
     .catch((err: unknown) => {
       input.host.logger.error({ err, runId: run.runId }, 'Group chat run crashed');
     })
-    .finally(() => input.onSettled(input.sessionId, run.runId));
+    .finally(() =>
+      input.onSettled(
+        input.sessionId,
+        run.runId,
+        continuationBotId
+          ? { depth: run.continuationDepth ?? 0, botId: continuationBotId }
+          : undefined,
+      ),
+    );
   return { run, done, groupBaselineCount: input.history.length };
 }

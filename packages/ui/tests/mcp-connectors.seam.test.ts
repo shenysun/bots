@@ -408,4 +408,84 @@ describe('MCP Connectors UI Seam', () => {
     expect(revokeOAuth).toHaveBeenCalledWith('conn-notion');
     openSpy.mockRestore();
   });
+
+  it('auto-dismisses settled setup banner after a short timeout or when user sends a new message, and forwards sessionId', async () => {
+    vi.useFakeTimers();
+    try {
+      const onSave = vi.fn(async () => true);
+      const wrapper = mount(ConnectorSetupCard, {
+        props: {
+          setup: {
+            requestId: 'req-auto-dismiss-1',
+            botId: 'bot-prime',
+            sessionId: 'group-ops',
+            templateId: 'github',
+            name: 'GitHub',
+            slug: 'github',
+            transport: 'http',
+            url: 'https://api.githubcopilot.com/mcp/',
+            requiresAuth: true,
+          },
+          dismissSignal: 0,
+          onSave,
+        },
+      });
+
+      // Sending a message before settling must NOT dismiss the active setup form
+      await wrapper.setProps({ dismissSignal: 1 });
+      expect(wrapper.emitted('dismiss')).toBeUndefined();
+
+      // Save token -> morphs to settled pill and forwards sessionId
+      await wrapper
+        .find('[data-testid="connector-inline-token-input"]')
+        .setValue('ghp_abc');
+      await wrapper
+        .find('[data-testid="connector-setup-form"]')
+        .trigger('submit');
+      await flushPromises();
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mountBotId: 'bot-prime',
+          sessionId: 'group-ops',
+        }),
+      );
+      expect(
+        wrapper.find('[data-testid="connector-setup-settled"]').exists(),
+      ).toBe(true);
+
+      // Auto-dismisses after short timeout without manual click
+      vi.advanceTimersByTime(4500);
+      expect(wrapper.emitted('dismiss')).toHaveLength(1);
+
+      // New setup request resets settled state; sending a new message while settled dismisses immediately
+      await wrapper.setProps({
+        setup: {
+          requestId: 'req-auto-dismiss-2',
+          botId: 'bot-prime',
+          templateId: 'github',
+          name: 'GitHub',
+          slug: 'github',
+          transport: 'http',
+          url: 'https://api.githubcopilot.com/mcp/',
+          requiresAuth: true,
+        },
+        dismissSignal: 1,
+      });
+      await wrapper
+        .find('[data-testid="connector-inline-token-input"]')
+        .setValue('ghp_xyz');
+      await wrapper
+        .find('[data-testid="connector-setup-form"]')
+        .trigger('submit');
+      await flushPromises();
+      expect(
+        wrapper.find('[data-testid="connector-setup-settled"]').exists(),
+      ).toBe(true);
+
+      await wrapper.setProps({ dismissSignal: 2 });
+      expect(wrapper.emitted('dismiss')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
