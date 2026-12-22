@@ -61,12 +61,17 @@ export interface DesktopNotificationAdapter {
   }): void;
 }
 
+export interface BrowserControllerLike {
+  close(): Promise<void>;
+}
+
 export interface DesktopLifecycleControllerOptions {
   readonly app: DesktopAppAdapter;
   readonly onReadySetup?: () => void | Promise<void>;
   readonly createMainWindow: () => Promise<DesktopWindowAdapter>;
   readonly createTray: () => DesktopTrayAdapter;
   readonly machineBridge?: MachineBridgeControllerLike;
+  readonly browserController?: BrowserControllerLike;
   readonly notification?: DesktopNotificationAdapter;
 }
 
@@ -121,11 +126,13 @@ export class DesktopLifecycleController {
   private readonly createMainWindow: () => Promise<DesktopWindowAdapter>;
   private readonly createTray: () => DesktopTrayAdapter;
   private readonly machineBridge?: MachineBridgeControllerLike;
+  private readonly browserController?: BrowserControllerLike;
   private readonly notification?: DesktopNotificationAdapter;
   private mainWindow: DesktopWindowAdapter | null = null;
   private windowCreationPromise: Promise<DesktopWindowAdapter> | null = null;
   private tray: DesktopTrayAdapter | null = null;
   private unsubscribeBridge: (() => void) | null = null;
+  private lastRemoteUseEnabled: boolean | null = null;
   private isQuitting = false;
   private pendingNavigateSessionId: string | null = null;
   private readonly notifiedApprovalIds = new Set<string>();
@@ -136,6 +143,7 @@ export class DesktopLifecycleController {
     this.createMainWindow = options.createMainWindow;
     this.createTray = options.createTray;
     this.machineBridge = options.machineBridge;
+    this.browserController = options.browserController;
     this.notification = options.notification;
   }
 
@@ -151,6 +159,7 @@ export class DesktopLifecycleController {
       this.unsubscribeBridge?.();
       this.unsubscribeBridge = null;
       this.machineBridge?.dispose();
+      void this.browserController?.close();
       this.tray?.destroy();
       this.tray = null;
     });
@@ -289,7 +298,13 @@ export class DesktopLifecycleController {
     this.tray = tray;
     this.updateTrayMenu();
     if (this.machineBridge) {
-      this.unsubscribeBridge = this.machineBridge.subscribe(() => {
+      this.lastRemoteUseEnabled =
+        this.machineBridge.getSnapshot().remoteUseEnabled;
+      this.unsubscribeBridge = this.machineBridge.subscribe((snapshot) => {
+        if (this.lastRemoteUseEnabled && !snapshot.remoteUseEnabled) {
+          void this.browserController?.close();
+        }
+        this.lastRemoteUseEnabled = snapshot.remoteUseEnabled;
         this.updateTrayMenu();
       });
     }

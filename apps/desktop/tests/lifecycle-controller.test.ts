@@ -6,6 +6,7 @@ import {
   type DesktopTrayMenuItem,
   type DesktopWindowAdapter,
 } from '../src/main/lifecycle-controller.js';
+import type { MachineBridgeSnapshot } from '../src/main/machine-bridge-client.js';
 
 class FakeWindow implements DesktopWindowAdapter {
   visible = true;
@@ -400,5 +401,79 @@ describe('DesktopLifecycleController', () => {
     expect(coldWin.focused).toBe(true);
     // Because the renderer already consumed pendingNavigateSessionId, no duplicate IPC send occurs.
     expect(coldWin.navigatedSessionIds).toEqual([]);
+  });
+
+  it('tears down BrowserController on remoteUseEnabled=false transition and before-quit', async () => {
+    const callbacks: {
+      beforeQuit: (() => void) | null;
+      ready: (() => void | Promise<void>) | null;
+      bridgeListener: ((snapshot: MachineBridgeSnapshot) => void) | null;
+    } = {
+      beforeQuit: null,
+      ready: null,
+      bridgeListener: null,
+    };
+
+    let remoteUseEnabled = true;
+    let browserCloseCount = 0;
+
+    const makeSnapshot = (enabled: boolean): MachineBridgeSnapshot => ({
+      status: 'connected',
+      remoteUseEnabled: enabled,
+      machine: null,
+    });
+
+    const app: DesktopAppAdapter = {
+      requestSingleInstanceLock: () => true,
+      quit: () => {
+        callbacks.beforeQuit?.();
+      },
+      onReady: (fn) => {
+        callbacks.ready = fn;
+      },
+      onSecondInstance: () => {},
+      onActivate: () => {},
+      onBeforeQuit: (fn) => {
+        callbacks.beforeQuit = fn;
+      },
+      onWindowAllClosed: () => {},
+    };
+
+    const controller = new DesktopLifecycleController({
+      app,
+      machineBridge: {
+        getSnapshot: () => makeSnapshot(remoteUseEnabled),
+        subscribe: (listener) => {
+          callbacks.bridgeListener = listener;
+          return () => {
+            callbacks.bridgeListener = null;
+          };
+        },
+        setRemoteUseEnabled: (enabled) => {
+          remoteUseEnabled = enabled;
+          return true;
+        },
+        dispose: () => {},
+      },
+      browserController: {
+        close: async () => {
+          browserCloseCount += 1;
+        },
+      },
+      createMainWindow: async () => new FakeWindow(),
+      createTray: () => new FakeTray(),
+    });
+
+    expect(controller.start()).toBe(true);
+    await callbacks.ready?.();
+
+    // Toggling remoteUseEnabled to false closes the browser immediately
+    remoteUseEnabled = false;
+    callbacks.bridgeListener?.(makeSnapshot(false));
+    expect(browserCloseCount).toBe(1);
+
+    // Electron before-quit also closes the browser
+    controller.requestQuit();
+    expect(browserCloseCount).toBe(2);
   });
 });
