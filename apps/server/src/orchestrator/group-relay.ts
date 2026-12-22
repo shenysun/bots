@@ -4,6 +4,7 @@ import type {
   BotDto,
   ChatMessageDto,
   GroupDto,
+  RoutineTriggerMeta,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -116,6 +117,8 @@ export interface CreateInitialGroupRunInput {
   readonly userMessageId?: string;
   readonly continuationDepth?: number;
   readonly attachments?: readonly AttachmentRecord[];
+  readonly routineMeta?: RoutineTriggerMeta;
+  readonly clientTimezone?: string;
   readonly buffer: RunBuffer;
 }
 
@@ -131,6 +134,7 @@ export function createInitialGroupRun(
     ...(attachmentDtos && attachmentDtos.length > 0
       ? { attachments: attachmentDtos }
       : {}),
+    ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
     createdAt: new Date().toISOString(),
   };
   return {
@@ -139,7 +143,11 @@ export function createInitialGroupRun(
     userId: input.userId,
     botId: input.firstBot.id,
     bot: input.firstBot,
-    systemPrompt: buildBotSystemPrompt(input.firstBot),
+    groupId: input.group.id,
+    ...(input.clientTimezone ? { clientTimezone: input.clientTimezone } : {}),
+    systemPrompt: buildBotSystemPrompt(input.firstBot, {
+      clientTimezone: input.clientTimezone,
+    }),
     systemPromptSuffix: buildGroupSystemPromptAddon(
       input.group,
       input.members,
@@ -176,7 +184,9 @@ function buildStepRun(
     ...baseRun,
     botId: bot.id,
     bot,
-    systemPrompt: buildBotSystemPrompt(bot),
+    systemPrompt: buildBotSystemPrompt(bot, {
+      clientTimezone: baseRun.clientTimezone,
+    }),
     systemPromptSuffix: buildGroupSystemPromptAddon(group, members, bot),
     persistBotSdkSession: false,
     prompt: buildGroupTurnPrompt({
@@ -347,6 +357,8 @@ export async function launchGroupChatTurn(input: {
   readonly content: string;
   readonly uniqueAttIds: readonly string[];
   readonly continuationDepth?: number;
+  readonly routineMeta?: RoutineTriggerMeta;
+  readonly clientTimezone?: string;
   readonly runDeps: RunTurnDeps;
   readonly host: GroupRelayHost;
   readonly onSettled: (
@@ -378,6 +390,8 @@ export async function launchGroupChatTurn(input: {
     userMessageId,
     continuationDepth: input.continuationDepth,
     attachments: boundAttachments,
+    routineMeta: input.routineMeta,
+    clientTimezone: input.clientTimezone,
     buffer,
   });
   let continuationBotId: string | undefined;

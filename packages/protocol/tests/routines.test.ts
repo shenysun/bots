@@ -1,0 +1,247 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ChatMessageDtoSchema,
+  ChatSendParamsSchema,
+  ErrorCodeSchema,
+  RoutineDtoSchema,
+  RoutineLastRunStatusSchema,
+  RoutineTriggerMetaSchema,
+  RoutinesDeleteParamsSchema,
+  RoutinesDeleteResultSchema,
+  RoutinesListParamsSchema,
+  RoutinesListResultSchema,
+  RoutinesNoticePostedPayloadSchema,
+  RoutinesRotateWebhookTokenParamsSchema,
+  RoutinesRotateWebhookTokenResultSchema,
+  RoutinesRunNowParamsSchema,
+  RoutinesRunNowResultSchema,
+  RoutineScheduleTriggerSchema,
+  RoutinesToggleParamsSchema,
+  RoutinesToggleResultSchema,
+  RoutinesUpdatedPayloadSchema,
+  type WsEventMap,
+  type WsMethodMap,
+} from '../src/index.js';
+
+describe('@bots/protocol routines contracts', () => {
+  const sampleCronRoutine = {
+    id: 'rt-1',
+    userId: 'user-1',
+    name: 'Morning Brief',
+    prompt: 'Summarize open PRs.',
+    target: {
+      type: 'bot' as const,
+      id: 'bot-1',
+    },
+    trigger: {
+      kind: 'schedule' as const,
+      scheduleKind: 'cron' as const,
+      cron: '0 9 * * 1-5',
+      timezone: 'Asia/Shanghai',
+    },
+    enabled: true,
+    nextRunAt: '2026-12-23T01:00:00.000Z',
+    lastRunAt: null,
+    lastRunStatus: null,
+    lastError: null,
+    consecutiveFailures: 0,
+    createdAt: '2026-12-22T08:00:00.000Z',
+    updatedAt: '2026-12-22T08:00:00.000Z',
+  };
+
+  it('validates schedule (cron/once) and webhook RoutineDto shapes', () => {
+    expect(RoutineDtoSchema.parse(sampleCronRoutine)).toEqual(
+      sampleCronRoutine,
+    );
+
+    const onceRoutine = {
+      ...sampleCronRoutine,
+      id: 'rt-2',
+      target: {
+        type: 'group' as const,
+        id: 'grp-1',
+        mentionBotIds: ['bot-1', 'bot-2'],
+      },
+      trigger: {
+        kind: 'schedule' as const,
+        scheduleKind: 'once' as const,
+        runAt: '2026-12-23T09:00:00.000Z',
+        timezone: 'America/New_York',
+      },
+      lastRunStatus: 'missed' as const,
+    };
+    expect(RoutineDtoSchema.parse(onceRoutine)).toEqual(onceRoutine);
+
+    const webhookRoutine = {
+      ...sampleCronRoutine,
+      id: 'rt-3',
+      trigger: {
+        kind: 'webhook' as const,
+        tokenPrefix: 'rtk_abc123',
+        webhookUrl: 'https://bots.example.com/api/webhooks/routines/rt-3',
+      },
+      nextRunAt: null,
+      lastRunStatus: 'succeeded' as const,
+      lastRunAt: '2026-12-22T08:30:00.000Z',
+    };
+    expect(RoutineDtoSchema.parse(webhookRoutine)).toEqual(webhookRoutine);
+  });
+
+  it('validates every RoutineLastRunStatus and RATE_LIMITED error code', () => {
+    for (const status of [
+      'succeeded',
+      'failed',
+      'skipped_busy',
+      'rate_limited',
+      'missed',
+    ] as const) {
+      expect(RoutineLastRunStatusSchema.parse(status)).toBe(status);
+    }
+    expect(ErrorCodeSchema.parse('RATE_LIMITED')).toBe('RATE_LIMITED');
+  });
+
+  it('validates WS routine RPC methods and routines.updated event payload', () => {
+    expect(RoutinesListParamsSchema.parse({})).toEqual({});
+    expect(
+      RoutinesListResultSchema.parse({ routines: [sampleCronRoutine] }),
+    ).toEqual({ routines: [sampleCronRoutine] });
+
+    expect(
+      RoutinesToggleParamsSchema.parse({ routineId: 'rt-1', enabled: false }),
+    ).toEqual({ routineId: 'rt-1', enabled: false });
+    expect(
+      RoutinesToggleResultSchema.parse({
+        routine: { ...sampleCronRoutine, enabled: false },
+      }).routine.enabled,
+    ).toBe(false);
+
+    expect(RoutinesRunNowParamsSchema.parse({ routineId: 'rt-1' })).toEqual({
+      routineId: 'rt-1',
+    });
+    expect(
+      RoutinesRunNowResultSchema.parse({
+        accepted: true,
+        routineId: 'rt-1',
+        runId: 'run-1',
+      }),
+    ).toEqual({ accepted: true, routineId: 'rt-1', runId: 'run-1' });
+
+    expect(
+      RoutinesRotateWebhookTokenParamsSchema.parse({ routineId: 'rt-3' }),
+    ).toEqual({ routineId: 'rt-3' });
+    expect(
+      RoutinesRotateWebhookTokenResultSchema.parse({
+        routine: sampleCronRoutine,
+        webhookToken: 'rtk_secret_token',
+        webhookUrl: 'https://bots.example.com/api/webhooks/routines/rt-3',
+      }).webhookToken,
+    ).toBe('rtk_secret_token');
+
+    expect(RoutinesDeleteParamsSchema.parse({ routineId: 'rt-1' })).toEqual({
+      routineId: 'rt-1',
+    });
+    expect(
+      RoutinesDeleteResultSchema.parse({ deleted: true, routineId: 'rt-1' }),
+    ).toEqual({ deleted: true, routineId: 'rt-1' });
+
+    expect(
+      RoutinesUpdatedPayloadSchema.parse({ routines: [sampleCronRoutine] }),
+    ).toEqual({ routines: [sampleCronRoutine] });
+
+    // Compile-time assertions on WsMethodMap and WsEventMap
+    const methodCheck: Pick<
+      WsMethodMap,
+      | 'routines.list'
+      | 'routines.toggle'
+      | 'routines.runNow'
+      | 'routines.rotateWebhookToken'
+      | 'routines.delete'
+    > = {
+      'routines.list': { params: {}, result: { routines: [] } },
+      'routines.toggle': {
+        params: { routineId: 'rt-1', enabled: true },
+        result: { routine: sampleCronRoutine },
+      },
+      'routines.runNow': {
+        params: { routineId: 'rt-1' },
+        result: { accepted: true, routineId: 'rt-1' },
+      },
+      'routines.rotateWebhookToken': {
+        params: { routineId: 'rt-1' },
+        result: {
+          routine: sampleCronRoutine,
+          webhookToken: 'tok',
+          webhookUrl: 'http://localhost/api/webhooks/routines/rt-1',
+        },
+      },
+      'routines.delete': {
+        params: { routineId: 'rt-1' },
+        result: { deleted: true, routineId: 'rt-1' },
+      },
+    };
+    const eventCheck: Pick<
+      WsEventMap,
+      'routines.updated' | 'routines.notice.posted'
+    > = {
+      'routines.updated': { routines: [sampleCronRoutine] },
+      'routines.notice.posted': {
+        sessionId: 'bot-1',
+        routineId: 'rt-1',
+        message: {
+          id: 'notice-1',
+          role: 'assistant',
+          content: 'Routine paused',
+          createdAt: '2026-12-22T09:00:00.000Z',
+        },
+      },
+    };
+    expect(methodCheck['routines.delete'].result.deleted).toBe(true);
+    expect(eventCheck['routines.updated'].routines).toHaveLength(1);
+    expect(
+      RoutinesNoticePostedPayloadSchema.parse(
+        eventCheck['routines.notice.posted'],
+      ).sessionId,
+    ).toBe('bot-1');
+  });
+
+  it('discriminates RoutineScheduleTriggerSchema on scheduleKind', () => {
+    expect(
+      RoutineScheduleTriggerSchema.safeParse({
+        kind: 'schedule',
+        scheduleKind: 'cron',
+        timezone: 'UTC',
+      }).success,
+    ).toBe(false);
+    expect(
+      RoutineScheduleTriggerSchema.safeParse({
+        kind: 'schedule',
+        scheduleKind: 'once',
+        timezone: 'UTC',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('supports optional clientTimezone on chat.send and routineMeta on ChatMessageDto', () => {
+    const send = ChatSendParamsSchema.parse({
+      sessionId: 'bot-1',
+      content: 'Remind me every morning at 9',
+      clientTimezone: 'Asia/Shanghai',
+    });
+    expect(send.clientTimezone).toBe('Asia/Shanghai');
+
+    const meta = RoutineTriggerMetaSchema.parse({
+      routineId: 'rt-1',
+      routineName: 'Morning Brief',
+      triggerKind: 'schedule',
+      triggeredAt: '2026-12-22T09:00:00.000Z',
+    });
+    const msg = ChatMessageDtoSchema.parse({
+      id: 'msg-1',
+      role: 'user',
+      content: 'Summarize open PRs.',
+      routineMeta: meta,
+      createdAt: '2026-12-22T09:00:00.000Z',
+    });
+    expect(msg.routineMeta).toEqual(meta);
+  });
+});

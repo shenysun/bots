@@ -304,7 +304,9 @@ describe('MCP Connector Transport Auto-Negotiation & Lifecycle Seam', () => {
     );
 
     // 5. System prompt documents the new connector lifecycle tools
-    const prompt = buildBotSystemPrompt(defaultBot, undefined, [afterTest]);
+    const prompt = buildBotSystemPrompt(defaultBot, {
+      accountConnectors: [afterTest],
+    });
     expect(prompt).toContain('update_connector');
     expect(prompt).toContain('test_connector');
     expect(prompt).toContain('delete_connector');

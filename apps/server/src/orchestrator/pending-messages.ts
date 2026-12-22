@@ -25,6 +25,7 @@ export interface StoredPendingMessage {
   readonly mentionBotIds?: readonly string[];
   readonly mentionAll?: boolean;
   readonly clientMessageId?: string;
+  readonly clientTimezone?: string;
   readonly createdAt: string;
 }
 
@@ -37,6 +38,7 @@ export interface EnqueuePendingMessageInput {
   readonly mentionBotIds?: readonly string[];
   readonly mentionAll?: boolean;
   readonly clientMessageId?: string;
+  readonly clientTimezone?: string;
 }
 
 export interface PendingCoordinatorHost {
@@ -117,6 +119,7 @@ export class PendingMessageCoordinator {
         : {}),
       ...(input.mentionAll ? { mentionAll: true } : {}),
       ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
+      ...(input.clientTimezone ? { clientTimezone: input.clientTimezone } : {}),
       createdAt: new Date().toISOString(),
     };
     this.slots.set(input.sessionId, entry);
@@ -215,6 +218,9 @@ export class PendingMessageCoordinator {
         ...(pending.mentionAll ? { mentionAll: true } : {}),
         ...(pending.clientMessageId
           ? { clientMessageId: pending.clientMessageId }
+          : {}),
+        ...(pending.clientTimezone
+          ? { clientTimezone: pending.clientTimezone }
           : {}),
       });
     } catch (err) {

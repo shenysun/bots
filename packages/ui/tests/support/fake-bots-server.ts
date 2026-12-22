@@ -6,6 +6,7 @@ import type {
   ChatRunSnapshot,
   ErrorCode,
   PendingChatMessage,
+  RoutineDto,
   ToolCallProjection,
   WsEventFrame,
   WsMethodMap,
@@ -38,6 +39,8 @@ interface Turn {
 interface ServerState {
   /** Every Bot (1-Bot-1-Session) there is. */
   readonly bots: readonly BotDto[];
+  /** Every Routine owned by the user. */
+  readonly routines: readonly RoutineDto[];
   /** What each Session stores, which only an ended turn is part of. */
   readonly messages: Readonly<Record<string, readonly ChatMessageDto[]>>;
   /** The last turn of each Session. */
@@ -78,6 +81,7 @@ export class FakeBotsServer {
 
   private state: ServerState = {
     bots: [this.defaultBot],
+    routines: [],
     messages: { [BOT_ID]: [] },
     turns: {},
     runsByMessageId: {},
@@ -178,6 +182,73 @@ export class FakeBotsServer {
       case 'groups.list':
         this.answer(socket, id, { groups: [] });
         return;
+      case 'routines.list':
+        this.answer(socket, id, { routines: [...this.state.routines] });
+        return;
+      case 'routines.toggle': {
+        const { routineId, enabled } = of as { routineId: string; enabled: boolean };
+        const existing = this.state.routines.find((r) => r.id === routineId);
+        if (!existing) {
+          this.refuse(socket, id, 'NOT_FOUND', `Routine not found: ${routineId}`);
+          return;
+        }
+        const updated: RoutineDto = { ...existing, enabled };
+        this.state = {
+          ...this.state,
+          routines: this.state.routines.map((r) => (r.id === routineId ? updated : r)),
+        };
+        this.broadcastRoutines();
+        this.answer(socket, id, { routine: updated });
+        return;
+      }
+      case 'routines.runNow': {
+        const { routineId } = of as { routineId: string };
+        if (!this.state.routines.some((r) => r.id === routineId)) {
+          this.refuse(socket, id, 'NOT_FOUND', `Routine not found: ${routineId}`);
+          return;
+        }
+        this.answer(socket, id, { accepted: true, routineId });
+        return;
+      }
+      case 'routines.rotateWebhookToken': {
+        const { routineId } = of as { routineId: string };
+        const existing = this.state.routines.find((r) => r.id === routineId);
+        if (!existing || existing.trigger.kind !== 'webhook') {
+          this.refuse(socket, id, 'NOT_FOUND', `Webhook routine not found: ${routineId}`);
+          return;
+        }
+        const updated: RoutineDto = {
+          ...existing,
+          trigger: { ...existing.trigger, tokenPrefix: 'brt_rot1' },
+        };
+        this.state = {
+          ...this.state,
+          routines: this.state.routines.map((r) => (r.id === routineId ? updated : r)),
+        };
+        this.broadcastRoutines();
+        this.answer(socket, id, {
+          routine: updated,
+          webhookToken: 'brt_rot1_fake_secret',
+          webhookUrl:
+            existing.trigger.webhookUrl ??
+            `http://127.0.0.1:3000/api/webhooks/routines/${routineId}`,
+        });
+        return;
+      }
+      case 'routines.delete': {
+        const { routineId } = of as { routineId: string };
+        if (!this.state.routines.some((r) => r.id === routineId)) {
+          this.refuse(socket, id, 'NOT_FOUND', `Routine not found: ${routineId}`);
+          return;
+        }
+        this.state = {
+          ...this.state,
+          routines: this.state.routines.filter((r) => r.id !== routineId),
+        };
+        this.broadcastRoutines();
+        this.answer(socket, id, { deleted: true, routineId });
+        return;
+      }
       case 'chat.messages.list':
         this.listMessages(socket, id, (of as { sessionId: string }).sessionId);
         return;
@@ -456,6 +527,17 @@ export class FakeBotsServer {
 
   private hasSession(sessionId: string): boolean {
     return this.state.bots.some((bot) => bot.id === sessionId);
+  }
+
+  private broadcastRoutines(): void {
+    const frame: WsEventFrame = {
+      type: 'event',
+      event: 'routines.updated',
+      payload: { routines: [...this.state.routines] },
+    };
+    for (const socket of this.sockets) {
+      socket.deliver(frame);
+    }
   }
 
   private admit(socket: FakeSocket): void {

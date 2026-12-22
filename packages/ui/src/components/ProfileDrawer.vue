@@ -6,6 +6,7 @@ import type {
   GroupDto,
   McpConnectorDto,
   MemoryDto,
+  RoutineDto,
   SkillDto,
   TargetPreference,
 } from '@bots/protocol';
@@ -13,6 +14,8 @@ import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
+import ProfileRoutinesSummary from './ProfileRoutinesSummary.vue';
+import ProfileSkillsSection from './ProfileSkillsSection.vue';
 import SkillPreviewModal from './SkillPreviewModal.vue';
 
 const COLLAPSE_CHAR_LIMIT = 220;
@@ -25,6 +28,7 @@ const props = withDefaults(
     groupMembers?: readonly BotDto[];
     connectors?: readonly McpConnectorDto[];
     skills?: readonly SkillDto[];
+    routines?: readonly RoutineDto[];
     botMemories?: readonly MemoryDto[];
     memoryError?: string | null;
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
@@ -36,6 +40,7 @@ const props = withDefaults(
     groupMembers: () => [],
     connectors: () => [],
     skills: () => [],
+    routines: () => [],
     botMemories: () => [],
     memoryError: null,
     deletingMemoryIds: () => ({}),
@@ -47,6 +52,7 @@ const emit = defineEmits<{
   editGroup: [group: GroupDto];
   selectSession: [sessionId: string];
   deleteBotMemory: [memoryId: string];
+  openRoutines: [];
 }>();
 
 const drawerRef = ref<HTMLElement | null>(null);
@@ -114,6 +120,22 @@ function formatTargetPreference(pref: TargetPreference): string {
 const mountedConnectors = computed(() => {
   const ids = new Set(props.bot?.connectorIds ?? []);
   return props.connectors.filter((c) => ids.has(c.id));
+});
+
+const scopedRoutines = computed(() => {
+  if (props.group) {
+    const groupId = props.group.id;
+    return props.routines.filter(
+      (r) => r.target.type === 'group' && r.target.id === groupId,
+    );
+  }
+  if (props.bot) {
+    const botId = props.bot.id;
+    return props.routines.filter(
+      (r) => r.target.type === 'bot' && r.target.id === botId,
+    );
+  }
+  return [];
 });
 
 const targetStatusDotClass = computed(() => {
@@ -281,6 +303,12 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
+      <!-- Scoped Group Routines Summary (Read-only) -->
+      <ProfileRoutinesSummary
+        :routines="scopedRoutines"
+        @open-routines="emit('openRoutines')"
+      />
+
       <!-- Edit Group Action -->
       <section class="pt-2 border-t border-hairline">
         <button
@@ -421,53 +449,16 @@ const targetStatusLabel = computed(() => {
       </section>
 
       <!-- Mounted Reusable Skills (Read-only, click to preview Markdown) -->
-      <section
-        class="space-y-2"
-        data-testid="profile-drawer-skills"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-            已挂载技能
-          </div>
-          <span
-            v-if="mountedSkills.length > 0"
-            data-testid="profile-drawer-skills-count"
-            class="rounded-pill bg-ink/[0.05] px-2 py-0.5 text-[10px] font-medium text-ink-secondary tabular-nums"
-          >
-            {{ mountedSkills.length }}
-          </span>
-        </div>
-        <div
-          v-if="mountedSkills.length === 0"
-          data-testid="profile-drawer-skills-empty"
-          class="rounded-item border border-hairline bg-code px-3 py-2.5 text-xs text-ink-muted italic"
-        >
-          暂未挂载技能，可在对话中让 Bot 创建或挂载工作流技能。
-        </div>
-        <div v-else class="space-y-1.5">
-          <button
-            v-for="skill in mountedSkills"
-            :key="skill.id"
-            type="button"
-            :data-testid="`profile-skill-item-${skill.id}`"
-            class="w-full rounded-item border border-hairline bg-code px-3 py-2 text-left hover:bg-[var(--glass-item-hover)] hover:border-ink/15 transition-colors duration-150 ease-liquid space-y-1"
-            @click="previewSkillId = skill.id"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-medium text-ink truncate">{{ skill.name }}</span>
-              <span class="rounded-pill bg-ink/[0.05] px-1.5 py-0.5 text-[10px] font-mono text-ink-muted shrink-0">
-                {{ skill.slug }}
-              </span>
-            </div>
-            <p
-              v-if="skill.description"
-              class="text-[11px] text-ink-secondary leading-relaxed line-clamp-2"
-            >
-              {{ skill.description }}
-            </p>
-          </button>
-        </div>
-      </section>
+      <ProfileSkillsSection
+        :skills="mountedSkills"
+        @preview-skill="(id) => (previewSkillId = id)"
+      />
+
+      <!-- Scoped Bot Routines Summary (Read-only) -->
+      <ProfileRoutinesSummary
+        :routines="scopedRoutines"
+        @open-routines="emit('openRoutines')"
+      />
 
       <!-- Persona / System Prompt (Progressive Disclosure) -->
       <section class="space-y-2">

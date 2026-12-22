@@ -19,6 +19,7 @@ import {
   type BotVisualState,
 } from '../utils/botVisualState.js';
 import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
+import { formatRoutineTriggerKindLabel } from '../utils/routineFormat.js';
 import BotAvatar from './BotAvatar.vue';
 import ChatComposer, { type ComposerSendPayload } from './ChatComposer.vue';
 import CreatedSessionJumpCard from './CreatedSessionJumpCard.vue';
@@ -274,8 +275,58 @@ watch(
             >
               <div
                 v-if="msg.role === 'user'"
-                class="max-w-[78%] rounded-[22px_22px_6px_22px] bg-[image:var(--user-bubble-bg)] text-[var(--user-bubble-text)] shadow-glass-sm backdrop-blur-md px-4 py-3 text-[14.5px] leading-[1.64] ring-1 ring-inset ring-white/45 dark:ring-white/10 space-y-2.5"
+                class="max-w-[78%] shadow-glass-sm backdrop-blur-md px-4 py-3 text-[14.5px] leading-[1.64] space-y-2.5"
+                :class="
+                  msg.routineMeta
+                    ? 'rounded-[18px_18px_6px_18px] liquid-glass text-ink ring-1 ring-inset ring-accent/35'
+                    : 'rounded-[22px_22px_6px_22px] bg-[image:var(--user-bubble-bg)] text-[var(--user-bubble-text)] ring-1 ring-inset ring-white/45 dark:ring-white/10'
+                "
               >
+                <div
+                  v-if="msg.routineMeta"
+                  data-testid="routine-message-badge"
+                  class="flex items-center gap-2 pb-1.5 border-b border-hairline text-[11px]"
+                >
+                  <span
+                    data-testid="routine-trigger-kind"
+                    class="inline-flex items-center gap-1 rounded-pill bg-accent-soft px-2 py-0.5 font-medium text-accent shrink-0"
+                  >
+                    <svg
+                      v-if="msg.routineMeta.triggerKind === 'webhook'"
+                      class="w-3 h-3 shrink-0"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      aria-hidden="true"
+                    >
+                      <path
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        d="M13 10V3L4 14h7v7l9-11h-7Z"
+                      />
+                    </svg>
+                    <svg
+                      v-else
+                      class="w-3 h-3 shrink-0"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="12" r="9" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
+                    </svg>
+                    <span>{{ formatRoutineTriggerKindLabel(msg.routineMeta.triggerKind) }}</span>
+                  </span>
+                  <span
+                    data-testid="routine-message-name"
+                    class="font-medium text-ink truncate"
+                  >
+                    {{ msg.routineMeta.routineName }}
+                  </span>
+                </div>
                 <MessageAttachments
                   v-if="msg.attachments && msg.attachments.length > 0"
                   :attachments="msg.attachments"

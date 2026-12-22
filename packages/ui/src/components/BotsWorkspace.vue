@@ -16,6 +16,7 @@ import type {
   MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
+import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useTheme } from '../composables/useTheme.js';
 import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
@@ -37,6 +38,14 @@ const memoryError = ref<string | null>(null);
 const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
 const skillError = ref<string | null>(null);
 const deletingSkillIds = ref<Readonly<Record<string, boolean>>>({});
+const {
+  routineUi,
+  handleRefreshRoutines,
+  handleToggleRoutine,
+  handleRunRoutineNow,
+  handleRotateRoutineWebhook,
+  handleDeleteRoutine,
+} = useRoutineActions(() => props.client);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -486,6 +495,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :deleting-memory-ids="deletingMemoryIds"
     :skill-error="skillError"
     :deleting-skill-ids="deletingSkillIds"
+    :routine-ui="routineUi"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
@@ -515,6 +525,12 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     @update-connector="handleUpdateConnector"
     @delete-connector="handleDeleteConnector"
     @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
+    @refresh-routines="handleRefreshRoutines"
+    @toggle-routine="handleToggleRoutine"
+    @run-routine-now="handleRunRoutineNow"
+    @rotate-routine-webhook="handleRotateRoutineWebhook"
+    @dismiss-rotated-webhook="props.client.clearRotatedRoutineWebhook()"
+    @delete-routine="handleDeleteRoutine"
     @refresh-memories="handleRefreshMemories"
     @delete-memory="handleDeleteMemory"
     @refresh-skills="handleRefreshSkills"

@@ -79,6 +79,10 @@ function createUnavailableExecutionTarget(message: string): ExecutionTarget {
     listDirectory: fail,
     findFiles: fail,
     searchContent: fail,
+    browserNavigate: fail,
+    browserSnapshot: fail,
+    browserScreenshot: fail,
+    browserAct: fail,
   };
 }
 

@@ -131,3 +131,33 @@ export function formatWsStatusLabel(status: WsConnectionStatus): string {
       return '未连接';
   }
 }
+
+export function buildSessionVisualStates(input: {
+  sessionIds: readonly string[];
+  activeRunBySessionId: Readonly<Record<string, ActiveSessionRun | undefined>>;
+  chatErrorBySessionId: Readonly<Record<string, string | null | undefined>>;
+  actionErrorBySessionId?: Readonly<Record<string, { readonly message: string } | undefined>>;
+  doneBySessionId: Readonly<Record<string, boolean | undefined>>;
+}): Readonly<Record<string, BotVisualState>> {
+  const result: Record<string, BotVisualState> = {};
+  for (const id of input.sessionIds) {
+    result[id] = resolveRunVisualState(
+      input.activeRunBySessionId[id],
+      input.actionErrorBySessionId?.[id]?.message ?? input.chatErrorBySessionId[id],
+      Boolean(input.doneBySessionId[id]),
+    );
+  }
+  return result;
+}
+
+export function buildActiveBotIdBySessionId(
+  activeRunBySessionId: Readonly<Record<string, ActiveSessionRun | undefined>>,
+): Readonly<Record<string, string | undefined>> {
+  const result: Record<string, string | undefined> = {};
+  for (const [sessionId, run] of Object.entries(activeRunBySessionId)) {
+    if (run) {
+      result[sessionId] = run.botId;
+    }
+  }
+  return result;
+}

@@ -13,6 +13,7 @@ import type {
 } from '@bots/protocol';
 import type { ChatActionError } from './ChatStage.vue';
 import type { InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
+import type { RoutineUiFeedback } from './RoutinesDrawer.vue';
 
 export interface AppShellProps {
   state: ClientState;
@@ -22,6 +23,7 @@ export interface AppShellProps {
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
+  routineUi?: RoutineUiFeedback;
   testConnector?: (
     input:
       | { connectorId: string }

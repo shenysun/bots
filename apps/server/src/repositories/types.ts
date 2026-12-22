@@ -25,6 +25,16 @@ import type {
 } from './attachment-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
 import type {
+  ClaimScheduledRoutineInput,
+  ConsumeAutomaticRunQuotaInput,
+  CreateRoutineInput,
+  RecordRoutineOutcomeInput,
+  RotateRoutineWebhookTokenInput,
+  RoutineRecord,
+  RoutineStore,
+  UpdateRoutinePatch,
+} from './routine-types.js';
+import type {
   CreateSkillInput,
   DeleteSkillResult,
   SkillStore,
@@ -38,15 +48,31 @@ export type {
   AttachmentStore,
   BindAttachmentsInput,
   BotUpdatePatch,
+  ClaimScheduledRoutineInput,
+  ConsumeAutomaticRunQuotaInput,
   CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
+  CreateRoutineInput,
   CreateSkillInput,
   DeleteSkillResult,
+  RecordRoutineOutcomeInput,
+  RotateRoutineWebhookTokenInput,
+  RoutineRecord,
+  RoutineStore,
   SkillStore,
+  UpdateRoutinePatch,
   UpdateSkillPatch,
 };
 export { toAttachmentDto } from './attachment-types.js';
+export {
+  ActiveRoutineLimitExceededError,
+  AUTO_PAUSE_FAILURE_THRESHOLD,
+  AUTO_RUN_QUOTA_WINDOW_MS,
+  MAX_ACTIVE_ROUTINES_PER_USER,
+  MAX_AUTO_RUNS_PER_HOUR_PER_USER,
+  toRoutineDto,
+} from './routine-types.js';
 export {
   DuplicateSkillSlugError,
   SkillLimitExceededError,
@@ -207,7 +233,8 @@ export interface RemoveBotFromGroupsResult {
 export interface BotsRepository
   extends ChatRunStore,
     AttachmentStore,
-    SkillStore {
+    SkillStore,
+    RoutineStore {
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

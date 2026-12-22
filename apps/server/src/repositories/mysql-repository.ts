@@ -6,6 +6,7 @@ import type {
   BotDto,
   GroupDto,
   McpConnectorDto,
+  RoutineTargetType,
   SkillDto,
 } from '@bots/protocol';
 import {
@@ -32,6 +33,10 @@ import { toBotDto, toBotRecord, toUserRecord } from './mappers.js';
 import { MysqlAttachmentStore } from './mysql-attachments.js';
 import { MysqlConnectorStore } from './mysql-connectors.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
+import {
+  cascadeDeleteRoutinesByTargetTx,
+  MysqlRoutineStore,
+} from './mysql-routines.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
 import { MysqlSkillStore } from './mysql-skills.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
@@ -45,13 +50,16 @@ import {
   type BotRecord,
   type BotsRepository,
   type BotUpdatePatch,
+  type ClaimScheduledRoutineInput,
   type CloudSandboxRecord,
   type CloudSandboxStatus,
+  type ConsumeAutomaticRunQuotaInput,
   type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
   type CreateGroupInput,
   type CreateMcpConnectorInput,
+  type CreateRoutineInput,
   type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
@@ -59,9 +67,13 @@ import {
   type DesktopHostRecord,
   type GroupUpdatePatch,
   type McpConnectorRecord,
+  type RecordRoutineOutcomeInput,
   type RemoveBotFromGroupsResult,
+  type RotateRoutineWebhookTokenInput,
+  type RoutineRecord,
   type TranscriptEntryInsert,
   type UpdateMcpConnectorPatch,
+  type UpdateRoutinePatch,
   type UpdateSkillPatch,
   type UpsertCloudSandboxInput,
   type UpsertDesktopHostInput,
@@ -77,6 +89,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly connectors: MysqlConnectorStore;
   private readonly skills: MysqlSkillStore;
   private readonly attachments: MysqlAttachmentStore;
+  private readonly routines: MysqlRoutineStore;
   private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
 
@@ -89,6 +102,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.connectors = new MysqlConnectorStore(this.db);
     this.skills = new MysqlSkillStore(this.db);
     this.attachments = new MysqlAttachmentStore(this.db);
+    this.routines = new MysqlRoutineStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
@@ -471,6 +485,7 @@ export class MySqlBotsRepository implements BotsRepository {
         .set({ deletedAt: now, updatedAt: now })
         .where(eq(botsBots.id, botId));
       await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
+      await cascadeDeleteRoutinesByTargetTx(tx, 'bot', botId, userId, now);
       return true;
     });
   }
@@ -559,4 +574,18 @@ export class MySqlBotsRepository implements BotsRepository {
   listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> { return this.attachments.listAttachmentsByScope(scopeType, scopeId); }
   listExpiredPendingAttachments(olderThan: Date, limit?: number): Promise<AttachmentRecord[]> { return this.attachments.listExpiredPendingAttachments(olderThan, limit); }
   deleteAttachmentsByIds(ids: readonly string[]): Promise<number> { return this.attachments.deleteAttachmentsByIds(ids); }
+
+  listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> { return this.routines.listRoutinesByUserId(userId); }
+  findRoutineById(routineId: string): Promise<RoutineRecord | null> { return this.routines.findRoutineById(routineId); }
+  findRoutineByIdForUser(routineId: string, userId: string): Promise<RoutineRecord | null> { return this.routines.findRoutineByIdForUser(routineId, userId); }
+  countActiveRoutinesByUserId(userId: string): Promise<number> { return this.routines.countActiveRoutinesByUserId(userId); }
+  createRoutine(input: CreateRoutineInput): Promise<RoutineRecord> { return this.routines.createRoutine(input); }
+  updateRoutine(routineId: string, userId: string, patch: UpdateRoutinePatch): Promise<RoutineRecord | null> { return this.routines.updateRoutine(routineId, userId, patch); }
+  rotateRoutineWebhookToken(routineId: string, userId: string, input: RotateRoutineWebhookTokenInput): Promise<RoutineRecord | null> { return this.routines.rotateRoutineWebhookToken(routineId, userId, input); }
+  deleteRoutine(routineId: string, userId: string, now?: Date): Promise<boolean> { return this.routines.deleteRoutine(routineId, userId, now); }
+  cascadeDeleteRoutinesByTarget(targetType: RoutineTargetType, targetId: string, userId: string, now?: Date): Promise<number> { return this.routines.cascadeDeleteRoutinesByTarget(targetType, targetId, userId, now); }
+  listDueScheduledRoutines(now: Date, limit?: number): Promise<RoutineRecord[]> { return this.routines.listDueScheduledRoutines(now, limit); }
+  claimScheduledRoutine(input: ClaimScheduledRoutineInput): Promise<RoutineRecord | null> { return this.routines.claimScheduledRoutine(input); }
+  recordRoutineRunOutcome(routineId: string, input: RecordRoutineOutcomeInput): Promise<RoutineRecord | null> { return this.routines.recordRoutineRunOutcome(routineId, input); }
+  tryConsumeAutomaticRunQuota(input: ConsumeAutomaticRunQuotaInput): Promise<boolean> { return this.routines.tryConsumeAutomaticRunQuota(input); }
 }
