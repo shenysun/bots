@@ -414,6 +414,7 @@ describe('Routine scheduler & main-stream dispatcher seam', () => {
         m.content.includes('Flaky Monitor') &&
         m.content.includes('5'),
     );
+    expect(notice).toBeDefined();
     // Also verify Group target auto-pause notice
     const group = await rig.repository.createGroup({
       userId: rig.userId,

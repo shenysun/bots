@@ -53,13 +53,22 @@ export class RoutineScheduler {
     this.timer.unref?.();
   }
 
-  async stop(): Promise<void> {
+  /**
+   * Phase 1 of shutdown: immediately stops scheduling new ticks, prevents new
+   * dispatches, and aborts any busy-retry waits so active turns can be disposed
+   * before awaiting `stop()`.
+   */
+  beginStop(): void {
     this.stopped = true;
     this.stopController.abort();
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  async stop(): Promise<void> {
+    this.beginStop();
     if (this.activeTick !== null) {
       await this.activeTick.catch(() => undefined);
     }
@@ -81,6 +90,9 @@ export class RoutineScheduler {
     routine: RoutineRecord,
     dispatchOptions: Omit<DispatchRoutineOptions, 'signal'>,
   ): Promise<RoutineDispatchResult> {
+    if (this.stopped) {
+      return Promise.resolve({ outcome: 'aborted' });
+    }
     const task = this.options.dispatcher
       .dispatchRoutine(routine, {
         ...dispatchOptions,

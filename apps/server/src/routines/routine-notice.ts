@@ -31,11 +31,12 @@ function buildAutoPauseNoticeText(
 
 /**
  * Persists an auto-pause notice directly into the Routine's target Bot Thread
- * or Group history so the user sees why the Routine stopped running.
+ * or Group history so the user sees why the Routine stopped running, returning
+ * the persisted message DTO once storage has settled.
  */
 export async function postRoutineAutoPauseNotice(
   deps: RoutineAutoPauseNoticeDeps,
-): Promise<void> {
+): Promise<ChatMessageDto | null> {
   const { repository, sessionStore, routine } = deps;
   const now = deps.now ?? new Date();
   const timestamp = now.toISOString();
@@ -47,7 +48,7 @@ export async function postRoutineAutoPauseNotice(
       routine.userId,
     );
     if (!group) {
-      return;
+      return null;
     }
     const noticeMessage: ChatMessageDto = {
       id: randomUUID(),
@@ -56,7 +57,7 @@ export async function postRoutineAutoPauseNotice(
       createdAt: timestamp,
     };
     await appendGroupMessage(repository, group.id, noticeMessage);
-    return;
+    return noticeMessage;
   }
 
   const bot = await repository.findBotRecordByIdForUser(
@@ -64,7 +65,7 @@ export async function postRoutineAutoPauseNotice(
     routine.userId,
   );
   if (!bot) {
-    return;
+    return null;
   }
   let sdkSessionId = bot.sdkSessionId;
   if (!sdkSessionId) {
@@ -75,14 +76,15 @@ export async function postRoutineAutoPauseNotice(
       allocated,
     );
     if (!updated) {
-      return;
+      return null;
     }
     sdkSessionId = allocated;
   }
 
+  const messageId = randomUUID();
   const entry: SessionStoreEntry = {
     type: 'assistant',
-    uuid: randomUUID(),
+    uuid: messageId,
     timestamp,
     message: {
       role: 'assistant',
@@ -94,4 +96,10 @@ export async function postRoutineAutoPauseNotice(
     [entry],
   );
   await sessionStore.settle();
+  return {
+    id: messageId,
+    role: 'assistant',
+    content: text,
+    createdAt: timestamp,
+  };
 }

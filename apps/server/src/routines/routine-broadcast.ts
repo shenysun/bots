@@ -5,6 +5,11 @@ import type { WsConnectionRegistry } from '../ws/connection.js';
 
 export type WebhookUrlBuilder = (routineId: string) => string;
 
+export interface RoutineRuntimeConfig {
+  readonly buildWebhookUrlForId?: WebhookUrlBuilder;
+  readonly nowMs?: () => number;
+}
+
 /**
  * Reads the user's current non-deleted routines from the repository and
  * broadcasts `routines.updated` strictly after DB state has settled.
@@ -41,4 +46,21 @@ export async function broadcastUserRoutinesIfChanged(
       ),
     });
   }
+}
+
+export async function captureRoutineBroadcastOnChange(
+  repository: BotsRepository,
+  registry: WsConnectionRegistry,
+  userId: string,
+  buildWebhookUrlForId?: WebhookUrlBuilder,
+): Promise<() => Promise<void>> {
+  const previousCount = (await repository.listRoutinesByUserId(userId)).length;
+  return () =>
+    broadcastUserRoutinesIfChanged(
+      repository,
+      registry,
+      userId,
+      previousCount,
+      buildWebhookUrlForId,
+    );
 }

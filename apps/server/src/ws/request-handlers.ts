@@ -36,8 +36,8 @@ import {
   type DesktopHostRecord,
 } from '../repositories/types.js';
 import {
-  broadcastUserRoutinesIfChanged,
-  type WebhookUrlBuilder,
+  captureRoutineBroadcastOnChange,
+  type RoutineRuntimeConfig,
 } from '../routines/routine-broadcast.js';
 import type { RoutineScheduler } from '../routines/routine-scheduler.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
@@ -86,8 +86,7 @@ export interface RequestDeps {
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
   readonly routineScheduler?: RoutineScheduler;
-  readonly buildRoutineWebhookUrl?: WebhookUrlBuilder;
-  readonly routineNowMs?: () => number;
+  readonly routineRuntime?: RoutineRuntimeConfig;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -194,7 +193,7 @@ const handlers: Record<string, RequestHandler> = {
       registry,
       orchestrator,
       attachmentStorage,
-      buildRoutineWebhookUrl,
+      routineRuntime,
       reply,
     },
   ) {
@@ -214,9 +213,12 @@ const handlers: Record<string, RequestHandler> = {
       return;
     }
     await orchestrator.releaseLease(params.groupId);
-    const previousRoutineCount = (
-      await repository.listRoutinesByUserId(conn.userId)
-    ).length;
+    const notifyRoutinesIfChanged = await captureRoutineBroadcastOnChange(
+      repository,
+      registry,
+      conn.userId,
+      routineRuntime?.buildWebhookUrlForId,
+    );
     const deleted = await repository.deleteGroup(params.groupId, conn.userId);
     if (!deleted) {
       reply.error('NOT_FOUND', 'Group not found');
@@ -232,13 +234,7 @@ const handlers: Record<string, RequestHandler> = {
     registry.broadcastToUser(conn.userId, 'groups.deleted', {
       groupId: params.groupId,
     });
-    await broadcastUserRoutinesIfChanged(
-      repository,
-      registry,
-      conn.userId,
-      previousRoutineCount,
-      buildRoutineWebhookUrl,
-    );
+    await notifyRoutinesIfChanged();
     reply.ok({ deleted: true as const, groupId: params.groupId });
   },
 

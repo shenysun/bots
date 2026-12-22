@@ -9,7 +9,10 @@ import {
   type AttachmentRecord,
 } from '../repositories/attachment-types.js';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
-import { wrapPromptWithRoutineMeta } from '../routines/routine-prompt.js';
+import {
+  escapeUserRoutineTag,
+  wrapPromptWithRoutineMeta,
+} from '../routines/routine-prompt.js';
 import {
   createInitialGroupRun,
   executeGroupRelayRun,
@@ -115,8 +118,7 @@ export class SessionOrchestrator {
       memoryProvider: options.memoryProvider,
       attachmentStorage: options.attachmentStorage,
       attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
-      buildRoutineWebhookUrl: options.buildRoutineWebhookUrl,
-      routineNowMs: options.routineNowMs,
+      routineRuntime: options.routineRuntime,
     };
     this.runSource = {
       repository: options.repository,
@@ -227,13 +229,7 @@ export class SessionOrchestrator {
     this.launchRun({
       runId: claimed.runId, sessionId, userId, botId: scope.bot.id, bot: scope.bot,
       clientTimezone,
-      systemPrompt: buildBotSystemPrompt(
-        scope.bot,
-        undefined,
-        undefined,
-        undefined,
-        clientTimezone,
-      ),
+      systemPrompt: buildBotSystemPrompt(scope.bot, { clientTimezone }),
       prompt: input.content,
       userMessageId, routineMeta: input.routineMeta,
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
@@ -389,7 +385,7 @@ export class SessionOrchestrator {
     const attachmentDtos = seed.attachments?.map(toAttachmentDto);
     const modelPrompt = routineMeta
       ? wrapPromptWithRoutineMeta(seed.prompt, routineMeta)
-      : seed.prompt;
+      : escapeUserRoutineTag(seed.prompt);
     const run: ActiveRun = {
       ...rest,
       prompt: modelPrompt,

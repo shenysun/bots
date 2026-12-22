@@ -54,7 +54,7 @@ export function formatRoutineTriggerSummary(routine: RoutineDto): string {
     );
     return `单次 · ${when} (${routine.trigger.timezone})`;
   }
-  return `定时 · ${routine.trigger.cron ?? '未配置'} (${routine.trigger.timezone})`;
+  return `定时 · ${routine.trigger.cron} (${routine.trigger.timezone})`;
 }
 
 export interface RoutineStatusMeta {

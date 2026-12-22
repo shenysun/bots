@@ -4,6 +4,7 @@ import {
   createBotsClient,
   reduceRotatedRoutineWebhook,
   reduceRoutineDeleted,
+  reduceRoutineNoticePosted,
   reduceRoutinesUpdated,
   reduceRoutineUpserted,
   WS_READY_STATE,
@@ -148,6 +149,34 @@ describe('@bots/client-core routines store reducers', () => {
     const patch = reduceRoutinesUpdated(state, []);
     expect(patch.routines).toEqual([]);
     expect(patch.rotatedRoutineWebhook).toBeNull();
+  });
+
+  it('immutably appends and deduplicates routines.notice.posted messages', () => {
+    const notice = {
+      id: 'notice-1',
+      role: 'assistant' as const,
+      content: 'Routine "Monitor" paused after 5 consecutive failures.',
+      createdAt: '2026-12-22T10:00:00.000Z',
+    };
+    const state: ClientState = {
+      ...INITIAL_CLIENT_STATE,
+      messagesBySessionId: { 'bot-1': [] },
+    };
+    const firstPatch = reduceRoutineNoticePosted(state, {
+      sessionId: 'bot-1',
+      routineId: 'rt-1',
+      message: notice,
+    });
+    expect(firstPatch.messagesBySessionId?.['bot-1']).toEqual([notice]);
+    expect(firstPatch.messagesBySessionId).not.toBe(state.messagesBySessionId);
+
+    const nextState: ClientState = { ...state, ...firstPatch };
+    const dupPatch = reduceRoutineNoticePosted(nextState, {
+      sessionId: 'bot-1',
+      routineId: 'rt-1',
+      message: notice,
+    });
+    expect(dupPatch.messagesBySessionId?.['bot-1']).toEqual([notice]);
   });
 });
 
@@ -384,6 +413,27 @@ describe('@bots/client-core BotsClient routines seam', () => {
       routineName: 'Daily Brief',
       triggerKind: 'schedule',
     });
+
+    // Live routines.notice.posted pushes auto-pause notice immediately into target timeline
+    sockets[0]!.deliver({
+      type: 'event',
+      event: 'routines.notice.posted',
+      payload: {
+        sessionId: 'bot-1',
+        routineId: 'rt-1',
+        message: {
+          id: 'msg-notice-1',
+          role: 'assistant',
+          content: 'Routine "Daily Brief" has been automatically paused after 5 consecutive failures.',
+          createdAt: '2026-12-22T09:30:00.000Z',
+        },
+      },
+    });
+    expect(
+      client.getState().messagesBySessionId['bot-1']?.some(
+        (m) => m.id === 'msg-notice-1' && m.content.includes('automatically paused'),
+      ),
+    ).toBe(true);
 
     // Delete routine
     await client.deleteRoutine('rt-2');

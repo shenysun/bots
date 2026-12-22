@@ -10,6 +10,8 @@ import {
   computeInitialNextRunAt,
   generateWebhookToken,
   InvalidRoutineScheduleError,
+  rotateRoutineWebhookTokenOperation,
+  toggleRoutineOperation,
   type GeneratedWebhookToken,
 } from '../routines/index.js';
 import type {
@@ -77,7 +79,9 @@ export async function handleListRoutines(
         ? { type: 'group' as const, id: ctx.currentGroupId }
         : { type: 'bot' as const, id: ctx.currentBotId },
       defaultTimezone: effectiveTimezoneOf(ctx),
-      routines: filtered.map((r) => toRoutineDto(r, ctx.buildWebhookUrlForId)),
+      routines: filtered.map((r) =>
+        toRoutineDto(r, ctx.routineRuntime?.buildWebhookUrlForId),
+      ),
     },
   };
 }
@@ -158,9 +162,9 @@ export async function handleCreateRoutine(
     ctx.repository,
     ctx.registry,
     ctx.userId,
-    ctx.buildWebhookUrlForId,
+    ctx.routineRuntime?.buildWebhookUrlForId,
   );
-  const dto = toRoutineDto(created, ctx.buildWebhookUrlForId);
+  const dto = toRoutineDto(created, ctx.routineRuntime?.buildWebhookUrlForId);
   if (generatedWebhook) {
     return {
       ok: true,
@@ -251,10 +255,14 @@ export async function handleUpdateRoutine(
             scheduleKind,
             cron:
               parsed.data.cron ??
-              (scheduleKind === 'cron' ? prevSched?.cron : undefined),
+              (scheduleKind === 'cron' && prevSched?.scheduleKind === 'cron'
+                ? prevSched.cron
+                : undefined),
             runAt:
               parsed.data.runAt ??
-              (scheduleKind === 'once' ? prevSched?.runAt : undefined),
+              (scheduleKind === 'once' && prevSched?.scheduleKind === 'once'
+                ? prevSched.runAt
+                : undefined),
             timezone:
               parsed.data.timezone ??
               prevSched?.timezone ??
@@ -333,9 +341,9 @@ export async function handleUpdateRoutine(
     ctx.repository,
     ctx.registry,
     ctx.userId,
-    ctx.buildWebhookUrlForId,
+    ctx.routineRuntime?.buildWebhookUrlForId,
   );
-  const dto = toRoutineDto(updated, ctx.buildWebhookUrlForId);
+  const dto = toRoutineDto(updated, ctx.routineRuntime?.buildWebhookUrlForId);
   return {
     ok: true,
     code: 'ROUTINE_UPDATED',
@@ -362,10 +370,41 @@ export async function handleToggleRoutine(
       message: parsed.error.issues.map((i) => i.message).join('; '),
     };
   }
-  return handleUpdateRoutine(
-    { routineId: parsed.data.routineId, enabled: parsed.data.enabled },
-    ctx,
+  const result = await toggleRoutineOperation(
+    {
+      repository: ctx.repository,
+      registry: ctx.registry,
+      runtime: ctx.routineRuntime,
+    },
+    {
+      userId: ctx.userId,
+      routineId: parsed.data.routineId,
+      enabled: parsed.data.enabled,
+    },
   );
+  if (!result.ok) {
+    if (result.reason === 'not_found') {
+      return {
+        ok: false,
+        code: 'ROUTINE_NOT_FOUND',
+        message: `Routine not found: ${parsed.data.routineId}`,
+      };
+    }
+    return {
+      ok: false,
+      code:
+        result.reason === 'limit_exceeded'
+          ? 'ACTIVE_ROUTINE_LIMIT_EXCEEDED'
+          : 'VALIDATION_ERROR',
+      message: result.message,
+    };
+  }
+  return {
+    ok: true,
+    code: 'ROUTINE_UPDATED',
+    message: `Updated Routine "${result.routine.name}".`,
+    data: { routine: result.routine },
+  };
 }
 
 export async function handleRotateRoutineWebhookToken(
@@ -380,57 +419,35 @@ export async function handleRotateRoutineWebhookToken(
       message: parsed.error.issues.map((i) => i.message).join('; '),
     };
   }
-  const existing = await ctx.repository.findRoutineByIdForUser(
-    parsed.data.routineId,
-    ctx.userId,
-  );
-  if (!existing) {
-    return {
-      ok: false,
-      code: 'ROUTINE_NOT_FOUND',
-      message: `Routine not found: ${parsed.data.routineId}`,
-    };
-  }
-  if (existing.trigger.kind !== 'webhook') {
-    return {
-      ok: false,
-      code: 'VALIDATION_ERROR',
-      message: 'Only webhook routines have a webhook token to rotate.',
-    };
-  }
-
-  const generated = generateWebhookToken();
-  const rotated = await ctx.repository.rotateRoutineWebhookToken(
-    existing.id,
-    ctx.userId,
+  const result = await rotateRoutineWebhookTokenOperation(
     {
-      tokenHash: generated.tokenHash,
-      tokenPrefix: generated.tokenPrefix,
-      now: routineNowOf(ctx),
+      repository: ctx.repository,
+      registry: ctx.registry,
+      runtime: ctx.routineRuntime,
     },
+    { userId: ctx.userId, routineId: parsed.data.routineId },
   );
-  if (!rotated) {
+  if (!result.ok) {
     return {
       ok: false,
-      code: 'ROUTINE_NOT_FOUND',
-      message: `Routine not found: ${existing.id}`,
+      code:
+        result.reason === 'not_found'
+          ? 'ROUTINE_NOT_FOUND'
+          : 'VALIDATION_ERROR',
+      message:
+        result.reason === 'not_found'
+          ? `Routine not found: ${parsed.data.routineId}`
+          : result.message,
     };
   }
-  await broadcastUserRoutines(
-    ctx.repository,
-    ctx.registry,
-    ctx.userId,
-    ctx.buildWebhookUrlForId,
-  );
-  const dto = toRoutineDto(rotated, ctx.buildWebhookUrlForId);
   return {
     ok: true,
     code: 'ROUTINE_WEBHOOK_ROTATED',
-    message: `Rotated webhook token for Routine "${dto.name}". Share the new secret token with the user once; previous tokens are immediately invalidated.`,
+    message: `Rotated webhook token for Routine "${result.routine.name}". Share the new secret token with the user once; previous tokens are immediately invalidated.`,
     data: {
-      routine: dto,
-      webhookToken: generated.token,
-      webhookUrl: routineWebhookUrlOf(ctx, rotated.id),
+      routine: result.routine,
+      webhookToken: result.webhookToken,
+      webhookUrl: result.webhookUrl,
     },
   };
 }
@@ -475,7 +492,7 @@ export async function handleDeleteRoutine(
     ctx.repository,
     ctx.registry,
     ctx.userId,
-    ctx.buildWebhookUrlForId,
+    ctx.routineRuntime?.buildWebhookUrlForId,
   );
   return {
     ok: true,

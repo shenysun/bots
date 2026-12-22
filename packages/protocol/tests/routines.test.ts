@@ -10,10 +10,12 @@ import {
   RoutinesDeleteResultSchema,
   RoutinesListParamsSchema,
   RoutinesListResultSchema,
+  RoutinesNoticePostedPayloadSchema,
   RoutinesRotateWebhookTokenParamsSchema,
   RoutinesRotateWebhookTokenResultSchema,
   RoutinesRunNowParamsSchema,
   RoutinesRunNowResultSchema,
+  RoutineScheduleTriggerSchema,
   RoutinesToggleParamsSchema,
   RoutinesToggleResultSchema,
   RoutinesUpdatedPayloadSchema,
@@ -177,11 +179,46 @@ describe('@bots/protocol routines contracts', () => {
         result: { deleted: true, routineId: 'rt-1' },
       },
     };
-    const eventCheck: Pick<WsEventMap, 'routines.updated'> = {
+    const eventCheck: Pick<
+      WsEventMap,
+      'routines.updated' | 'routines.notice.posted'
+    > = {
       'routines.updated': { routines: [sampleCronRoutine] },
+      'routines.notice.posted': {
+        sessionId: 'bot-1',
+        routineId: 'rt-1',
+        message: {
+          id: 'notice-1',
+          role: 'assistant',
+          content: 'Routine paused',
+          createdAt: '2026-12-22T09:00:00.000Z',
+        },
+      },
     };
     expect(methodCheck['routines.delete'].result.deleted).toBe(true);
     expect(eventCheck['routines.updated'].routines).toHaveLength(1);
+    expect(
+      RoutinesNoticePostedPayloadSchema.parse(
+        eventCheck['routines.notice.posted'],
+      ).sessionId,
+    ).toBe('bot-1');
+  });
+
+  it('discriminates RoutineScheduleTriggerSchema on scheduleKind', () => {
+    expect(
+      RoutineScheduleTriggerSchema.safeParse({
+        kind: 'schedule',
+        scheduleKind: 'cron',
+        timezone: 'UTC',
+      }).success,
+    ).toBe(false);
+    expect(
+      RoutineScheduleTriggerSchema.safeParse({
+        kind: 'schedule',
+        scheduleKind: 'once',
+        timezone: 'UTC',
+      }).success,
+    ).toBe(false);
   });
 
   it('supports optional clientTimezone on chat.send and routineMeta on ChatMessageDto', () => {

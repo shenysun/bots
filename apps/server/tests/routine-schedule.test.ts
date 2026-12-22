@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   computeInitialNextRunAt,
   evaluateDueSchedule,
+  InvalidRoutineScheduleError,
   isValidIanaTimezone,
+  parseOnceRunAt,
   validateCronExpression,
 } from '../src/routines/schedule.js';
 import {
@@ -99,6 +101,47 @@ describe('Routine schedule calculator (croner + IANA timezone)', () => {
       now,
     );
     expect(onceNext.toISOString()).toBe('2026-12-22T09:30:00.000Z');
+
+    // Offset-free ISO timestamps are interpreted in trigger.timezone, not OS local TZ
+    expect(
+      parseOnceRunAt('2026-12-22T09:00:00', 'Asia/Shanghai').toISOString(),
+    ).toBe('2026-12-22T01:00:00.000Z');
+    expect(
+      parseOnceRunAt('2026-12-22T09:00:00', 'America/New_York').toISOString(),
+    ).toBe('2026-12-22T14:00:00.000Z');
+    expect(
+      parseOnceRunAt('2026-07-15T09:00:00', 'America/New_York').toISOString(),
+    ).toBe('2026-07-15T13:00:00.000Z');
+    expect(
+      parseOnceRunAt('2026-12-22T09:00:00+02:00', 'Asia/Shanghai').toISOString(),
+    ).toBe('2026-12-22T07:00:00.000Z');
+    expect(
+      parseOnceRunAt('2026-12-22T09:00:00.250Z', 'Asia/Shanghai').toISOString(),
+    ).toBe('2026-12-22T09:00:00.250Z');
+
+    // Past or equal once runAt must be rejected
+    expect(() =>
+      computeInitialNextRunAt(
+        {
+          kind: 'schedule',
+          scheduleKind: 'once',
+          runAt: '2026-12-22T08:00:00.000Z',
+          timezone: 'UTC',
+        },
+        now,
+      ),
+    ).toThrow(InvalidRoutineScheduleError);
+    expect(() =>
+      computeInitialNextRunAt(
+        {
+          kind: 'schedule',
+          scheduleKind: 'once',
+          runAt: '2026-12-22T15:30:00',
+          timezone: 'Asia/Shanghai', // 07:30Z < 08:00Z
+        },
+        now,
+      ),
+    ).toThrow(InvalidRoutineScheduleError);
   });
 
   it('evaluates recurring schedules: runs on time, skips missed offline runs', () => {

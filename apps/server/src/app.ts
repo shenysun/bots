@@ -35,6 +35,7 @@ import {
   buildWebhookUrl,
   RoutineDispatcher,
   RoutineScheduler,
+  type RoutineRuntimeConfig,
 } from './routines/index.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
@@ -135,7 +136,7 @@ async function registerPluginsAndRoutes(
   app: FastifyInstance,
   ctx: Omit<BotsServerContext, 'app'>,
   options: BuildServerOptions,
-  buildRoutineWebhookUrl: (routineId: string) => string,
+  routineRuntime: RoutineRuntimeConfig,
 ): Promise<void> {
   const { env, repository } = options;
   await app.register(fastifyCookie);
@@ -194,8 +195,7 @@ async function registerPluginsAndRoutes(
     memoryProvider: ctx.memoryProvider,
     attachmentStorage: ctx.attachmentStorage,
     routineScheduler: ctx.routineScheduler,
-    buildRoutineWebhookUrl,
-    routineNowMs: options.routineNowMs,
+    routineRuntime,
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -214,7 +214,7 @@ function createServerOrchestrator(
     connectorOAuthService: ConnectorOAuthService;
     memoryProvider: MemoryProvider;
     attachmentStorage: AttachmentStorage;
-    buildRoutineWebhookUrl: (routineId: string) => string;
+    routineRuntime: RoutineRuntimeConfig;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
@@ -243,8 +243,7 @@ function createServerOrchestrator(
     groupResponderRouter:
       options.groupResponderRouter ??
       new ClaudeSdkGroupResponderRouter(env.BOTS_LLM_MODEL),
-    buildRoutineWebhookUrl: infra.buildRoutineWebhookUrl,
-    routineNowMs: options.routineNowMs,
+    routineRuntime: infra.routineRuntime,
   });
 }
 
@@ -311,11 +310,14 @@ export async function buildServer(
     nowMs: options.attachmentNowMs,
     logger: core.app.log,
   });
-  const buildRoutineWebhookUrl = (routineId: string) =>
-    buildWebhookUrl(routineId, {
-      publicBaseUrl: options.env.PUBLIC_BASE_URL,
-      fallbackPort: options.env.PORT,
-    });
+  const routineRuntime: RoutineRuntimeConfig = {
+    buildWebhookUrlForId: (routineId: string) =>
+      buildWebhookUrl(routineId, {
+        publicBaseUrl: options.env.PUBLIC_BASE_URL,
+        fallbackPort: options.env.PORT,
+      }),
+    nowMs: options.routineNowMs,
+  };
   const orchestrator = createServerOrchestrator(options, {
     ...core,
     cloudSandboxManager,
@@ -324,16 +326,16 @@ export async function buildServer(
     connectorOAuthService,
     memoryProvider,
     attachmentStorage,
-    buildRoutineWebhookUrl,
+    routineRuntime,
   });
   const routineDispatcher = new RoutineDispatcher({
     repository: options.repository,
     sessionStore: core.sessionStore,
     orchestrator,
     registry: core.registry,
-    buildWebhookUrlForId: buildRoutineWebhookUrl,
+    buildWebhookUrlForId: routineRuntime.buildWebhookUrlForId,
     logger: core.app.log,
-    nowMs: options.routineNowMs,
+    nowMs: routineRuntime.nowMs,
     retryIntervalMs: options.routineRetryIntervalMs,
     maxRetryWindowMs: options.routineMaxRetryWindowMs,
   });
@@ -341,9 +343,9 @@ export async function buildServer(
     repository: options.repository,
     registry: core.registry,
     dispatcher: routineDispatcher,
-    buildWebhookUrlForId: buildRoutineWebhookUrl,
+    buildWebhookUrlForId: routineRuntime.buildWebhookUrlForId,
     pollIntervalMs: options.routinePollIntervalMs,
-    nowMs: options.routineNowMs,
+    nowMs: routineRuntime.nowMs,
     logger: core.app.log,
   });
 
@@ -367,15 +369,18 @@ export async function buildServer(
     routineDispatcher,
     routineScheduler,
   };
-  await registerPluginsAndRoutes(core.app, context, options, buildRoutineWebhookUrl);
+  await registerPluginsAndRoutes(core.app, context, options, routineRuntime);
 
   core.app.addHook('onClose', async () => {
+    // Phase 1: stop scheduling new ticks and abort retry sleeps before
+    // aborting active turns so routineScheduler.stop() never stalls.
+    routineScheduler.beginStop();
     core.approvalCoordinator.dispose();
     core.machineCallCoordinator.dispose();
+    await orchestrator.dispose();
     await routineScheduler.stop();
     await attachmentCleanupSweeper.stop();
     await cloudSandboxManager.dispose();
-    await orchestrator.dispose();
     await options.repository.close();
   });
   return context;

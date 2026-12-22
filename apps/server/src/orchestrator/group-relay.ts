@@ -126,13 +126,9 @@ export function createInitialGroupRun(
     bot: input.firstBot,
     groupId: input.group.id,
     ...(input.clientTimezone ? { clientTimezone: input.clientTimezone } : {}),
-    systemPrompt: buildBotSystemPrompt(
-      input.firstBot,
-      undefined,
-      undefined,
-      undefined,
-      input.clientTimezone,
-    ),
+    systemPrompt: buildBotSystemPrompt(input.firstBot, {
+      clientTimezone: input.clientTimezone,
+    }),
     systemPromptSuffix: buildGroupSystemPromptAddon(
       input.group,
       input.members,
@@ -166,13 +162,9 @@ function buildStepRun(
     ...baseRun,
     botId: bot.id,
     bot,
-    systemPrompt: buildBotSystemPrompt(
-      bot,
-      undefined,
-      undefined,
-      undefined,
-      baseRun.clientTimezone,
-    ),
+    systemPrompt: buildBotSystemPrompt(bot, {
+      clientTimezone: baseRun.clientTimezone,
+    }),
     systemPromptSuffix: buildGroupSystemPromptAddon(group, members, bot),
     persistBotSdkSession: false,
     prompt: buildGroupTurnPrompt({

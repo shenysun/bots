@@ -276,7 +276,9 @@ describe('MCP Connector Repository & Runtime Approval Gate', () => {
       enabled: true,
     });
 
-    const promptBefore = buildBotSystemPrompt(defaultBot, undefined, [ctx7]);
+    const promptBefore = buildBotSystemPrompt(defaultBot, {
+      accountConnectors: [ctx7],
+    });
     expect(promptBefore).toContain('Context7');
     expect(promptBefore).toContain('unmounted');
 
@@ -298,7 +300,9 @@ describe('MCP Connector Repository & Runtime Approval Gate', () => {
     const refreshedBot = await repo.findBotByIdForUser(defaultBot.id, user.id);
     expect(refreshedBot?.connectorIds).toEqual([ctx7.id]);
 
-    const promptAfter = buildBotSystemPrompt(refreshedBot!, undefined, [ctx7]);
+    const promptAfter = buildBotSystemPrompt(refreshedBot!, {
+      accountConnectors: [ctx7],
+    });
     expect(promptAfter).toContain('mounted');
   });
 

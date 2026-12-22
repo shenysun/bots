@@ -14,8 +14,8 @@ import {
   type BotsRepository,
 } from '../repositories/types.js';
 import {
-  broadcastUserRoutinesIfChanged,
-  type WebhookUrlBuilder,
+  captureRoutineBroadcastOnChange,
+  type RoutineRuntimeConfig,
 } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
 import {
@@ -150,8 +150,7 @@ export interface SelfConfigToolContext {
   registry: WsConnectionRegistry;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
-  buildWebhookUrlForId?: WebhookUrlBuilder;
-  routineNowMs?: () => number;
+  routineRuntime?: RoutineRuntimeConfig;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
 }
@@ -325,9 +324,12 @@ async function handleDeleteBot(
     };
   }
 
-  const previousRoutineCount = (
-    await ctx.repository.listRoutinesByUserId(ctx.userId)
-  ).length;
+  const notifyRoutinesIfChanged = await captureRoutineBroadcastOnChange(
+    ctx.repository,
+    ctx.registry,
+    ctx.userId,
+    ctx.routineRuntime?.buildWebhookUrlForId,
+  );
   try {
     const deleted = await ctx.repository.deleteBot(target.id, ctx.userId);
     if (!deleted) {
@@ -382,13 +384,7 @@ async function handleDeleteBot(
   for (const groupId of deletedGroupIds) {
     ctx.registry.broadcastToUser(ctx.userId, 'groups.deleted', { groupId });
   }
-  await broadcastUserRoutinesIfChanged(
-    ctx.repository,
-    ctx.registry,
-    ctx.userId,
-    previousRoutineCount,
-    ctx.buildWebhookUrlForId,
-  );
+  await notifyRoutinesIfChanged();
   return {
     ok: true,
     code: 'BOT_DELETED',

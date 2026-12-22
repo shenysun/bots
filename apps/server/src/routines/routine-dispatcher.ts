@@ -76,6 +76,28 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<boolean> {
   });
 }
 
+function shouldDisableScheduledOnce(
+  routine: RoutineRecord,
+  manual?: boolean,
+): boolean {
+  return (
+    !manual &&
+    routine.trigger.kind === 'schedule' &&
+    routine.trigger.scheduleKind === 'once' &&
+    routine.nextRunAt === null
+  );
+}
+
+function isRoutineDispatchable(
+  routine: RoutineRecord | null,
+  manual?: boolean,
+): routine is RoutineRecord {
+  if (!routine || routine.deletedAt !== null) {
+    return false;
+  }
+  return manual ? true : routine.enabled;
+}
+
 /**
  * Dispatches a Routine trigger into its target Bot Thread or Group main stream
  * without touching any user pending message slot, retrying boundedly on
@@ -117,6 +139,9 @@ export class RoutineDispatcher {
         lastRunStatus: 'rate_limited',
         lastRunAt: now,
         lastError: `Hourly automatic routine run limit (${MAX_AUTO_RUNS_PER_HOUR_PER_USER}/hour) exceeded`,
+        ...(shouldDisableScheduledOnce(routine, false)
+          ? { enabled: false, nextRunAt: null }
+          : {}),
         now,
       });
       await this.broadcast(routine.userId);
@@ -131,6 +156,10 @@ export class RoutineDispatcher {
     const { triggerKind, promptOverride, manual, quotaAlreadyConsumed, signal } =
       dispatchOptions;
 
+    if (signal?.aborted) {
+      return { outcome: 'aborted' };
+    }
+
     if (!manual && !quotaAlreadyConsumed) {
       const allowed = await this.consumeAutomaticQuotaOrRecordLimited(
         routine,
@@ -142,45 +171,71 @@ export class RoutineDispatcher {
     }
 
     const startedAtMs = this.nowMs();
-    const effectivePrompt = promptOverride ?? routine.prompt;
+    let waitedMs = 0;
 
     for (;;) {
       if (signal?.aborted) {
         return { outcome: 'aborted' };
       }
+      const fresh = await this.options.repository.findRoutineById(routine.id);
+      if (!isRoutineDispatchable(fresh, manual)) {
+        return { outcome: 'aborted' };
+      }
+
+      const effectivePrompt = promptOverride ?? fresh.prompt;
       const triggeredAtIso = new Date(this.nowMs()).toISOString();
       const routineMeta: RoutineTriggerMeta = {
-        routineId: routine.id,
-        routineName: routine.name,
+        routineId: fresh.id,
+        routineName: fresh.name,
         triggerKind,
         triggeredAt: triggeredAtIso,
       };
 
       try {
         const started = await this.options.orchestrator.startRoutineTurn({
-          userId: routine.userId,
-          sessionId: routine.target.id,
+          userId: fresh.userId,
+          sessionId: fresh.target.id,
           content: effectivePrompt,
-          ...(routine.target.type === 'group' &&
-          routine.target.mentionBotIds &&
-          routine.target.mentionBotIds.length > 0
-            ? { mentionBotIds: [...routine.target.mentionBotIds] }
+          ...(fresh.target.type === 'group' &&
+          fresh.target.mentionBotIds &&
+          fresh.target.mentionBotIds.length > 0
+            ? { mentionBotIds: [...fresh.target.mentionBotIds] }
             : {}),
           routineMeta,
         });
-        return await this.settleStartedRun(routine.id, started.runId, started.done);
+        return await this.settleStartedRun(
+          fresh.id,
+          started.runId,
+          started.done,
+          manual,
+        );
       } catch (err) {
         if (err instanceof SessionBusyError) {
-          const elapsedMs = Math.max(0, this.nowMs() - startedAtMs);
+          const elapsedMs = Math.max(
+            0,
+            this.nowMs() - startedAtMs,
+            waitedMs,
+          );
           if (elapsedMs >= this.maxRetryWindowMs) {
+            const latestBeforeSkip =
+              await this.options.repository.findRoutineById(routine.id);
+            if (!isRoutineDispatchable(latestBeforeSkip, manual)) {
+              return { outcome: 'aborted' };
+            }
             const now = new Date(this.nowMs());
-            await this.options.repository.recordRoutineRunOutcome(routine.id, {
-              lastRunStatus: 'skipped_busy',
-              lastRunAt: now,
-              lastError: 'Target conversation remained busy for 2 minutes',
-              now,
-            });
-            await this.broadcast(routine.userId);
+            await this.options.repository.recordRoutineRunOutcome(
+              latestBeforeSkip.id,
+              {
+                lastRunStatus: 'skipped_busy',
+                lastRunAt: now,
+                lastError: 'Target conversation remained busy for 2 minutes',
+                ...(shouldDisableScheduledOnce(latestBeforeSkip, manual)
+                  ? { enabled: false, nextRunAt: null }
+                  : {}),
+                now,
+              },
+            );
+            await this.broadcast(latestBeforeSkip.userId);
             return { outcome: 'skipped_busy' };
           }
           const sleepMs = Math.min(
@@ -191,28 +246,30 @@ export class RoutineDispatcher {
           if (!resumed) {
             return { outcome: 'aborted' };
           }
+          waitedMs += sleepMs;
           continue;
         }
 
         if (err instanceof SessionNotFoundError) {
           await this.options.repository.cascadeDeleteRoutinesByTarget(
-            routine.target.type,
-            routine.target.id,
-            routine.userId,
+            fresh.target.type,
+            fresh.target.id,
+            fresh.userId,
             new Date(this.nowMs()),
           );
-          await this.broadcast(routine.userId);
+          await this.broadcast(fresh.userId);
           return { outcome: 'target_missing' };
         }
 
         this.options.logger?.error(
-          { err, routineId: routine.id },
+          { err, routineId: fresh.id },
           'Unexpected error while starting Routine turn',
         );
         return await this.recordFailureOutcome(
-          routine.id,
+          fresh.id,
           'unstarted',
           err instanceof Error ? err.message : 'Routine dispatch failed',
+          manual,
         );
       }
     }
@@ -222,6 +279,7 @@ export class RoutineDispatcher {
     routineId: string,
     runId: string,
     done: Promise<void>,
+    manual?: boolean,
   ): Promise<RoutineDispatchResult> {
     await done;
     const runRecord = await this.options.repository.findChatRunById(runId);
@@ -252,13 +310,14 @@ export class RoutineDispatcher {
       (runRecord?.status === 'cancelled'
         ? 'Routine run was cancelled'
         : 'Routine execution failed');
-    return this.recordFailureOutcome(routineId, runId, errorMessage);
+    return this.recordFailureOutcome(routineId, runId, errorMessage, manual);
   }
 
   private async recordFailureOutcome(
     routineId: string,
     runId: string,
     rawError: string,
+    manual?: boolean,
   ): Promise<RoutineDispatchResult> {
     const latest = await this.options.repository.findRoutineById(routineId);
     if (!latest) {
@@ -267,6 +326,8 @@ export class RoutineDispatcher {
     const finishedAt = new Date(this.nowMs());
     const nextFailures = latest.consecutiveFailures + 1;
     const autoPaused = nextFailures >= AUTO_PAUSE_FAILURE_THRESHOLD;
+    const shouldDisable =
+      autoPaused || shouldDisableScheduledOnce(latest, manual);
     const lastError = rawError.slice(0, 500);
 
     await this.options.repository.recordRoutineRunOutcome(routineId, {
@@ -274,13 +335,14 @@ export class RoutineDispatcher {
       lastRunAt: finishedAt,
       lastError,
       consecutiveFailures: nextFailures,
-      ...(autoPaused ? { enabled: false, nextRunAt: null } : {}),
+      ...(shouldDisable ? { enabled: false, nextRunAt: null } : {}),
       now: finishedAt,
     });
 
+    let noticeMessage = null;
     if (autoPaused) {
       try {
-        await postRoutineAutoPauseNotice({
+        noticeMessage = await postRoutineAutoPauseNotice({
           repository: this.options.repository,
           sessionStore: this.options.sessionStore,
           routine: latest,
@@ -295,6 +357,17 @@ export class RoutineDispatcher {
       }
     }
 
+    if (noticeMessage) {
+      this.options.registry.broadcastToUser(
+        latest.userId,
+        'routines.notice.posted',
+        {
+          sessionId: latest.target.id,
+          routineId: latest.id,
+          message: noticeMessage,
+        },
+      );
+    }
     await this.broadcast(latest.userId);
     return { outcome: 'failed', runId, autoPaused };
   }

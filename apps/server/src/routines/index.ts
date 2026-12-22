@@ -1,6 +1,8 @@
 export {
   broadcastUserRoutines,
   broadcastUserRoutinesIfChanged,
+  captureRoutineBroadcastOnChange,
+  type RoutineRuntimeConfig,
   type WebhookUrlBuilder,
 } from './routine-broadcast.js';
 export {
@@ -16,6 +18,15 @@ export {
   type RoutineAutoPauseNoticeDeps,
 } from './routine-notice.js';
 export {
+  resolveRoutineWebhookUrl,
+  rotateRoutineWebhookTokenOperation,
+  toggleRoutineOperation,
+  type RotateWebhookTokenResult,
+  type RoutineOperationDeps,
+  type ToggleRoutineResult,
+} from './routine-operations.js';
+export {
+  escapeUserRoutineTag,
   stripRoutineMeta,
   wrapPromptWithRoutineMeta,
   type StrippedRoutineMetaResult,
@@ -32,6 +43,7 @@ export {
   isValidIanaTimezone,
   MIN_RECURRING_INTERVAL_MS,
   ONCE_GRACE_WINDOW_MS,
+  parseOnceRunAt,
   RECURRING_MISSED_THRESHOLD_MS,
   validateCronExpression,
   type CronValidationResult,

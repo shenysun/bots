@@ -524,7 +524,19 @@ describe('Routines UI Seam', () => {
       wrapper.get('[data-testid="sidebar-routine-count"]').text(),
     ).toBe('1');
 
-    // Open Routines drawer from Sidebar
+    // Open Routines drawer from Sidebar, then toggle closed from Sidebar
+    await wrapper
+      .get('[data-testid="open-routines-drawer-btn"]')
+      .trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="routines-drawer"]').exists()).toBe(true);
+    await wrapper
+      .get('[data-testid="open-routines-drawer-btn"]')
+      .trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="routines-drawer"]').exists()).toBe(false);
+
+    // Open again via Sidebar for the rotation/jump checks
     await wrapper
       .get('[data-testid="open-routines-drawer-btn"]')
       .trigger('click');

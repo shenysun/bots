@@ -7,19 +7,14 @@ import {
   type ErrorCode,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
-import {
-  ActiveRoutineLimitExceededError,
-  toRoutineDto,
-} from '../repositories/routine-types.js';
+import { toRoutineDto } from '../repositories/routine-types.js';
 import type { BotsRepository } from '../repositories/types.js';
 import {
   broadcastUserRoutines,
-  buildWebhookUrl,
-  computeInitialNextRunAt,
-  generateWebhookToken,
-  InvalidRoutineScheduleError,
+  rotateRoutineWebhookTokenOperation,
+  toggleRoutineOperation,
+  type RoutineRuntimeConfig,
   type RoutineScheduler,
-  type WebhookUrlBuilder,
 } from '../routines/index.js';
 import type { WsConnectionRegistry } from './connection.js';
 
@@ -28,8 +23,7 @@ export interface RoutineHandlerContext {
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
   readonly routineScheduler?: RoutineScheduler;
-  readonly buildRoutineWebhookUrl?: WebhookUrlBuilder;
-  readonly routineNowMs?: () => number;
+  readonly routineRuntime?: RoutineRuntimeConfig;
   readonly reply: {
     ok(data: unknown): void;
     error(code: ErrorCode, message: string, details?: unknown): void;
@@ -38,7 +32,9 @@ export interface RoutineHandlerContext {
 }
 
 function nowOf(ctx: RoutineHandlerContext): Date {
-  return new Date(ctx.routineNowMs ? ctx.routineNowMs() : Date.now());
+  return new Date(
+    ctx.routineRuntime?.nowMs ? ctx.routineRuntime.nowMs() : Date.now(),
+  );
 }
 
 export async function handleRoutinesList(
@@ -53,7 +49,7 @@ export async function handleRoutinesList(
   }
   const records = await ctx.repository.listRoutinesByUserId(ctx.conn.userId);
   const routines = records.map((record) =>
-    toRoutineDto(record, ctx.buildRoutineWebhookUrl),
+    toRoutineDto(record, ctx.routineRuntime?.buildWebhookUrlForId),
   );
   ctx.reply.ok({ routines });
 }
@@ -68,60 +64,29 @@ export async function handleRoutinesToggle(
   if (!params) {
     return;
   }
-  const existing = await ctx.repository.findRoutineByIdForUser(
-    params.routineId,
-    ctx.conn.userId,
+  const result = await toggleRoutineOperation(
+    {
+      repository: ctx.repository,
+      registry: ctx.registry,
+      runtime: ctx.routineRuntime,
+    },
+    {
+      userId: ctx.conn.userId,
+      routineId: params.routineId,
+      enabled: params.enabled,
+    },
   );
-  if (!existing) {
-    ctx.reply.error('NOT_FOUND', 'Routine not found');
+  if (!result.ok) {
+    if (result.reason === 'not_found') {
+      ctx.reply.error('NOT_FOUND', 'Routine not found');
+    } else if (result.reason === 'limit_exceeded') {
+      ctx.reply.error('CONFLICT', result.message);
+    } else {
+      ctx.reply.error('VALIDATION_ERROR', result.message);
+    }
     return;
   }
-
-  const now = nowOf(ctx);
-  let nextRunAt: Date | null = null;
-  if (params.enabled && existing.trigger.kind === 'schedule') {
-    try {
-      nextRunAt = computeInitialNextRunAt(existing.trigger, now);
-    } catch (err) {
-      if (err instanceof InvalidRoutineScheduleError) {
-        ctx.reply.error('VALIDATION_ERROR', err.message);
-        return;
-      }
-      throw err;
-    }
-  }
-
-  try {
-    const updated = await ctx.repository.updateRoutine(
-      existing.id,
-      ctx.conn.userId,
-      {
-        enabled: params.enabled,
-        nextRunAt,
-        ...(params.enabled ? { consecutiveFailures: 0, lastError: null } : {}),
-        now,
-      },
-    );
-    if (!updated) {
-      ctx.reply.error('NOT_FOUND', 'Routine not found');
-      return;
-    }
-    await broadcastUserRoutines(
-      ctx.repository,
-      ctx.registry,
-      ctx.conn.userId,
-      ctx.buildRoutineWebhookUrl,
-    );
-    ctx.reply.ok({
-      routine: toRoutineDto(updated, ctx.buildRoutineWebhookUrl),
-    });
-  } catch (err) {
-    if (err instanceof ActiveRoutineLimitExceededError) {
-      ctx.reply.error('CONFLICT', err.message);
-      return;
-    }
-    throw err;
-  }
+  ctx.reply.ok({ routine: result.routine });
 }
 
 export async function handleRoutinesRunNow(
@@ -164,49 +129,26 @@ export async function handleRoutinesRotateWebhookToken(
   if (!params) {
     return;
   }
-  const existing = await ctx.repository.findRoutineByIdForUser(
-    params.routineId,
-    ctx.conn.userId,
-  );
-  if (!existing) {
-    ctx.reply.error('NOT_FOUND', 'Routine not found');
-    return;
-  }
-  if (existing.trigger.kind !== 'webhook') {
-    ctx.reply.error(
-      'VALIDATION_ERROR',
-      'Only webhook routines have a webhook token to rotate',
-    );
-    return;
-  }
-
-  const generated = generateWebhookToken();
-  const rotated = await ctx.repository.rotateRoutineWebhookToken(
-    existing.id,
-    ctx.conn.userId,
+  const result = await rotateRoutineWebhookTokenOperation(
     {
-      tokenHash: generated.tokenHash,
-      tokenPrefix: generated.tokenPrefix,
-      now: nowOf(ctx),
+      repository: ctx.repository,
+      registry: ctx.registry,
+      runtime: ctx.routineRuntime,
     },
+    { userId: ctx.conn.userId, routineId: params.routineId },
   );
-  if (!rotated) {
-    ctx.reply.error('NOT_FOUND', 'Routine not found');
+  if (!result.ok) {
+    if (result.reason === 'not_found') {
+      ctx.reply.error('NOT_FOUND', 'Routine not found');
+    } else {
+      ctx.reply.error('VALIDATION_ERROR', result.message);
+    }
     return;
   }
-  await broadcastUserRoutines(
-    ctx.repository,
-    ctx.registry,
-    ctx.conn.userId,
-    ctx.buildRoutineWebhookUrl,
-  );
-  const webhookUrl = ctx.buildRoutineWebhookUrl
-    ? ctx.buildRoutineWebhookUrl(rotated.id)
-    : buildWebhookUrl(rotated.id);
   ctx.reply.ok({
-    routine: toRoutineDto(rotated, ctx.buildRoutineWebhookUrl),
-    webhookToken: generated.token,
-    webhookUrl,
+    routine: result.routine,
+    webhookToken: result.webhookToken,
+    webhookUrl: result.webhookUrl,
   });
 }
 
@@ -233,7 +175,7 @@ export async function handleRoutinesDelete(
     ctx.repository,
     ctx.registry,
     ctx.conn.userId,
-    ctx.buildRoutineWebhookUrl,
+    ctx.routineRuntime?.buildWebhookUrlForId,
   );
   ctx.reply.ok({ deleted: true as const, routineId: params.routineId });
 }

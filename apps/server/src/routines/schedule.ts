@@ -75,6 +75,62 @@ export function validateCronExpression(
   return { ok: true, nextRunAt: first };
 }
 
+const OFFSET_SUFFIX_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const ISO_WITH_OFFSET_RE =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+const ISO_LOCAL_RE =
+  /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)(?:\.(\d{1,3}))?$/;
+
+/**
+ * Parses a one-shot `runAt` ISO timestamp:
+ * - Explicit `Z` or `±HH:MM` offsets are preserved as exact instants.
+ * - Offset-free ISO timestamps are interpreted in `timezone` via `croner`
+ *   (never the server host's OS local timezone).
+ */
+export function parseOnceRunAt(runAt: string, timezone: string): Date {
+  const tz = timezone.trim();
+  if (!isValidIanaTimezone(tz)) {
+    throw new InvalidRoutineScheduleError(`Invalid IANA timezone: ${timezone}`);
+  }
+  const trimmed = runAt.trim();
+  if (OFFSET_SUFFIX_RE.test(trimmed)) {
+    if (!ISO_WITH_OFFSET_RE.test(trimmed)) {
+      throw new InvalidRoutineScheduleError(
+        `Invalid runAt timestamp: ${runAt}`,
+      );
+    }
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new InvalidRoutineScheduleError(
+        `Invalid runAt timestamp: ${runAt}`,
+      );
+    }
+    return parsed;
+  }
+
+  const localMatch = ISO_LOCAL_RE.exec(trimmed);
+  if (!localMatch || !localMatch[1]) {
+    throw new InvalidRoutineScheduleError(`Invalid runAt timestamp: ${runAt}`);
+  }
+  const baseIso = localMatch[1];
+  const ms = localMatch[2] ? Number(localMatch[2].padEnd(3, '0')) : 0;
+
+  let resolved: Date | null;
+  try {
+    const job = new Cron(baseIso, { timezone: tz, paused: true });
+    resolved = job.nextRun(new Date(0));
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'invalid timestamp';
+    throw new InvalidRoutineScheduleError(
+      `Invalid runAt timestamp "${runAt}" for timezone "${tz}": ${detail}`,
+    );
+  }
+  if (!resolved || Number.isNaN(resolved.getTime())) {
+    throw new InvalidRoutineScheduleError(`Invalid runAt timestamp: ${runAt}`);
+  }
+  return ms > 0 ? new Date(resolved.getTime() + ms) : resolved;
+}
+
 export function computeInitialNextRunAt(
   trigger: RoutineScheduleTrigger,
   now: Date = new Date(),
@@ -86,11 +142,6 @@ export function computeInitialNextRunAt(
   }
 
   if (trigger.scheduleKind === 'cron') {
-    if (!trigger.cron) {
-      throw new InvalidRoutineScheduleError(
-        'Cron expression is required for recurring schedule triggers',
-      );
-    }
     const validation = validateCronExpression(
       trigger.cron,
       trigger.timezone,
@@ -102,15 +153,10 @@ export function computeInitialNextRunAt(
     return validation.nextRunAt;
   }
 
-  if (!trigger.runAt) {
+  const parsed = parseOnceRunAt(trigger.runAt, trigger.timezone);
+  if (parsed.getTime() <= now.getTime()) {
     throw new InvalidRoutineScheduleError(
-      'runAt ISO timestamp is required for one-shot schedule triggers',
-    );
-  }
-  const parsed = new Date(trigger.runAt);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new InvalidRoutineScheduleError(
-      `Invalid runAt timestamp: ${trigger.runAt}`,
+      'One-shot routine runAt must be in the future',
     );
   }
   return parsed;
@@ -142,11 +188,6 @@ export function evaluateDueSchedule(
     return { action: 'run', nextRunAt: null };
   }
 
-  if (!trigger.cron) {
-    throw new InvalidRoutineScheduleError(
-      'Cron expression is missing on recurring schedule trigger',
-    );
-  }
   const job = new Cron(trigger.cron.trim(), {
     timezone: trigger.timezone.trim(),
     paused: true,

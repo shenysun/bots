@@ -114,8 +114,10 @@ describe('Self-Configuration Routine MCP tools seam', () => {
       repository: ctx.repository,
       registry: ctx.registry,
       clientTimezone: 'Asia/Shanghai',
-      buildWebhookUrlForId: ctx.buildUrl,
-      routineNowMs: () => Date.parse('2026-12-22T01:00:00.000Z'),
+      routineRuntime: {
+        buildWebhookUrlForId: ctx.buildUrl,
+        nowMs: () => Date.parse('2026-12-22T01:00:00.000Z'),
+      },
     });
 
     const created = await dispatcher.invoke('create_routine', {
@@ -206,7 +208,7 @@ describe('Self-Configuration Routine MCP tools seam', () => {
       currentBotId: ctx.defaultBot.id,
       repository: ctx.repository,
       registry: ctx.registry,
-      buildWebhookUrlForId: ctx.buildUrl,
+      routineRuntime: { buildWebhookUrlForId: ctx.buildUrl },
     });
 
     // Cross-target to another owned Bot
@@ -264,8 +266,10 @@ describe('Self-Configuration Routine MCP tools seam', () => {
       currentBotId: ctx.defaultBot.id,
       repository: ctx.repository,
       registry: ctx.registry,
-      buildWebhookUrlForId: ctx.buildUrl,
-      routineNowMs: () => nowMs,
+      routineRuntime: {
+        buildWebhookUrlForId: ctx.buildUrl,
+        nowMs: () => nowMs,
+      },
     });
 
     // Reject < 5 minute cron interval
@@ -409,5 +413,79 @@ describe('Self-Configuration Routine MCP tools seam', () => {
     });
     expect(overflow.ok).toBe(false);
     expect(overflow.code).toBe('ACTIVE_ROUTINE_LIMIT_EXCEEDED');
+  });
+
+  it('parses offset-free once runAt in routine timezone and rejects past once schedules on create, update, and toggle', async () => {
+    const ctx = await setupUnitContext();
+    let nowMs = Date.parse('2026-12-22T01:00:00.000Z'); // 09:00 Asia/Shanghai
+    const dispatcher = createSelfConfigToolDispatcher({
+      userId: ctx.user.id,
+      currentBotId: ctx.defaultBot.id,
+      repository: ctx.repository,
+      registry: ctx.registry,
+      clientTimezone: 'Asia/Shanghai',
+      routineRuntime: {
+        buildWebhookUrlForId: ctx.buildUrl,
+        nowMs: () => nowMs,
+      },
+    });
+
+    // Offset-free local time 10:30 Asia/Shanghai -> 02:30Z
+    const created = await dispatcher.invoke('create_routine', {
+      name: 'Shanghai Once',
+      prompt: 'Check release.',
+      triggerKind: 'schedule',
+      scheduleKind: 'once',
+      runAt: '2026-12-22T10:30:00',
+    });
+    expect(created.ok).toBe(true);
+    const createdDto = (created.data as { routine: RoutineDto }).routine;
+    expect(createdDto.nextRunAt).toBe('2026-12-22T02:30:00.000Z');
+    expect(createdDto.trigger).toEqual({
+      kind: 'schedule',
+      scheduleKind: 'once',
+      runAt: '2026-12-22T02:30:00.000Z',
+      timezone: 'Asia/Shanghai',
+    });
+
+    // Past offset-free time (08:30 Asia/Shanghai = 00:30Z < 01:00Z) rejected on create
+    const pastCreate = await dispatcher.invoke('create_routine', {
+      name: 'Past Once',
+      prompt: 'Too late.',
+      triggerKind: 'schedule',
+      scheduleKind: 'once',
+      runAt: '2026-12-22T08:30:00',
+    });
+    expect(pastCreate.ok).toBe(false);
+    expect(pastCreate.code).toBe('VALIDATION_ERROR');
+
+    // Past runAt rejected on update_routine
+    const pastUpdate = await dispatcher.invoke('update_routine', {
+      routineId: createdDto.id,
+      runAt: '2026-12-22T08:45:00',
+    });
+    expect(pastUpdate.ok).toBe(false);
+    expect(pastUpdate.code).toBe('VALIDATION_ERROR');
+
+    // Pause, advance clock past 02:30Z, then toggle_routine(true) and update_routine(enabled: true) both fail cleanly
+    await dispatcher.invoke('toggle_routine', {
+      routineId: createdDto.id,
+      enabled: false,
+    });
+    nowMs = Date.parse('2026-12-22T03:00:00.000Z');
+
+    const reEnableToggle = await dispatcher.invoke('toggle_routine', {
+      routineId: createdDto.id,
+      enabled: true,
+    });
+    expect(reEnableToggle.ok).toBe(false);
+    expect(reEnableToggle.code).toBe('VALIDATION_ERROR');
+
+    const reEnableUpdate = await dispatcher.invoke('update_routine', {
+      routineId: createdDto.id,
+      enabled: true,
+    });
+    expect(reEnableUpdate.ok).toBe(false);
+    expect(reEnableUpdate.code).toBe('VALIDATION_ERROR');
   });
 });

@@ -1,7 +1,6 @@
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import type { AttachmentDto, ChatMessageDto } from '@bots/protocol';
 import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
-import { stripRoutineMeta } from '../routines/routine-prompt.js';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -63,16 +62,12 @@ export async function deliverSettledSessionMessages(
       }
       const { attachmentsByMessageId } = indexAttachments(attachmentRecords);
       const hydrated = messages.map((msg) => {
-        const { cleanText: withoutRoutine, routineMeta: tagMeta } =
-          stripRoutineMeta(msg.content);
-        const cleanContent = stripAttachmentManifest(withoutRoutine).cleanText;
+        const cleanContent = stripAttachmentManifest(msg.content).cleanText;
         const bound = attachmentsByMessageId.get(msg.id);
         const { attachments: _stale, ...rest } = msg;
-        const routineMeta = msg.routineMeta ?? tagMeta;
         return {
           ...rest,
           content: cleanContent,
-          ...(routineMeta ? { routineMeta } : {}),
           ...(bound && bound.length > 0 ? { attachments: bound } : {}),
         };
       });

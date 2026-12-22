@@ -31,7 +31,7 @@ import {
 } from '../mcp/self-config-mcp.js';
 import { recallTurnMemoriesWithTimeout } from '../memory/memory-prompt.js';
 import type { MemoryProvider } from '../memory/types.js';
-import type { WebhookUrlBuilder } from '../routines/routine-broadcast.js';
+import type { RoutineRuntimeConfig } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import {
   computeAllowedTools,
@@ -65,8 +65,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
-  readonly buildRoutineWebhookUrl?: WebhookUrlBuilder;
-  readonly routineNowMs?: () => number;
+  readonly routineRuntime?: RoutineRuntimeConfig;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -304,13 +303,12 @@ async function openRun(
     recalledMemories.botMemories.length > 0;
   const baseSystemPrompt =
     resolvedExecutionTarget || accountConnectors.length > 0 || hasRecalledMemories
-      ? buildBotSystemPrompt(
-          run.bot,
-          resolvedExecutionTarget?.promptContext,
+      ? buildBotSystemPrompt(run.bot, {
+          workspaceContext: resolvedExecutionTarget?.promptContext,
           accountConnectors,
           recalledMemories,
-          run.clientTimezone,
-        )
+          clientTimezone: run.clientTimezone,
+        })
       : run.systemPrompt;
   const systemPrompt = run.systemPromptSuffix
     ? `${baseSystemPrompt}\n\n${run.systemPromptSuffix}`
@@ -386,8 +384,7 @@ function buildTurnRunnerInput(
     registry: deps.registry,
     memoryProvider: deps.memoryProvider,
     attachmentStorage: deps.attachmentStorage,
-    buildWebhookUrlForId: deps.buildRoutineWebhookUrl,
-    routineNowMs: deps.routineNowMs,
+    routineRuntime: deps.routineRuntime,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.executionTargetRouter?.broadcastStatus(run.userId);

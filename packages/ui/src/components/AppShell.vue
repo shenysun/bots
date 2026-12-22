@@ -264,12 +264,17 @@ function openConnectorsModal(): void {
 }
 
 function openRoutinesDrawer(): void {
-  const nextOpen = !isRoutinesDrawerOpen.value;
   closeAllOverlays();
-  isRoutinesDrawerOpen.value = nextOpen;
-  if (nextOpen) {
-    emit('refreshRoutines');
+  isRoutinesDrawerOpen.value = true;
+  emit('refreshRoutines');
+}
+
+function toggleRoutinesDrawer(): void {
+  if (isRoutinesDrawerOpen.value) {
+    isRoutinesDrawerOpen.value = false;
+    return;
   }
+  openRoutinesDrawer();
 }
 
 function handleJumpToRoutineTarget(sessionId: string): void {
@@ -396,7 +401,7 @@ function handleGroupDelete(groupId: string): void {
           @create-group="openCreateGroupModal"
           @edit-group="openEditGroupModal"
           @open-connectors="openConnectorsModal"
-          @open-routines="openRoutinesDrawer"
+          @open-routines="toggleRoutinesDrawer"
           @open-settings="toggleSettingsDrawer"
           @logout="emit('logout')"
         />
@@ -445,7 +450,7 @@ function handleGroupDelete(groupId: string): void {
         @create-group="openCreateGroupModal"
         @edit-group="openEditGroupModal"
         @open-connectors="openConnectorsModal"
-        @open-routines="openRoutinesDrawer"
+        @open-routines="toggleRoutinesDrawer"
         @open-settings="toggleSettingsDrawer"
         @logout="emit('logout')"
         @close-drawer="isMobileDrawerOpen = false"

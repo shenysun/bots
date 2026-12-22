@@ -1,6 +1,9 @@
 import type { ChatRunEventName } from '@bots/protocol';
 import { reduceMemoriesUpdated } from './bots-client-memories.js';
-import { reduceRoutinesUpdated } from './bots-client-routines.js';
+import {
+  reduceRoutineNoticePosted,
+  reduceRoutinesUpdated,
+} from './bots-client-routines.js';
 import {
   reduceBotCreated,
   reduceBotsList,
@@ -93,6 +96,9 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('routines.updated', (payload) => {
       updateState(reduceRoutinesUpdated(getState(), payload.routines));
+    }),
+    ws.onEvent('routines.notice.posted', (payload) => {
+      updateState(reduceRoutineNoticePosted(getState(), payload));
     }),
     ws.onEvent('bots.created', (payload) => {
       updateState(reduceBotCreated(getState(), payload));

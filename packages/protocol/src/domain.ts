@@ -1,5 +1,15 @@
 import { z } from 'zod';
-import { RoutineTriggerMetaSchema } from './routines.js';
+
+export const RoutineTriggerKindSchema = z.enum(['schedule', 'webhook']);
+export type RoutineTriggerKind = z.infer<typeof RoutineTriggerKindSchema>;
+
+export const RoutineTriggerMetaSchema = z.object({
+  routineId: z.string().min(1),
+  routineName: z.string().min(1).max(120),
+  triggerKind: RoutineTriggerKindSchema,
+  triggeredAt: z.string().optional(),
+});
+export type RoutineTriggerMeta = z.infer<typeof RoutineTriggerMetaSchema>;
 
 export const UserDtoSchema = z.object({
   id: z.string().min(1),

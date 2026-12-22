@@ -1,5 +1,10 @@
-import type { RoutineDto, WsMethodMap } from '@bots/protocol';
+import type {
+  RoutineDto,
+  RoutinesNoticePostedPayload,
+  WsMethodMap,
+} from '@bots/protocol';
 import type { ClientState } from './bots-client-state.js';
+import { appendOnce, messagesOf, withMessages } from './run-events.js';
 import type { WsClient } from './ws-client.js';
 
 export interface RotatedRoutineWebhookSecret {
@@ -58,6 +63,19 @@ export function reduceRotatedRoutineWebhook(
   secret: RotatedRoutineWebhookSecret | null,
 ): Partial<ClientState> {
   return { rotatedRoutineWebhook: secret };
+}
+
+export function reduceRoutineNoticePosted(
+  state: ClientState,
+  payload: RoutinesNoticePostedPayload,
+): Partial<ClientState> {
+  return {
+    messagesBySessionId: withMessages(
+      state.messagesBySessionId,
+      payload.sessionId,
+      appendOnce(messagesOf(state, payload.sessionId), payload.message),
+    ),
+  };
 }
 
 export async function refreshRoutinesInClient(

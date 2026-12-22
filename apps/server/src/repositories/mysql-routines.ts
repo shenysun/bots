@@ -13,11 +13,11 @@ import {
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import type {
   RoutineLastRunStatus,
-  RoutineScheduleKind,
   RoutineTargetType,
   RoutineTrigger,
 } from '@bots/protocol';
 import { botsRoutineRuns, botsRoutines, botsUsers } from '../db/schema.js';
+import { parseOnceRunAt } from '../routines/schedule.js';
 import {
   ActiveRoutineLimitExceededError,
   MAX_ACTIVE_ROUTINES_PER_USER,
@@ -59,13 +59,19 @@ function mapRow(row: typeof botsRoutines.$inferSelect): RoutineRecord {
           kind: 'webhook',
           tokenPrefix: row.webhookTokenPrefix ?? 'rtk_',
         }
-      : {
-          kind: 'schedule',
-          scheduleKind: (row.scheduleKind as RoutineScheduleKind | null) ?? 'cron',
-          ...(row.cronExpression ? { cron: row.cronExpression } : {}),
-          ...(row.runAt ? { runAt: row.runAt.toISOString() } : {}),
-          timezone: row.timezone ?? 'UTC',
-        };
+      : row.scheduleKind === 'once'
+        ? {
+            kind: 'schedule',
+            scheduleKind: 'once',
+            runAt: row.runAt ? row.runAt.toISOString() : '',
+            timezone: row.timezone ?? 'UTC',
+          }
+        : {
+            kind: 'schedule',
+            scheduleKind: 'cron',
+            cron: row.cronExpression ?? '',
+            timezone: row.timezone ?? 'UTC',
+          };
 
   return {
     id: row.id,
@@ -102,17 +108,60 @@ function triggerToColumns(trigger: RoutineTrigger) {
       webhookTokenPrefix: trigger.tokenPrefix,
     };
   }
+  if (trigger.scheduleKind === 'once') {
+    return {
+      triggerKind: 'schedule',
+      scheduleKind: 'once',
+      cronExpression: null,
+      runAt: parseOnceRunAt(trigger.runAt, trigger.timezone),
+      timezone: trigger.timezone,
+      webhookTokenPrefix: null,
+    };
+  }
   return {
     triggerKind: 'schedule',
-    scheduleKind: trigger.scheduleKind,
-    cronExpression: trigger.cron ?? null,
-    runAt: trigger.runAt ? new Date(trigger.runAt) : null,
+    scheduleKind: 'cron',
+    cronExpression: trigger.cron,
+    runAt: null,
     timezone: trigger.timezone,
     webhookTokenPrefix: null,
   };
 }
 
-type DbOrTx = Parameters<Parameters<MySql2Database['transaction']>[0]>[0] | MySql2Database;
+type Tx = Parameters<Parameters<MySql2Database['transaction']>[0]>[0];
+type DbOrTx = Tx | MySql2Database;
+
+async function lockUserForQuotaTx(tx: Tx, userId: string): Promise<void> {
+  await tx
+    .select({ id: botsUsers.id })
+    .from(botsUsers)
+    .where(eq(botsUsers.id, userId))
+    .for('update')
+    .limit(1);
+}
+
+async function assertActiveRoutineQuotaTx(
+  tx: Tx,
+  userId: string,
+  options?: { readonly userAlreadyLocked?: boolean },
+): Promise<void> {
+  if (!options?.userAlreadyLocked) {
+    await lockUserForQuotaTx(tx, userId);
+  }
+  const countRows = await tx
+    .select({ total: count() })
+    .from(botsRoutines)
+    .where(
+      and(
+        eq(botsRoutines.userId, userId),
+        eq(botsRoutines.enabled, true),
+        isNull(botsRoutines.deletedAt),
+      ),
+    );
+  if (Number(countRows[0]?.total ?? 0) >= MAX_ACTIVE_ROUTINES_PER_USER) {
+    throw new ActiveRoutineLimitExceededError();
+  }
+}
 
 export async function cascadeDeleteRoutinesByTargetTx(
   dbOrTx: DbOrTx,
@@ -204,25 +253,7 @@ export class MysqlRoutineStore implements RoutineStore {
     return this.db.transaction(
       async (tx) => {
         if (enabled) {
-          await tx
-            .select({ id: botsUsers.id })
-            .from(botsUsers)
-            .where(eq(botsUsers.id, input.userId))
-            .for('update')
-            .limit(1);
-          const countRows = await tx
-            .select({ total: count() })
-            .from(botsRoutines)
-            .where(
-              and(
-                eq(botsRoutines.userId, input.userId),
-                eq(botsRoutines.enabled, true),
-                isNull(botsRoutines.deletedAt),
-              ),
-            );
-          if (Number(countRows[0]?.total ?? 0) >= MAX_ACTIVE_ROUTINES_PER_USER) {
-            throw new ActiveRoutineLimitExceededError();
-          }
+          await assertActiveRoutineQuotaTx(tx, input.userId);
         }
 
         const row: typeof botsRoutines.$inferInsert = {
@@ -265,6 +296,10 @@ export class MysqlRoutineStore implements RoutineStore {
     const now = patch.now ?? new Date();
     return this.db.transaction(
       async (tx) => {
+        // Always lock botsUsers before botsRoutines (same order as createRoutine) to avoid deadlocks.
+        if (patch.enabled === true) {
+          await lockUserForQuotaTx(tx, userId);
+        }
         const existingRows = await tx
           .select()
           .from(botsRoutines)
@@ -282,25 +317,9 @@ export class MysqlRoutineStore implements RoutineStore {
           return null;
         }
         if (patch.enabled === true && !existing.enabled) {
-          await tx
-            .select({ id: botsUsers.id })
-            .from(botsUsers)
-            .where(eq(botsUsers.id, userId))
-            .for('update')
-            .limit(1);
-          const countRows = await tx
-            .select({ total: count() })
-            .from(botsRoutines)
-            .where(
-              and(
-                eq(botsRoutines.userId, userId),
-                eq(botsRoutines.enabled, true),
-                isNull(botsRoutines.deletedAt),
-              ),
-            );
-          if (Number(countRows[0]?.total ?? 0) >= MAX_ACTIVE_ROUTINES_PER_USER) {
-            throw new ActiveRoutineLimitExceededError();
-          }
+          await assertActiveRoutineQuotaTx(tx, userId, {
+            userAlreadyLocked: true,
+          });
         }
 
         const nextValues: Partial<typeof botsRoutines.$inferInsert> = {

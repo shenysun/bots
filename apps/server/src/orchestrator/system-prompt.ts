@@ -82,13 +82,23 @@ function buildExecutionWorkspaceSection(
   ].join('\n');
 }
 
+export interface BuildBotSystemPromptOptions {
+  readonly workspaceContext?: ExecutionWorkspacePromptContext;
+  readonly accountConnectors?: readonly McpConnectorDto[];
+  readonly recalledMemories?: RecalledMemoriesContext;
+  readonly clientTimezone?: string;
+}
+
 export function buildBotSystemPrompt(
   bot: BotDto,
-  workspaceContext?: ExecutionWorkspacePromptContext,
-  accountConnectors?: readonly McpConnectorDto[],
-  recalledMemories?: RecalledMemoriesContext,
-  clientTimezone?: string,
+  options?: BuildBotSystemPromptOptions,
 ): string {
+  const {
+    workspaceContext,
+    accountConnectors,
+    recalledMemories,
+    clientTimezone,
+  } = options ?? {};
   const identityLines = [
     '# Identity',
     `You are "${bot.name}" (avatar: ${bot.avatar}, role: ${bot.isDefault ? 'Default Main Bot' : 'Specialist Bot'}).`,

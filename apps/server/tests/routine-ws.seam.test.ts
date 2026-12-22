@@ -118,6 +118,37 @@ describe('Routine WS control handlers seam', () => {
       });
     });
 
+    // Toggle routine on/off: also verify toggling a past one-shot routine fails cleanly
+    const pastOnce = await rig.repository.createRoutine({
+      userId: rig.userId,
+      name: 'Completed Once',
+      prompt: 'Past reminder.',
+      target: { type: 'bot', id: rig.botId },
+      trigger: {
+        kind: 'schedule',
+        scheduleKind: 'once',
+        runAt: '2026-12-22T07:00:00.000Z',
+        timezone: 'UTC',
+      },
+      enabled: false,
+      nextRunAt: null,
+    });
+    await rig.repository.recordRoutineRunOutcome(pastOnce.id, {
+      lastRunStatus: 'succeeded',
+      lastRunAt: new Date('2026-12-22T07:00:05.000Z'),
+      lastError: null,
+      now: new Date('2026-12-22T07:00:05.000Z'),
+    });
+    await expect(
+      rig.first.client.ws.call('routines.toggle', {
+        routineId: pastOnce.id,
+        enabled: true,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    const stillDisabled = await rig.repository.findRoutineById(pastOnce.id);
+    expect(stillDisabled?.enabled).toBe(false);
+    expect(stillDisabled?.lastRunStatus).toBe('succeeded');
+
     const paused = await rig.first.client.ws.call('routines.toggle', {
       routineId: routine.id,
       enabled: false,

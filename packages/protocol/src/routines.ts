@@ -1,4 +1,18 @@
 import { z } from 'zod';
+import {
+  ChatMessageDtoSchema,
+  RoutineTriggerKindSchema,
+  RoutineTriggerMetaSchema,
+  type RoutineTriggerKind,
+  type RoutineTriggerMeta,
+} from './domain.js';
+
+export {
+  RoutineTriggerKindSchema,
+  RoutineTriggerMetaSchema,
+  type RoutineTriggerKind,
+  type RoutineTriggerMeta,
+};
 
 export const RoutineTargetTypeSchema = z.enum(['bot', 'group']);
 export type RoutineTargetType = z.infer<typeof RoutineTargetTypeSchema>;
@@ -10,19 +24,33 @@ export const RoutineTargetSchema = z.object({
 });
 export type RoutineTarget = z.infer<typeof RoutineTargetSchema>;
 
-export const RoutineTriggerKindSchema = z.enum(['schedule', 'webhook']);
-export type RoutineTriggerKind = z.infer<typeof RoutineTriggerKindSchema>;
-
 export const RoutineScheduleKindSchema = z.enum(['cron', 'once']);
 export type RoutineScheduleKind = z.infer<typeof RoutineScheduleKindSchema>;
 
-export const RoutineScheduleTriggerSchema = z.object({
+export const RoutineCronScheduleTriggerSchema = z.object({
   kind: z.literal('schedule'),
-  scheduleKind: RoutineScheduleKindSchema,
-  cron: z.string().trim().min(1).max(128).optional(),
-  runAt: z.string().trim().min(1).max(64).optional(),
+  scheduleKind: z.literal('cron'),
+  cron: z.string().trim().min(1).max(128),
   timezone: z.string().trim().min(1).max(100),
 });
+export type RoutineCronScheduleTrigger = z.infer<
+  typeof RoutineCronScheduleTriggerSchema
+>;
+
+export const RoutineOnceScheduleTriggerSchema = z.object({
+  kind: z.literal('schedule'),
+  scheduleKind: z.literal('once'),
+  runAt: z.string().trim().min(1).max(64),
+  timezone: z.string().trim().min(1).max(100),
+});
+export type RoutineOnceScheduleTrigger = z.infer<
+  typeof RoutineOnceScheduleTriggerSchema
+>;
+
+export const RoutineScheduleTriggerSchema = z.discriminatedUnion(
+  'scheduleKind',
+  [RoutineCronScheduleTriggerSchema, RoutineOnceScheduleTriggerSchema],
+);
 export type RoutineScheduleTrigger = z.infer<
   typeof RoutineScheduleTriggerSchema
 >;
@@ -34,7 +62,7 @@ export const RoutineWebhookTriggerSchema = z.object({
 });
 export type RoutineWebhookTrigger = z.infer<typeof RoutineWebhookTriggerSchema>;
 
-export const RoutineTriggerSchema = z.discriminatedUnion('kind', [
+export const RoutineTriggerSchema = z.union([
   RoutineScheduleTriggerSchema,
   RoutineWebhookTriggerSchema,
 ]);
@@ -66,14 +94,6 @@ export const RoutineDtoSchema = z.object({
   updatedAt: z.string(),
 });
 export type RoutineDto = z.infer<typeof RoutineDtoSchema>;
-
-export const RoutineTriggerMetaSchema = z.object({
-  routineId: z.string().min(1),
-  routineName: z.string().min(1).max(120),
-  triggerKind: RoutineTriggerKindSchema,
-  triggeredAt: z.string().optional(),
-});
-export type RoutineTriggerMeta = z.infer<typeof RoutineTriggerMetaSchema>;
 
 // WS RPC Params & Results
 export const RoutinesListParamsSchema = z.object({}).optional();
@@ -120,6 +140,15 @@ export const RoutinesUpdatedPayloadSchema = z.object({
   routines: z.array(RoutineDtoSchema),
 });
 
+export const RoutinesNoticePostedPayloadSchema = z.object({
+  sessionId: z.string().min(1),
+  routineId: z.string().min(1),
+  message: ChatMessageDtoSchema,
+});
+export type RoutinesNoticePostedPayload = z.infer<
+  typeof RoutinesNoticePostedPayloadSchema
+>;
+
 export interface RoutinesWsMethodMap {
   'routines.list': {
     params: Record<string, never>;
@@ -145,4 +174,5 @@ export interface RoutinesWsMethodMap {
 
 export interface RoutinesWsEventMap {
   'routines.updated': z.infer<typeof RoutinesUpdatedPayloadSchema>;
+  'routines.notice.posted': RoutinesNoticePostedPayload;
 }

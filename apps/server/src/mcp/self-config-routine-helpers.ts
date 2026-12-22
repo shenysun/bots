@@ -2,14 +2,15 @@ import {
   RoutineScheduleKindSchema,
   RoutineTargetTypeSchema,
   RoutineTriggerKindSchema,
+  type RoutineScheduleTrigger,
   type RoutineTarget,
-  type RoutineTrigger,
 } from '@bots/protocol';
 import { z } from 'zod';
 import {
-  buildWebhookUrl,
   computeInitialNextRunAt,
+  InvalidRoutineScheduleError,
   isValidIanaTimezone,
+  resolveRoutineWebhookUrl,
 } from '../routines/index.js';
 import type {
   SelfConfigToolContext,
@@ -97,16 +98,16 @@ export function effectiveTimezoneOf(ctx: SelfConfigToolContext): string {
 }
 
 export function routineNowOf(ctx: SelfConfigToolContext): Date {
-  return new Date(ctx.routineNowMs ? ctx.routineNowMs() : Date.now());
+  return new Date(
+    ctx.routineRuntime?.nowMs ? ctx.routineRuntime.nowMs() : Date.now(),
+  );
 }
 
 export function routineWebhookUrlOf(
   ctx: SelfConfigToolContext,
   routineId: string,
 ): string {
-  return ctx.buildWebhookUrlForId
-    ? ctx.buildWebhookUrlForId(routineId)
-    : buildWebhookUrl(routineId);
+  return resolveRoutineWebhookUrl(routineId, ctx.routineRuntime);
 }
 
 export type RoutineTargetResolution =
@@ -224,22 +225,48 @@ export function buildScheduleTriggerAndNextRun(
   enabled: boolean,
   defaultTimezone: string,
   now: Date,
-): { readonly trigger: RoutineTrigger; readonly nextRunAt: Date | null } {
+): { readonly trigger: RoutineScheduleTrigger; readonly nextRunAt: Date | null } {
   const scheduleKind =
     input.scheduleKind ?? (input.runAt && !input.cron ? 'once' : 'cron');
   const timezone = input.timezone?.trim() || defaultTimezone;
-  const trigger: RoutineTrigger = {
+
+  if (scheduleKind === 'cron') {
+    const cron = input.cron?.trim();
+    if (!cron) {
+      throw new InvalidRoutineScheduleError(
+        'Cron expression is required for recurring schedule triggers',
+      );
+    }
+    const trigger: RoutineScheduleTrigger = {
+      kind: 'schedule',
+      scheduleKind: 'cron',
+      cron,
+      timezone,
+    };
+    const computedNextRunAt = computeInitialNextRunAt(trigger, now);
+    return { trigger, nextRunAt: enabled ? computedNextRunAt : null };
+  }
+
+  const runAt = input.runAt?.trim();
+  if (!runAt) {
+    throw new InvalidRoutineScheduleError(
+      'runAt ISO timestamp is required for one-shot schedule triggers',
+    );
+  }
+  const rawTrigger: RoutineScheduleTrigger = {
     kind: 'schedule',
-    scheduleKind,
-    ...(scheduleKind === 'cron' && input.cron ? { cron: input.cron.trim() } : {}),
-    ...(scheduleKind === 'once' && input.runAt
-      ? { runAt: input.runAt.trim() }
-      : {}),
+    scheduleKind: 'once',
+    runAt,
     timezone,
   };
-  const computedNextRunAt = computeInitialNextRunAt(trigger, now);
+  const computedNextRunAt = computeInitialNextRunAt(rawTrigger, now);
   return {
-    trigger,
+    trigger: {
+      kind: 'schedule',
+      scheduleKind: 'once',
+      runAt: computedNextRunAt.toISOString(),
+      timezone,
+    },
     nextRunAt: enabled ? computedNextRunAt : null,
   };
 }
