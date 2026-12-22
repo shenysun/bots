@@ -17,6 +17,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   openSidebar: [];
+  toggleMobileDrawer: [];
 }>();
 
 const editInChatTitle = computed(() => {
@@ -41,6 +42,7 @@ const editInChatTitle = computed(() => {
     :fallback-kind="props.preview.fallbackKind.value"
     @close="props.preview.closePreview()"
     @open-sidebar="emit('openSidebar')"
+    @toggle-mobile-drawer="emit('toggleMobileDrawer')"
     @select-version="props.preview.selectVersion"
   >
     <template v-if="props.preview.detail.value" #header-actions>

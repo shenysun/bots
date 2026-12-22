@@ -39,6 +39,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   close: [];
   openSidebar: [];
+  toggleMobileDrawer: [];
   selectVersion: [version: number];
 }>();
 
@@ -154,11 +155,24 @@ onBeforeUnmount(() => {
     >
       <div class="flex items-center gap-2 min-w-0 flex-1">
         <button
+          v-if="props.mode === 'full'"
+          type="button"
+          data-testid="space-mobile-sidebar-toggle-btn"
+          aria-label="打开导航栏"
+          class="md:hidden w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors shrink-0"
+          @click="emit('toggleMobileDrawer')"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+
+        <button
           v-if="props.mode === 'full' && props.showSidebarToggle"
           type="button"
           data-testid="space-sidebar-toggle-btn"
           aria-label="展开侧边栏"
-          class="w-9 h-9 md:w-8 md:h-8 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors shrink-0"
+          class="hidden md:inline-flex w-8 h-8 rounded-pill items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors shrink-0"
           @click="emit('openSidebar')"
         >
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">

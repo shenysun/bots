@@ -1,7 +1,8 @@
-import type {
-  ArtifactDetailDto,
-  ArtifactSummaryDto,
-  ArtifactsUpdatedPayload,
+import {
+  ARTIFACT_MAX_REVISIONS,
+  type ArtifactDetailDto,
+  type ArtifactSummaryDto,
+  type ArtifactsUpdatedPayload,
 } from '@bots/protocol';
 import type { ClientState } from './bots-client-state.js';
 import type { WsClient } from './ws-client.js';
@@ -17,6 +18,17 @@ export function artifactRevisionCacheKey(
   version: number,
 ): string {
   return `${artifactId}:${version}`;
+}
+
+export function computeRetainedArtifactVersions(
+  currentVersion: number,
+): number[] {
+  const start = Math.max(1, currentVersion - ARTIFACT_MAX_REVISIONS + 1);
+  const versions: number[] = [];
+  for (let v = start; v <= currentVersion; v += 1) {
+    versions.push(v);
+  }
+  return versions;
 }
 
 function sortArtifactsDesc(
@@ -50,6 +62,10 @@ export function reduceArtifactUpdated(
 ): Partial<ClientState> {
   const { artifact } = payload;
   const nextArtifacts = upsertArtifactSummary(state.artifacts, artifact);
+  const availableVersions = computeRetainedArtifactVersions(
+    artifact.currentVersion,
+  );
+  const minRetainedVersion = availableVersions[0] ?? 1;
   const prefix = `${artifact.id}:`;
 
   let cacheChanged = false;
@@ -57,7 +73,10 @@ export function reduceArtifactUpdated(
   for (const [key, entry] of Object.entries(state.artifactRevisionsByKey)) {
     if (key.startsWith(prefix)) {
       cacheChanged = true;
-      nextCache[key] = { ...entry, artifact };
+      if (entry.revision.version < minRetainedVersion) {
+        continue;
+      }
+      nextCache[key] = { ...entry, artifact, availableVersions };
     } else {
       nextCache[key] = entry;
     }

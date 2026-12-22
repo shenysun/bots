@@ -109,18 +109,9 @@ const enabledConnectorCount = computed(
 
 const artifactPreview = useArtifactPreview({
   state: computed(() => props.state),
-  getArtifact: (id, version) =>
-    props.getArtifact
-      ? props.getArtifact(id, version)
-      : Promise.reject(new Error('Artifact not found')),
-  pinArtifact: (id, pinned) =>
-    props.pinArtifact
-      ? props.pinArtifact(id, pinned)
-      : Promise.reject(new Error('Pin not supported')),
-  deleteArtifact: (id) =>
-    props.deleteArtifact
-      ? props.deleteArtifact(id)
-      : Promise.reject(new Error('Delete not supported')),
+  getArtifact: () => props.getArtifact,
+  pinArtifact: () => props.pinArtifact,
+  deleteArtifact: () => props.deleteArtifact,
   onWillOpen: () => {
     isProfileDrawerOpen.value = false;
   },
@@ -253,14 +244,6 @@ function handleSelectSession(sessionId: string): void {
 function handleSelectSpace(artifactId: string): void {
   artifactPreview.openSpace(artifactId);
   isMobileDrawerOpen.value = false;
-}
-
-function handleOpenSidebarFromSpace(): void {
-  if (isDesktopSidebarCollapsed.value) {
-    isDesktopSidebarCollapsed.value = false;
-  } else {
-    toggleMobileDrawer();
-  }
 }
 
 function handleSendMessage(payload: SendMessagePayload): void {
@@ -453,8 +436,9 @@ function handleGroupDelete(groupId: string): void {
         v-if="artifactPreview.activeSpaceId.value !== null"
         mode="full"
         :preview="artifactPreview"
-        :show-sidebar-toggle="isDesktopSidebarCollapsed || isMobileDrawerOpen === false"
-        @open-sidebar="handleOpenSidebarFromSpace"
+        :show-sidebar-toggle="isDesktopSidebarCollapsed"
+        @open-sidebar="isDesktopSidebarCollapsed = false"
+        @toggle-mobile-drawer="toggleMobileDrawer"
       />
 
       <template v-else>

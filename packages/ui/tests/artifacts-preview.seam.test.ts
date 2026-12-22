@@ -144,7 +144,7 @@ describe('ArtifactPreviewPanel & sandboxed renderers', () => {
 
   it('renders mermaid via bundled mermaid with securityLevel: strict and shows fallback on syntax error', async () => {
     mermaidRender.mockResolvedValueOnce({
-      svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Flow OK</text></svg>',
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>evil</div></foreignObject><text>Flow OK</text></svg>',
     });
 
     const wrapper = mount(ArtifactPreviewPanel, {
@@ -167,7 +167,9 @@ describe('ArtifactPreviewPanel & sandboxed renderers', () => {
       }),
     );
     expect(mermaidRender).toHaveBeenCalled();
-    expect(wrapper.find('[data-testid="artifact-mermaid-view"]').html()).toContain('Flow OK');
+    const mermaidHtml = wrapper.find('[data-testid="artifact-mermaid-view"]').html();
+    expect(mermaidHtml).toContain('Flow OK');
+    expect(mermaidHtml.toLowerCase()).not.toContain('foreignobject');
 
     // Now test invalid diagram syntax fallback
     mermaidRender.mockRejectedValueOnce(new Error('Parse error on line 1'));

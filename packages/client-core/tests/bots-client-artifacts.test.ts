@@ -1,4 +1,8 @@
-import type { ArtifactDetailDto, ArtifactSummaryDto } from '@bots/protocol';
+import {
+  ARTIFACT_MAX_REVISIONS,
+  type ArtifactDetailDto,
+  type ArtifactSummaryDto,
+} from '@bots/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import {
   artifactRevisionCacheKey,
@@ -204,5 +208,51 @@ describe('@bots/client-core artifacts store', () => {
     await deleteArtifactInClient(harness.ctx, 'art-1');
     expect(harness.getState().artifacts).toEqual([]);
     expect(harness.getState().artifactRevisionsByKey['art-1:1']).toBeUndefined();
+  });
+
+  it('keeps cached availableVersions aligned with retained revision window and evicts pruned revisions', () => {
+    const v1 = makeSummary({ id: 'art-1', currentVersion: 1 });
+    const v10 = makeSummary({ id: 'art-1', currentVersion: 10 });
+    const initial: ClientState = {
+      ...INITIAL_CLIENT_STATE,
+      artifacts: [v1],
+      artifactRevisionsByKey: {
+        'art-1:1': makeDetail(v1, '<h1>v1</h1>', [1]),
+        'art-1:10': makeDetail(v10, '<h1>v10</h1>', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+      },
+    };
+
+    // Jump from v1 -> v3 while v1 is cached: intermediate v2 MUST appear in availableVersions
+    const v3 = makeSummary({
+      id: 'art-1',
+      currentVersion: 3,
+      updatedAt: '2026-04-03T00:00:00.000Z',
+    });
+    const afterV3: ClientState = {
+      ...initial,
+      ...reduceArtifactUpdated(initial, { artifact: v3 }),
+    };
+    expect(afterV3.artifactRevisionsByKey['art-1:1']?.availableVersions).toEqual([
+      1, 2, 3,
+    ]);
+
+    // Jump past retention cap (v55): pruned v1..v5 are dropped and cached v1 is evicted, while v10 stays updated
+    const v55 = makeSummary({
+      id: 'art-1',
+      currentVersion: ARTIFACT_MAX_REVISIONS + 5,
+      updatedAt: '2026-04-04T00:00:00.000Z',
+    });
+    const afterV55: ClientState = {
+      ...afterV3,
+      ...reduceArtifactUpdated(afterV3, { artifact: v55 }),
+    };
+    expect(afterV55.artifactRevisionsByKey['art-1:1']).toBeUndefined();
+    const cachedV10 = afterV55.artifactRevisionsByKey['art-1:10'];
+    expect(cachedV10).toBeDefined();
+    expect(cachedV10?.availableVersions).toHaveLength(ARTIFACT_MAX_REVISIONS);
+    expect(cachedV10?.availableVersions[0]).toBe(6);
+    expect(cachedV10?.availableVersions.at(-1)).toBe(
+      ARTIFACT_MAX_REVISIONS + 5,
+    );
   });
 });

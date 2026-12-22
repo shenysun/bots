@@ -1,5 +1,9 @@
 import { computed, ref, watch, type ComputedRef } from 'vue';
-import type { ClientState } from '@bots/client-core';
+import {
+  artifactRevisionCacheKey,
+  computeRetainedArtifactVersions,
+  type ClientState,
+} from '@bots/client-core';
 import type {
   ArtifactDetailDto,
   ArtifactKind,
@@ -21,15 +25,15 @@ export interface OpenArtifactTarget {
 
 export interface UseArtifactPreviewOptions {
   readonly state: ComputedRef<ClientState>;
-  readonly getArtifact?: (
-    artifactId: string,
-    version?: number,
-  ) => Promise<ArtifactDetailDto>;
-  readonly pinArtifact?: (
-    artifactId: string,
-    pinned: boolean,
-  ) => Promise<ArtifactSummaryDto>;
-  readonly deleteArtifact?: (artifactId: string) => Promise<void>;
+  readonly getArtifact?: () =>
+    | ((artifactId: string, version?: number) => Promise<ArtifactDetailDto>)
+    | undefined;
+  readonly pinArtifact?: () =>
+    | ((artifactId: string, pinned: boolean) => Promise<ArtifactSummaryDto>)
+    | undefined;
+  readonly deleteArtifact?: () =>
+    | ((artifactId: string) => Promise<void>)
+    | undefined;
   readonly onWillOpen?: () => void;
   readonly onSelectSession?: (sessionId: string) => void;
 }
@@ -69,15 +73,10 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     if (!summary || summary.id !== detail.value.artifact.id) {
       return detail.value;
     }
-    const availableVersions = detail.value.availableVersions.includes(
-      summary.currentVersion,
-    )
-      ? detail.value.availableVersions
-      : [...detail.value.availableVersions, summary.currentVersion];
     return {
       ...detail.value,
       artifact: summary,
-      availableVersions,
+      availableVersions: computeRetainedArtifactVersions(summary.currentVersion),
     };
   });
 
@@ -105,7 +104,9 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     const targetVersion = version ?? summary?.currentVersion;
     if (targetVersion !== undefined) {
       const cached =
-        currentState.artifactRevisionsByKey[`${artifactId}:${targetVersion}`];
+        currentState.artifactRevisionsByKey[
+          artifactRevisionCacheKey(artifactId, targetVersion)
+        ];
       if (cached) {
         detail.value = cached;
         activeVersion.value = cached.revision.version;
@@ -114,15 +115,15 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
       }
     }
 
-    if (!options.getArtifact) {
+    const fetchArtifact = options.getArtifact?.();
+    if (!fetchArtifact) {
       loading.value = false;
       detail.value = null;
       unavailable.value = {
-        reason: summary ? 'pruned' : 'deleted',
+        reason: 'error',
         title: fallbackTitle.value,
         kind: fallbackKind.value,
-        requestedVersion: version,
-        latestVersion: summary?.currentVersion,
+        message: '暂不支持加载该交互产物',
       };
       return;
     }
@@ -132,7 +133,7 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
       detail.value = null;
     }
     try {
-      const fetched = await options.getArtifact(artifactId, version);
+      const fetched = await fetchArtifact(artifactId, version);
       if (seq !== loadSeq) return;
       detail.value = fetched;
       activeVersion.value = fetched.revision.version;
@@ -144,40 +145,36 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
       const latestSummary = options.state.value.artifacts.find(
         (a) => a.id === artifactId,
       );
-      const isPruned =
-        latestSummary !== undefined &&
-        version !== undefined &&
-        version !== latestSummary.currentVersion;
+      const errCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? (err as { code?: unknown }).code
+          : undefined;
       const errMessage = err instanceof Error ? err.message : undefined;
-      const isNotFound =
-        errMessage?.toLowerCase().includes('not found') ||
-        (typeof err === 'object' &&
-          err !== null &&
-          'code' in err &&
-          (err as { code?: unknown }).code === 'NOT_FOUND');
 
       detail.value = null;
-      unavailable.value = isPruned
-        ? {
-            reason: 'pruned',
-            title: latestSummary.title,
-            kind: latestSummary.kind,
-            requestedVersion: version,
-            latestVersion: latestSummary.currentVersion,
-          }
-        : isNotFound || !latestSummary
-          ? {
-              reason: 'deleted',
-              title: fallbackTitle.value,
-              kind: fallbackKind.value,
-              requestedVersion: version,
-            }
-          : {
-              reason: 'error',
-              title: fallbackTitle.value,
-              kind: fallbackKind.value,
-              message: errMessage,
-            };
+      if (errCode === 'ARTIFACT_VERSION_NOT_FOUND') {
+        unavailable.value = {
+          reason: 'pruned',
+          title: latestSummary?.title ?? fallbackTitle.value,
+          kind: latestSummary?.kind ?? fallbackKind.value,
+          requestedVersion: version,
+          latestVersion: latestSummary?.currentVersion,
+        };
+      } else if (errCode === 'ARTIFACT_NOT_FOUND') {
+        unavailable.value = {
+          reason: 'deleted',
+          title: fallbackTitle.value,
+          kind: fallbackKind.value,
+          requestedVersion: version,
+        };
+      } else {
+        unavailable.value = {
+          reason: 'error',
+          title: latestSummary?.title ?? fallbackTitle.value,
+          kind: latestSummary?.kind ?? fallbackKind.value,
+          message: errMessage,
+        };
+      }
     } finally {
       if (seq === loadSeq) {
         loading.value = false;
@@ -236,12 +233,13 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
 
   async function togglePin(): Promise<void> {
     const current = liveDetail.value?.artifact;
-    if (!current || !options.pinArtifact || pinningArtifactId.value === current.id) {
+    const pinArtifact = options.pinArtifact?.();
+    if (!current || !pinArtifact || pinningArtifactId.value === current.id) {
       return;
     }
     pinningArtifactId.value = current.id;
     try {
-      await options.pinArtifact(current.id, !current.pinned);
+      await pinArtifact(current.id, !current.pinned);
     } finally {
       if (pinningArtifactId.value === current.id) {
         pinningArtifactId.value = null;
@@ -264,11 +262,12 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
 
   async function confirmDelete(): Promise<void> {
     const target = deleteCandidate.value;
-    if (!target || !options.deleteArtifact || deleting.value) return;
+    const deleteArtifact = options.deleteArtifact?.();
+    if (!target || !deleteArtifact || deleting.value) return;
     deleting.value = true;
     deleteError.value = null;
     try {
-      await options.deleteArtifact(target.id);
+      await deleteArtifact(target.id);
       deleteCandidate.value = null;
     } catch (err) {
       deleteError.value =
@@ -295,10 +294,14 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     }
   });
 
-  // Auto-open/focus on Desktop ONLY for active run in currently selected session
+  // Auto-open/focus on Desktop ONLY for active run in currently selected session,
+  // and never hijack an open full-width Space view.
   watch(
     () => options.state.value.lastArtifactUpdatedEvent,
     (event) => {
+      if (isOpen.value && mode.value === 'full') {
+        return;
+      }
       const s = options.state.value;
       const activeRun = s.selectedSessionId
         ? s.activeRunBySessionId[s.selectedSessionId]

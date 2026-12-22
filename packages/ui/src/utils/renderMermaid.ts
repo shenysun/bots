@@ -1,4 +1,4 @@
-import DOMPurify from 'dompurify';
+import { sanitizeArtifactSvg } from './artifactSandbox.js';
 
 export type MermaidRenderResult =
   | { readonly ok: true; readonly svg: string }
@@ -34,10 +34,7 @@ export async function renderMermaidDiagram(
     renderCounter += 1;
     const id = `bots-mermaid-${renderCounter}`;
     const { svg } = await mermaid.render(id, trimmed);
-    const sanitized = DOMPurify.sanitize(svg, {
-      USE_PROFILES: { svg: true, svgFilters: true },
-      FORBID_TAGS: ['script', 'iframe', 'object', 'embed'],
-    }).trim();
+    const sanitized = sanitizeArtifactSvg(svg);
 
     return { ok: true, svg: sanitized };
   } catch (err) {

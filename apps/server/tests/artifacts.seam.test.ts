@@ -148,11 +148,15 @@ describe('Artifact MCP tools & WS control handlers', () => {
     expect(createdData.version).toBe(1);
     expect(createdData.pinned).toBe(false);
 
-    // Metadata-only broadcast (never includes content)
+    // Metadata-only broadcast (never includes content) and carries run context for auto-open
     const createEvent = broadcasts.at(-1);
     expect(createEvent?.event).toBe('artifacts.updated');
     expect(createEvent?.userId).toBe(user.id);
     expect(JSON.stringify(createEvent?.payload)).not.toContain('<h1>v1</h1>');
+    expect(createEvent?.payload).toMatchObject({
+      sourceSessionId: defaultBot.id,
+      runId: 'run-1',
+    });
 
     // Second Bot under the same user updates the same artifact
     const updated = await bot2Dispatcher.invoke('artifact_update', {
@@ -162,6 +166,11 @@ describe('Artifact MCP tools & WS control handlers', () => {
     });
     expect(updated.ok).toBe(true);
     expect((updated.data as { version: number }).version).toBe(2);
+    const updateEvent = broadcasts.at(-1);
+    expect(updateEvent?.payload).toMatchObject({
+      sourceSessionId: secondBot.id,
+      runId: 'run-2',
+    });
 
     // Verify provenance across revisions
     const v1 = await bot2Dispatcher.invoke('artifact_get', {
@@ -206,6 +215,11 @@ describe('Artifact MCP tools & WS control handlers', () => {
       pinned: true,
     });
     expect(pinned.ok).toBe(true);
+    // Pinning/unpinning via Bot tool MUST omit runId/sourceSessionId so it never triggers auto-open
+    const pinEvent = broadcasts.at(-1);
+    expect(pinEvent?.event).toBe('artifacts.updated');
+    expect(pinEvent?.payload).not.toHaveProperty('runId');
+    expect(pinEvent?.payload).not.toHaveProperty('sourceSessionId');
 
     const listed = await bot1Dispatcher.invoke('artifact_list', {
       pinnedOnly: true,

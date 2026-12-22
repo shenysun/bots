@@ -1,6 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ActiveSessionRun, ClientState } from '@bots/client-core';
+import {
+  WsRpcError,
+  type ActiveSessionRun,
+  type ClientState,
+} from '@bots/client-core';
 import {
   ARTIFACT_CREATE_MCP_TOOL,
   ARTIFACT_UPDATE_MCP_TOOL,
@@ -273,12 +277,21 @@ describe('Inline Artifact Cards, Desktop split-screen & Mobile sheet (#50)', () 
     });
     const getArtifact = vi.fn(async (artifactId: string, version?: number) => {
       if (artifactId === 'art-deleted') {
-        throw new Error('Artifact not found');
+        throw new WsRpcError('ARTIFACT_NOT_FOUND', 'Artifact not found');
       }
       if (artifactId === 'art-pruned' && version === 1) {
-        throw new Error('Revision not found');
+        throw new WsRpcError('ARTIFACT_VERSION_NOT_FOUND', 'Revision not found');
+      }
+      if (artifactId === 'art-transient' && version === 1) {
+        throw new WsRpcError('REQUEST_TIMEOUT', 'Request timed out');
       }
       return makeDetail(liveSummary, 55, '<p>Latest v55</p>', [55]);
+    });
+
+    const transientSummary = makeArtifactSummary({
+      id: 'art-transient',
+      title: 'Flaky Network Report',
+      currentVersion: 55,
     });
 
     const messages: ChatMessageDto[] = [
@@ -320,13 +333,29 @@ describe('Inline Artifact Cards, Desktop split-screen & Mobile sheet (#50)', () 
               },
             }),
           },
+          {
+            id: 'tc-transient',
+            name: ARTIFACT_CREATE_MCP_TOOL,
+            summary: 'Flaky Network Report',
+            status: 'completed',
+            output: JSON.stringify({
+              ok: true,
+              data: {
+                artifactId: 'art-transient',
+                title: 'Flaky Network Report',
+                kind: 'html',
+                version: 1,
+                pinned: false,
+              },
+            }),
+          },
         ],
       },
     ];
 
     const wrapper = mount(AppShell, {
       props: {
-        state: createState({ messages, artifacts: [liveSummary] }),
+        state: createState({ messages, artifacts: [liveSummary, transientSummary] }),
         getArtifact,
       },
     });
@@ -338,6 +367,16 @@ describe('Inline Artifact Cards, Desktop split-screen & Mobile sheet (#50)', () 
     const deletedNotice = wrapper.find('[data-testid="artifact-unavailable-notice"]');
     expect(deletedNotice.exists()).toBe(true);
     expect(deletedNotice.text()).toContain('已被删除');
+
+    // Transient error on older version -> normal error notice, NOT misclassified as pruned/deleted
+    await wrapper.find('[data-testid="artifact-inline-card-art-transient-v1"]').trigger('click');
+    await flushPromises();
+    const transientNotice = wrapper.find('[data-testid="artifact-unavailable-notice"]');
+    expect(transientNotice.exists()).toBe(true);
+    expect(transientNotice.text()).toContain('暂时无法加载该交互产物');
+    expect(transientNotice.text()).toContain('Request timed out');
+    expect(transientNotice.text()).not.toContain('已超出最近 50 个版本');
+    expect(transientNotice.text()).not.toContain('已被删除');
 
     // Pruned revision -> graceful notice with jump to latest v55
     await wrapper.find('[data-testid="artifact-inline-card-art-pruned-v1"]').trigger('click');

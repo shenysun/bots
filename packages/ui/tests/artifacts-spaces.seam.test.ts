@@ -1,9 +1,14 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ClientState } from '@bots/client-core';
+import {
+  WsRpcError,
+  type ActiveSessionRun,
+  type ClientState,
+} from '@bots/client-core';
 import type {
   ArtifactDetailDto,
   ArtifactSummaryDto,
+  ArtifactsUpdatedPayload,
   BotDto,
   ChatMessageDto,
   GroupDto,
@@ -78,7 +83,9 @@ function createState(options?: {
   groups?: GroupDto[];
   selectedSessionId?: string | null;
   messagesBySessionId?: Record<string, ChatMessageDto[]>;
+  activeRunBySessionId?: Record<string, ActiveSessionRun | undefined>;
   artifacts?: ArtifactSummaryDto[];
+  lastArtifactUpdatedEvent?: ArtifactsUpdatedPayload | null;
 }): ClientState {
   const now = '2026-04-01T10:00:00.000Z';
   const user: UserDto = {
@@ -130,7 +137,7 @@ function createState(options?: {
         ? options.selectedSessionId
         : (bots[0]?.id ?? null),
     messagesBySessionId: options?.messagesBySessionId ?? {},
-    activeRunBySessionId: {},
+    activeRunBySessionId: options?.activeRunBySessionId ?? {},
     pendingMessageBySessionId: {},
     chatErrorBySessionId: {},
     isLoadingAuth: false,
@@ -153,7 +160,7 @@ function createState(options?: {
     botMemoriesByBotId: {},
     artifacts: options?.artifacts ?? [],
     artifactRevisionsByKey: {},
-    lastArtifactUpdatedEvent: null,
+    lastArtifactUpdatedEvent: options?.lastArtifactUpdatedEvent ?? null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,
   };
@@ -529,7 +536,7 @@ describe('Pinned Spaces sidebar, Space view, Edit in chat & confirmed deletion (
     let deleted = false;
     const getArtifact = vi.fn(async () => {
       if (deleted) {
-        throw new Error('Artifact not found');
+        throw new WsRpcError('ARTIFACT_NOT_FOUND', 'Artifact not found');
       }
       return makeDetail(pinned, 1, '<p>Prototype</p>', [1]);
     });
@@ -615,5 +622,101 @@ describe('Pinned Spaces sidebar, Space view, Edit in chat & confirmed deletion (
     const notice = wrapper.find('[data-testid="artifact-unavailable-notice"]');
     expect(notice.exists()).toBe(true);
     expect(notice.text()).toContain('已被删除');
+  });
+
+  it('does not hijack full-width Space view on active-session artifact updates and hides desktop sidebar toggle when expanded', async () => {
+    setViewportWidth(1280);
+    const spaceArtifact = makeArtifact({
+      id: 'art-space-stay',
+      title: 'Pinned Ops Space',
+      pinned: true,
+      currentVersion: 1,
+    });
+    const otherArtifact = makeArtifact({
+      id: 'art-chat-new',
+      title: 'New Chat Artifact',
+      pinned: false,
+      currentVersion: 1,
+      sourceSessionId: 'bot-prime',
+    });
+
+    const activeRun: ActiveSessionRun = {
+      runId: 'run-fg-space',
+      botId: 'bot-prime',
+      prompt: {
+        id: 'p-1',
+        role: 'user',
+        content: 'Create another artifact',
+        createdAt: '2026-04-01T10:00:00.000Z',
+      },
+      lastSeq: 1,
+      status: 'streaming',
+      thinking: '',
+      content: '',
+      toolCalls: [],
+      subagents: [],
+    };
+
+    const getArtifact = vi.fn(async (id: string) => {
+      const target = id === 'art-space-stay' ? spaceArtifact : otherArtifact;
+      return makeDetail(target, 1, `<p>${target.title}</p>`, [1]);
+    });
+
+    const wrapper = mount(AppShell, {
+      props: {
+        state: createState({
+          artifacts: [spaceArtifact],
+          activeRunBySessionId: { 'bot-prime': activeRun },
+        }),
+        getArtifact,
+      },
+    });
+    wrappers.push(wrapper);
+
+    // 1. Open Space view while desktop sidebar is expanded
+    await wrapper.find('[data-artifact-id="art-space-stay"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="artifact-preview-panel"]').attributes('data-mode')).toBe('full');
+
+    // Expanded desktop MUST NOT render desktop sidebar expand button; mobile button is md:hidden
+    expect(wrapper.find('[data-testid="space-sidebar-toggle-btn"]').exists()).toBe(false);
+    const mobileToggle = wrapper.find('[data-testid="space-mobile-sidebar-toggle-btn"]');
+    expect(mobileToggle.exists()).toBe(true);
+    expect(mobileToggle.classes()).toContain('md:hidden');
+
+    // 2. Active-session update arrives while Space view is open -> MUST NOT hijack into split mode
+    await wrapper.setProps({
+      state: createState({
+        artifacts: [spaceArtifact, otherArtifact],
+        activeRunBySessionId: { 'bot-prime': activeRun },
+        lastArtifactUpdatedEvent: {
+          artifact: otherArtifact,
+          sourceSessionId: 'bot-prime',
+          runId: 'run-fg-space',
+        },
+      }),
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="artifact-preview-panel"]').attributes('data-mode')).toBe('full');
+    expect(wrapper.find('[data-testid="artifact-preview-title"]').text()).toBe('Pinned Ops Space');
+
+    // 3. Collapse desktop sidebar first, then re-open Space -> desktop expand toggle appears and expands desktop sidebar
+    await wrapper.find('[data-testid="artifact-preview-close-btn"]').trigger('click');
+    await wrapper.find('[data-testid="desktop-sidebar-toggle"]').trigger('click');
+    await wrapper.find('[data-artifact-id="art-space-stay"]').trigger('click');
+    await flushPromises();
+
+    const desktopExpandBtn = wrapper.find('[data-testid="space-sidebar-toggle-btn"]');
+    expect(desktopExpandBtn.exists()).toBe(true);
+    expect(desktopExpandBtn.classes()).toContain('hidden');
+    expect(desktopExpandBtn.classes()).toContain('md:inline-flex');
+
+    await desktopExpandBtn.trigger('click');
+    expect(wrapper.find('[data-testid="space-sidebar-toggle-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="mobile-drawer"]').attributes('data-open')).toBe('false');
+
+    // 4. Clicking mobile toggle opens the mobile drawer without collapsing desktop sidebar
+    await wrapper.find('[data-testid="space-mobile-sidebar-toggle-btn"]').trigger('click');
+    expect(wrapper.find('[data-testid="mobile-drawer"]').attributes('data-open')).toBe('true');
   });
 });

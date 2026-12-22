@@ -11,6 +11,9 @@ import {
   ARTIFACT_PIN_TOOL_NAME,
   ARTIFACT_UPDATE_TOOL_NAME,
   ArtifactKindSchema,
+  ArtifactToolResultEnvelopeSchema,
+  type ArtifactSummaryDto,
+  type ArtifactToolCardRef,
   type ErrorCode,
 } from '@bots/protocol';
 import { z } from 'zod';
@@ -76,11 +79,9 @@ export interface ArtifactToolContext {
   registry: WsConnectionRegistry;
 }
 
-export interface ArtifactToolResult {
-  ok: boolean;
+export interface ArtifactToolResult
+  extends z.infer<typeof ArtifactToolResultEnvelopeSchema> {
   code?: ErrorCode;
-  message?: string;
-  data?: unknown;
 }
 
 export interface ArtifactToolDispatcher {
@@ -98,16 +99,52 @@ function fail(code: ErrorCode, message: string): ArtifactToolResult {
   return { ok: false, code, message };
 }
 
+function validateContentWithinLimit(
+  content: string,
+): ArtifactToolResult | null {
+  try {
+    assertArtifactContentWithinLimit(content);
+    return null;
+  } catch (err) {
+    if (err instanceof ArtifactContentTooLargeError) {
+      return fail('ARTIFACT_CONTENT_TOO_LARGE', err.message);
+    }
+    throw err;
+  }
+}
+
+function buildArtifactCardResult(
+  artifact: ArtifactSummaryDto,
+): ArtifactToolResult {
+  const card: ArtifactToolCardRef = {
+    artifactId: artifact.id,
+    title: artifact.title,
+    kind: artifact.kind,
+    version: artifact.currentVersion,
+    pinned: artifact.pinned,
+  };
+  return {
+    ok: true,
+    data: {
+      ...card,
+      artifact,
+    },
+  };
+}
+
 function broadcastArtifactUpdated(
   ctx: ArtifactToolContext,
-  artifact: Parameters<BotsRepository['setArtifactPinned']>[2] extends boolean
-    ? Awaited<ReturnType<BotsRepository['createArtifact']>>['artifact']
-    : never,
+  artifact: ArtifactSummaryDto,
+  includeRunContext = true,
 ): void {
   ctx.registry.broadcastToUser(ctx.userId, 'artifacts.updated', {
     artifact,
-    sourceSessionId: ctx.sourceSessionId,
-    ...(ctx.runId ? { runId: ctx.runId } : {}),
+    ...(includeRunContext
+      ? {
+          sourceSessionId: ctx.sourceSessionId,
+          ...(ctx.runId ? { runId: ctx.runId } : {}),
+        }
+      : {}),
   });
 }
 
@@ -126,13 +163,9 @@ async function handleCreate(
       `Unsupported artifact kind: ${parsed.data.kind}. Must be html, markdown, svg, or mermaid.`,
     );
   }
-  try {
-    assertArtifactContentWithinLimit(parsed.data.content);
-  } catch (err) {
-    if (err instanceof ArtifactContentTooLargeError) {
-      return fail('ARTIFACT_CONTENT_TOO_LARGE', err.message);
-    }
-    throw err;
+  const sizeError = validateContentWithinLimit(parsed.data.content);
+  if (sizeError) {
+    return sizeError;
   }
 
   const detail = await ctx.repository.createArtifact({
@@ -149,17 +182,7 @@ async function handleCreate(
   // State-before-Broadcast: emit metadata-only event after persistence settles
   broadcastArtifactUpdated(ctx, detail.artifact);
 
-  return {
-    ok: true,
-    data: {
-      artifactId: detail.artifact.id,
-      title: detail.artifact.title,
-      kind: detail.artifact.kind,
-      version: detail.artifact.currentVersion,
-      pinned: detail.artifact.pinned,
-      artifact: detail.artifact,
-    },
-  };
+  return buildArtifactCardResult(detail.artifact);
 }
 
 async function handleUpdate(
@@ -170,13 +193,9 @@ async function handleUpdate(
   if (!parsed.success) {
     return fail('VALIDATION_ERROR', parsed.error.message);
   }
-  try {
-    assertArtifactContentWithinLimit(parsed.data.content);
-  } catch (err) {
-    if (err instanceof ArtifactContentTooLargeError) {
-      return fail('ARTIFACT_CONTENT_TOO_LARGE', err.message);
-    }
-    throw err;
+  const sizeError = validateContentWithinLimit(parsed.data.content);
+  if (sizeError) {
+    return sizeError;
   }
 
   const detail = await ctx.repository.updateArtifact({
@@ -193,17 +212,7 @@ async function handleUpdate(
 
   broadcastArtifactUpdated(ctx, detail.artifact);
 
-  return {
-    ok: true,
-    data: {
-      artifactId: detail.artifact.id,
-      title: detail.artifact.title,
-      kind: detail.artifact.kind,
-      version: detail.artifact.currentVersion,
-      pinned: detail.artifact.pinned,
-      artifact: detail.artifact,
-    },
-  };
+  return buildArtifactCardResult(detail.artifact);
 }
 
 async function handleGet(
@@ -263,7 +272,8 @@ async function handlePin(
     return fail('ARTIFACT_NOT_FOUND', 'Artifact not found');
   }
 
-  broadcastArtifactUpdated(ctx, updated);
+  // Pinning/unpinning must NOT carry runId/sourceSessionId so it never triggers auto-open
+  broadcastArtifactUpdated(ctx, updated, false);
 
   return { ok: true, data: { artifact: updated } };
 }
