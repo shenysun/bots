@@ -98,3 +98,21 @@ export function assertWriteContentBudget(content: string): number {
   }
   return budget.bytes;
 }
+
+export function assertBrowserHttpUrl(rawUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new ExecutionTargetError(
+      'VALIDATION_ERROR',
+      'Browser navigation URL must be a valid http: or https: URL.',
+    );
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new ExecutionTargetError(
+      'VALIDATION_ERROR',
+      `Disallowed URL scheme "${parsed.protocol}". Only http: and https: URLs are permitted.`,
+    );
+  }
+}

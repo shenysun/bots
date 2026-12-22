@@ -329,5 +329,34 @@ export function createBotExecutionTarget(
 
       return result;
     },
+
+    // shortcut: temporary stub until Cloud Sandbox browser daemon lands in #48.
+    async browserNavigate(): Promise<never> {
+      throw new ExecutionTargetError(
+        'BROWSER_UNAVAILABLE',
+        'Browser tools are not yet available in Cloud Sandbox.',
+      );
+    },
+
+    async browserSnapshot(): Promise<never> {
+      throw new ExecutionTargetError(
+        'BROWSER_UNAVAILABLE',
+        'Browser tools are not yet available in Cloud Sandbox.',
+      );
+    },
+
+    async browserScreenshot(): Promise<never> {
+      throw new ExecutionTargetError(
+        'BROWSER_UNAVAILABLE',
+        'Browser tools are not yet available in Cloud Sandbox.',
+      );
+    },
+
+    async browserAct(): Promise<never> {
+      throw new ExecutionTargetError(
+        'BROWSER_UNAVAILABLE',
+        'Browser tools are not yet available in Cloud Sandbox.',
+      );
+    },
   };
 }

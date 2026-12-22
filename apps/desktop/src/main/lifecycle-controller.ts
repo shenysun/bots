@@ -97,6 +97,8 @@ function formatApprovalNotificationTitle(
       return 'Approval required: File write';
     case 'external_mcp':
       return 'Approval required: External tool';
+    case 'browser_action':
+      return 'Approval required: Browser action';
   }
 }
 
