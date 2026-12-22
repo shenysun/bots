@@ -12,6 +12,7 @@ import type {
   ChatMessageDto,
   ExecutionApprovalDecision,
   GroupDto,
+  PendingChatMessage,
 } from '@bots/protocol';
 import {
   resolveRunVisualState,
@@ -40,6 +41,7 @@ const props = withDefaults(
     groupMembers?: readonly BotDto[];
     messages: ChatMessageDto[];
     activeRun?: ActiveSessionRun;
+    pendingMessage?: PendingChatMessage | null;
     visualState?: BotVisualState;
     chatError?: string | null;
     actionError?: ChatActionError | null;
@@ -65,6 +67,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   sendMessage: [payload: SendMessagePayload];
   stopRun: [];
+  interruptAndSend: [];
   resolveApproval: [
     payload: {
       runId: string;
@@ -450,10 +453,12 @@ watch(
         :is-group-session="isGroupSession"
         :group-members="props.groupMembers"
         :active-run="props.activeRun"
+        :pending-message="props.pendingMessage"
         :ws-status="props.wsStatus"
         :upload-attachment="props.uploadAttachment"
         @send-message="(payload) => emit('sendMessage', payload)"
         @stop-run="emit('stopRun')"
+        @interrupt-and-send="emit('interruptAndSend')"
       />
 
       <!-- Fullscreen Image Lightbox -->

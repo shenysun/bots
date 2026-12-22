@@ -9,6 +9,7 @@ import {
   type ClientState,
 } from './bots-client-state.js';
 import {
+  pendingUpdated,
   relayStep,
   runCancelled,
   runCompleted,
@@ -121,6 +122,9 @@ export function bindBotsClientWsEvents(
     listenRunEvent(bindings, 'chat.run.completed', runCompleted),
     listenRunEvent(bindings, 'chat.run.cancelled', runCancelled),
     listenRunEvent(bindings, 'chat.run.failed', runFailed),
+    ws.onEvent('chat.pending.updated', (payload) => {
+      updateState(pendingUpdated(getState(), payload));
+    }),
     ws.onEvent('session.revoked', () => {
       bindings.onSessionRevoked();
     }),

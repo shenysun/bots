@@ -1,5 +1,6 @@
 import type {
   ChatRunSnapshot,
+  PendingChatMessage,
   WsEventFrame,
   WsMethodMap,
 } from '@bots/protocol';
@@ -28,6 +29,7 @@ export interface RunSubscriptionSource {
   readonly repository: BotsRepository;
   logOf(sessionId: string): SessionRunLog | null;
   activeRunOf(sessionId: string): ActiveRun | null;
+  pendingMessageOf(sessionId: string): PendingChatMessage | null;
 }
 
 /**
@@ -60,6 +62,8 @@ function toDelivery(
   sessionId: string,
   plan: RunReplayPlan,
 ): Delivery {
+  const pendingMessage = source.pendingMessageOf(sessionId);
+  const pendingPatch = pendingMessage ? { pendingMessage } : {};
   switch (plan.kind) {
     case 'replay':
       return [
@@ -69,18 +73,34 @@ function toDelivery(
           runId: plan.runId,
           toSeq: plan.toSeq,
           active: plan.active,
+          ...pendingPatch,
         },
         plan.frames.map(toEventFrame),
       ];
     case 'resume':
-      return [resumeAnswer(source, sessionId, plan.runId), []];
+      return [resumeAnswer(source, sessionId, plan.runId, pendingMessage), []];
     case 'snapshot':
       return [
-        { mode: 'snapshot', sessionId, runId: plan.runId, status: plan.status },
+        {
+          mode: 'snapshot',
+          sessionId,
+          runId: plan.runId,
+          status: plan.status,
+          ...pendingPatch,
+        },
         [],
       ];
     case 'unknown':
-      return [{ mode: 'snapshot', sessionId, runId: null, status: null }, []];
+      return [
+        {
+          mode: 'snapshot',
+          sessionId,
+          runId: null,
+          status: null,
+          ...pendingPatch,
+        },
+        [],
+      ];
   }
 }
 
@@ -89,11 +109,18 @@ function resumeAnswer(
   source: RunSubscriptionSource,
   sessionId: string,
   runId: string,
+  pendingMessage: PendingChatMessage | null,
 ): ChatSubscribeResult {
   const run = source.activeRunOf(sessionId);
   return run?.runId === runId
-    ? { mode: 'resume', sessionId, run: toRunSnapshot(run) }
-    : { mode: 'snapshot', sessionId, runId, status: 'running' };
+    ? { mode: 'resume', sessionId, run: toRunSnapshot(run, pendingMessage) }
+    : {
+        mode: 'snapshot',
+        sessionId,
+        runId,
+        status: 'running',
+        ...(pendingMessage ? { pendingMessage } : {}),
+      };
 }
 
 function toEventFrame(frame: BufferedRunEvent): WsEventFrame {
@@ -106,7 +133,10 @@ function toEventFrame(frame: BufferedRunEvent): WsEventFrame {
 }
 
 /** The run's whole state, as of the last event it published. */
-function toRunSnapshot(run: ActiveRun): ChatRunSnapshot {
+function toRunSnapshot(
+  run: ActiveRun,
+  pendingMessage: PendingChatMessage | null,
+): ChatRunSnapshot {
   return {
     runId: run.runId,
     botId: run.botId,
@@ -121,6 +151,7 @@ function toRunSnapshot(run: ActiveRun): ChatRunSnapshot {
     ...(run.projection.subagents.length > 0
       ? { subagents: [...run.projection.subagents] }
       : {}),
+    ...(pendingMessage ? { pendingMessage } : {}),
     seq: Math.max(1, run.buffer.lastSeq),
   };
 }

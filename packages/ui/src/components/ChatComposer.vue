@@ -5,7 +5,7 @@ import type {
   UploadAttachmentOptions,
   WsConnectionStatus,
 } from '@bots/client-core';
-import type { AttachmentDto, BotDto } from '@bots/protocol';
+import type { AttachmentDto, BotDto, PendingChatMessage } from '@bots/protocol';
 import {
   formatAttachmentUploadError,
   inferAttachmentKind,
@@ -16,6 +16,7 @@ import AttachmentPreviewStrip, {
   type PendingAttachmentItem,
 } from './AttachmentPreviewStrip.vue';
 import BotAvatar from './BotAvatar.vue';
+import PendingMessageBar from './PendingMessageBar.vue';
 
 export interface ComposerSendPayload {
   readonly content: string;
@@ -30,6 +31,7 @@ const props = withDefaults(
     isGroupSession: boolean;
     groupMembers?: readonly BotDto[];
     activeRun?: ActiveSessionRun;
+    pendingMessage?: PendingChatMessage | null;
     wsStatus: WsConnectionStatus;
     uploadAttachment?: (
       file: Blob,
@@ -44,6 +46,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   sendMessage: [payload: ComposerSendPayload];
   stopRun: [];
+  interruptAndSend: [];
 }>();
 
 const MAX_TEXTAREA_HEIGHT = 160;
@@ -70,7 +73,7 @@ const readyAttachmentIds = computed(() =>
     .map((item) => item.uploaded!.id),
 );
 const canSend = computed(() => {
-  if (!props.sessionId || props.wsStatus !== 'connected' || props.activeRun) {
+  if (!props.sessionId || props.wsStatus !== 'connected') {
     return false;
   }
   if (hasUploadingAttachment.value) {
@@ -466,6 +469,14 @@ function handleKeydown(event: KeyboardEvent): void {
       </button>
     </div>
 
+    <!-- Queued Pending Message Bar -->
+    <PendingMessageBar
+      v-if="props.pendingMessage"
+      :pending-message="props.pendingMessage"
+      :ws-status="props.wsStatus"
+      @interrupt-and-send="emit('interruptAndSend')"
+    />
+
     <!-- Pending Attachments Preview Strip -->
     <AttachmentPreviewStrip
       :items="pendingItems"
@@ -493,7 +504,7 @@ function handleKeydown(event: KeyboardEvent): void {
         data-testid="attachment-picker-btn"
         aria-label="添加附件"
         title="添加图片或文件附件"
-        :disabled="props.wsStatus !== 'connected' || Boolean(props.activeRun)"
+        :disabled="props.wsStatus !== 'connected'"
         class="shrink-0 min-h-[44px] min-w-[44px] md:min-h-[34px] md:min-w-[34px] rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-ink/[0.06] disabled:opacity-40 disabled:pointer-events-none transition-colors"
         @click="openFilePicker"
       >
@@ -544,7 +555,7 @@ function handleKeydown(event: KeyboardEvent): void {
         停止
       </button>
       <button
-        v-else
+        v-if="!props.activeRun || canSend"
         type="submit"
         data-testid="chat-send-btn"
         :disabled="!canSend"

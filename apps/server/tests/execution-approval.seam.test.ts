@@ -612,4 +612,91 @@ sessionId: threadId,
     await waitFor(() => turns.length === 1);
     expect(turns[0]).toBe('post-approval-ok');
   });
+
+  it('preserves an awaiting Execution Approval when queueing a pending message, and cancels it only on explicit interrupt-and-send', async () => {
+    const resolvedEvents: Array<{ approvalId: string; outcome: string }> = [];
+    const { baseUrl, turns } = await bootServer(async (input) => {
+      if (input.userMessage.startsWith('run-shell')) {
+        const res = await input.computerTools.invoke('shell', {
+          command: `echo ${input.userMessage}`,
+        });
+        return res?.ok ? `ok:${input.userMessage}` : `err:${res?.code}`;
+      }
+      return `plain:${input.userMessage}`;
+    }, 5_000);
+
+    const { client, getToken } = await registerClient(
+      baseUrl,
+      'pending-approval@bots.local',
+    );
+    client.ws.onEvent('chat.tool.approval.resolved', (payload) => {
+      resolvedEvents.push({
+        approvalId: payload.approvalId,
+        outcome: payload.outcome,
+      });
+    });
+
+    const threadId = client.getState().selectedSessionId!;
+    await connectDesktopHost(baseUrl, client, getToken(), async () => ({
+      stdout: 'ok\n',
+      stderr: '',
+      exitCode: 0,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      cwd: '/Users/test/repo',
+    }));
+
+    // 1. Start a turn awaiting approval, then queue a pending message.
+    await client.sendMessage(threadId, 'run-shell-1');
+    await waitFor(() => findPendingApproval(client, threadId) !== null);
+    const firstApproval = findPendingApproval(client, threadId)!;
+
+    const queued1 = await client.ws.call('chat.send', {
+      sessionId: threadId,
+      content: 'follow-up-after-approval',
+    });
+    expect(queued1).toMatchObject({ runId: null, queued: true });
+    // Approval must still be awaiting (NOT cancelled by queueing).
+    expect(resolvedEvents).toHaveLength(0);
+    expect(findPendingApproval(client, threadId)?.approval.approvalId).toBe(
+      firstApproval.approval.approvalId,
+    );
+
+    // Approving lets run 1 finish, which then auto-drains the pending message.
+    await client.resolveExecutionApproval({
+      sessionId: threadId,
+      runId: firstApproval.runId,
+      approvalId: firstApproval.approval.approvalId,
+      decision: 'allow_once',
+    });
+    await waitFor(() => turns.length === 2);
+    expect(turns).toEqual([
+      'ok:run-shell-1',
+      'plain:follow-up-after-approval',
+    ]);
+
+    // 2. Start another turn awaiting approval, queue a pending message, then explicitly interrupt-and-send.
+    await client.sendMessage(threadId, 'run-shell-2');
+    await waitFor(() => findPendingApproval(client, threadId) !== null);
+    const secondApproval = findPendingApproval(client, threadId)!;
+
+    await client.ws.call('chat.send', {
+      sessionId: threadId,
+      content: 'interrupt-now',
+    });
+    expect(findPendingApproval(client, threadId)?.approval.approvalId).toBe(
+      secondApproval.approval.approvalId,
+    );
+
+    const interrupted = await client.ws.call('chat.pending.interrupt', {
+      sessionId: threadId,
+    });
+    expect(interrupted.interruptedRunId).toBe(secondApproval.runId);
+    expect(interrupted.dispatchedRunId).toBeTruthy();
+    await waitFor(() => turns.includes('plain:interrupt-now'));
+    expect(resolvedEvents).toContainEqual({
+      approvalId: secondApproval.approval.approvalId,
+      outcome: 'cancelled',
+    });
+  });
 });

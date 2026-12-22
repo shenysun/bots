@@ -8,6 +8,7 @@ import {
   appendOnce,
   messagesOf,
   omitKeys,
+  pendingUpdated,
   withMessages,
   type RunFollowUp,
   type RunSyncState,
@@ -90,14 +91,24 @@ export class SessionResynchronizer {
    * Never rejects.
    */
   async reconnected(): Promise<void> {
-    const { activeRunBySessionId, selectedSessionId } = this.host.getState();
+    const {
+      activeRunBySessionId,
+      pendingMessageBySessionId,
+      selectedSessionId,
+    } = this.host.getState();
     const followedIds = Object.entries(activeRunBySessionId)
       .filter(([, run]) => run !== undefined)
       .map(([sessionId]) => sessionId);
-    const sessionIds =
-      selectedSessionId === null
-        ? followedIds
-        : [...new Set([...followedIds, selectedSessionId])];
+    const pendingIds = Object.entries(pendingMessageBySessionId)
+      .filter(([, msg]) => msg !== undefined)
+      .map(([sessionId]) => sessionId);
+    const sessionIds = [
+      ...new Set([
+        ...followedIds,
+        ...pendingIds,
+        ...(selectedSessionId === null ? [] : [selectedSessionId]),
+      ]),
+    ];
     const catchingUp = sessionIds.map((sessionId) => this.attach(sessionId));
     await Promise.allSettled(catchingUp);
   }
@@ -195,14 +206,27 @@ export class SessionResynchronizer {
   private apply(sessionId: string, result: SubscribeResult): void {
     switch (result.mode) {
       case 'replay':
-        // The events follow on their own frames, each counted against `seq`.
+        this.syncPending(sessionId, result.pendingMessage ?? null);
         return;
       case 'resume':
         this.adopt(sessionId, result.run);
         return;
       case 'snapshot':
+        this.syncPending(sessionId, result.pendingMessage ?? null);
         this.realign(sessionId, result);
     }
+  }
+
+  private syncPending(
+    sessionId: string,
+    pendingMessage: NonNullable<ChatRunSnapshot['pendingMessage']> | null,
+  ): void {
+    const state = this.host.getState();
+    const current = state.pendingMessageBySessionId[sessionId] ?? null;
+    if (current === null && pendingMessage === null) {
+      return;
+    }
+    this.host.apply(pendingUpdated(state, { sessionId, pendingMessage }));
   }
 
   /**
@@ -213,7 +237,12 @@ export class SessionResynchronizer {
     const state = this.host.getState();
     const followed = state.activeRunBySessionId[sessionId];
     const run = activeRunFromSnapshot(snapshot);
+    const pendingPatch = pendingUpdated(state, {
+      sessionId,
+      pendingMessage: snapshot.pendingMessage ?? null,
+    });
     this.host.apply({
+      ...pendingPatch,
       activeRunBySessionId: { ...state.activeRunBySessionId, [sessionId]: run },
       messagesBySessionId: withMessages(
         state.messagesBySessionId,

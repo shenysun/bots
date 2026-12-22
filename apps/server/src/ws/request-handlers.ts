@@ -2,6 +2,7 @@ import type { DesktopHostDto, ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
   ChatApprovalResolveParamsSchema,
   ChatMessagesListParamsSchema,
+  ChatPendingInterruptParamsSchema,
   ChatSendParamsSchema,
   ChatStopParamsSchema,
   ChatSubscribeParamsSchema,
@@ -250,6 +251,22 @@ const handlers: Record<string, RequestHandler> = {
     }
     reply.ok(
       await orchestrator.stopChatRun({ userId: conn.userId, ...params }),
+    );
+  },
+
+  async 'chat.pending.interrupt'(_, { conn, orchestrator, reply }) {
+    const params = reply.params(
+      ChatPendingInterruptParamsSchema,
+      'Invalid chat.pending.interrupt params',
+    );
+    if (!params) {
+      return;
+    }
+    reply.ok(
+      await orchestrator.interruptAndSendPending({
+        userId: conn.userId,
+        sessionId: params.sessionId,
+      }),
     );
   },
 

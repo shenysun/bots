@@ -61,6 +61,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   sendMessage: [sessionId: string, payload: SendMessagePayload];
   stopRun: [sessionId: string];
+  interruptAndSend: [sessionId: string];
   resolveApproval: [
     payload: {
       sessionId: string;
@@ -158,6 +159,13 @@ const activeMessages = computed(() => {
 const activeRun = computed(() => {
   if (!props.state.selectedSessionId) return undefined;
   return props.state.activeRunBySessionId[props.state.selectedSessionId];
+});
+
+const activePendingMessage = computed(() => {
+  if (!props.state.selectedSessionId) return null;
+  return (
+    props.state.pendingMessageBySessionId[props.state.selectedSessionId] ?? null
+  );
 });
 
 const activeChatError = computed(() => {
@@ -492,6 +500,7 @@ function handleGroupDelete(groupId: string): void {
         :group-members="activeGroupMembers"
         :messages="activeMessages"
         :active-run="activeRun"
+        :pending-message="activePendingMessage"
         :visual-state="activeSessionVisualState"
         :chat-error="activeChatError"
         :action-error="activeActionError"
@@ -502,6 +511,7 @@ function handleGroupDelete(groupId: string): void {
         :fetch-attachment-blob="props.fetchAttachmentBlob"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
+        @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
         @resolve-approval="handleResolveApproval"
         @retry-action-error="handleRetryActionError"
         @dismiss-action-error="handleDismissActionError"
