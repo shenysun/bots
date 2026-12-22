@@ -23,14 +23,25 @@ function pickMostRecentHost(
 }
 
 /**
- * Selects the most recently active online Desktop Host with remote use enabled.
+ * Selects the preferred online Desktop Host with remote use enabled if
+ * specified and eligible, otherwise the most recently active online host.
  */
 export function selectActiveDesktopHost(
   machines: readonly DesktopHostDto[],
+  preferredMachineId?: string | null,
 ): DesktopHostDto | null {
-  return pickMostRecentHost(
-    machines.filter((machine) => machine.online && machine.remoteUseEnabled),
+  const activeHosts = machines.filter(
+    (machine) => machine.online && machine.remoteUseEnabled,
   );
+  if (preferredMachineId) {
+    const preferred = activeHosts.find(
+      (machine) => machine.machineId === preferredMachineId,
+    );
+    if (preferred) {
+      return preferred;
+    }
+  }
+  return pickMostRecentHost(activeHosts);
 }
 
 /**
@@ -39,15 +50,17 @@ export function selectActiveDesktopHost(
  */
 export function resolveExecutionTargetStatus(input: {
   readonly targetPreference: TargetPreference;
+  readonly preferredMachineId?: string | null;
   readonly cloudSandboxStatus: ExecutionTargetStatus;
   readonly machines: readonly DesktopHostDto[];
 }): ExecutionTargetStatus {
-  const { targetPreference, cloudSandboxStatus, machines } = input;
+  const { targetPreference, preferredMachineId, cloudSandboxStatus, machines } =
+    input;
   if (targetPreference === 'cloud_only') {
     return cloudSandboxStatus;
   }
 
-  const activeHost = selectActiveDesktopHost(machines);
+  const activeHost = selectActiveDesktopHost(machines, preferredMachineId);
   if (activeHost) {
     return {
       kind: 'desktop_host',
@@ -60,9 +73,15 @@ export function resolveExecutionTargetStatus(input: {
     return cloudSandboxStatus;
   }
 
-  const onlineDisabledHost = pickMostRecentHost(
-    machines.filter((machine) => machine.online && !machine.remoteUseEnabled),
+  const onlineDisabledHosts = machines.filter(
+    (machine) => machine.online && !machine.remoteUseEnabled,
   );
+  const onlineDisabledHost =
+    (preferredMachineId
+      ? onlineDisabledHosts.find(
+          (machine) => machine.machineId === preferredMachineId,
+        )
+      : undefined) ?? pickMostRecentHost(onlineDisabledHosts);
   if (onlineDisabledHost) {
     return {
       kind: 'desktop_host',

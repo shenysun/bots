@@ -22,6 +22,7 @@ export function computeBotConfigFingerprint(
     executionEnabled: bot.executionEnabled,
     webSearchEnabled: bot.webSearchEnabled,
     targetPreference: bot.targetPreference,
+    preferredMachineId: bot.preferredMachineId ?? null,
     connectorIds: bot.connectorIds ?? [],
     resolvedTargetKey: resolvedTargetKey ?? null,
     updatedAt: bot.updatedAt,
@@ -93,13 +94,17 @@ export function buildBotSystemPrompt(
     `- Remote Execution (executionEnabled): ${bot.executionEnabled ? 'enabled' : 'disabled'}`,
     `- Web Search & Fetch (webSearchEnabled): ${bot.webSearchEnabled ? 'enabled' : 'disabled'}`,
     `- Execution Target Preference (targetPreference): ${bot.targetPreference}`,
-    '- Machine Discovery: You can call the read-only `list_machines` tool anytime to inspect the user’s registered Desktop Host machines (online status, remote-use authorization) and your active computer target.',
+    ...(bot.preferredMachineId
+      ? [`- Preferred Desktop Host (preferredMachineId): \`${sanitizeInlineMeta(bot.preferredMachineId)}\``]
+      : []),
+    '- Machine Discovery: You can call the read-only `list_machines` tool anytime to inspect the user’s registered Desktop Host machines (online status, remote-use authorization) and your active computer target. To target a specific online Desktop Host on the next turn, set `preferredMachineId` (and `targetPreference` if needed) via `update_self_bot` (pass `preferredMachineId: null` to clear).',
     '- Execution Boundary: You are running as a cloud reasoning brain. Local host filesystem and shell tools are disabled.',
   ];
 
   const selfConfigLines = [
     '# Self-Configuration Guidelines',
     '- You have in-process MCP tools for Bots (`update_self_bot`, `create_bot`, `reset_self_bot`, `delete_bot`, `list_bots`), multi-Bot Groups (`list_groups`, `create_group`, `update_group`, `delete_group`), external MCP Connectors (`list_connectors`, `set_bot_connectors`, `setup_connector`), and layered long-term Memory (`memory_search`, `memory_save`, `memory_delete`).',
+    '- Cross-Bot Configuration: `update_self_bot` and `reset_self_bot` accept an optional `botId` parameter (defaulting to the current Bot) so you can configure or reset any Bot owned by the current user from this conversation (call `list_bots` first if you need exact `botId`s). Before calling `reset_self_bot`, ask for explicit user confirmation and pass `confirmReset: true`.',
     '- Layered Memory policy: Prefer `memory_save` / `memory_search` / `memory_delete` over `update_self_bot.memoryNotes` for new memories. Store cross-Bot user preferences, background, and style in `scope: "user"`, and Bot-specific project conventions or conclusions in `scope: "bot"`.',
     '- External MCP Connectors capability facts: Remote HTTP/SSE MCP servers are supported with either OAuth 2.1 browser authorization (PKCE + Dynamic Client Registration) or custom HTTP Header / Bearer Token authentication. Built-in presets are `context7` (no auth), `notion` (OAuth 2.1), `sentry` (OAuth 2.1), `linear` (OAuth 2.1 or API Key), `github` (Personal Access Token), and `supabase` (Access Token). Local `stdio` MCP servers are NOT supported.',
     '- When a user asks to add, connect, or use an external MCP service (e.g. "add GitHub", "connect Context7"), call `setup_connector` directly instead of telling the user to manually navigate the sidebar. Never ask the user to paste API tokens into chat.',

@@ -180,7 +180,7 @@ async function releaseOrDropLeases(
     await Promise.all(
       [...mutatedBotIds].map((botId) => leases.dropByBotId(botId, sessionId)),
     );
-    return;
   }
+  // Safe no-op if sessionId's lease was dropped above; releases it if another Bot was mutated.
   leases.release(sessionId);
 }

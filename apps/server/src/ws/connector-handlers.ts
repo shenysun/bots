@@ -137,8 +137,9 @@ export async function handleConnectorsCreate(
           nextIds,
         );
         if (updatedBot) {
+          const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
           ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', {
-            bots: [updatedBot],
+            bots,
           });
         }
       }
@@ -262,7 +263,8 @@ export async function handleBotsSetConnectors(
     return;
   }
 
-  ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots: [bot] });
+  const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
+  ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots });
   ctx.reply.ok({ bot });
 }
 

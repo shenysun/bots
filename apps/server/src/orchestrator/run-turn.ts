@@ -539,10 +539,17 @@ async function pumpTurn(
     return { kind: 'cancelled', run, mutatedBotIds };
   }
   const fallback = toAssistantMessage(run.projection, randomUUID());
+  const finalMessage: ChatMessageDto =
+    completedMessage === null
+      ? fallback
+      : run.projection.toolCalls.length > 0 &&
+          (!completedMessage.toolCalls || completedMessage.toolCalls.length === 0)
+        ? { ...completedMessage, toolCalls: [...run.projection.toolCalls] }
+        : completedMessage;
   return {
     kind: 'completed',
     run,
-    message: completedMessage ?? fallback,
+    message: finalMessage,
     mutatedBotIds,
   };
 }

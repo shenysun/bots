@@ -3,6 +3,7 @@ import type { BotDto, DesktopHostDto, ExecutionTargetStatus } from '@bots/protoc
 import {
   INITIAL_CLIENT_STATE,
   applyClientStatePatch,
+  reduceBotsMerged,
   reduceConnectionReadyExecution,
   resolveClientExecutionTargetStatus,
   type ClientState,
@@ -105,5 +106,46 @@ describe('bots-client-state target status resolution', () => {
     expect(patch).not.toBeNull();
     const next = applyClientStatePatch(staleState, patch!, false);
     expect(next.executionTargetStatus).toEqual(cloudReady);
+  });
+
+  it('merges bots.updated payloads losslessly without dropping unrelated Bots and honors preferredMachineId', () => {
+    const botA = makeBot({ id: 'bot-a', name: 'Prime', isDefault: true });
+    const botB = makeBot({
+      id: 'bot-b',
+      name: 'Researcher',
+      isDefault: false,
+      preferredMachineId: 'm-studio',
+    });
+    const studio = makeMachine({
+      machineId: 'm-studio',
+      label: 'Studio Mac',
+      lastSeenAt: '2026-01-01T00:01:00.000Z',
+    });
+    const laptop = makeMachine({
+      machineId: 'm-laptop',
+      label: 'Travel Laptop',
+      lastSeenAt: '2026-01-01T00:05:00.000Z',
+    });
+
+    const state: ClientState = {
+      ...INITIAL_CLIENT_STATE,
+      bots: [botA, botB],
+      selectedSessionId: botB.id,
+      machines: [studio, laptop],
+      cloudSandboxStatus: cloudReady,
+    };
+
+    // A partial bots.updated containing only botA must preserve botB and selectedSessionId
+    const updatedBotA: BotDto = { ...botA, connectorIds: ['conn-1'] };
+    const mergedPatch = reduceBotsMerged(state, [updatedBotA]);
+    const next = applyClientStatePatch(state, mergedPatch, true);
+    expect(next.bots.map((b) => b.id)).toEqual(['bot-a', 'bot-b']);
+    expect(next.bots[0]?.connectorIds).toEqual(['conn-1']);
+    expect(next.selectedSessionId).toBe('bot-b');
+    expect(next.executionTargetStatus).toEqual({
+      kind: 'desktop_host',
+      status: 'connected',
+      label: 'Desktop Host (Studio Mac)',
+    });
   });
 });

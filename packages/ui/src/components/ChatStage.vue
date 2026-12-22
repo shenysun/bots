@@ -17,8 +17,10 @@ import {
   resolveRunVisualState,
   type BotVisualState,
 } from '../utils/botVisualState.js';
+import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
 import BotAvatar from './BotAvatar.vue';
 import ChatComposer, { type ComposerSendPayload } from './ChatComposer.vue';
+import CreatedSessionJumpCard from './CreatedSessionJumpCard.vue';
 import ExecutionApprovalCard from './ExecutionApprovalCard.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import ImageLightbox from './ImageLightbox.vue';
@@ -38,6 +40,8 @@ const props = withDefaults(
     bot: BotDto | null;
     group?: GroupDto | null;
     groupMembers?: readonly BotDto[];
+    allBots?: readonly BotDto[];
+    allGroups?: readonly GroupDto[];
     messages: ChatMessageDto[];
     activeRun?: ActiveSessionRun;
     visualState?: BotVisualState;
@@ -58,6 +62,8 @@ const props = withDefaults(
   {
     group: null,
     groupMembers: () => [],
+    allBots: () => [],
+    allGroups: () => [],
     actionError: null,
   },
 );
@@ -65,6 +71,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   sendMessage: [payload: SendMessagePayload];
   stopRun: [];
+  selectSession: [sessionId: string];
   resolveApproval: [
     payload: {
       runId: string;
@@ -304,6 +311,18 @@ watch(
                   v-if="msg.content"
                   data-testid="assistant-message-text"
                   :content="msg.content"
+                />
+
+                <CreatedSessionJumpCard
+                  :targets="
+                    extractCreatedSessionJumps(
+                      msg,
+                      props.allBots,
+                      props.allGroups,
+                    )
+                  "
+                  :bots="props.allBots"
+                  @select-session="(id) => emit('selectSession', id)"
                 />
               </div>
             </div>

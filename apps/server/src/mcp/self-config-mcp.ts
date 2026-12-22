@@ -71,6 +71,7 @@ export const SELF_CONFIG_ALLOWED_MCP_TOOLS = SELF_CONFIG_TOOL_NAMES.map(
 );
 
 export const UpdateSelfBotShape = {
+  botId: z.string().trim().min(1).max(64).optional(),
   name: z.string().trim().min(1).max(100).optional(),
   description: z.string().trim().max(500).optional(),
   avatar: z.string().trim().min(1).max(64).optional(),
@@ -79,6 +80,7 @@ export const UpdateSelfBotShape = {
   executionEnabled: z.boolean().optional(),
   webSearchEnabled: z.boolean().optional(),
   targetPreference: TargetPreferenceSchema.optional(),
+  preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
 };
 
@@ -91,11 +93,13 @@ export const CreateBotShape = {
   executionEnabled: z.boolean().optional(),
   webSearchEnabled: z.boolean().optional(),
   targetPreference: TargetPreferenceSchema.optional(),
+  preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
 };
 
 export const ResetSelfBotShape = {
-  confirmReset: z.boolean().optional(),
+  botId: z.string().trim().min(1).max(64).optional(),
+  confirmReset: z.literal(true),
 };
 
 export const DeleteBotShape = {
@@ -114,7 +118,9 @@ const UpdateSelfBotSchema = z
       v.memoryNotes !== undefined ||
       v.executionEnabled !== undefined ||
       v.webSearchEnabled !== undefined ||
-      v.targetPreference !== undefined,
+      v.targetPreference !== undefined ||
+      v.preferredMachineId !== undefined ||
+      v.connectorIds !== undefined,
     { message: 'At least one field must be provided to update_self_bot' },
   );
 
@@ -166,17 +172,34 @@ async function handleUpdateSelfBot(
       message: parsed.error.issues.map((i) => i.message).join('; '),
     };
   }
-  const updated = await ctx.repository.updateBot(
-    ctx.currentBotId,
-    ctx.userId,
-    parsed.data,
-  );
+  const { botId, connectorIds, ...botPatch } = parsed.data;
+  const targetBotId = botId ?? ctx.currentBotId;
+  const hasBotFields = Object.values(botPatch).some((v) => v !== undefined);
+
+  let updated = hasBotFields
+    ? await ctx.repository.updateBot(targetBotId, ctx.userId, botPatch)
+    : await ctx.repository.findBotByIdForUser(targetBotId, ctx.userId);
   if (!updated) {
     return {
       ok: false,
       code: 'BOT_NOT_FOUND',
-      message: `Bot not found: ${ctx.currentBotId}`,
+      message: `Bot not found: ${targetBotId}`,
     };
+  }
+  if (connectorIds !== undefined) {
+    const withConnectors = await ctx.repository.setBotConnectors(
+      targetBotId,
+      ctx.userId,
+      connectorIds,
+    );
+    if (!withConnectors) {
+      return {
+        ok: false,
+        code: 'BOT_NOT_FOUND',
+        message: `Bot not found: ${targetBotId}`,
+      };
+    }
+    updated = withConnectors;
   }
   await ctx.onBotMutated?.(updated.id);
   const bots = await ctx.repository.listBotsByUserId(ctx.userId);
@@ -236,19 +259,21 @@ async function handleResetSelfBot(
   if (!parsed.success) {
     return {
       ok: false,
-      code: 'VALIDATION_ERROR',
-      message: parsed.error.issues.map((i) => i.message).join('; '),
+      code: 'USER_CONFIRMATION_REQUIRED',
+      message:
+        'reset_self_bot requires confirmReset: true after explicit verbal confirmation from the user.',
     };
   }
+  const targetBotId = parsed.data.botId ?? ctx.currentBotId;
   const reset = await ctx.repository.resetBotToDefaults(
-    ctx.currentBotId,
+    targetBotId,
     ctx.userId,
   );
   if (!reset) {
     return {
       ok: false,
       code: 'BOT_NOT_FOUND',
-      message: `Bot not found: ${ctx.currentBotId}`,
+      message: `Bot not found: ${targetBotId}`,
     };
   }
   await ctx.memoryProvider?.clearBotMemories(ctx.userId, reset.id);
@@ -417,7 +442,7 @@ export function createSelfConfigMcpServer(
     tools: [
       tool(
         'update_self_bot',
-        'Incrementally update the current Bot configuration (name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference).',
+        'Incrementally update any owned Bot configuration (optional botId defaults to the current Bot; supports name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference, preferredMachineId, connectorIds).',
         UpdateSelfBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('update_self_bot', args)),
       ),
@@ -429,7 +454,7 @@ export function createSelfConfigMcpServer(
       ),
       tool(
         'reset_self_bot',
-        'Reset the current Bot back to factory default persona instructions and capability toggles, and clear memoryNotes.',
+        'Reset any owned Bot (optional botId defaults to the current Bot) back to factory default persona instructions, capability toggles, and cleared memoryNotes. IMPORTANT: Requires explicit user confirmation and confirmReset: true.',
         ResetSelfBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('reset_self_bot', args)),
       ),

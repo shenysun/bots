@@ -371,7 +371,7 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
     expect(clientA.getState().bots.some((b) => b.id === defaultBotId)).toBe(true);
 
     // Reset default Bot
-    runner.planToolCalls([{ name: 'reset_self_bot', args: {} }]);
+    runner.planToolCalls([{ name: 'reset_self_bot', args: { confirmReset: true } }]);
     await clientA.sendMessage(initialThreadId, 'Okay, reset to factory defaults.');
     await waitFor(() => {
       const botB = clientB.getState().bots.find((b) => b.id === defaultBotId);
@@ -549,6 +549,186 @@ describe('Primary Seam: Self-Configuration MCP, Lease Invalidation & Multi-Clien
         clientA.getState().groups.length === 0 &&
         clientB.getState().groups.length === 0 &&
         !clientA.getState().activeRunBySessionId[defaultBotId],
+    );
+  });
+
+  it('supports cross-Bot update/reset with confirmReset gate, preferredMachineId, connectorIds, and cross-user isolation', async () => {
+    const env = parseServerEnv({
+      NODE_ENV: 'test',
+      PORT: '0',
+      HOST: '127.0.0.1',
+      SESSION_SECRET: 'test-session-secret-0123456789abcdef',
+    });
+    const repository = new InMemoryBotsRepository();
+    const runner = new SelfConfigProgrammableRunner();
+
+    serverCtx = await buildServer({ env, repository, inferenceRunner: runner });
+    await serverCtx.app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (serverCtx.app.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const clientUser1 = createBotsClient({
+      baseUrl,
+      wsUrl,
+      bridge: createNodePlatformBridge(),
+    });
+    const clientUser2 = createBotsClient({
+      baseUrl,
+      wsUrl,
+      bridge: createNodePlatformBridge(),
+    });
+    cleanupClients.push(clientUser1, clientUser2);
+
+    await clientUser1.register({
+      email: `owner-${randomUUID()}@bots.local`,
+      password: 'strong-password-123',
+      displayName: 'Owner',
+    });
+    await clientUser2.register({
+      email: `other-${randomUUID()}@bots.local`,
+      password: 'strong-password-123',
+      displayName: 'Other User',
+    });
+
+    const user1Id = clientUser1.getState().user!.id;
+    const primeBotId = clientUser1.getState().bots[0]!.id;
+    const otherUserBotId = clientUser2.getState().bots[0]!.id;
+
+    // Seed a connector owned by user1
+    const connector = await repository.createConnector({
+      userId: user1Id,
+      name: 'Docs MCP',
+      slug: 'docs-mcp',
+      transport: 'http',
+      url: 'https://mcp.example.com/docs',
+      encryptedHeaders: '',
+      headerKeys: [],
+      approvalMode: 'write_only',
+      enabled: true,
+    });
+
+    // 1. Create a derived Bot with preferredMachineId
+    runner.planToolCalls([
+      {
+        name: 'create_bot',
+        args: {
+          name: 'Build Runner',
+          description: 'Runs local builds',
+          systemPrompt: 'Run builds carefully.',
+          preferredMachineId: 'machine-studio',
+        },
+      },
+    ]);
+    await clientUser1.sendMessage(primeBotId, 'Create Build Runner on Studio Mac');
+    await waitFor(
+      () =>
+        clientUser1.getState().bots.length === 2 &&
+        !clientUser1.getState().activeRunBySessionId[primeBotId],
+    );
+    const buildBot = clientUser1
+      .getState()
+      .bots.find((b) => b.name === 'Build Runner')!;
+    expect(buildBot.preferredMachineId).toBe('machine-studio');
+    // Stays on current Thread and exposes create_bot tool output on completed message for jump card
+    expect(clientUser1.getState().selectedSessionId).toBe(primeBotId);
+    const msgsAfterCreateBot =
+      clientUser1.getState().messagesBySessionId[primeBotId] ?? [];
+    const createBotCall = msgsAfterCreateBot
+      .at(-1)
+      ?.toolCalls?.find((tc) => tc.name === 'create_bot');
+    expect(createBotCall?.status).toBe('completed');
+    expect(createBotCall?.output).toMatchObject({
+      ok: true,
+      code: 'BOT_CREATED',
+      data: { bot: { id: buildBot.id, name: 'Build Runner' } },
+    });
+
+    // 2. From Prime thread, update Build Runner's connectorIds ONLY, plus preferredMachineId and name,
+    //    and reject cross-user botId
+    runner.planToolCalls([
+      {
+        name: 'update_self_bot',
+        args: {
+          botId: buildBot.id,
+          connectorIds: [connector.id],
+        },
+      },
+      {
+        name: 'update_self_bot',
+        args: {
+          botId: buildBot.id,
+          name: 'Release Runner',
+          preferredMachineId: 'machine-mini',
+        },
+      },
+      {
+        name: 'update_self_bot',
+        args: {
+          botId: otherUserBotId,
+          name: 'Hijacked',
+        },
+      },
+    ]);
+    await clientUser1.sendMessage(primeBotId, 'Mount Docs MCP and switch Build Runner to mini');
+    await waitFor(() => {
+      const updated = clientUser1
+        .getState()
+        .bots.find((b) => b.id === buildBot.id);
+      return (
+        updated?.name === 'Release Runner' &&
+        !clientUser1.getState().activeRunBySessionId[primeBotId]
+      );
+    });
+    const updatedBuildBot = clientUser1
+      .getState()
+      .bots.find((b) => b.id === buildBot.id)!;
+    expect(updatedBuildBot.connectorIds).toEqual([connector.id]);
+    expect(updatedBuildBot.preferredMachineId).toBe('machine-mini');
+    // Other user's Bot must remain untouched
+    expect(clientUser2.getState().bots[0]!.name).toBe('Prime');
+    const msgsAfterUpdate =
+      clientUser1.getState().messagesBySessionId[primeBotId] ?? [];
+    expect(msgsAfterUpdate.at(-1)?.content).toContain(
+      'update_self_bot:BOT_NOT_FOUND',
+    );
+
+    // 3. reset_self_bot without confirmReset: true is rejected; cross-user reset rejected;
+    //    reset_self_bot with confirmReset: true and botId resets target derived Bot
+    runner.planToolCalls([
+      {
+        name: 'reset_self_bot',
+        args: { botId: buildBot.id },
+      },
+      {
+        name: 'reset_self_bot',
+        args: { botId: otherUserBotId, confirmReset: true },
+      },
+      {
+        name: 'reset_self_bot',
+        args: { botId: buildBot.id, confirmReset: true },
+      },
+    ]);
+    await clientUser1.sendMessage(primeBotId, 'Reset Release Runner');
+    await waitFor(() => {
+      const reset = clientUser1
+        .getState()
+        .bots.find((b) => b.id === buildBot.id);
+      return (
+        reset?.preferredMachineId === null &&
+        !clientUser1.getState().activeRunBySessionId[primeBotId]
+      );
+    });
+    const msgsAfterReset =
+      clientUser1.getState().messagesBySessionId[primeBotId] ?? [];
+    expect(msgsAfterReset.at(-1)?.content).toContain(
+      'reset_self_bot:USER_CONFIRMATION_REQUIRED',
+    );
+    expect(msgsAfterReset.at(-1)?.content).toContain(
+      'reset_self_bot:BOT_NOT_FOUND',
+    );
+    expect(msgsAfterReset.at(-1)?.content).toContain(
+      'reset_self_bot:BOT_RESET',
     );
   });
 });
