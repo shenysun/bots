@@ -22,6 +22,7 @@ import {
 } from '../utils/botVisualState.js';
 import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
 import { formatRoutineTriggerKindLabel } from '../utils/routineFormat.js';
+import { useVoiceSpeech } from '../composables/useVoiceSpeech.js';
 import ArtifactInlineCard from './ArtifactInlineCard.vue';
 import BotAvatar from './BotAvatar.vue';
 import ChatComposer, { type ComposerSendPayload } from './ChatComposer.vue';
@@ -31,6 +32,7 @@ import GroupAvatar from './GroupAvatar.vue';
 import ImageLightbox from './ImageLightbox.vue';
 import MarkdownContent from './MarkdownContent.vue';
 import MessageAttachments from './MessageAttachments.vue';
+import MessageSpeechButton from './MessageSpeechButton.vue';
 import SubagentActivityCard from './SubagentActivityCard.vue';
 
 export type SendMessagePayload = ComposerSendPayload;
@@ -110,6 +112,7 @@ const isGroupSession = computed(() => Boolean(props.group));
 const activeSessionId = computed(
   () => props.group?.id ?? props.bot?.id ?? null,
 );
+const voiceSpeech = useVoiceSpeech(activeSessionId);
 
 const memberById = computed(() => {
   const map = new Map<string, BotDto>();
@@ -382,6 +385,18 @@ watch(
                   data-testid="assistant-message-text"
                   :content="msg.content"
                 />
+
+                <div
+                  v-if="
+                    voiceSpeech.isSupported.value && msg.content.trim().length > 0
+                  "
+                  class="flex items-center"
+                >
+                  <MessageSpeechButton
+                    :speaking="voiceSpeech.speakingMessageId.value === msg.id"
+                    @toggle="voiceSpeech.toggle(msg.id, msg.content)"
+                  />
+                </div>
 
                 <CreatedSessionJumpCard
                   :targets="
