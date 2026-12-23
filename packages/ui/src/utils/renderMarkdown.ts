@@ -1,4 +1,4 @@
-import MarkdownIt from 'markdown-it';
+import MarkdownIt, { type Token } from 'markdown-it';
 import DOMPurify from 'dompurify';
 
 export interface RenderMarkdownOptions {
@@ -205,4 +205,62 @@ export function renderMarkdown(
   }
 
   return sanitized;
+}
+
+function collectSpokenText(tokens: readonly Token[], parts: string[]): void {
+  for (const token of tokens) {
+    if (token.type === 'fence' || token.type === 'code_block') {
+      continue;
+    }
+    if (token.type === 'inline' && token.children) {
+      collectSpokenText(token.children, parts);
+      continue;
+    }
+    if (token.type === 'text' || token.type === 'code_inline') {
+      parts.push(token.content);
+      continue;
+    }
+    if (token.type === 'softbreak' || token.type === 'hardbreak') {
+      parts.push(' ');
+      continue;
+    }
+    if (token.type === 'image') {
+      if (token.children && token.children.length > 0) {
+        collectSpokenText(token.children, parts);
+      } else if (token.content) {
+        parts.push(token.content);
+      }
+      continue;
+    }
+    if (
+      token.type === 'paragraph_close' ||
+      token.type === 'heading_close' ||
+      token.type === 'list_item_close' ||
+      token.type === 'tr_close' ||
+      token.type === 'blockquote_close' ||
+      token.type === 'hr'
+    ) {
+      parts.push('\n');
+    } else if (token.type === 'th_close' || token.type === 'td_close') {
+      parts.push(' ');
+    }
+  }
+}
+
+export function extractPlainTextForSpeech(source: string): string {
+  if (!source.trim()) {
+    return '';
+  }
+
+  const tokens = markdown.parse(source, {});
+  const parts: string[] = [];
+  collectSpokenText(tokens, parts);
+
+  return parts
+    .join('')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
 }
