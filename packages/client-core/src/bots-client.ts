@@ -1,24 +1,10 @@
 import type {
-  ArtifactDetailDto,
-  ArtifactSummaryDto,
-  AttachmentDto,
-  BotDto,
-  ChatMessageDto,
-  ConnectorsOAuthStartParams,
-  ConnectorsOAuthStartResult,
-  ConnectorsTestResult,
-  DesktopHostDto,
-  ExecutionApprovalDecision,
-  GroupDto,
-  LoginRequest,
-  McpConnectorDto,
-  MemoryDto,
-  MemoryScope,
-  RegisterRequest,
-  RoutineDto,
-  SkillDto,
-  UserDto,
-  WsMethodMap,
+  ArtifactDetailDto, ArtifactSummaryDto, AttachmentDto, BotDto,
+  ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
+  ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
+  DesktopHostDto, ExecutionApprovalDecision, ExternalChannelDto, GroupDto,
+  LoginRequest, McpConnectorDto, MemoryDto, MemoryScope, RegisterRequest,
+  RoutineDto, SkillDto, UserDto, WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import { deleteArtifactInClient, getArtifactInClient, listArtifactsInClient, pinArtifactInClient } from './bots-client-artifacts.js';
@@ -30,29 +16,26 @@ import {
   type UploadAttachmentProgress,
 } from './bots-client-attachments.js';
 import {
-  createConnectorInClient,
-  deleteConnectorInClient,
-  refreshConnectorsInClient,
-  revokeConnectorOAuthInClient,
-  setBotConnectorsInClient,
-  startConnectorOAuthInClient,
-  testConnectorInClient,
-  updateConnectorInClient,
-  type CreateConnectorInput,
-  type TestConnectorInput,
-  type UpdateConnectorInput,
+  createChannelInClient, createChannelPairingCodeInClient,
+  deleteChannelBindingInClient, deleteChannelInClient, listChannelsInClient,
+  testChannelInClient, updateChannelBindingInClient, updateChannelInClient,
+  type CreateChannelInput, type CreateChannelPairingInput,
+  type TestChannelInput, type TestChannelResult,
+  type UpdateChannelBindingInput, type UpdateChannelInput,
+} from './bots-client-channels.js';
+import {
+  createConnectorInClient, deleteConnectorInClient, refreshConnectorsInClient,
+  revokeConnectorOAuthInClient, setBotConnectorsInClient, startConnectorOAuthInClient,
+  testConnectorInClient, updateConnectorInClient,
+  type CreateConnectorInput, type TestConnectorInput, type UpdateConnectorInput,
 } from './bots-client-connectors.js';
 import {
   deleteMemoryInClient,
   refreshMemoriesInClient,
 } from './bots-client-memories.js';
 import {
-  clearRotatedRoutineWebhookInClient,
-  deleteRoutineInClient,
-  refreshRoutinesInClient,
-  rotateRoutineWebhookTokenInClient,
-  runRoutineNowInClient,
-  toggleRoutineInClient,
+  clearRotatedRoutineWebhookInClient, deleteRoutineInClient, refreshRoutinesInClient,
+  rotateRoutineWebhookTokenInClient, runRoutineNowInClient, toggleRoutineInClient,
   type RotatedRoutineWebhookSecret,
 } from './bots-client-routines.js';
 import {
@@ -60,18 +43,10 @@ import {
   refreshSkillsInClient,
 } from './bots-client-skills.js';
 import {
-  INITIAL_CLIENT_STATE,
-  applyClientStatePatch,
-  createUnauthenticatedStatePatch,
-  reduceBotDeleted,
-  reduceBotsList,
-  reduceGroupDeleted,
-  reduceGroupsList,
-  reduceGroupUpserted,
-  reduceMachineUpserted,
-  type AuthStatus,
-  type BotsClientOptions,
-  type ClientState,
+  INITIAL_CLIENT_STATE, applyClientStatePatch, createUnauthenticatedStatePatch,
+  reduceBotDeleted, reduceBotsList, reduceGroupDeleted, reduceGroupsList,
+  reduceGroupUpserted, reduceMachineUpserted,
+  type AuthStatus, type BotsClientOptions, type ClientState,
 } from './bots-client-state.js';
 import {
   detectClientTimezone,
@@ -262,6 +237,15 @@ export class BotsClient {
     this.machinesLoaded = true;
     this.updateState({ machines: this.state.machines.filter((m) => m.machineId !== machineId) });
   }
+
+  listChannels(): Promise<ExternalChannelDto[]> { return listChannelsInClient(this.sessionContext()); }
+  createChannel(input: CreateChannelInput): Promise<ExternalChannelDto> { return createChannelInClient(this.sessionContext(), input); }
+  updateChannel(input: UpdateChannelInput): Promise<ExternalChannelDto> { return updateChannelInClient(this.sessionContext(), input); }
+  deleteChannel(channelId: string): Promise<void> { return deleteChannelInClient(this.sessionContext(), channelId); }
+  testChannel(input: TestChannelInput): Promise<TestChannelResult> { return testChannelInClient(this.sessionContext(), input); }
+  createChannelPairingCode(input: CreateChannelPairingInput): Promise<ChannelPairingCodeDto> { return createChannelPairingCodeInClient(this.sessionContext(), input); }
+  updateChannelBinding(input: UpdateChannelBindingInput): Promise<ChannelBindingDto> { return updateChannelBindingInClient(this.sessionContext(), input); }
+  deleteChannelBinding(bindingId: string): Promise<void> { return deleteChannelBindingInClient(this.sessionContext(), bindingId); }
 
   refreshConnectors(): Promise<McpConnectorDto[]> {
     return refreshConnectorsInClient(this.sessionContext());
@@ -500,6 +484,7 @@ export class BotsClient {
       await this.refreshBots();
       await this.refreshGroups().catch(() => []);
       await this.refreshMachines().catch(() => []);
+      void this.listChannels().catch(() => []);
       void this.refreshConnectors().catch(() => []);
       void this.refreshRoutines().catch(() => []);
       void this.refreshMemories({ scope: 'user' }).catch(() => []);
@@ -534,6 +519,7 @@ export class BotsClient {
     await this.refreshBots().catch(() => undefined);
     await this.refreshGroups().catch(() => undefined);
     await this.refreshMachines().catch(() => undefined);
+    void this.listChannels().catch(() => []);
     void this.refreshConnectors().catch(() => undefined);
     void this.refreshRoutines().catch(() => undefined);
     void this.refreshMemories({ scope: 'user' }).catch(() => undefined);

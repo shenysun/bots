@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import type { ClientState } from '@bots/client-core';
 import type {
+  ClientState,
+  CreateChannelInput,
+  CreateChannelPairingInput,
+  TestChannelInput,
+  TestChannelResult,
+} from '@bots/client-core';
+import type {
+  ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
@@ -22,6 +29,12 @@ const props = defineProps<{
   isGroupModalOpen: boolean;
   editingGroup: GroupDto | null;
   machineError?: string | null;
+  channelError?: string | null;
+  testChannel?: (input: TestChannelInput) => Promise<TestChannelResult>;
+  createChannel?: (input: CreateChannelInput) => Promise<boolean>;
+  createPairingCode?: (
+    input: CreateChannelPairingInput,
+  ) => Promise<ChannelPairingCodeDto | null>;
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
@@ -61,6 +74,10 @@ const emit = defineEmits<{
   closeGroup: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
+  toggleChannel: [channelId: string, enabled: boolean];
+  deleteChannel: [channelId: string];
+  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  unbindChannel: [bindingId: string];
   createConnector: [
     payload: {
       name: string;
@@ -136,11 +153,21 @@ const emit = defineEmits<{
     :deleting-memory-ids="props.deletingMemoryIds"
     :skills="props.state.skills"
     :bots="props.state.bots"
+    :groups="props.state.groups"
+    :channels="props.state.channels"
+    :channel-error="props.channelError"
+    :test-channel="props.testChannel"
+    :create-channel="props.createChannel"
+    :create-pairing-code="props.createPairingCode"
     :skill-error="props.skillError"
     :deleting-skill-ids="props.deletingSkillIds"
     @close="emit('closeSettings')"
     @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
     @remove-machine="(id) => emit('removeMachine', id)"
+    @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
+    @delete-channel="(id) => emit('deleteChannel', id)"
+    @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+    @unbind-channel="(id) => emit('unbindChannel', id)"
     @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
     @delete-skill="(id) => emit('deleteSkill', id)"
     @logout="emit('logout')"

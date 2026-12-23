@@ -79,6 +79,7 @@ function createFixtureState(options?: {
     isLoadingWorkspace: false,
     authError: null,
     devLoginEnabled: true,
+    channels: [],
     connectors: [],
     skills: [],
     routines: [],
