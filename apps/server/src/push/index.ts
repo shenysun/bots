@@ -1,6 +1,7 @@
 export {
   PushNotConfiguredError,
   PushService,
+  UNCONFIGURED_PUSH_CAPABILITY,
   type PushConfig,
   type PushNotificationKind,
   type PushPayload,

@@ -411,8 +411,36 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
     expect(missedOnly.length).toBeGreaterThan(0);
     expect(missedOnly.every((item) => item.status === 'missed')).toBe(true);
 
-    // 3. 30-day retention prunes expired rows
-    const oldDate = new Date(t0.getTime() - 31 * 24 * 60 * 60 * 1000);
+    // 3. 30-day retention excludes expired rows on read even without a subsequent write
+    const { user: expiredUser, defaultBot: expiredBot } = await repo.createUserWithDefaultBot({
+      email: `expired-user-${randomUUID()}@bots.local`,
+      passwordHash: await hashPassword('password123'),
+      displayName: 'Expired Tester',
+    });
+    const expiredRoutine = await repo.createRoutine({
+      userId: expiredUser.id,
+      name: 'Expired Routine',
+      prompt: 'Ping',
+      target: { type: 'bot', id: expiredBot.id },
+      trigger: { kind: 'webhook', tokenPrefix: 'rtk_exp1' },
+      webhookTokenHash: '6'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+    const oldDate = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+    await repo.recordRoutineRun({
+      userId: expiredUser.id,
+      routineId: expiredRoutine.id,
+      triggerKind: 'manual',
+      countedTowardQuota: false,
+      status: 'succeeded',
+      triggeredAt: oldDate,
+      finishedAt: oldDate,
+      durationMs: 0,
+    });
+    expect(await repo.listRecentRoutineRunsByUser(expiredUser.id, 10)).toEqual([]);
+
+    // 4. 30-day retention prunes expired rows on subsequent write
     await repo.recordRoutineRun({
       userId: user.id,
       routineId: routine.id,
@@ -437,7 +465,7 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
     const afterPruneOld = await repo.listRecentRoutineRunsByUser(user.id, 200);
     expect(afterPruneOld.some((item) => item.triggeredAt === oldDate.toISOString())).toBe(false);
 
-    // 4. 200-row cap per user keeps only the 200 newest rows
+    // 5. 200-row cap per user keeps only the 200 newest rows
     const { user: capUser, defaultBot: capBot } = await repo.createUserWithDefaultBot({
       email: `cap-user-${randomUUID()}@bots.local`,
       passwordHash: await hashPassword('password123'),

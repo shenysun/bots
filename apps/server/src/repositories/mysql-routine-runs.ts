@@ -235,12 +235,16 @@ export async function listRecentRoutineRunsByUserMysql(
     1,
     Math.min(limit, MAX_ROUTINE_RUN_HISTORY_PER_USER),
   );
-  const whereClause = status
-    ? and(
-        eq(botsRoutineRuns.userId, userId),
-        eq(botsRoutineRuns.status, status),
-      )
-    : eq(botsRoutineRuns.userId, userId);
+  const retentionCutoff = new Date(
+    Date.now() - ROUTINE_RUN_HISTORY_RETENTION_MS,
+  );
+  const conditions = [
+    eq(botsRoutineRuns.userId, userId),
+    gte(botsRoutineRuns.triggeredAt, retentionCutoff),
+  ];
+  if (status) {
+    conditions.push(eq(botsRoutineRuns.status, status));
+  }
 
   const rows = await db
     .select({
@@ -249,7 +253,7 @@ export async function listRecentRoutineRunsByUserMysql(
     })
     .from(botsRoutineRuns)
     .leftJoin(botsRoutines, eq(botsRoutineRuns.routineId, botsRoutines.id))
-    .where(whereClause)
+    .where(and(...conditions))
     .orderBy(desc(botsRoutineRuns.triggeredAt), desc(botsRoutineRuns.id))
     .limit(boundedLimit);
 

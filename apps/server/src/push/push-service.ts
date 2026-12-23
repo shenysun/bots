@@ -1,5 +1,9 @@
 import webPush from 'web-push';
-import type { PushCapability, PushSubscriptionInput } from '@bots/protocol';
+import type {
+  MachineActivityNotifiedKind,
+  PushCapability,
+  PushSubscriptionInput,
+} from '@bots/protocol';
 import type {
   PushSubscriptionRecord,
   PushSubscriptionStore,
@@ -8,8 +12,14 @@ import { validatePushEndpoint } from './validation.js';
 
 export type PushNotificationKind =
   | 'execution_approval'
-  | 'routine_failed'
-  | 'routine_auto_paused';
+  | MachineActivityNotifiedKind;
+
+export const UNCONFIGURED_PUSH_CAPABILITY: PushCapability = {
+  configured: false,
+  vapidPublicKey: null,
+  subscribed: false,
+  subscriptionCount: 0,
+};
 
 export interface PushPayload {
   title: string;
@@ -108,12 +118,7 @@ export class PushService {
 
   async getCapability(userId?: string): Promise<PushCapability> {
     if (!this.configured) {
-      return {
-        configured: false,
-        vapidPublicKey: null,
-        subscribed: false,
-        subscriptionCount: 0,
-      };
+      return UNCONFIGURED_PUSH_CAPABILITY;
     }
     if (!userId) {
       return {

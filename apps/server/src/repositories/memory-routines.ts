@@ -463,9 +463,14 @@ export class InMemoryRoutineStore implements RoutineStore {
       1,
       Math.min(limit, MAX_ROUTINE_RUN_HISTORY_PER_USER),
     );
+    const retentionCutoffMs = Date.now() - ROUTINE_RUN_HISTORY_RETENTION_MS;
     const runs = this.runsByUser.get(userId) ?? [];
     return runs
-      .filter((item) => (status ? item.status === status : true))
+      .filter(
+        (item) =>
+          item.triggeredAtMs >= retentionCutoffMs &&
+          (status ? item.status === status : true),
+      )
       .sort(
         (a, b) =>
           b.triggeredAtMs - a.triggeredAtMs || b.id.localeCompare(a.id),

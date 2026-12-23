@@ -8,6 +8,7 @@ import type { ZodTypeAny } from 'zod';
 import {
   PushEndpointValidationError,
   PushNotConfiguredError,
+  UNCONFIGURED_PUSH_CAPABILITY,
   type PushService,
 } from '../../push/index.js';
 import {
@@ -34,12 +35,7 @@ export async function handlePushStatus(ctx: PushHandlerContext): Promise<void> {
     return;
   }
   if (!ctx.pushService) {
-    ctx.reply.ok({
-      configured: false,
-      vapidPublicKey: null,
-      subscribed: false,
-      subscriptionCount: 0,
-    });
+    ctx.reply.ok(UNCONFIGURED_PUSH_CAPABILITY);
     return;
   }
   const capability = await ctx.pushService.getCapability(ctx.conn.userId);
@@ -95,12 +91,7 @@ export async function handlePushUnsubscribe(
   if (!ctx.pushService) {
     ctx.reply.ok({
       removed: false,
-      capability: {
-        configured: false,
-        vapidPublicKey: null,
-        subscribed: false,
-        subscriptionCount: 0,
-      },
+      capability: UNCONFIGURED_PUSH_CAPABILITY,
     });
     return;
   }

@@ -97,7 +97,7 @@ export function buildApprovalGate(
           input: notice.input,
           expiresAt: notice.expiresAt,
         });
-        deps.machineRegistry?.sendToMachine(notice.userId, notice.machineId, {
+        deps.machineRegistry?.broadcastToUser(notice.userId, {
           type: 'machine.approval.requested',
           approvalId: notice.approvalId,
           sessionId: notice.sessionId,
