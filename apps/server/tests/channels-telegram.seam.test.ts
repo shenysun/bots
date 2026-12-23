@@ -383,10 +383,22 @@ describe('Telegram full-stack runtime & WS seam', () => {
       },
     );
 
-    // Pair DM chat 1001 and Group chat -2002 (same owner 5001)
+    // /pair@OtherBot & unrelated chatter in unbound group are ignored; @mention hints.
+    tg.updatesQueue.push(
+      { update_id: 2, message: { message_id: 1, chat: { id: -2002, type: 'supergroup', title: 'Ops' }, from: { id: 5001 }, text: `/pair@OtherBot ${pairB.pairing.code}` } },
+      { update_id: 3, message: { message_id: 2, chat: { id: -2002, type: 'supergroup', title: 'Ops' }, from: { id: 5001 }, text: 'unrelated chatter in unbound group' } },
+    );
+    await waitFor(async () => ((await rig.repository.channels.findChannelById(channel.id))?.cursor ?? 0) >= 3);
+    expect(tg.sentMessages.some((m) => m.chatId === '-2002')).toBe(false);
+    expect(await rig.repository.channels.listBindingsByChannelId(channel.id)).toHaveLength(0);
+
+    tg.updatesQueue.push({ update_id: 4, message: { message_id: 3, chat: { id: -2002, type: 'supergroup', title: 'Ops' }, from: { id: 5001 }, text: `@${tg.botUsername} hello` } });
+    await waitFor(() => tg.sentMessages.some((m) => m.chatId === '-2002' && m.text.includes('/pair')));
+
+    // Pair DM chat 1001 and Group chat -2002 (same owner 5001; pairB still unconsumed)
     tg.updatesQueue.push(
       {
-        update_id: 2,
+        update_id: 5,
         message: {
           message_id: 2,
           chat: { id: 1001, type: 'private' },
@@ -395,9 +407,9 @@ describe('Telegram full-stack runtime & WS seam', () => {
         },
       },
       {
-        update_id: 3,
+        update_id: 6,
         message: {
-          message_id: 1,
+          message_id: 4,
           chat: { id: -2002, type: 'supergroup', title: 'Ops' },
           from: { id: 5001 },
           text: `@${tg.botUsername} /pair ${pairB.pairing.code}`,
@@ -413,7 +425,7 @@ describe('Telegram full-stack runtime & WS seam', () => {
 
     // Stranger in group rejected
     tg.updatesQueue.push({
-      update_id: 4,
+      update_id: 7,
       message: {
         message_id: 50,
         chat: { id: -2002, type: 'supergroup', title: 'Ops' },
@@ -430,7 +442,7 @@ describe('Telegram full-stack runtime & WS seam', () => {
 
     // Unmentioned group message silently ignored
     tg.updatesQueue.push({
-      update_id: 5,
+      update_id: 8,
       message: {
         message_id: 51,
         chat: { id: -2002, type: 'supergroup', title: 'Ops' },
@@ -440,7 +452,7 @@ describe('Telegram full-stack runtime & WS seam', () => {
     });
     await waitFor(async () => {
       const rec = await rig.repository.channels.findChannelById(channel.id);
-      return (rec?.cursor ?? 0) >= 5;
+      return (rec?.cursor ?? 0) >= 8;
     });
     expect(rig.runner.turns).toHaveLength(0);
 
@@ -449,7 +461,7 @@ describe('Telegram full-stack runtime & WS seam', () => {
     // Neither aliases by message_id, and each reply routes to its own chat!
     tg.updatesQueue.push(
       {
-        update_id: 6,
+        update_id: 9,
         message: {
           message_id: 77,
           chat: { id: 1001, type: 'private' },
@@ -458,7 +470,7 @@ describe('Telegram full-stack runtime & WS seam', () => {
         },
       },
       {
-        update_id: 7,
+        update_id: 10,
         message: {
           message_id: 77,
           chat: { id: -2002, type: 'supergroup', title: 'Ops' },
@@ -477,7 +489,7 @@ describe('Telegram full-stack runtime & WS seam', () => {
 
     // A 3rd rapid message gets busy notice WITHOUT overwriting the queued group turn
     tg.updatesQueue.push({
-      update_id: 8,
+      update_id: 11,
       message: {
         message_id: 78,
         chat: { id: 1001, type: 'private' },

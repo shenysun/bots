@@ -63,7 +63,7 @@ export interface UpdateHandlingResult {
   readonly advanceCursor: boolean;
 }
 
-const PAIR_COMMAND_RE = /^(?:@[A-Za-z0-9_]+\s+)?\/pair(?:@[A-Za-z0-9_]+)?\s+([A-Za-z0-9]+)\s*$/i;
+const PAIR_COMMAND_RE = /^(?:@([A-Za-z0-9_]+)\s+)?\/pair(?:@([A-Za-z0-9_]+))?\s+([A-Za-z0-9]+)\s*$/i;
 const EMPTY_TEXT_FALLBACK =
   'Completed with non-text output (tools or Artifacts). Open Bots Web or Desktop to view the full result.';
 
@@ -97,15 +97,11 @@ function stripBotMention(text: string, botUsername?: string): string {
 
 function extractPairingCode(text: string, botUsername?: string): string | null {
   const match = PAIR_COMMAND_RE.exec(text.trim());
-  if (!match?.[1]) return null;
-  const trimmed = text.trim();
-  if (trimmed.startsWith('@') && botUsername) {
-    const mentioned = trimmed.slice(1).split(/[\s@]/)[0]?.toLowerCase();
-    if (mentioned && mentioned !== botUsername.toLowerCase()) {
-      return null;
-    }
-  }
-  return match[1].toUpperCase();
+  if (!match?.[3]) return null;
+  const target = botUsername?.toLowerCase();
+  if (target && match[1] && match[1].toLowerCase() !== target) return null;
+  if (target && match[2] && match[2].toLowerCase() !== target) return null;
+  return match[3].toUpperCase();
 }
 
 function extractMessageText(message: ChatMessageDto): string {
@@ -262,6 +258,14 @@ export class ChannelBridge {
         update.chatId,
       );
     if (!binding) {
+      if (update.chatType === 'group') {
+        const mentioned = hasBotMention(update.text, botInfo?.username);
+        const repliedToBot =
+          botInfo?.id !== undefined && update.replyToBotId === botInfo.id;
+        if (!mentioned && !repliedToBot) {
+          return { advanceCursor: true };
+        }
+      }
       void this.sendText(
         channelId,
         update.chatId,

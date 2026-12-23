@@ -80,6 +80,36 @@ export async function handleChannelsList(
   ctx.reply.ok({ channels });
 }
 
+async function validateAndEncryptBotToken(
+  ctx: ChannelHandlerContext,
+  botToken: string,
+): Promise<{ encryptedCredentials: string; credentialHint: string } | null> {
+  const encryptionKey = requireEncryptionKey(ctx);
+  if (!encryptionKey) return null;
+  if (!ctx.telegramClient) {
+    ctx.reply.error('INTERNAL_ERROR', 'Telegram client is not available');
+    return null;
+  }
+  let botInfo;
+  try {
+    botInfo = await ctx.telegramClient.getMe(botToken);
+  } catch (err) {
+    const code: ErrorCode =
+      err instanceof TelegramApiError && err.isUnauthorized
+        ? 'VALIDATION_ERROR'
+        : 'INTERNAL_ERROR';
+    ctx.reply.error(
+      code,
+      err instanceof Error ? err.message : 'Failed to validate Telegram bot token',
+    );
+    return null;
+  }
+  return {
+    encryptedCredentials: encryptChannelCredentials({ botToken }, encryptionKey),
+    credentialHint: buildCredentialHint(botToken, botInfo.username),
+  };
+}
+
 export async function handleChannelsCreate(
   ctx: ChannelHandlerContext,
 ): Promise<void> {
@@ -90,44 +120,20 @@ export async function handleChannelsCreate(
   if (!params) {
     return;
   }
-  const encryptionKey = requireEncryptionKey(ctx);
-  if (!encryptionKey) return;
-  if (!ctx.telegramClient) {
-    ctx.reply.error('INTERNAL_ERROR', 'Telegram client is not available');
-    return;
-  }
+  const validated = await validateAndEncryptBotToken(ctx, params.botToken);
+  if (!validated) return;
 
-  let botInfo;
-  try {
-    botInfo = await ctx.telegramClient.getMe(params.botToken);
-  } catch (err) {
-    const code: ErrorCode =
-      err instanceof TelegramApiError && err.isUnauthorized
-        ? 'VALIDATION_ERROR'
-        : 'INTERNAL_ERROR';
-    ctx.reply.error(
-      code,
-      err instanceof Error ? err.message : 'Failed to validate Telegram bot token',
-    );
-    return;
-  }
-
-  const encryptedCredentials = encryptChannelCredentials(
-    { botToken: params.botToken },
-    encryptionKey,
-  );
-  const credentialHint = buildCredentialHint(params.botToken, botInfo.username);
   const created = await ctx.repository.channels.createChannel({
     userId: ctx.conn.userId,
     provider: params.provider,
     name: params.name,
-    encryptedCredentials,
-    credentialHint,
+    encryptedCredentials: validated.encryptedCredentials,
+    credentialHint: validated.credentialHint,
     enabled: params.enabled ?? true,
   });
   await broadcastUserChannels(ctx.repository, ctx.registry, ctx.conn.userId);
   if (created.enabled && ctx.channelManager) {
-    void ctx.channelManager.syncChannel(created.id);
+    await ctx.channelManager.syncChannel(created.id);
   }
   ctx.reply.ok({ channel: created });
 }
@@ -154,27 +160,10 @@ export async function handleChannelsUpdate(
   let encryptedCredentials: string | undefined;
   let credentialHint: string | undefined;
   if (params.botToken !== undefined) {
-    const encryptionKey = requireEncryptionKey(ctx);
-    if (!encryptionKey) return;
-    if (!ctx.telegramClient) {
-      ctx.reply.error('INTERNAL_ERROR', 'Telegram client is not available');
-      return;
-    }
-    let botInfo;
-    try {
-      botInfo = await ctx.telegramClient.getMe(params.botToken);
-    } catch (err) {
-      ctx.reply.error(
-        'VALIDATION_ERROR',
-        err instanceof Error ? err.message : 'Failed to validate Telegram bot token',
-      );
-      return;
-    }
-    encryptedCredentials = encryptChannelCredentials(
-      { botToken: params.botToken },
-      encryptionKey,
-    );
-    credentialHint = buildCredentialHint(params.botToken, botInfo.username);
+    const validated = await validateAndEncryptBotToken(ctx, params.botToken);
+    if (!validated) return;
+    encryptedCredentials = validated.encryptedCredentials;
+    credentialHint = validated.credentialHint;
   }
 
   const updated = await ctx.repository.channels.updateChannel(
@@ -190,9 +179,6 @@ export async function handleChannelsUpdate(
   if (!updated) {
     ctx.reply.error('NOT_FOUND', 'Channel not found');
     return;
-  }
-  if (params.enabled === false) {
-    await ctx.channelBridge?.getApprovalHook()?.onChannelDisabled?.(updated.id);
   }
   await broadcastUserChannels(ctx.repository, ctx.registry, ctx.conn.userId);
   if (
