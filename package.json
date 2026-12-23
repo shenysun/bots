@@ -12,6 +12,9 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:gates": "node --test scripts/verification-gates.test.mjs",
+    "review:checklist": "node scripts/diff-reliability-check.mjs",
+    "verify:gate": "node scripts/verification-gate.mjs",
     "check": "pnpm lint && turbo run build typecheck test",
     "dev": "turbo run dev --parallel",
     "dev:memory": "turbo run dev:memory --parallel"
