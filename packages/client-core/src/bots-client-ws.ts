@@ -76,10 +76,11 @@ export function bindBotsClientWsEvents(
     ws.onStatusChange((wsStatus) => bindings.onWsStatus(wsStatus)),
     ws.onEvent('connection.ready', (payload) => {
       setMachinesLoaded(false);
-      const patch = reduceConnectionReadyExecution(getState(), payload);
-      if (patch) {
-        updateState(patch);
-      }
+      const execPatch = reduceConnectionReadyExecution(getState(), payload);
+      updateState({
+        ...(execPatch ?? {}),
+        voiceSttEnabled: Boolean(payload.voiceSttEnabled),
+      });
     }),
     ws.onEvent('execution.target.updated', (payload) => {
       updateState(reduceExecutionTargetUpdated(getState(), payload));

@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import type {
   ActiveSessionRun,
   FetchAttachmentBlobResult,
+  TranscribeAudioOptions,
   UploadAttachmentOptions,
   WsConnectionStatus,
 } from '@bots/client-core';
@@ -14,6 +15,7 @@ import type {
   ExecutionApprovalDecision,
   GroupDto,
   PendingChatMessage,
+  VoiceTranscribeResult,
 } from '@bots/protocol';
 import { extractArtifactToolCards } from '../utils/artifactCards.js';
 import {
@@ -66,6 +68,11 @@ const props = withDefaults(
       urlOrId: string,
       options?: { signal?: AbortSignal },
     ) => Promise<FetchAttachmentBlobResult>;
+    voiceSttEnabled?: boolean;
+    transcribeAudio?: (
+      audio: Blob,
+      options?: TranscribeAudioOptions,
+    ) => Promise<VoiceTranscribeResult>;
     activeArtifactId?: string | null;
     activeArtifactVersion?: number | null;
   }>(),
@@ -564,6 +571,8 @@ watch(
         :pending-message="props.pendingMessage"
         :ws-status="props.wsStatus"
         :upload-attachment="props.uploadAttachment"
+        :voice-stt-enabled="props.voiceSttEnabled"
+        :transcribe-audio="props.transcribeAudio"
         @send-message="(payload) => emit('sendMessage', payload)"
         @stop-run="emit('stopRun')"
         @interrupt-and-send="emit('interruptAndSend')"
