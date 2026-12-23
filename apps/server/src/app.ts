@@ -1,4 +1,4 @@
-import type { ExecutionTargetStatus } from '@bots/protocol';
+import type { ExecutionTargetStatus, HealthStorageMode } from '@bots/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
@@ -26,6 +26,7 @@ import {
 } from './orchestrator/group-router.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
+import { InMemoryBotsRepository } from './repositories/memory-repository.js';
 import type { BotsRepository } from './repositories/types.js';
 import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -47,6 +48,8 @@ import { MachineRegistry } from './ws/machine-registry.js';
 export interface BuildServerOptions {
   env: ServerEnv;
   repository: BotsRepository;
+  storageMode?: HealthStorageMode;
+  buildCommit?: string;
   wsTicketStore?: WsTicketStore;
   registry?: WsConnectionRegistry;
   machineRegistry?: MachineRegistry;
@@ -157,10 +160,17 @@ async function registerPluginsAndRoutes(
       }),
     credentials: true,
   });
+  const storageMode: HealthStorageMode =
+    options.storageMode ??
+    (repository instanceof InMemoryBotsRepository ? 'memory' : 'mysql');
+  const buildCommit = options.buildCommit?.trim() || env.BOTS_BUILD_COMMIT;
+
   app.get('/healthz', async () => ({
     ok: true as const,
     service: 'bots-server',
     devLoginEnabled: env.ENABLE_DEV_LOGIN && env.NODE_ENV !== 'production',
+    storageMode,
+    ...(buildCommit ? { buildCommit } : {}),
   }));
   registerAuthRoutes(app, {
     env,
