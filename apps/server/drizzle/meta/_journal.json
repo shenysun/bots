@@ -106,6 +106,13 @@
       "when": 1797940203598,
       "tag": "0014_artifacts",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "5",
+      "when": 1798015752920,
+      "tag": "0015_bot_listings",
+      "breakpoints": true
     }
   ]
 }
