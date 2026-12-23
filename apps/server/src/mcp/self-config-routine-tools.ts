@@ -521,7 +521,7 @@ export function createSelfConfigRoutineMcpTools(
   return [
     tool(
       'list_routines',
-      'List all active and paused Routines belonging to the current user across all Bots and Groups (optional targetType/targetId filter).',
+      'List all active and paused Routines belonging to the current user across all Bots and Groups (optional targetType/targetId filter), including each Routine’s modelTier override if set.',
       ListRoutinesShape,
       async (args) => toMcpResult(await dispatcher.invoke('list_routines', args)),
     ),

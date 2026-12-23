@@ -433,7 +433,10 @@ export class SessionOrchestrator {
         this.onRunSettled(
           run.sessionId, run.runId, run.userId,
           continuationRequested
-            ? { depth: run.continuationDepth ?? 0, botId: run.botId, routineModelTier: run.routineModelTier }
+            ? {
+                depth: run.continuationDepth ?? 0, botId: run.botId,
+                ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
+              }
             : undefined,
         ),
       );

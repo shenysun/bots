@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { RotatedRoutineWebhookSecret } from '@bots/client-core';
-import type { BotDto, GroupDto, ModelTier, RoutineDto } from '@bots/protocol';
+import type { BotDto, GroupDto, RoutineDto } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import { MODEL_TIER_LABELS } from '../utils/formatModelTier.js';
 import {
   formatRoutineStatusMeta,
   formatRoutineTimestamp,
@@ -82,12 +83,6 @@ watch(
     }
   },
 );
-
-const MODEL_TIER_LABELS: Readonly<Record<ModelTier, string>> = {
-  fast: 'Fast',
-  balanced: 'Balanced',
-  deep: 'Deep',
-};
 
 function nextRunLabel(routine: RoutineDto): string {
   if (routine.trigger.kind === 'webhook') {

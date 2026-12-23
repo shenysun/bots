@@ -6,12 +6,12 @@ import type {
   GroupDto,
   McpConnectorDto,
   MemoryDto,
-  ModelTier,
   RoutineDto,
   SkillDto,
   TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import { formatModelTier } from '../utils/formatModelTier.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
@@ -116,19 +116,6 @@ function formatTargetPreference(pref: TargetPreference): string {
       return '仅云端';
     case 'prefer_desktop':
       return '优先桌面';
-  }
-}
-
-function formatModelTier(tier: ModelTier | null | undefined): string {
-  switch (tier) {
-    case 'fast':
-      return 'Fast';
-    case 'balanced':
-      return 'Balanced';
-    case 'deep':
-      return 'Deep';
-    default:
-      return 'Default';
   }
 }
 
