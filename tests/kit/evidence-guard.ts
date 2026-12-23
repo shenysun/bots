@@ -1,4 +1,15 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import type { FullResult, Reporter } from '@playwright/test/reporter';
 
@@ -26,6 +37,7 @@ interface SecretRule {
 
 const TEXT_EXTENSIONS = new Set([
   '.json',
+  '.html',
   '.txt',
   '.log',
   '.md',
@@ -220,29 +232,98 @@ export function assertNoSecretsInDirectory(
   }
 }
 
+export function getRunSecretsFilePath(runId: string): string {
+  const safeRunId = runId.replace(/[^A-Za-z0-9._-]/g, '_');
+  return join(tmpdir(), `bots-e2e-secrets-${safeRunId}.ndjson`);
+}
+
+export function recordRunSecrets(
+  runId: string,
+  values: readonly string[],
+): void {
+  const lines = values
+    .filter((v) => v.trim().length >= 6)
+    .map((v) => `${JSON.stringify(v)}\n`);
+  if (lines.length === 0) {
+    return;
+  }
+  const filePath = getRunSecretsFilePath(runId);
+  const fd = openSync(filePath, 'a', 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+    writeSync(fd, lines.join(''), undefined, 'utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readRunSecretsFile(filePath: string): readonly string[] {
+  if (!existsSync(filePath)) {
+    return [];
+  }
+  const raw = readFileSync(filePath, 'utf8');
+  const values: string[] = [];
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed === 'string' && parsed.trim().length >= 6) {
+        values.push(parsed);
+      }
+    } catch {
+      // Ignore malformed line
+    }
+  }
+  return values;
+}
+
 export interface EvidenceGuardReporterOptions {
   readonly artifactsDir: string;
+  readonly runId?: string;
   readonly forbiddenValues?: readonly string[];
 }
 
 export class EvidenceGuardReporter implements Reporter {
   private readonly artifactsDir: string;
+  private readonly runId: string | undefined;
   private readonly forbiddenValues: readonly string[];
 
   constructor(options: EvidenceGuardReporterOptions) {
     this.artifactsDir = options.artifactsDir;
+    this.runId = options.runId;
     this.forbiddenValues = options.forbiddenValues ?? [];
   }
 
-  onEnd(_result: FullResult): void {
-    const findings = scanDirectoryForSecrets(this.artifactsDir, {
-      forbiddenValues: this.forbiddenValues,
-    });
-    if (findings.length > 0) {
-      process.stderr.write(
-        `\n[evidence-guard] Credential leak detected in E2E artifacts:\n${formatFindings(findings)}\n`,
-      );
-      process.exitCode = 1;
+  async onEnd(
+    _result: FullResult,
+  ): Promise<{ status?: FullResult['status'] } | undefined> {
+    const runSecretsFile = this.runId
+      ? getRunSecretsFilePath(this.runId)
+      : null;
+    try {
+      const workerSecrets = runSecretsFile
+        ? readRunSecretsFile(runSecretsFile)
+        : [];
+      const forbiddenValues = [
+        ...new Set([...this.forbiddenValues, ...workerSecrets]),
+      ];
+      const findings = scanDirectoryForSecrets(this.artifactsDir, {
+        forbiddenValues,
+      });
+      if (findings.length > 0) {
+        process.stderr.write(
+          `\n[evidence-guard] Credential leak detected in E2E artifacts:\n${formatFindings(findings)}\n`,
+        );
+        return { status: 'failed' };
+      }
+      return undefined;
+    } finally {
+      if (runSecretsFile) {
+        rmSync(runSecretsFile, { force: true });
+      }
     }
   }
 }

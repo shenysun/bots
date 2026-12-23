@@ -280,7 +280,7 @@ function main() {
       return;
     }
     const stamped = maybeStampNone(opts.commitMsgFile, rawMessage, meta);
-    if (meta.justification) {
+    if (meta.justification && !meta.hasInvalid) {
       process.stderr.write(
         `[verification-gate] observe: explicit justification recorded ("${meta.justification}"); would pass in enforce mode.\n`,
       );

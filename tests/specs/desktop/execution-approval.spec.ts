@@ -1,7 +1,7 @@
-import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../../fixtures/desktop.js';
+import { registerEmailAccount } from '../../kit/auth-helpers.js';
 
 function singleQuoteShell(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
@@ -15,21 +15,13 @@ test.describe('Cross-client Desktop Host Execution Approval', () => {
     registerSecret,
   }) => {
     const desktopWin = desktop.window;
-    const suffix = randomBytes(4).toString('hex');
-    const email = `approval-${suffix}@example.com`;
-    const password = `ApprovalPass-${suffix}-8520!`;
-    registerSecret(password);
 
     // 1. Register a fresh account on Electron Desktop so Machine Bridge connects.
-    await expect(desktopWin.getByTestId('mode-register-btn')).toBeVisible({
-      timeout: 15_000,
-    });
-    await desktopWin.getByTestId('mode-register-btn').click();
-    await desktopWin.getByTestId('display-name-input').fill('Approval Tester');
-    await desktopWin.getByTestId('email-input').fill(email);
-    await desktopWin.getByTestId('password-input').fill(password);
-    await desktopWin.getByTestId('auth-submit-btn').click();
-    await expect(desktopWin.getByTestId('chat-input')).toBeVisible({
+    const { suffix, email, password } = await registerEmailAccount(desktopWin, {
+      prefix: 'approval',
+      displayName: 'Approval Tester',
+      registerSecret,
+      navigate: false,
       timeout: 15_000,
     });
 

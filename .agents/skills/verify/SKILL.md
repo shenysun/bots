@@ -21,11 +21,13 @@ Select the verification stage from the caller's intent (default to `ticket` befo
 
 ### Model-Mapped Paths (Mandatory `pnpm test:models`)
 
-If `git diff --name-only` touches any of these paths (or `tests/models/**`), `pnpm test:models` MUST run:
+The canonical machine-readable path globs live in `docs/verification/reliability-checklist.json` (rules `execution-approval`, `machine-bridge-ws`, and `orchestrator-reconnect-resync`, checked automatically by `pnpm review:checklist`), and the exact model-to-code anchors live in `tests/models/manifest.mjs`:
 
-- **`Execution Approval` (`ExecutionApproval.tla`)**: `apps/server/src/execution/**`, `apps/server/src/mcp/computer-mcp.ts`, `apps/server/src/orchestrator/run-turn-approvals.ts`
-- **`Machine Bridge` (`MachineBridge.tla`)**: `apps/server/src/ws/**`, `apps/desktop/src/main/machine-bridge-client.ts`, `packages/client-core/src/machine-bridge-client.ts`, `packages/client-core/src/machine-call-dispatcher.ts`, `packages/client-core/src/ws-client.ts`
-- **`Thread` Run Lease (`ThreadRunLease.tla`)**: `apps/server/src/orchestrator/**`, `apps/server/src/repositories/chat-runs-store.ts`, `packages/client-core/src/session-sync.ts`, `packages/client-core/src/run-events.ts`
+- **`Execution Approval` (`ExecutionApproval.tla`)** → `execution-approval` rule in `docs/verification/reliability-checklist.json`
+- **`Machine Bridge` (`MachineBridge.tla`)** → `machine-bridge-ws` rule in `docs/verification/reliability-checklist.json`
+- **`Thread` Run Lease (`ThreadRunLease.tla`)** → `orchestrator-reconnect-resync` rule in `docs/verification/reliability-checklist.json`
+
+If `git diff --name-only` touches `tests/models/**` or triggers any of those three checklist rules, `pnpm test:models` MUST run.
 
 ### Scenario Mapping (`tests/scenarios/INDEX.md`)
 

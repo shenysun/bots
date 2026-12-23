@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { expect, test } from '../fixtures/web.js';
+import { registerEmailAccount } from '../kit/auth-helpers.js';
 
 test.describe('Web auth and 1v1 Thread smoke @smoke', () => {
   test('supports dev-login, 1v1 Thread streaming, and persistence across reload @smoke', async ({
@@ -40,20 +41,12 @@ test.describe('Web auth and 1v1 Thread smoke @smoke', () => {
     page,
     registerSecret,
   }) => {
-    const suffix = randomBytes(4).toString('hex');
-    const email = `smoke-${suffix}@example.com`;
-    const password = `SmokePass-${suffix}-9876!`;
-    registerSecret(password);
+    const { suffix, email, password } = await registerEmailAccount(page, {
+      prefix: 'smoke',
+      displayName: 'Smoke Tester',
+      registerSecret,
+    });
 
-    await page.goto('/');
-    await page.getByTestId('mode-register-btn').click();
-
-    await page.getByTestId('display-name-input').fill('Smoke Tester');
-    await page.getByTestId('email-input').fill(email);
-    await page.getByTestId('password-input').fill(password);
-    await page.getByTestId('auth-submit-btn').click();
-
-    await expect(page.getByTestId('chat-input')).toBeVisible();
     await page.getByTestId('desktop-sidebar').getByTestId('logout-btn').click();
     await expect(page.getByTestId('mode-login-btn')).toBeVisible();
 

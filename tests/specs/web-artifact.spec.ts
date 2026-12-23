@@ -1,25 +1,18 @@
-import { randomBytes } from 'node:crypto';
 import { expect, test } from '../fixtures/web.js';
+import { registerEmailAccount } from '../kit/auth-helpers.js';
 
 test.describe('Web Artifact preview and Space pinning', () => {
   test('creates an HTML Artifact, renders opaque-origin sandboxed split preview, and pins/unpins as a sidebar Space', async ({
     page,
     registerSecret,
   }) => {
-    const suffix = randomBytes(4).toString('hex');
-    const email = `artifact-${suffix}@example.com`;
-    const password = `ArtifactPass-${suffix}-2468!`;
-    registerSecret(password);
-
-    await page.goto('/');
-    await page.getByTestId('mode-register-btn').click();
-    await page.getByTestId('display-name-input').fill('Artifact Verifier');
-    await page.getByTestId('email-input').fill(email);
-    await page.getByTestId('password-input').fill(password);
-    await page.getByTestId('auth-submit-btn').click();
+    const { suffix } = await registerEmailAccount(page, {
+      prefix: 'artifact',
+      displayName: 'Artifact Verifier',
+      registerSecret,
+    });
 
     const chatInput = page.getByTestId('chat-input');
-    await expect(chatInput).toBeVisible();
 
     const title = `Interactive Counter ${suffix}`;
     const html = [
