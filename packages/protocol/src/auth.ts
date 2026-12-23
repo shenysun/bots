@@ -17,7 +17,11 @@ export const LoginRequestSchema = z.object({
 
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 
-export const TicketPurposeSchema = z.enum(['client', 'machine']);
+export const TicketPurposeSchema = z.enum([
+  'client',
+  'machine',
+  'browser_live',
+]);
 
 export type TicketPurpose = z.infer<typeof TicketPurposeSchema>;
 

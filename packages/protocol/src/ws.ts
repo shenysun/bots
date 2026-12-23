@@ -80,12 +80,14 @@ import {
 } from './chat-pending.js';
 import type { RoutinesWsEventMap, RoutinesWsMethodMap } from './routines.js';
 import type { ListingsWsMethodMap } from './listings.js';
+import type { BrowserLiveWsMethodMap } from './browser-live.js';
 
 export * from './chat-events.js';
 export * from './chat-pending.js';
 export * from './connectors-ws.js';
 export * from './routines.js';
 export * from './listings.js';
+export * from './browser-live.js';
 
 export const WsReqFrameSchema = z.object({
   type: z.literal('req'),
@@ -399,7 +401,8 @@ export const MachinesUpdatedPayloadSchema = z.object({
 
 export interface WsMethodMap
   extends RoutinesWsMethodMap,
-    ListingsWsMethodMap {
+    ListingsWsMethodMap,
+    BrowserLiveWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;

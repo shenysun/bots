@@ -7,7 +7,6 @@ import {
   MACHINE_WS_MAX_PAYLOAD_BYTES,
   WsFrameSchema,
   type ExecutionTargetStatus,
-  type TicketPurpose,
   type UserDto,
   type WsEventFrame,
   type WsFrame,
@@ -214,7 +213,7 @@ async function verifyScopedTicket(
   socket: WebSocket,
   query: Record<string, string>,
   deps: Pick<WsGatewayDeps, 'wsTicketStore' | 'repository'>,
-  expectedPurpose: TicketPurpose,
+  expectedPurpose: 'client' | 'machine',
 ): Promise<VerifiedTicketIdentity | null> {
   const ticket = query.ticket ?? '';
   if (!ticket) {

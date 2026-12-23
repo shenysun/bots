@@ -10,6 +10,7 @@ const CATEGORY_LABELS: Record<ExecutionApprovalCategory, string> = {
   file_write: '写入文件',
   external_mcp: '外部 MCP',
   browser_action: '浏览器操作',
+  human_handoff: '人工接管',
 };
 
 const props = defineProps<{

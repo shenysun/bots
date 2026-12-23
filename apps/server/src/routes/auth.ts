@@ -2,7 +2,6 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   LoginRequestSchema,
   RegisterRequestSchema,
-  TicketPurposeSchema,
   type ErrorCode,
   type UserDto,
 } from '@bots/protocol';
@@ -103,9 +102,10 @@ export function registerAuthRoutes(
     repository: BotsRepository;
     wsTicketStore: WsTicketStore;
     registry: WsConnectionRegistry;
+    onSessionRevoked?: (sessionId: string, reason: string) => void;
   },
 ): void {
-  const { env, repository, wsTicketStore, registry } = deps;
+  const { env, repository, wsTicketStore, registry, onSessionRevoked } = deps;
 
   app.addHook('onSend', async (request, reply) => {
     if (request.url.startsWith('/api/auth/')) {
@@ -266,20 +266,21 @@ export function registerAuthRoutes(
       env.SESSION_SECRET,
     );
     if (resolved) {
+      const reason = 'User logged out';
       await repository.revokeSession(resolved.session.id);
       wsTicketStore.revokeBySessionId(resolved.session.id);
-      registry.revokeSessionConnections(
-        resolved.session.id,
-        'User logged out',
-      );
+      registry.revokeSessionConnections(resolved.session.id, reason);
+      onSessionRevoked?.(resolved.session.id, reason);
     }
 
     reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
     return reply.code(200).send({ ok: true });
   });
 
+  // Public ticket issuance is limited to client/machine; browser_live tickets
+  // may only be minted via the authenticated browserLive.open RPC.
   const wsTicketBodySchema = z.object({
-    purpose: TicketPurposeSchema.default('client'),
+    purpose: z.enum(['client', 'machine']).default('client'),
   });
 
   app.post('/api/auth/ws-ticket', async (request, reply) => {

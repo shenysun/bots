@@ -60,6 +60,7 @@ export interface BuildServerOptions {
   storageMode?: HealthStorageMode;
   buildCommit?: string;
   wsTicketStore?: WsTicketStore;
+  onSessionRevoked?: (sessionId: string, reason: string) => void;
   registry?: WsConnectionRegistry;
   machineRegistry?: MachineRegistry;
   machineGatewayConfig?: MachineGatewayConfig;
@@ -189,6 +190,7 @@ async function registerPluginsAndRoutes(
     repository,
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
+    onSessionRevoked: options.onSessionRevoked,
   });
   registerAttachmentRoutes(app, {
     env,
