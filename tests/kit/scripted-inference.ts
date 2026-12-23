@@ -150,6 +150,51 @@ function parseDirective(message: string): {
   return { kind: 'default', arg: trimmed };
 }
 
+async function* executeScriptedTool<
+  TResult extends { readonly ok: boolean },
+>(params: {
+  readonly name: string;
+  readonly summary: string;
+  readonly input: unknown;
+  readonly invoke: () => Promise<TResult>;
+  readonly formatOutputText?: (result: TResult) => string;
+  readonly rawCompletedOutput?: boolean;
+}): AsyncGenerator<
+  InferenceStreamEvent,
+  { readonly result: TResult; readonly persistedTool: PersistedToolCall }
+> {
+  const toolCallId = `call-${randomUUID().slice(0, 8)}`;
+  yield {
+    type: 'tool_started',
+    toolCallId,
+    name: params.name,
+    summary: params.summary,
+    input: params.input,
+  };
+  const result = await params.invoke();
+  const outputText = params.formatOutputText
+    ? params.formatOutputText(result)
+    : JSON.stringify(result);
+  yield {
+    type: 'tool_completed',
+    toolCallId,
+    name: params.name,
+    summary: params.summary,
+    output: params.rawCompletedOutput ? result : outputText,
+    isError: !result.ok,
+  };
+  return {
+    result,
+    persistedTool: {
+      id: toolCallId,
+      name: params.name,
+      input: params.input,
+      outputText,
+      isError: !result.ok,
+    },
+  };
+}
+
 /**
  * Deterministic InferenceRunner for real-stack E2E tests.
  * Exercises real SessionOrchestrator, SessionStore, ApprovalCoordinator,
@@ -169,107 +214,53 @@ export class ScriptedInferenceRunner implements InferenceRunner {
     let persistedTool: PersistedToolCall | undefined;
 
     if (directive.kind === 'shell') {
-      const toolCallId = `call-${randomUUID().slice(0, 8)}`;
       const input = { command: directive.arg };
-      yield {
-        type: 'tool_started',
-        toolCallId,
+      const executed = yield* executeScriptedTool({
         name: 'shell',
         summary: `shell: ${directive.arg}`,
         input,
-      };
-      const result = await request.computerTools.invoke('shell', input);
-      const outputText = JSON.stringify(result);
-      yield {
-        type: 'tool_completed',
-        toolCallId,
-        name: 'shell',
-        summary: `shell: ${directive.arg}`,
-        output: result,
-        isError: !result.ok,
-      };
-      persistedTool = {
-        id: toolCallId,
-        name: 'shell',
-        input,
-        outputText,
-        isError: !result.ok,
-      };
-      replyText = result.ok
-        ? `Shell executed: ${JSON.stringify(result.data ?? {})}`
-        : `Shell failed (${result.code}): ${result.message}`;
+        invoke: () => request.computerTools.invoke('shell', input),
+        rawCompletedOutput: true,
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Shell executed: ${JSON.stringify(executed.result.data ?? {})}`
+        : `Shell failed (${executed.result.code}): ${executed.result.message}`;
     } else if (directive.kind === 'artifact' && request.artifactTools) {
+      const artifactTools = request.artifactTools;
       const [rawTitle, rawContent] = splitFirstPipe(directive.arg);
       const title = rawTitle || 'E2E Demo Artifact';
       const content =
         rawContent ||
         `<!doctype html><html><body><h1 data-e2e-artifact="true">${title}</h1></body></html>`;
-      const toolCallId = `call-${randomUUID().slice(0, 8)}`;
       const input = { title, kind: 'html' as const, content, pin: false };
-      yield {
-        type: 'tool_started',
-        toolCallId,
+      const executed = yield* executeScriptedTool({
         name: 'mcp__artifacts__artifact_create',
         summary: `artifact_create: ${title}`,
         input,
-      };
-      const result = await request.artifactTools.invoke('artifact_create', input);
-      const outputText = JSON.stringify(result);
-      yield {
-        type: 'tool_completed',
-        toolCallId,
-        name: 'mcp__artifacts__artifact_create',
-        summary: `artifact_create: ${title}`,
-        output: outputText,
-        isError: !result.ok,
-      };
-      persistedTool = {
-        id: toolCallId,
-        name: 'mcp__artifacts__artifact_create',
-        input,
-        outputText,
-        isError: !result.ok,
-      };
-      replyText = result.ok
+        invoke: () => artifactTools.invoke('artifact_create', input),
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
         ? `Created artifact "${title}".`
-        : `Artifact creation failed: ${result.message}`;
+        : `Artifact creation failed: ${executed.result.message}`;
     } else if (directive.kind === 'routine-webhook') {
       const [rawName, rawPrompt] = splitFirstPipe(directive.arg);
       const name = rawName || 'E2E Webhook Routine';
       const prompt = rawPrompt || 'Summarize incoming webhook payload.';
-      const toolCallId = `call-${randomUUID().slice(0, 8)}`;
       const input = { name, prompt, triggerKind: 'webhook' as const };
-      yield {
-        type: 'tool_started',
-        toolCallId,
+      const executed = yield* executeScriptedTool({
         name: 'create_routine',
         summary: `create_routine: ${name}`,
         input,
-      };
-      const result = await request.selfConfigTools.invoke('create_routine', input);
-      const outputText = JSON.stringify({
-        ok: result.ok,
-        code: result.code,
-        message: result.message,
+        invoke: () => request.selfConfigTools.invoke('create_routine', input),
+        formatOutputText: (r) =>
+          JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
       });
-      yield {
-        type: 'tool_completed',
-        toolCallId,
-        name: 'create_routine',
-        summary: `create_routine: ${name}`,
-        output: outputText,
-        isError: !result.ok,
-      };
-      persistedTool = {
-        id: toolCallId,
-        name: 'create_routine',
-        input,
-        outputText,
-        isError: !result.ok,
-      };
-      replyText = result.ok
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
         ? `Created webhook routine "${name}".`
-        : `Routine creation failed: ${result.message}`;
+        : `Routine creation failed: ${executed.result.message}`;
     } else {
       yield { type: 'thinking_delta', delta: 'Preparing deterministic reply…' };
       await sleep(this.chunkDelayMs, request.signal);

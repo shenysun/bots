@@ -1,4 +1,8 @@
-import type { ExecutionTargetStatus, HealthStorageMode } from '@bots/protocol';
+import type {
+  ExecutionTargetStatus,
+  HealthResponse,
+  HealthStorageMode,
+} from '@bots/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
@@ -165,8 +169,8 @@ async function registerPluginsAndRoutes(
     (repository instanceof InMemoryBotsRepository ? 'memory' : 'mysql');
   const buildCommit = options.buildCommit?.trim() || env.BOTS_BUILD_COMMIT;
 
-  app.get('/healthz', async () => ({
-    ok: true as const,
+  app.get('/healthz', async (): Promise<HealthResponse> => ({
+    ok: true,
     service: 'bots-server',
     devLoginEnabled: env.ENABLE_DEV_LOGIN && env.NODE_ENV !== 'production',
     storageMode,

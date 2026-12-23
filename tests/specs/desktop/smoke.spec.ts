@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
 import { expect, test } from '../../fixtures/desktop.js';
+import { registerEmailAccount } from '../../kit/auth-helpers.js';
 
 test.describe('Desktop Electron smoke @smoke', () => {
   test('boots isolated Electron renderer, authenticates, and registers online Desktop Host via Machine Bridge @smoke', async ({
@@ -7,23 +7,13 @@ test.describe('Desktop Electron smoke @smoke', () => {
     registerSecret,
   }) => {
     const win = desktop.window;
-    const suffix = randomBytes(4).toString('hex');
-    const email = `desktop-smoke-${suffix}@example.com`;
-    const password = `DesktopSmoke-${suffix}-7410!`;
-    registerSecret(password);
 
     // Electron renderer loads dist/renderer/index.html and talks to the E2E server.
-    await expect(win.getByTestId('mode-register-btn')).toBeVisible({
-      timeout: 15_000,
-    });
-    await win.getByTestId('mode-register-btn').click();
-
-    await win.getByTestId('display-name-input').fill('Desktop Smoke User');
-    await win.getByTestId('email-input').fill(email);
-    await win.getByTestId('password-input').fill(password);
-    await win.getByTestId('auth-submit-btn').click();
-
-    await expect(win.getByTestId('chat-input')).toBeVisible({
+    await registerEmailAccount(win, {
+      prefix: 'desktop-smoke',
+      displayName: 'Desktop Smoke User',
+      registerSecret,
+      navigate: false,
       timeout: 15_000,
     });
 

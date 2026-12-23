@@ -403,6 +403,48 @@ describe('verification-gate and commit-msg hook', () => {
     assert.notEqual(b1Again.status, 0);
     assert.match(b1Again.stderr, /1\/2/);
   });
+
+  it('treats invalid Verified-By paired with Unverified-Reason consistently across observe and enforce modes', (t) => {
+    const { workDir } = createHookedTempRepo(t);
+    const badMessage =
+      'feat: invalid marker with reason\n\nVerified-By: bogus\nUnverified-Reason: explaining why skipped';
+
+    // observe mode must log wouldBlock: true and report "would have blocked"
+    writeRel(workDir, 'parity-observe.txt', '1\n');
+    git(workDir, ['add', 'parity-observe.txt']);
+    const observeRes = tryGitCommit(workDir, badMessage, {
+      BOTS_VERIFICATION_GATE_MODE: 'observe',
+      BOTS_VERIFICATION_SESSION_ID: 'session-parity-observe',
+    });
+    assert.equal(observeRes.status, 0, observeRes.stderr);
+    assert.match(observeRes.stderr, /would have blocked/i);
+    assert.match(observeRes.stderr, /invalid Verified-By/i);
+
+    const logPath = join(workDir, '.git', 'bots-verification-gate.log');
+    assert.equal(existsSync(logPath), true);
+    const logLines = readFileSync(logPath, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    assert.ok(
+      logLines.some(
+        (entry) =>
+          entry.mode === 'observe' &&
+          entry.wouldBlock === true &&
+          entry.sessionId === 'session-parity-observe',
+      ),
+    );
+
+    // enforce mode must block the same message
+    writeRel(workDir, 'parity-enforce.txt', '1\n');
+    git(workDir, ['add', 'parity-enforce.txt']);
+    const enforceRes = tryGitCommit(workDir, badMessage, {
+      BOTS_VERIFICATION_GATE_MODE: 'enforce',
+      BOTS_VERIFICATION_SESSION_ID: 'session-parity-enforce',
+    });
+    assert.notEqual(enforceRes.status, 0);
+    assert.match(enforceRes.stderr, /invalid Verified-By/i);
+  });
 });
 
 describe('repository review baseline integrity', () => {

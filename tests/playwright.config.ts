@@ -47,7 +47,10 @@ export default defineConfig({
       'html',
       { outputFolder: join(config.artifactsDir, 'html-report'), open: 'never' },
     ],
-    ['./kit/evidence-guard.ts', { artifactsDir: config.artifactsDir }],
+    [
+      './kit/evidence-guard.ts',
+      { artifactsDir: config.artifactsDir, runId: config.runId },
+    ],
   ],
   use: {
     baseURL: config.webUrl,

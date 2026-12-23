@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
 import { expect, test } from '../fixtures/web.js';
+import { registerEmailAccount } from '../kit/auth-helpers.js';
 
 test.describe('Web Routine Webhook Trigger', () => {
   test('creates a Webhook Routine and appends visible run output to its bound Thread on external POST', async ({
@@ -7,20 +7,13 @@ test.describe('Web Routine Webhook Trigger', () => {
     e2eConfig,
     registerSecret,
   }) => {
-    const suffix = randomBytes(4).toString('hex');
-    const email = `routine-${suffix}@example.com`;
-    const password = `RoutinePass-${suffix}-1357!`;
-    registerSecret(password);
-
-    await page.goto('/');
-    await page.getByTestId('mode-register-btn').click();
-    await page.getByTestId('display-name-input').fill('Routine Verifier');
-    await page.getByTestId('email-input').fill(email);
-    await page.getByTestId('password-input').fill(password);
-    await page.getByTestId('auth-submit-btn').click();
+    const { suffix } = await registerEmailAccount(page, {
+      prefix: 'routine',
+      displayName: 'Routine Verifier',
+      registerSecret,
+    });
 
     const chatInput = page.getByTestId('chat-input');
-    await expect(chatInput).toBeVisible();
 
     const routineName = `Deploy Alert ${suffix}`;
     const routinePrompt = 'Report incoming deployment event';
