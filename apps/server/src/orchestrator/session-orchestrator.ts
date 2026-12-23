@@ -118,6 +118,7 @@ export class SessionOrchestrator {
       attachmentStorage: options.attachmentStorage,
       attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
       routineRuntime: options.routineRuntime,
+      onApprovalRequested: options.onApprovalRequested,
       onConnectorSetupPrompted: (info) =>
         this.continuation.recordConnectorSetupPrompt(
           info.userId,

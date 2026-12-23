@@ -29,6 +29,7 @@ import {
   SessionNotFoundError,
 } from '../orchestrator/session-errors.js';
 import type { MemoryProvider } from '../memory/types.js';
+import type { PushService } from '../push/index.js';
 import {
   InvalidGroupMembersError,
   type BotsRepository,
@@ -78,6 +79,13 @@ import {
   handleListingsPublish,
   handleListingsUnpublish,
 } from './listing-handlers.js';
+import { handleActivityList } from './handlers/activity.js';
+import { handleAttentionList } from './handlers/attention.js';
+import {
+  handlePushStatus,
+  handlePushSubscribe,
+  handlePushUnsubscribe,
+} from './handlers/push.js';
 import {
   handleMachinesList,
   handleMachinesRemove,
@@ -107,6 +115,7 @@ export interface RequestDeps {
   readonly attachmentStorage?: AttachmentStorage;
   readonly routineScheduler?: RoutineScheduler;
   readonly routineRuntime?: RoutineRuntimeConfig;
+  readonly pushService?: PushService;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -434,6 +443,13 @@ const handlers: Record<string, RequestHandler> = {
   'routines.rotateWebhookToken': (_req, ctx) =>
     handleRoutinesRotateWebhookToken(ctx),
   'routines.delete': (_req, ctx) => handleRoutinesDelete(ctx),
+  'attention.list': async (_req, ctx) => {
+    handleAttentionList(ctx);
+  },
+  'activity.list': (_req, ctx) => handleActivityList(ctx),
+  'push.status': (_req, ctx) => handlePushStatus(ctx),
+  'push.subscribe': (_req, ctx) => handlePushSubscribe(ctx),
+  'push.unsubscribe': (_req, ctx) => handlePushUnsubscribe(ctx),
 };
 
 /**

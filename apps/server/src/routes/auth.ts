@@ -11,6 +11,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { generateSessionToken, hashSessionToken } from '../auth/session-token.js';
 import type { WsTicketStore } from '../auth/ws-ticket-store.js';
 import type { ServerEnv } from '../config/env.js';
+import type { PushService } from '../push/index.js';
 import {
   EmailAlreadyExistsError,
   type AuthSessionRecord,
@@ -103,9 +104,10 @@ export function registerAuthRoutes(
     repository: BotsRepository;
     wsTicketStore: WsTicketStore;
     registry: WsConnectionRegistry;
+    pushService?: PushService;
   },
 ): void {
-  const { env, repository, wsTicketStore, registry } = deps;
+  const { env, repository, wsTicketStore, registry, pushService } = deps;
 
   app.addHook('onSend', async (request, reply) => {
     if (request.url.startsWith('/api/auth/')) {
@@ -272,6 +274,7 @@ export function registerAuthRoutes(
         resolved.session.id,
         'User logged out',
       );
+      await pushService?.cleanupUser(resolved.user.id);
     }
 
     reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });

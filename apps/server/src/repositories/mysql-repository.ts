@@ -118,6 +118,10 @@ export class MySqlBotsRepository implements BotsRepository {
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
 
+  getDb(): MySql2Database {
+    return this.db;
+  }
+
   async createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult> {
