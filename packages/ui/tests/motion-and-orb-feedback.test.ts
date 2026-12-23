@@ -67,6 +67,7 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     isLoadingWorkspace: false,
     authError: null,
     devLoginEnabled: true,
+    channels: [],
     connectors: [],
     skills: [],
     routines: [],

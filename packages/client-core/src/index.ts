@@ -3,6 +3,7 @@ export * from './auth-client.js';
 export * from './ws-client.js';
 export * from './bots-client.js';
 export * from './bots-client-artifacts.js';
+export * from './bots-client-channels.js';
 export * from './bots-client-skills.js';
 export * from './bots-client-routines.js';
 export * from './machine-bridge-client.js';
