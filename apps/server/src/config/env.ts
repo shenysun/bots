@@ -24,6 +24,7 @@ const BaseEnvSchema = z.object({
     .min(16, 'CONNECTOR_ENCRYPTION_KEY must be at least 16 characters long')
     .optional(),
   ENABLE_DEV_LOGIN: BooleanFlagSchema,
+  BOTS_BUILD_COMMIT: z.string().trim().min(1).optional(),
   CORS_ORIGIN: z.string().trim().min(1).optional(),
   PUBLIC_BASE_URL: z.string().trim().min(1).optional(),
   WS_TICKET_TTL_MS: z.coerce.number().int().positive().default(60_000),

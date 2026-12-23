@@ -9,6 +9,7 @@ import {
   ExecutionStatusGetParamsSchema,
   ExecutionStatusGetResultSchema,
   ExecutionTargetUpdatedPayloadSchema,
+  HealthResponseSchema,
   MachineToolArgsSchemas,
   MachineToolNameSchema,
   MachineToolResultSchemas,
@@ -438,5 +439,52 @@ describe('@bots/protocol', () => {
         activeTabId: 'tab-1',
       }).action,
     ).toBe('click');
+  });
+
+  it('validates HealthResponseSchema with optional storageMode and buildCommit', () => {
+    expect(
+      HealthResponseSchema.parse({
+        ok: true,
+        service: 'bots-server',
+        devLoginEnabled: true,
+      }),
+    ).toEqual({
+      ok: true,
+      service: 'bots-server',
+      devLoginEnabled: true,
+    });
+
+    expect(
+      HealthResponseSchema.parse({
+        ok: true,
+        service: 'bots-server',
+        devLoginEnabled: false,
+        storageMode: 'memory',
+        buildCommit: 'c3d694b',
+      }),
+    ).toEqual({
+      ok: true,
+      service: 'bots-server',
+      devLoginEnabled: false,
+      storageMode: 'memory',
+      buildCommit: 'c3d694b',
+    });
+
+    expect(
+      HealthResponseSchema.safeParse({
+        ok: true,
+        service: 'bots-server',
+        devLoginEnabled: true,
+        storageMode: 'sqlite',
+      }).success,
+    ).toBe(false);
+    expect(
+      HealthResponseSchema.safeParse({
+        ok: true,
+        service: 'bots-server',
+        devLoginEnabled: true,
+        buildCommit: '',
+      }).success,
+    ).toBe(false);
   });
 });

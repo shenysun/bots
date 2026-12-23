@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "reviewDoc": "REVIEW.md",
+  "rules": [
+    {
+      "id": "transcript-session-store",
+      "title": "Transcript & SessionStore Compatibility",
+      "paths": [
+        "apps/server/src/transcript/**",
+        "apps/server/src/repositories/*transcript*"
+      ],
+      "rationale": "Persisted Thread transcripts span releases; in-place mutation or breaking field requirements corrupt history and reload recovery.",
+      "checks": [
+        "Verify legacy transcript entries missing newly added optional fields still load cleanly.",
+        "Confirm append deduplication and base64 image stripping remain intact.",
+        "Verify transcript projections return immutable objects without mutating inputs (CODING_STANDARDS.md #3).",
+        "Confirm SessionStore flush is awaited before emitting WebSocket frames (CODING_STANDARDS.md #1)."
+      ]
+    },
+    {
+      "id": "protocol-schemas",
+      "title": "Protocol Schemas & Frame Contracts",
+      "paths": [
+        "packages/protocol/src/**"
+      ],
+      "rationale": "Cross-process schemas govern Web, Desktop Host, and server frames; non-additive changes break live clients and stored payloads.",
+      "checks": [
+        "Verify schema changes are backward-compatible (new fields optional or defaulted) for existing clients and stored records.",
+        "Confirm `pnpm check` rebuilds `@bots/protocol` dist/ before downstream typechecks and tests.",
+        "Ensure Zod round-trip and malformed-payload rejection tests cover new or modified schemas."
+      ]
+    },
+    {
+      "id": "execution-approval",
+      "title": "Execution Target Routing & Execution Approval Boundary",
+      "paths": [
+        "apps/server/src/execution/**",
+        "apps/server/src/mcp/computer-mcp.ts",
+        "apps/server/src/orchestrator/run-turn-approvals.ts"
+      ],
+      "rationale": "Side effects on an authorized Desktop Host require strict gate-before-dispatch and single-settlement Execution Approval guarantees.",
+      "checks": [
+        "Verify Execution Approval gates every side-effecting Desktop Host tool call before dispatch.",
+        "Confirm single settlement across approve, deny, timeout, run cancellation, and late resolution.",
+        "Verify two-phase async teardown (`releasing`) for sandbox and Execution Target registries (CODING_STANDARDS.md #2).",
+        "Run `pnpm test:models` to validate the Execution Approval TLA+ model and source anchors."
+      ]
+    },
+    {
+      "id": "machine-bridge-ws",
+      "title": "Machine Bridge, WebSocket & Connection Generation Fencing",
+      "paths": [
+        "apps/server/src/ws/**",
+        "apps/desktop/src/main/machine-bridge-client.ts",
+        "packages/client-core/src/machine-bridge-client.ts",
+        "packages/client-core/src/machine-call-dispatcher.ts",
+        "packages/client-core/src/ws-client.ts"
+      ],
+      "rationale": "Reconnect races and stale sockets can misroute results or duplicate side effects if Connection Generation fencing or Tombstone replay breaks.",
+      "checks": [
+        "Verify Connection Generation fencing rejects delayed results from superseded sockets.",
+        "Confirm Tombstone replay by callId stays idempotent and bounded in count, bytes, and TTL.",
+        "Verify State-before-Broadcast and monotonic `execution.target.updated` ordering (CODING_STANDARDS.md #1).",
+        "Run `pnpm test:models` to validate the Machine Bridge TLA+ model and source anchors."
+      ]
+    },
+    {
+      "id": "orchestrator-reconnect-resync",
+      "title": "Thread Run-Lease & Reconnect Resync",
+      "paths": [
+        "apps/server/src/orchestrator/**",
+        "apps/server/src/repositories/chat-runs-store.ts",
+        "packages/client-core/src/session-sync.ts",
+        "packages/client-core/src/run-events.ts"
+      ],
+      "rationale": "Interleaved run leases, zombie sweeps, and reconnect snapshots can leave stuck runs, stale error badges, or resurrected stopped runs.",
+      "checks": [
+        "Confirm single active run lock and lease persistence before emitting `chat.run.*` frames (CODING_STANDARDS.md #1).",
+        "Verify zombie sweeper refreshes lease state before sweeping and respects active heartbeats.",
+        "Verify client reconnect resync token fencing prevents stale snapshots from overwriting newer or stopped runs.",
+        "Run `pnpm test:models` to validate the Thread run-lease TLA+ model and source anchors."
+      ]
+    },
+    {
+      "id": "drizzle-migrations",
+      "title": "Drizzle Migrations & Database Schema",
+      "paths": [
+        "apps/server/drizzle/**",
+        "apps/server/src/db/schema.ts"
+      ],
+      "rationale": "Broken journal ordering or destructive schema edits fail production upgrades and corrupt persisted data.",
+      "checks": [
+        "Verify `apps/server/drizzle/meta/_journal.json` has monotonic idx, strictly increasing when, unique tag, and matching `.sql` file (`pnpm lint`).",
+        "Confirm new columns are nullable or defaulted so rolling upgrades remain backward-compatible.",
+        "Verify repository mappers and both MySQL and in-memory repositories remain aligned with schema changes."
+      ]
+    },
+    {
+      "id": "desktop-main-security",
+      "title": "Desktop Main Process, Isolation & Electron Security",
+      "paths": [
+        "apps/desktop/src/main/**",
+        "apps/desktop/src/preload/**",
+        "apps/desktop/src/shared/**"
+      ],
+      "rationale": "Main-process regressions can expose host privileges, leak credentials, or collide with the user's personal Desktop Host profile.",
+      "checks": [
+        "Confirm `BOTS_USER_DATA_DIR` is applied via `app.setPath('userData', ...)` before `requestSingleInstanceLock()`.",
+        "Verify Electron security preferences (context isolation, no Node integration in renderer) and trusted renderer IPC validation remain intact.",
+        "Verify `before-quit` teardown releases Machine Bridge, Browser Profile, and local executors cleanly."
+      ]
+    },
+    {
+      "id": "routines-webhooks",
+      "title": "Routines, Schedule Triggers & Webhooks",
+      "paths": [
+        "apps/server/src/routines/**",
+        "apps/server/src/routes/routine-webhooks.ts",
+        "apps/server/src/mcp/self-config-routine-*.ts"
+      ],
+      "rationale": "Scheduling drift, weak webhook token checks, or unbounded payloads can cause runaway executions or unauthorized Routine runs.",
+      "checks": [
+        "Confirm `nextRunAt` monotonicity, IANA timezone/DST handling, and minimum interval and quota enforcement.",
+        "Verify Webhook Trigger tokens (`rtk_`) use constant-time comparison and payload truncation bounds remain intact.",
+        "Confirm Routine runs respect Execution Approval and quota boundaries."
+      ]
+    }
+  ]
+}
