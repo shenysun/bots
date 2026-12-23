@@ -96,6 +96,9 @@ const BaseEnvSchema = z.object({
     .positive()
     .default(10 * 1024 * 1024),
   VOICE_STT_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
+  PUSH_VAPID_PUBLIC_KEY: z.string().trim().min(1).optional(),
+  PUSH_VAPID_PRIVATE_KEY: z.string().trim().min(1).optional(),
+  PUSH_VAPID_SUBJECT: z.string().trim().min(1).optional(),
 });
 
 export type ServerEnv = z.infer<typeof BaseEnvSchema>;
