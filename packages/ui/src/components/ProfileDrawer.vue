@@ -6,6 +6,7 @@ import type {
   GroupDto,
   McpConnectorDto,
   MemoryDto,
+  ModelTier,
   RoutineDto,
   SkillDto,
   TargetPreference,
@@ -115,6 +116,19 @@ function formatTargetPreference(pref: TargetPreference): string {
       return '仅云端';
     case 'prefer_desktop':
       return '优先桌面';
+  }
+}
+
+function formatModelTier(tier: ModelTier | null | undefined): string {
+  switch (tier) {
+    case 'fast':
+      return 'Fast';
+    case 'balanced':
+      return 'Balanced';
+    case 'deep':
+      return 'Deep';
+    default:
+      return 'Default';
   }
 }
 
@@ -397,6 +411,12 @@ const targetStatusLabel = computed(() => {
             class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-ink/[0.03] px-2.5 py-1 text-[11px] font-medium text-ink-secondary"
           >
             运行环境：{{ formatTargetPreference(props.bot.targetPreference) }}
+          </span>
+          <span
+            data-testid="capability-model-tier"
+            class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-ink/[0.03] px-2.5 py-1 text-[11px] font-medium text-ink-secondary"
+          >
+            模型档位：{{ formatModelTier(props.bot.modelTier) }}
           </span>
         </div>
       </section>

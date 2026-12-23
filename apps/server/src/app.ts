@@ -28,6 +28,7 @@ import {
   AnthropicHttpGroupResponderRouter,
   type GroupResponderRouter,
 } from './orchestrator/group-router.js';
+import type { ModelTierMap } from './orchestrator/model-tiers.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import { InMemoryBotsRepository } from './repositories/memory-repository.js';
@@ -248,12 +249,20 @@ function createServerOrchestrator(
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
+  const modelTiers: ModelTierMap = {
+    ...(env.BOTS_LLM_TIER_FAST ? { fast: env.BOTS_LLM_TIER_FAST } : {}),
+    ...(env.BOTS_LLM_TIER_BALANCED
+      ? { balanced: env.BOTS_LLM_TIER_BALANCED }
+      : {}),
+    ...(env.BOTS_LLM_TIER_DEEP ? { deep: env.BOTS_LLM_TIER_DEEP } : {}),
+  };
   return new SessionOrchestrator({
     repository,
     sessionStore: infra.sessionStore,
     runner: inferenceRunnerOf(options),
     registry: infra.registry,
     model: env.BOTS_LLM_MODEL,
+    modelTiers,
     logger: infra.app.log,
     leaseTtlMs: env.BOTS_SESSION_LEASE_TTL_MS,
     heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,

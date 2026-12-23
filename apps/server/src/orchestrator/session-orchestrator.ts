@@ -1,9 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ChatMessageDto,
-  RoutineTriggerMeta,
-  WsMethodMap,
-} from '@bots/protocol';
+import type { ChatMessageDto, ModelTier, RoutineTriggerMeta, WsMethodMap } from '@bots/protocol';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -69,6 +65,7 @@ type ChatSendParams = WsMethodMap['chat.send']['params'];
 type ChatSendInput = ChatSendParams & {
   readonly userId: string;
   readonly routineMeta?: RoutineTriggerMeta;
+  readonly routineModelTier?: ModelTier | null;
 };
 type ChatSendResult = WsMethodMap['chat.send']['result'];
 type ChatStopResult = WsMethodMap['chat.stop']['result'];
@@ -107,7 +104,7 @@ export class SessionOrchestrator {
     this.runDeps = {
       repository: options.repository, sessionStore: options.sessionStore,
       runner: options.runner, registry: options.registry,
-      model: options.model, leases: this.leases,
+      model: options.model, modelTiers: options.modelTiers ?? {}, leases: this.leases,
       cloudSandboxManager: options.cloudSandboxManager,
       executionTargetRouter: options.executionTargetRouter,
       approvalCoordinator: options.approvalCoordinator,
@@ -278,6 +275,7 @@ export class SessionOrchestrator {
       clientTimezone,
       systemPrompt: buildBotSystemPrompt(scope.bot, { clientTimezone }),
       prompt: input.content, userMessageId, routineMeta: input.routineMeta,
+      ...(input.routineModelTier !== undefined ? { routineModelTier: input.routineModelTier } : {}),
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
       sdkSessionId: scope.botRecord.sdkSessionId,
     });

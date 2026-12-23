@@ -1,7 +1,12 @@
-import { TargetPreferenceSchema } from '@bots/protocol';
+import {
+  ModelTierSchema,
+  TargetPreferenceSchema,
+  type ModelTier,
+} from '@bots/protocol';
 import { z } from 'zod';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
+import type { ModelTierMap } from '../orchestrator/model-tiers.js';
 import { DefaultBotProtectedError } from '../repositories/types.js';
 import { captureRoutineBroadcastOnChange } from '../routines/routine-broadcast.js';
 import type {
@@ -20,6 +25,7 @@ export const UpdateSelfBotShape = {
   webSearchEnabled: z.boolean().optional(),
   targetPreference: TargetPreferenceSchema.optional(),
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
+  modelTier: ModelTierSchema.nullable().optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
   continueAfterApply: z.boolean().optional(),
 };
@@ -34,6 +40,7 @@ export const CreateBotShape = {
   webSearchEnabled: z.boolean().optional(),
   targetPreference: TargetPreferenceSchema.optional(),
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
+  modelTier: ModelTierSchema.nullable().optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
   continueAfterApply: z.boolean().optional(),
 };
@@ -62,6 +69,7 @@ const UpdateSelfBotSchema = z
       v.webSearchEnabled !== undefined ||
       v.targetPreference !== undefined ||
       v.preferredMachineId !== undefined ||
+      v.modelTier !== undefined ||
       v.connectorIds !== undefined,
     { message: 'At least one field must be provided to update_self_bot' },
   );
@@ -69,6 +77,14 @@ const UpdateSelfBotSchema = z
 const CreateBotSchema = z.object(CreateBotShape);
 const ResetSelfBotSchema = z.object(ResetSelfBotShape);
 const DeleteBotSchema = z.object(DeleteBotShape);
+
+function unmappedTierWarning(
+  tier: ModelTier | null | undefined,
+  modelTiers: ModelTierMap | undefined,
+): string {
+  if (!tier || modelTiers?.[tier]) return '';
+  return ` Note: modelTier "${tier}" is not configured on this server; turns will fall back to the default model.`;
+}
 
 export async function handleUpdateSelfBot(
   rawArgs: unknown,
@@ -120,7 +136,7 @@ export async function handleUpdateSelfBot(
   return {
     ok: true,
     code: 'BOT_UPDATED',
-    message: `Updated Bot "${updated.name}".`,
+    message: `Updated Bot "${updated.name}".${unmappedTierWarning(parsed.data.modelTier, ctx.modelTiers)}`,
     data: { bot: updated },
   };
 }
@@ -162,7 +178,7 @@ export async function handleCreateBot(
   return {
     ok: true,
     code: 'BOT_CREATED',
-    message: `Created derived Bot "${finalBot.name}".`,
+    message: `Created derived Bot "${finalBot.name}".${unmappedTierWarning(parsed.data.modelTier, ctx.modelTiers)}`,
     data: { bot: finalBot },
   };
 }
