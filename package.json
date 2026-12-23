@@ -13,6 +13,10 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "check": "pnpm lint && turbo run build typecheck test",
+    "test:e2e": "pnpm --filter @bots/e2e test:e2e",
+    "test:e2e:smoke": "pnpm --filter @bots/e2e test:e2e:smoke",
+    "test:e2e:selfcheck": "pnpm --filter @bots/e2e test:e2e:selfcheck",
+    "test:e2e:doctor": "pnpm --filter @bots/e2e test:e2e:doctor",
     "dev": "turbo run dev --parallel",
     "dev:memory": "turbo run dev:memory --parallel"
   },

@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": true
+  },
+  "include": [
+    "playwright.config.ts",
+    "global-setup.ts",
+    "kit/**/*.ts",
+    "fixtures/**/*.ts",
+    "specs/**/*.ts",
+    "selfcheck/**/*.ts"
+  ]
+}

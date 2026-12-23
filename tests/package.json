@@ -1,0 +1,22 @@
+{
+  "name": "@bots/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:e2e": "playwright test",
+    "test:e2e:smoke": "playwright test --grep @smoke",
+    "test:e2e:selfcheck": "vitest run",
+    "test:e2e:doctor": "tsx kit/doctor-cli.ts"
+  },
+  "devDependencies": {
+    "@bots/protocol": "workspace:*",
+    "@bots/server": "workspace:*",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.14.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}
