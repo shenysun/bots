@@ -34,6 +34,7 @@ export interface WsGatewayDeps extends RequestDeps {
   wsTicketStore: WsTicketStore;
   machineGatewayConfig?: MachineGatewayConfig;
   machineCallCoordinator: MachineCallCoordinator;
+  voiceSttEnabled?: boolean;
 }
 
 const WS_CLOSE_TERMINATE_GRACE_MS = 200;
@@ -255,7 +256,14 @@ async function admit(
   if (deps.executionTargetRouter) {
     const { status, cloudSandboxStatus } =
       await deps.executionTargetRouter.getStatusForUser(user.id);
-    return toAdmission(socket, user, sessionId, status, cloudSandboxStatus);
+    return toAdmission(
+      socket,
+      user,
+      sessionId,
+      status,
+      cloudSandboxStatus,
+      Boolean(deps.voiceSttEnabled),
+    );
   }
   const executionTargetStatus = deps.cloudSandboxManager
     ? await deps.cloudSandboxManager.getExecutionTargetStatus(user.id)
@@ -266,6 +274,7 @@ async function admit(
     sessionId,
     executionTargetStatus,
     executionTargetStatus,
+    Boolean(deps.voiceSttEnabled),
   );
 }
 
@@ -276,6 +285,7 @@ function toAdmission(
   sessionId: string,
   executionTargetStatus?: ExecutionTargetStatus,
   cloudSandboxStatus?: ExecutionTargetStatus,
+  voiceSttEnabled?: boolean,
 ): Admission {
   const connectionId = randomUUID();
   return {
@@ -298,6 +308,7 @@ function toAdmission(
         connectionId,
         ...(executionTargetStatus ? { executionTargetStatus } : {}),
         ...(cloudSandboxStatus ? { cloudSandboxStatus } : {}),
+        ...(voiceSttEnabled !== undefined ? { voiceSttEnabled } : {}),
       },
     },
   };

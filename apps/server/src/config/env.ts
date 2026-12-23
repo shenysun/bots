@@ -83,6 +83,18 @@ const BaseEnvSchema = z.object({
   ATTACHMENT_S3_ACCESS_KEY_ID: z.string().trim().min(1).optional(),
   ATTACHMENT_S3_SECRET_ACCESS_KEY: z.string().trim().min(1).optional(),
   ATTACHMENT_S3_FORCE_PATH_STYLE: BooleanFlagSchema,
+  VOICE_STT_PROVIDER: z
+    .enum(['auto', 'openai_compatible', 'disabled'])
+    .default('auto'),
+  VOICE_STT_BASE_URL: z.string().trim().min(1).optional(),
+  VOICE_STT_API_KEY: z.string().trim().min(1).optional(),
+  VOICE_STT_MODEL: z.string().trim().min(1).default('whisper-1'),
+  VOICE_STT_MAX_AUDIO_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(10 * 1024 * 1024),
+  VOICE_STT_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
 });
 
 export type ServerEnv = z.infer<typeof BaseEnvSchema>;
@@ -124,6 +136,18 @@ export function parseServerEnv(
         path: ['ATTACHMENT_S3_BUCKET'],
         message:
           'ATTACHMENT_S3_BUCKET is required when ATTACHMENT_STORAGE_DRIVER is "s3"',
+      });
+    }
+    if (
+      env.VOICE_STT_PROVIDER === 'openai_compatible' &&
+      !env.VOICE_STT_API_KEY &&
+      !env.VOICE_STT_BASE_URL
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['VOICE_STT_API_KEY'],
+        message:
+          'Either VOICE_STT_API_KEY or VOICE_STT_BASE_URL is required when VOICE_STT_PROVIDER is "openai_compatible"',
       });
     }
   }).safeParse(rawEnv);
