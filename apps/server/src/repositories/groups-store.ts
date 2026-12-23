@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import type { GroupDto } from '@bots/protocol';
 import { botsBots, botsGroupMembers, botsGroups } from '../db/schema.js';
+import { cascadeDeleteChannelBindingsByTargetTx } from './mysql-channels.js';
 import { cascadeDeleteRoutinesByTargetTx } from './mysql-routines.js';
 import {
   InvalidGroupMembersError,
@@ -410,6 +411,7 @@ export class MySqlGroupsStore {
         .set({ deletedAt: now, updatedAt: now })
         .where(eq(botsGroups.id, groupId));
       await cascadeDeleteRoutinesByTargetTx(tx, 'group', groupId, userId, now);
+      await cascadeDeleteChannelBindingsByTargetTx(tx, 'group', groupId, userId);
       return true;
     });
   }
@@ -481,6 +483,12 @@ export class MySqlGroupsStore {
             group.id,
             userId,
             now,
+          );
+          await cascadeDeleteChannelBindingsByTargetTx(
+            tx,
+            'group',
+            group.id,
+            userId,
           );
           deletedGroupIds.push(group.id);
         } else {

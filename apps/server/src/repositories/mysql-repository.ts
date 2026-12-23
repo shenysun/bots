@@ -34,6 +34,10 @@ import {
 import { toBotDto, toBotRecord, toUserRecord } from './mappers.js';
 import { MysqlArtifactStore } from './mysql-artifacts.js';
 import { MysqlAttachmentStore } from './mysql-attachments.js';
+import {
+  cascadeDeleteChannelBindingsByTargetTx,
+  MysqlChannelStore,
+} from './mysql-channels.js';
 import { MysqlConnectorStore } from './mysql-connectors.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
 import {
@@ -98,6 +102,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly attachments: MysqlAttachmentStore;
   private readonly artifacts: MysqlArtifactStore;
   private readonly routines: MysqlRoutineStore;
+  readonly channels: MysqlChannelStore;
   private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
 
@@ -112,6 +117,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.attachments = new MysqlAttachmentStore(this.db);
     this.artifacts = new MysqlArtifactStore(this.db);
     this.routines = new MysqlRoutineStore(this.db);
+    this.channels = new MysqlChannelStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
@@ -488,6 +494,7 @@ export class MySqlBotsRepository implements BotsRepository {
         .where(eq(botsBots.id, botId));
       await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
       await cascadeDeleteRoutinesByTargetTx(tx, 'bot', botId, userId, now);
+      await cascadeDeleteChannelBindingsByTargetTx(tx, 'bot', botId, userId);
       return true;
     });
   }
