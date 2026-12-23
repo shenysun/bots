@@ -17,12 +17,27 @@ export interface SentTelegramMessage {
   replyMarkup?: unknown;
 }
 
+export interface EditedTelegramMessage {
+  chatId: string;
+  messageId: string;
+  text: string;
+  replyMarkup?: unknown;
+}
+
+export interface AnsweredCallbackQuery {
+  callbackQueryId: string;
+  text?: string;
+  showAlert?: boolean;
+}
+
 export class FakeTelegramServer {
   botId = 777001;
   botUsername = 'bots_test_bot';
   botFirstName = 'Bots Test';
   validToken = '123456:valid-token';
   sentMessages: SentTelegramMessage[] = [];
+  editedMessages: EditedTelegramMessage[] = [];
+  callbackAnswers: AnsweredCallbackQuery[] = [];
   nextMessageId = 1;
   updatesQueue: unknown[] = [];
   inFlightPolls = 0;
@@ -125,6 +140,29 @@ export class FakeTelegramServer {
         ok: true,
         result: { message_id: this.nextMessageId++ },
       });
+    }
+
+    if (method === 'editMessageText') {
+      this.editedMessages.push({
+        chatId: String(body['chat_id']),
+        messageId: String(body['message_id']),
+        text: String(body['text'] ?? ''),
+        ...(body['reply_markup'] !== undefined
+          ? { replyMarkup: body['reply_markup'] }
+          : {}),
+      });
+      return jsonResponse({ ok: true, result: true });
+    }
+
+    if (method === 'answerCallbackQuery') {
+      this.callbackAnswers.push({
+        callbackQueryId: String(body['callback_query_id']),
+        ...(typeof body['text'] === 'string' ? { text: body['text'] } : {}),
+        ...(typeof body['show_alert'] === 'boolean'
+          ? { showAlert: body['show_alert'] }
+          : {}),
+      });
+      return jsonResponse({ ok: true, result: true });
     }
 
     return jsonResponse({ ok: true, result: true });

@@ -7,6 +7,7 @@ import { AttachmentCleanupSweeper } from './attachments/cleanup.js';
 import { createAttachmentStorageFromEnv } from './attachments/factory.js';
 import type { AttachmentStorage } from './attachments/types.js';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
+import { ChannelApprovals } from './channels/channel-approvals.js';
 import { ChannelBridge } from './channels/channel-bridge.js';
 import { ChannelManager } from './channels/channel-manager.js';
 import { TelegramClient } from './channels/telegram-client.js';
@@ -386,6 +387,15 @@ export async function buildServer(
     publicBaseUrl: options.env.PUBLIC_BASE_URL,
     logger: core.app.log,
   });
+  const channelApprovals = new ChannelApprovals({
+    repository: options.repository,
+    bridge: channelBridge,
+    approvalCoordinator: core.approvalCoordinator,
+    encryptionKey: connectorEncryptionKey,
+    telegramClient,
+    logger: core.app.log,
+  });
+  channelBridge.setApprovalHook(channelApprovals);
   const channelManager = new ChannelManager({
     enabled: options.env.CHANNELS_ENABLED && !options.disableChannelStartup,
     repository: options.repository,

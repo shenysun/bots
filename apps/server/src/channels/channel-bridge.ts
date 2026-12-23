@@ -35,6 +35,11 @@ export interface ChannelApprovalHook {
   }): Promise<void>;
   onBindingsRemoved?(
     removedBindings: readonly ChannelBindingDto[],
+    options?: { readonly botToken?: string },
+  ): Promise<void> | void;
+  onChannelDisabled?(
+    channelId: string,
+    options?: { readonly botToken?: string },
   ): Promise<void> | void;
 }
 
