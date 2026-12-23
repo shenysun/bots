@@ -191,6 +191,9 @@ export async function handleChannelsUpdate(
     ctx.reply.error('NOT_FOUND', 'Channel not found');
     return;
   }
+  if (params.enabled === false) {
+    await ctx.channelBridge?.getApprovalHook()?.onChannelDisabled?.(updated.id);
+  }
   await broadcastUserChannels(ctx.repository, ctx.registry, ctx.conn.userId);
   if (
     ctx.channelManager &&
@@ -222,6 +225,13 @@ export async function handleChannelsDelete(
   const bindings = await ctx.repository.channels.listBindingsByChannelId(
     existing.id,
   );
+  const botToken =
+    bindings.length > 0 && ctx.connectorEncryptionKey
+      ? decryptChannelCredentials(
+          existing.encryptedCredentials,
+          ctx.connectorEncryptionKey,
+        )?.botToken
+      : undefined;
   if (ctx.channelManager) {
     await ctx.channelManager.stopChannel(existing.id);
   }
@@ -234,7 +244,9 @@ export async function handleChannelsDelete(
     return;
   }
   if (bindings.length > 0) {
-    await ctx.channelBridge?.getApprovalHook()?.onBindingsRemoved?.(bindings);
+    await ctx.channelBridge
+      ?.getApprovalHook()
+      ?.onBindingsRemoved?.(bindings, botToken ? { botToken } : undefined);
   }
   await broadcastUserChannels(ctx.repository, ctx.registry, ctx.conn.userId);
   ctx.reply.ok({ deleted: true as const, channelId: existing.id });

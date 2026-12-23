@@ -81,6 +81,11 @@ export class ChannelManager {
     const record =
       await this.options.repository.channels.findChannelById(channelId);
     if (!record || !record.enabled || record.deletedAt !== null) {
+      if (record && !record.enabled && record.deletedAt === null) {
+        await this.options.bridge
+          .getApprovalHook()
+          ?.onChannelDisabled?.(record.id);
+      }
       if (record && record.status !== 'disconnected') {
         await this.options.repository.channels.updateChannelStatus(
           record.id,
