@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BROWSER_LIVE_HANDOFF_TTL_MS,
   EXECUTION_APPROVAL_TIMEOUT_MS,
   type ExecutionApprovalCategory,
   type ExecutionApprovalDecision,
@@ -11,6 +12,7 @@ import { ExecutionTargetError } from './types.js';
 const MAX_SETTLED_OUTCOMES = 2_000;
 const MAX_EXEMPTIONS = 5_000;
 export const DEFAULT_EXEMPTION_IDLE_TTL_MS = 30 * 60 * 1_000;
+export const HANDOFF_TIMEOUT_MS = BROWSER_LIVE_HANDOFF_TTL_MS;
 const MAX_SUMMARY_CHARS = 120;
 const MAX_PREVIEW_FIELD_CHARS = 1_024;
 const MAX_PREVIEW_JSON_CHARS = 4_096;
@@ -57,6 +59,7 @@ export interface RequestApprovalInput {
   readonly machineLabel: string;
   readonly tool: string;
   readonly category?: ExecutionApprovalCategory;
+  readonly timeoutMs?: number;
   readonly args: Record<string, unknown>;
   readonly signal?: AbortSignal;
   readonly onRequested?: (notice: ApprovalRequestedNotice) => void;
@@ -124,6 +127,8 @@ export function classifyToolApprovalCategory(
       return 'file_write';
     case 'browser_act':
       return 'browser_action';
+    case 'browser_request_handoff':
+      return 'human_handoff';
     case 'read_file':
     case 'list_directory':
     case 'find_files':
@@ -181,6 +186,9 @@ export function summarizeApprovalToolCall(
     return sanitizeApprovalSummaryText(
       detail ? `browser_act ${args.action} ${detail}` : `browser_act ${args.action}`,
     );
+  }
+  if (tool === 'browser_request_handoff' && typeof args.reason === 'string') {
+    return sanitizeApprovalSummaryText(args.reason);
   }
   return sanitizeApprovalSummaryText(tool);
 }
@@ -340,6 +348,13 @@ export class ApprovalCoordinator {
       return { resolved: false, approvalId: input.approvalId };
     }
 
+    if (
+      entry.category === 'human_handoff' &&
+      input.decision === 'allow_for_session'
+    ) {
+      return { resolved: false, approvalId: input.approvalId };
+    }
+
     const outcome: ExecutionApprovalOutcome = input.decision;
     if (input.decision === 'allow_for_session') {
       this.recordExemption({
@@ -416,7 +431,12 @@ export class ApprovalCoordinator {
     category: ExecutionApprovalCategory,
   ): Promise<void> {
     const approvalId = randomUUID();
-    const expiresAt = new Date(this.now() + this.approvalTimeoutMs).toISOString();
+    const timeoutMs =
+      input.timeoutMs ??
+      (category === 'human_handoff'
+        ? HANDOFF_TIMEOUT_MS
+        : this.approvalTimeoutMs);
+    const expiresAt = new Date(this.now() + timeoutMs).toISOString();
     const summary = summarizeApprovalToolCall(input.tool, input.args);
     const inputPreview = sanitizeApprovalInputPreview(input.args);
 
@@ -438,10 +458,10 @@ export class ApprovalCoordinator {
             'timed_out',
             new ExecutionTargetError(
               'APPROVAL_TIMEOUT',
-              `Execution approval for "${input.tool}" timed out after ${this.approvalTimeoutMs}ms.`,
+              `Execution approval for "${input.tool}" timed out after ${timeoutMs}ms.`,
             ),
           ),
-        this.approvalTimeoutMs,
+        timeoutMs,
       );
 
       this.pending.set(approvalId, {

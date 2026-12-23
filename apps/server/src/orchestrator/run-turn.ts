@@ -8,6 +8,7 @@ import type { AttachmentStorage } from '../attachments/types.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
+import type { HandoffRegistry } from '../execution/handoff-registry.js';
 import type {
   ExecutionTargetRouter,
   ResolvedExecutionTarget,
@@ -41,6 +42,7 @@ import {
 import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
   buildApprovalGate,
+  buildHumanHandoffGate,
   resolveExternalMcpSetup,
   type LiveApprovalSink,
 } from './run-turn-approvals.js';
@@ -60,6 +62,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
+  readonly handoffRegistry?: HandoffRegistry;
   readonly machineRegistry?: MachineRegistry;
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
@@ -302,6 +305,7 @@ function buildListMachinesQuery(
 function buildTurnRunnerInput(
   run: OpenedRun,
   deps: RunTurnDeps,
+  sink: LiveApprovalSink,
   mutatedBotIds: Set<string>,
   continuationState: { requested: boolean },
   multimodal?: MultimodalUserContent,
@@ -338,11 +342,13 @@ function buildTurnRunnerInput(
   };
   const executionEnabled = Boolean(run.resolvedExecutionTarget);
   const hasMountedSkills = (run.mountedSkillSlugs?.length ?? 0) > 0;
+  const requestHumanHandoff = buildHumanHandoffGate(run, deps, sink);
   const computerCtx = {
     executionEnabled,
     target: run.resolvedExecutionTarget?.target,
     threadId: run.sessionId,
     listMachines: buildListMachinesQuery(run, deps),
+    ...(requestHumanHandoff ? { requestHumanHandoff } : {}),
   };
   const artifactCtx = { userId: run.userId, authorBotId: run.bot.id, sourceSessionId: run.sessionId, runId: run.runId, repository: deps.repository, registry: deps.registry };
   return {
@@ -394,7 +400,14 @@ async function pumpTurn(
         : Promise.resolve(undefined),
     ]);
     const stream = deps.runner.runTurn({
-      ...buildTurnRunnerInput(run, deps, mutatedBotIds, continuationState, multimodal),
+      ...buildTurnRunnerInput(
+        run,
+        deps,
+        sink,
+        mutatedBotIds,
+        continuationState,
+        multimodal,
+      ),
       ...externalMcp,
     });
     for await (const event of stream) {

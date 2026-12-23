@@ -131,13 +131,17 @@ function stripRoutineTagForReply(message: string): string {
 }
 
 function parseDirective(message: string): {
-  readonly kind: 'shell' | 'artifact' | 'routine-webhook' | 'default';
+  readonly kind: 'shell' | 'handoff' | 'artifact' | 'routine-webhook' | 'default';
   readonly arg: string;
 } {
   const trimmed = stripRoutineTagForReply(message.trim());
   const shellMatch = /^\[e2e:shell\]\s+(.+)$/is.exec(trimmed);
   if (shellMatch?.[1]) {
     return { kind: 'shell', arg: shellMatch[1].trim() };
+  }
+  const handoffMatch = /^\[e2e:handoff\]\s*(.*)$/is.exec(trimmed);
+  if (handoffMatch) {
+    return { kind: 'handoff', arg: (handoffMatch[1] ?? '').trim() };
   }
   const artifactMatch = /^\[e2e:artifact\]\s*(.*)$/is.exec(trimmed);
   if (artifactMatch) {
@@ -226,6 +230,24 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       replyText = executed.result.ok
         ? `Shell executed: ${JSON.stringify(executed.result.data ?? {})}`
         : `Shell failed (${executed.result.code}): ${executed.result.message}`;
+    } else if (directive.kind === 'handoff') {
+      const [rawReason, rawPrompt] = splitFirstPipe(directive.arg);
+      const reason = rawReason || 'Login required';
+      const prompt =
+        rawPrompt || 'Please complete authentication in Live View.';
+      const input = { reason, prompt };
+      const executed = yield* executeScriptedTool({
+        name: 'mcp__computer__browser_request_handoff',
+        summary: `browser_request_handoff: ${reason}`,
+        input,
+        invoke: () =>
+          request.computerTools.invoke('browser_request_handoff', input),
+        rawCompletedOutput: true,
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Handoff resumed: ${JSON.stringify(executed.result.data ?? {})}`
+        : `Handoff ended (${executed.result.code}): ${executed.result.message}`;
     } else if (directive.kind === 'artifact' && request.artifactTools) {
       const artifactTools = request.artifactTools;
       const [rawTitle, rawContent] = splitFirstPipe(directive.arg);

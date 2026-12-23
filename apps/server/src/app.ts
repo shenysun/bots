@@ -19,6 +19,7 @@ import { ApprovalCoordinator } from './execution/approval-coordinator.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
 import { ExecutionTargetRouter } from './execution/execution-target-router.js';
+import { HandoffRegistry } from './execution/handoff-registry.js';
 import type { SandboxClock } from './execution/sandbox-idle-scheduler.js';
 import type { SandboxDriver } from './execution/types.js';
 import { createMemoryProviderFromEnv } from './memory/memory-prompt.js';
@@ -70,6 +71,7 @@ export interface BuildServerOptions {
   sandboxClock?: SandboxClock;
   sandboxIdleTimeoutMs?: number;
   approvalCoordinator?: ApprovalCoordinator;
+  handoffRegistry?: HandoffRegistry;
   groupResponderRouter?: GroupResponderRouter;
   groupRouterFetchFn?: typeof globalThis.fetch;
   connectorOAuthFetchFn?: FetchLike;
@@ -90,6 +92,7 @@ export interface BotsServerContext {
   machineRegistry: MachineRegistry;
   machineCallCoordinator: MachineCallCoordinator;
   approvalCoordinator: ApprovalCoordinator;
+  handoffRegistry: HandoffRegistry;
   wsTicketStore: WsTicketStore;
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
@@ -241,6 +244,7 @@ function createServerOrchestrator(
     cloudSandboxManager: CloudSandboxManager;
     executionTargetRouter: ExecutionTargetRouter;
     approvalCoordinator: ApprovalCoordinator;
+    handoffRegistry: HandoffRegistry;
     machineRegistry: MachineRegistry;
     connectorEncryptionKey: Buffer;
     connectorOAuthService: ConnectorOAuthService;
@@ -265,6 +269,7 @@ function createServerOrchestrator(
     cloudSandboxManager: infra.cloudSandboxManager,
     executionTargetRouter: infra.executionTargetRouter,
     approvalCoordinator: infra.approvalCoordinator,
+    handoffRegistry: infra.handoffRegistry,
     machineRegistry: infra.machineRegistry,
     connectorEncryptionKey: infra.connectorEncryptionKey,
     connectorOAuthService: infra.connectorOAuthService,
@@ -297,6 +302,8 @@ function createServerCoreInfra(options: BuildServerOptions) {
   });
   const approvalCoordinator =
     options.approvalCoordinator ?? new ApprovalCoordinator();
+  const handoffRegistry =
+    options.handoffRegistry ?? new HandoffRegistry();
   const sessionStore =
     options.sessionStore ?? new BotsSessionStore(repository);
   const app = Fastify({ logger: env.NODE_ENV === 'development' });
@@ -307,6 +314,7 @@ function createServerCoreInfra(options: BuildServerOptions) {
     machineRegistry,
     machineCallCoordinator,
     approvalCoordinator,
+    handoffRegistry,
     sessionStore,
   };
 }
@@ -422,6 +430,7 @@ export async function buildServer(
     // aborting active turns so routineScheduler.stop() never stalls.
     routineScheduler.beginStop();
     core.approvalCoordinator.dispose();
+    core.handoffRegistry.dispose();
     core.machineCallCoordinator.dispose();
     await orchestrator.dispose();
     await routineScheduler.stop();

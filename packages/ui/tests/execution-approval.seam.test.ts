@@ -403,4 +403,60 @@ describe('Execution Approval UI Seam', () => {
     expect(card.text()).toContain('browser_act click ref=e12');
     expect(card.text()).toContain('Alice MacBook');
   });
+
+  it('hides allow_for_session and renders Resume / Decline Handoff labels for human_handoff cards', async () => {
+    const { wrapper, channel } = await mountReadyWorkspace();
+
+    channel.emitEvent('chat.run.started', {
+      sessionId: 'bot-prime',
+      runId: 'run-handoff',
+      botId: 'bot-prime',
+      userMessage: {
+        id: 'msg-user-handoff',
+        role: 'user',
+        content: 'sign in to portal',
+        createdAt: new Date().toISOString(),
+      },
+    });
+    channel.emitEvent('chat.tool.started', {
+      sessionId: 'bot-prime',
+      runId: 'run-handoff',
+      toolCallId: 'tc-handoff-1',
+      toolName: 'mcp__computer__browser_request_handoff',
+      summary: '2FA required',
+      input: { reason: '2FA required', prompt: 'Enter your verification code.' },
+    });
+    channel.emitEvent('chat.tool.approval.requested', {
+      sessionId: 'bot-prime',
+      runId: 'run-handoff',
+      toolCallId: 'tc-handoff-1',
+      approvalId: 'approval-handoff-1',
+      category: 'human_handoff',
+      machineId: 'cloud_sandbox',
+      machineLabel: 'Cloud Sandbox',
+      toolName: 'browser_request_handoff',
+      summary: '2FA required',
+      input: { reason: '2FA required', prompt: 'Enter your verification code.' },
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    await flushPromises();
+
+    const card = wrapper.get('[data-testid="execution-approval-card"]');
+    expect(card.text()).toContain('人工接管');
+    expect(card.text()).toContain('2FA required');
+    expect(card.find('[data-testid="approval-allow-session"]').exists()).toBe(false);
+    expect(card.get('[data-testid="approval-allow-once"]').text()).toBe('已完成，继续执行');
+    expect(card.get('[data-testid="approval-deny"]').text()).toBe('拒绝接管并交还 Bot');
+
+    await card.get('[data-testid="approval-allow-once"]').trigger('click');
+    await flushPromises();
+    expect(channel.resolvedCalls).toEqual([
+      {
+        sessionId: 'bot-prime',
+        runId: 'run-handoff',
+        approvalId: 'approval-handoff-1',
+        decision: 'allow_once',
+      },
+    ]);
+  });
 });

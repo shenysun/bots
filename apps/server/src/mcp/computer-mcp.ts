@@ -4,10 +4,12 @@ import {
   type McpSdkServerConfigWithInstance,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
+  BrowserRequestHandoffInputSchema,
   MachineBrowserActArgsSchema,
   MachineBrowserNavigateArgsSchema,
   MachineBrowserScreenshotArgsSchema,
   MachineBrowserSnapshotArgsSchema,
+  type BrowserRequestHandoffResult,
   type DesktopHostDto,
   type TargetPreference,
 } from '@bots/protocol';
@@ -30,6 +32,7 @@ export const BROWSER_TOOL_NAMES = [
   'browser_snapshot',
   'browser_screenshot',
   'browser_act',
+  'browser_request_handoff',
 ] as const;
 
 export type BrowserToolName = (typeof BROWSER_TOOL_NAMES)[number];
@@ -78,54 +81,42 @@ export const COMPUTER_ALLOWED_MCP_TOOLS = [
 ] as const;
 
 export const ListMachinesShape = {};
-
 export const ShellShape = {
   command: z.string().min(1),
   cwd: z.string().min(1).optional(),
   timeoutMs: z.number().finite().optional(),
 };
-
 export const ReadFileShape = {
   path: z.string().min(1),
   offset: z.number().int().positive().optional(),
   limit: z.number().int().positive().optional(),
 };
-
-export const WriteFileShape = {
-  path: z.string().min(1),
-  content: z.string(),
-};
-
+export const WriteFileShape = { path: z.string().min(1), content: z.string() };
 export const EditFileShape = {
   path: z.string().min(1),
   oldText: z.string().min(1),
   newText: z.string(),
   replaceAll: z.boolean().optional(),
 };
-
-export const ListDirectoryShape = {
-  path: z.string().min(1).optional(),
-};
-
+export const ListDirectoryShape = { path: z.string().min(1).optional() };
 export const FindFilesShape = {
   pattern: z.string().min(1),
   path: z.string().min(1).optional(),
 };
-
 export const SearchContentShape = {
   query: z.string().min(1),
   path: z.string().min(1).optional(),
   isRegex: z.boolean().optional(),
   caseSensitive: z.boolean().optional(),
 };
-
 export const BrowserNavigateShape = MachineBrowserNavigateArgsSchema.shape;
-
 export const BrowserSnapshotShape = MachineBrowserSnapshotArgsSchema.shape;
-
 export const BrowserScreenshotShape = MachineBrowserScreenshotArgsSchema.shape;
 
 export const BrowserActShape = MachineBrowserActArgsSchema.shape;
+
+export const BrowserRequestHandoffShape =
+  BrowserRequestHandoffInputSchema.shape;
 
 const ListMachinesSchema = z.object(ListMachinesShape).strict();
 const ShellSchema = z.object(ShellShape);
@@ -165,11 +156,20 @@ export interface ComputerMachinesSnapshot {
   readonly machines: readonly DesktopHostDto[];
 }
 
+export interface HumanHandoffRequest {
+  readonly reason: string;
+  readonly prompt: string;
+  readonly tabId: string;
+  readonly url: string;
+  readonly title: string;
+}
+
 export interface ComputerToolContext {
   readonly executionEnabled: boolean;
   readonly target?: ExecutionTarget;
   readonly threadId?: string;
   readonly listMachines?: () => Promise<ComputerMachinesSnapshot>;
+  readonly requestHumanHandoff?: (req: HumanHandoffRequest) => Promise<void>;
 }
 
 export interface ComputerToolImageBlock {
@@ -262,9 +262,10 @@ async function handleListMachines(
 async function dispatchBrowserTool(
   name: BrowserToolName,
   rawArgs: unknown,
-  target: ExecutionTarget,
-  defaultThreadId?: string,
+  ctx: ComputerToolContext,
 ): Promise<ComputerToolResult> {
+  const target = ctx.target!;
+  const defaultThreadId = ctx.threadId;
   const withThread = <T extends { threadId?: string }>(args: T): T =>
     args.threadId === undefined && defaultThreadId !== undefined
       ? { ...args, threadId: defaultThreadId }
@@ -315,6 +316,42 @@ async function dispatchBrowserTool(
         code: 'BROWSER_ACTED',
         message: `Executed browser action "${data.action}" on ${data.url || 'about:blank'}.`,
         data,
+      };
+    }
+    case 'browser_request_handoff': {
+      const args = parseOrThrow(BrowserRequestHandoffInputSchema, rawArgs);
+      if (!ctx.requestHumanHandoff) {
+        return {
+          ok: false,
+          code: 'BROWSER_UNAVAILABLE',
+          message:
+            'Human Handoff live takeover is only available in Cloud Sandbox. On Desktop Host, ask the user to authenticate directly in the visible browser window.',
+        };
+      }
+      const before = await target.browserSnapshot(
+        defaultThreadId !== undefined ? { threadId: defaultThreadId } : {},
+      );
+      await ctx.requestHumanHandoff({
+        reason: args.reason,
+        prompt: args.prompt,
+        tabId: before.activeTabId,
+        url: before.url,
+        title: before.title,
+      });
+      const after = await target.browserSnapshot({
+        ...(defaultThreadId !== undefined ? { threadId: defaultThreadId } : {}),
+        tabId: before.activeTabId,
+      });
+      const result: BrowserRequestHandoffResult = {
+        resumed: true,
+        url: after.url,
+        title: after.title,
+      };
+      return {
+        ok: true,
+        code: 'HANDOFF_RESUMED',
+        message: `Human Handoff completed. Browser tab is now at ${after.url || 'about:blank'} (${after.title || 'untitled'}).`,
+        data: result,
       };
     }
   }
@@ -417,7 +454,7 @@ async function dispatchExecutionTool(
     };
   }
   if (isBrowserToolName(name)) {
-    return dispatchBrowserTool(name, rawArgs, ctx.target, ctx.threadId);
+    return dispatchBrowserTool(name, rawArgs, ctx);
   }
   return dispatchFileOrSearchTool(name, rawArgs, ctx.target);
 }
@@ -538,6 +575,15 @@ export function createComputerMcpServer(
         BrowserActShape,
         async (args) =>
           toComputerMcpResult(await dispatcher.invoke('browser_act', args)),
+      ),
+      tool(
+        'browser_request_handoff',
+        'Pause browser automation and request a Human Handoff in Cloud Sandbox when hitting a login, 2FA, or CAPTCHA wall. Never ask the user for passwords or 2FA codes in chat.',
+        BrowserRequestHandoffShape,
+        async (args) =>
+          toComputerMcpResult(
+            await dispatcher.invoke('browser_request_handoff', args),
+          ),
       ),
     ],
   });

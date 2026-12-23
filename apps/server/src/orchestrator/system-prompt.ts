@@ -58,10 +58,10 @@ function sanitizeInlineMeta(raw: string): string {
 }
 
 const EXECUTION_TOOLS_LIST =
-  '`shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`, `browser_navigate`, `browser_snapshot`, `browser_screenshot`, `browser_act`';
+  '`shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`, `browser_navigate`, `browser_snapshot`, `browser_screenshot`, `browser_act`, `browser_request_handoff`';
 
 const BROWSER_AUTH_POLICY =
-  '- Browser authentication policy: NEVER ask the user for plaintext passwords, 2FA codes, or credentials in chat. When you encounter a login, 2FA, or CAPTCHA wall on a Desktop Host, pause and ask the user to complete authentication directly in the visible Desktop Host browser window, then resume once they confirm.';
+  '- Browser authentication policy: NEVER ask the user for plaintext passwords, 2FA codes, or credentials in chat. When you encounter a login, 2FA, or CAPTCHA wall in Cloud Sandbox, call `browser_request_handoff` with a concise `reason` and user-facing `prompt` so the user can complete authentication via Live View, then continue from the resumed tab state. On a Desktop Host, pause and ask the user to complete authentication directly in the visible Desktop Host browser window, then resume once they confirm.';
 
 function buildExecutionWorkspaceSection(
   botId: string,

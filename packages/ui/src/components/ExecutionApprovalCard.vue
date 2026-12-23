@@ -107,9 +107,14 @@ function submitDecision(
           class="min-h-[44px] md:min-h-0 rounded-pill bg-accent px-3.5 py-1.5 text-[11.5px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'allow_once')"
         >
-          仅本次允许
+          {{
+            tool.approval!.category === 'human_handoff'
+              ? '已完成，继续执行'
+              : '仅本次允许'
+          }}
         </button>
         <button
+          v-if="tool.approval!.category !== 'human_handoff'"
           type="button"
           data-testid="approval-allow-session"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"
@@ -127,7 +132,11 @@ function submitDecision(
           class="min-h-[44px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.04] px-3.5 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'deny')"
         >
-          拒绝
+          {{
+            tool.approval!.category === 'human_handoff'
+              ? '拒绝接管并交还 Bot'
+              : '拒绝'
+          }}
         </button>
       </div>
     </div>

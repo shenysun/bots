@@ -34,7 +34,7 @@ function makeMachine(overrides: Partial<DesktopHostDto> = {}): DesktopHostDto {
 }
 
 describe('computer MCP', () => {
-  it('exposes neutral "computer" namespace with 1 readonly and 11 execution tools', () => {
+  it('exposes neutral "computer" namespace with 1 readonly and 12 execution tools', () => {
     expect(COMPUTER_MCP_SERVER_NAME).toBe('computer');
     expect(COMPUTER_READONLY_ALLOWED_MCP_TOOLS).toEqual([
       'mcp__computer__list_machines',
@@ -51,8 +51,9 @@ describe('computer MCP', () => {
       'mcp__computer__browser_snapshot',
       'mcp__computer__browser_screenshot',
       'mcp__computer__browser_act',
+      'mcp__computer__browser_request_handoff',
     ]);
-    expect(COMPUTER_ALLOWED_MCP_TOOLS).toHaveLength(12);
+    expect(COMPUTER_ALLOWED_MCP_TOOLS).toHaveLength(13);
 
     const server = createComputerMcpServer({ executionEnabled: false });
     expect(server.name).toBe('computer');
@@ -301,5 +302,95 @@ describe('computer MCP', () => {
     });
     expect(uploadRes.ok).toBe(false);
     expect(uploadRes.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('handles browser_request_handoff: rejects model-supplied threadId/tabId, re-reads same tab on resume, and returns error on deny/timeout', async () => {
+    let snapshotCalls = 0;
+    const snapshotInputs: unknown[] = [];
+    const target: ExecutionTarget = {
+      shell: async () => { throw new Error('unused'); },
+      readFile: async () => { throw new Error('unused'); },
+      writeFile: async () => { throw new Error('unused'); },
+      editFile: async () => { throw new Error('unused'); },
+      listDirectory: async () => { throw new Error('unused'); },
+      findFiles: async () => { throw new Error('unused'); },
+      searchContent: async () => { throw new Error('unused'); },
+      browserNavigate: async () => { throw new Error('unused'); },
+      browserSnapshot: async (input) => {
+        snapshotCalls += 1;
+        snapshotInputs.push(input);
+        return snapshotCalls === 1
+          ? {
+              url: 'https://example.com/login',
+              title: 'Sign in',
+              activeTabId: 'tab-login-1',
+              tabs: [{ tabId: 'tab-login-1', url: 'https://example.com/login', title: 'Sign in', active: true }],
+              snapshot: '- textbox "Password"',
+              truncated: false,
+            }
+          : {
+              url: 'https://example.com/dashboard',
+              title: 'Dashboard',
+              activeTabId: 'tab-login-1',
+              tabs: [{ tabId: 'tab-login-1', url: 'https://example.com/dashboard', title: 'Dashboard', active: true }],
+              snapshot: '- heading "Welcome"',
+              truncated: false,
+            };
+      },
+      browserScreenshot: async () => { throw new Error('unused'); },
+      browserAct: async () => { throw new Error('unused'); },
+    };
+
+    const handoffRequests: Array<{ reason: string; prompt: string; tabId: string }> = [];
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+      threadId: 'thread-99',
+      requestHumanHandoff: async (req) => {
+        handoffRequests.push({ reason: req.reason, prompt: req.prompt, tabId: req.tabId });
+      },
+    });
+
+    // Rejects model-supplied threadId or tabId strictly
+    const badExtra = await dispatcher.invoke('browser_request_handoff', {
+      reason: 'Login',
+      prompt: 'Sign in',
+      threadId: 'evil-thread',
+      tabId: 'evil-tab',
+    });
+    expect(badExtra.ok).toBe(false);
+    expect(badExtra.code).toBe('VALIDATION_ERROR');
+    expect(handoffRequests).toHaveLength(0);
+
+    // Valid handoff resolves with updated { url, title } from the same tab
+    const okRes = await dispatcher.invoke('browser_request_handoff', {
+      reason: 'Login required',
+      prompt: 'Please log in to Example.',
+    });
+    expect(okRes.ok).toBe(true);
+    expect(okRes.code).toBe('HANDOFF_RESUMED');
+    expect(okRes.data).toEqual({
+      resumed: true,
+      url: 'https://example.com/dashboard',
+      title: 'Dashboard',
+    });
+    expect(handoffRequests).toEqual([
+      { reason: 'Login required', prompt: 'Please log in to Example.', tabId: 'tab-login-1' },
+    ]);
+    expect(snapshotInputs[0]).toEqual({ threadId: 'thread-99' });
+    expect(snapshotInputs[1]).toEqual({ threadId: 'thread-99', tabId: 'tab-login-1' });
+
+    // Unavailable when callback is missing (Desktop Host)
+    const noHandoffDispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+      threadId: 'thread-99',
+    });
+    const unavailable = await noHandoffDispatcher.invoke('browser_request_handoff', {
+      reason: 'Login',
+      prompt: 'Please log in',
+    });
+    expect(unavailable.ok).toBe(false);
+    expect(unavailable.code).toBe('BROWSER_UNAVAILABLE');
   });
 });

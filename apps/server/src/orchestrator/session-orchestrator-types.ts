@@ -5,6 +5,7 @@ import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
+import type { HandoffRegistry } from '../execution/handoff-registry.js';
 import type { MemoryProvider } from '../memory/types.js';
 import type { BotsRepository } from '../repositories/types.js';
 import type { RoutineRuntimeConfig } from '../routines/routine-broadcast.js';
@@ -52,6 +53,7 @@ export interface SessionOrchestratorOptions {
   cloudSandboxManager?: CloudSandboxManager;
   executionTargetRouter?: ExecutionTargetRouter;
   approvalCoordinator?: ApprovalCoordinator;
+  handoffRegistry?: HandoffRegistry;
   machineRegistry?: MachineRegistry;
   connectorEncryptionKey?: Buffer;
   connectorOAuthService?: ConnectorOAuthService;

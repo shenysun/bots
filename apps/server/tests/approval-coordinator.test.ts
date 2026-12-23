@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { BROWSER_LIVE_HANDOFF_TTL_MS } from '@bots/protocol';
 import {
   ApprovalCoordinator,
+  HANDOFF_TIMEOUT_MS,
   classifyToolApprovalCategory,
   summarizeApprovalToolCall,
 } from '../src/execution/approval-coordinator.js';
@@ -627,6 +629,141 @@ describe('ApprovalCoordinator', () => {
     expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'shell')).toBe(
       false,
     );
+
+    coordinator.dispose();
+  });
+
+  it('uses 10-min HANDOFF_TIMEOUT_MS for human_handoff, supports per-request timeoutMs, and rejects allow_for_session server-side', async () => {
+    expect(HANDOFF_TIMEOUT_MS).toBe(BROWSER_LIVE_HANDOFF_TTL_MS);
+    expect(HANDOFF_TIMEOUT_MS).toBe(10 * 60 * 1_000);
+    expect(classifyToolApprovalCategory('browser_request_handoff')).toBe(
+      'human_handoff',
+    );
+    expect(
+      summarizeApprovalToolCall('browser_request_handoff', {
+        reason: '2FA required\u202e\n',
+        prompt: 'Enter code in browser',
+      }),
+    ).toBe('2FA required');
+
+    const baseNow = 1_700_000_000_000;
+    const coordinator = new ApprovalCoordinator({
+      approvalTimeoutMs: 5 * 60 * 1_000,
+      now: () => baseNow,
+    });
+
+    // 1. Default Desktop Host approval still gets 5-min TTL
+    let desktopExpiresAt = '';
+    const desktopReq = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook',
+      tool: 'shell',
+      args: { command: 'ls' },
+      onRequested: (ev) => {
+        desktopExpiresAt = ev.expiresAt;
+        coordinator.resolveApproval({
+          userId: 'u-1',
+          sessionId: 't-1',
+          runId: 'r-1',
+          approvalId: ev.approvalId,
+          decision: 'allow_once',
+        });
+      },
+    });
+    await desktopReq;
+    expect(desktopExpiresAt).toBe(
+      new Date(baseNow + 5 * 60 * 1_000).toISOString(),
+    );
+
+    // 2. human_handoff defaults to 10-min HANDOFF_TIMEOUT_MS and rejects allow_for_session
+    let handoffId = '';
+    let handoffExpiresAt = '';
+    const resolvedOutcomes: string[] = [];
+    const handoffReq = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      machineId: 'cloud_sandbox',
+      machineLabel: 'Cloud Sandbox',
+      tool: 'browser_request_handoff',
+      category: 'human_handoff',
+      args: { reason: 'Login wall', prompt: 'Please sign in' },
+      onRequested: (ev) => {
+        handoffId = ev.approvalId;
+        handoffExpiresAt = ev.expiresAt;
+      },
+      onResolved: (ev) => {
+        resolvedOutcomes.push(ev.outcome);
+      },
+    });
+
+    expect(handoffExpiresAt).toBe(
+      new Date(baseNow + HANDOFF_TIMEOUT_MS).toISOString(),
+    );
+
+    // allow_for_session MUST be rejected server-side without settling or creating an exemption
+    const rejectedSessionAllow = coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      approvalId: handoffId,
+      decision: 'allow_for_session',
+    });
+    expect(rejectedSessionAllow).toEqual({
+      resolved: false,
+      approvalId: handoffId,
+    });
+    expect(coordinator.pendingCount).toBe(1);
+    expect(resolvedOutcomes).toEqual([]);
+    expect(
+      coordinator.hasSessionExemption(
+        'u-1',
+        't-1',
+        'cloud_sandbox',
+        'human_handoff',
+      ),
+    ).toBe(false);
+
+    // allow_once succeeds and settles once
+    const allowed = coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      approvalId: handoffId,
+      decision: 'allow_once',
+    });
+    expect(allowed).toEqual({
+      resolved: true,
+      approvalId: handoffId,
+      outcome: 'allow_once',
+    });
+    await expect(handoffReq).resolves.toBeUndefined();
+    expect(resolvedOutcomes).toEqual(['allow_once']);
+
+    // 3. Per-request timeoutMs overrides default
+    let customExpiresAt = '';
+    const shortReq = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      machineId: 'cloud_sandbox',
+      machineLabel: 'Cloud Sandbox',
+      tool: 'browser_request_handoff',
+      category: 'human_handoff',
+      timeoutMs: 25,
+      args: { reason: 'CAPTCHA', prompt: 'Solve CAPTCHA' },
+      onRequested: (ev) => {
+        customExpiresAt = ev.expiresAt;
+      },
+    });
+    expect(customExpiresAt).toBe(new Date(baseNow + 25).toISOString());
+    await expect(shortReq).rejects.toMatchObject({
+      name: 'ExecutionTargetError',
+      code: 'APPROVAL_TIMEOUT',
+    });
 
     coordinator.dispose();
   });
