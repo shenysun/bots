@@ -13,6 +13,7 @@ import type {
   ResolvedExecutionTarget,
 } from '../execution/execution-target-router.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
+import { createArtifactMcpServer, createArtifactToolDispatcher } from '../mcp/artifact-mcp.js';
 import {
   createComputerMcpServer,
   createComputerToolDispatcher,
@@ -343,6 +344,7 @@ function buildTurnRunnerInput(
     threadId: run.sessionId,
     listMachines: buildListMachinesQuery(run, deps),
   };
+  const artifactCtx = { userId: run.userId, authorBotId: run.bot.id, sourceSessionId: run.sessionId, runId: run.runId, repository: deps.repository, registry: deps.registry };
   return {
     sessionId: run.sessionId,
     bot: run.bot,
@@ -361,6 +363,8 @@ function buildTurnRunnerInput(
     selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),
     computerMcpServer: createComputerMcpServer(computerCtx),
     computerTools: createComputerToolDispatcher(computerCtx),
+    artifactMcpServer: createArtifactMcpServer(artifactCtx),
+    artifactTools: createArtifactToolDispatcher(artifactCtx),
   };
 }
 

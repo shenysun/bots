@@ -85,6 +85,9 @@ function createFixtureState(options?: {
     rotatedRoutineWebhook: null,
     userMemories: [],
     botMemoriesByBotId: {},
+    artifacts: [],
+    artifactRevisionsByKey: {},
+    lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,
     cloudSandboxStatus: {

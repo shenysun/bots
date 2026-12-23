@@ -4,6 +4,8 @@ import type {
   UploadAttachmentOptions,
 } from '@bots/client-core';
 import type {
+  ArtifactDetailDto,
+  ArtifactSummaryDto,
   AttachmentDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
@@ -60,4 +62,13 @@ export interface AppShellProps {
     urlOrId: string,
     options?: { signal?: AbortSignal },
   ) => Promise<FetchAttachmentBlobResult>;
+  getArtifact?: (
+    artifactId: string,
+    version?: number,
+  ) => Promise<ArtifactDetailDto>;
+  pinArtifact?: (
+    artifactId: string,
+    pinned: boolean,
+  ) => Promise<ArtifactSummaryDto>;
+  deleteArtifact?: (artifactId: string) => Promise<void>;
 }

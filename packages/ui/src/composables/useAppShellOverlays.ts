@@ -9,6 +9,7 @@ export interface AppShellOverlayCallbacks {
   readonly onRefreshUserMemories: () => void;
   readonly onRefreshRoutines: () => void;
   readonly onRefreshSkills: () => void;
+  readonly onProfileWillOpen?: () => void;
 }
 
 /**
@@ -44,6 +45,9 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
   function toggleProfileDrawer(): void {
     const nextOpen = !isProfileDrawerOpen.value;
     closeAllOverlays();
+    if (nextOpen) {
+      callbacks.onProfileWillOpen?.();
+    }
     isProfileDrawerOpen.value = nextOpen;
     if (nextOpen && callbacks.activeBot.value) {
       callbacks.onRefreshBotMemories(callbacks.activeBot.value.id);

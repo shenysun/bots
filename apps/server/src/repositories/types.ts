@@ -23,6 +23,13 @@ import type {
   BindAttachmentsInput,
   CreateAttachmentInput,
 } from './attachment-types.js';
+import type {
+  ArtifactStore,
+  CreateArtifactInput,
+  GetArtifactResult,
+  ListArtifactsOptions,
+  UpdateArtifactInput,
+} from './artifact-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
 import type {
   ClaimScheduledRoutineInput,
@@ -42,6 +49,7 @@ import type {
 } from './skill-types.js';
 
 export type {
+  ArtifactStore,
   AttachmentRecord,
   AttachmentScopeType,
   AttachmentStatus,
@@ -50,20 +58,28 @@ export type {
   BotUpdatePatch,
   ClaimScheduledRoutineInput,
   ConsumeAutomaticRunQuotaInput,
+  CreateArtifactInput,
   CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
   CreateRoutineInput,
   CreateSkillInput,
   DeleteSkillResult,
+  GetArtifactResult,
+  ListArtifactsOptions,
   RecordRoutineOutcomeInput,
   RotateRoutineWebhookTokenInput,
   RoutineRecord,
   RoutineStore,
   SkillStore,
+  UpdateArtifactInput,
   UpdateRoutinePatch,
   UpdateSkillPatch,
 };
+export {
+  ArtifactContentTooLargeError,
+  assertArtifactContentWithinLimit,
+} from './artifact-types.js';
 export { toAttachmentDto } from './attachment-types.js';
 export {
   ActiveRoutineLimitExceededError,
@@ -233,6 +249,7 @@ export interface RemoveBotFromGroupsResult {
 export interface BotsRepository
   extends ChatRunStore,
     AttachmentStore,
+    ArtifactStore,
     SkillStore,
     RoutineStore {
   createUserWithDefaultBot(

@@ -3,13 +3,12 @@ import { computed, ref } from 'vue';
 import type {
   BotDto,
   ExecutionApprovalDecision,
-  GroupDto,
   McpConnectorApprovalMode,
   McpConnectorTransport,
   MemoryScope,
 } from '@bots/protocol';
 import { useAppShellOverlays } from '../composables/useAppShellOverlays.js';
-import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import { useArtifactPreview } from '../composables/useArtifactPreview.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
 import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
 import {
@@ -19,20 +18,19 @@ import {
   type BotVisualState,
 } from '../utils/botVisualState.js';
 import type { AppShellProps } from './app-shell-types.js';
-import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
+import AppShellArtifactPanel from './AppShellArtifactPanel.vue';
+import AppShellOverlays from './AppShellOverlays.vue';
+import AppShellSidebar from './AppShellSidebar.vue';
 import AppTopBar from './AppTopBar.vue';
+import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
 import ChatStage, {
   type ChatActionError,
   type SendMessagePayload,
 } from './ChatStage.vue';
-import ConnectorModal from './ConnectorModal.vue';
 import ConnectorSetupCard, {
   type InlineConnectorSavePayload,
 } from './ConnectorSetupCard.vue';
-import GroupModal from './GroupModal.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
-import RoutinesDrawer from './RoutinesDrawer.vue';
-import SidebarContent from './SidebarContent.vue';
 
 const props = defineProps<AppShellProps>();
 
@@ -68,7 +66,6 @@ const emit = defineEmits<{
 }>();
 
 const shellRootRef = ref<HTMLElement | null>(null);
-const mobileDrawerRef = ref<HTMLElement | null>(null);
 const isDesktopSidebarCollapsed = ref(false);
 const userSendCount = ref(0);
 
@@ -153,14 +150,18 @@ const {
   onRefreshUserMemories: () => emit('refreshMemories', { scope: 'user' }),
   onRefreshRoutines: () => emit('refreshRoutines'),
   onRefreshSkills: () => emit('refreshSkills'),
+  onProfileWillOpen: () => artifactPreview.closePreview(),
 });
 
-useDialogFocusTrap({
-  containerRef: mobileDrawerRef,
-  isOpen: isMobileDrawerOpen,
-  onClose: () => {
-    isMobileDrawerOpen.value = false;
+const artifactPreview = useArtifactPreview({
+  state: computed(() => props.state),
+  getArtifact: () => props.getArtifact,
+  pinArtifact: () => props.pinArtifact,
+  deleteArtifact: () => props.deleteArtifact,
+  onWillOpen: () => {
+    isProfileDrawerOpen.value = false;
   },
+  onSelectSession: (sessionId) => emit('selectSession', sessionId),
 });
 
 const activeSessionVisualState = computed<BotVisualState>(() => {
@@ -190,7 +191,15 @@ const activeBotIdBySessionId = computed(() =>
 );
 
 function handleSelectSession(sessionId: string): void {
+  if (artifactPreview.mode.value === 'full') {
+    artifactPreview.closePreview();
+  }
   emit('selectSession', sessionId);
+  isMobileDrawerOpen.value = false;
+}
+
+function handleSelectSpace(artifactId: string): void {
+  artifactPreview.openSpace(artifactId);
   isMobileDrawerOpen.value = false;
 }
 
@@ -293,98 +302,42 @@ function handleGroupDelete(groupId: string): void {
       <div class="ambient-orb ambient-orb-3" />
     </div>
 
-    <!-- Desktop Floating Liquid Glass Sidebar (GPU transform-only collapse, zero reflow) -->
-    <aside
-      data-testid="desktop-sidebar"
-      :data-collapsed="isDesktopSidebarCollapsed ? 'true' : 'false'"
-      :inert="isDesktopSidebarCollapsed ? true : undefined"
-      :aria-hidden="isDesktopSidebarCollapsed ? 'true' : undefined"
-      class="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:z-20 md:w-[280px] md:p-3.5 md:pr-0 flex-col will-change-transform transition-[transform,opacity] duration-300 ease-liquid"
-      :class="
-        isDesktopSidebarCollapsed
-          ? '-translate-x-full opacity-0 pointer-events-none'
-          : 'translate-x-0 opacity-100'
-      "
-    >
-      <div
-        class="liquid-glass rounded-sheet flex-1 min-h-0 flex flex-col overflow-hidden"
-      >
-        <SidebarContent
-          v-if="props.state.user"
-          :user="props.state.user"
-          :bots="props.state.bots"
-          :groups="props.state.groups"
-          :selected-session-id="props.state.selectedSessionId"
-          :ws-status="props.state.wsStatus"
-          :bot-states="sessionVisualStatesById"
-          :active-bot-id-by-session-id="activeBotIdBySessionId"
-          :connector-count="enabledConnectorCount"
-          :routine-count="enabledRoutineCount"
-          @select-session="handleSelectSession"
-          @create-group="openCreateGroupModal"
-          @edit-group="openEditGroupModal"
-          @open-connectors="openConnectorsModal"
-          @open-routines="toggleRoutinesDrawer"
-          @open-settings="toggleSettingsDrawer"
-          @logout="emit('logout')"
-        />
-      </div>
-    </aside>
-
-    <!-- Mobile Slide-Over Liquid Glass Drawer -->
-    <Transition name="bots-backdrop">
-      <div
-        v-if="isMobileDrawerOpen"
-        data-testid="mobile-drawer-backdrop"
-        class="fixed inset-0 z-40 bg-black/35 backdrop-blur-xs md:hidden"
-        @click="isMobileDrawerOpen = false"
-      />
-    </Transition>
-    <aside
-      ref="mobileDrawerRef"
-      role="dialog"
-      aria-modal="true"
-      aria-label="导航栏"
-      tabindex="-1"
-      data-testid="mobile-drawer"
-      :data-open="isMobileDrawerOpen ? 'true' : 'false'"
-      :inert="!isMobileDrawerOpen ? true : undefined"
-      :aria-hidden="!isMobileDrawerOpen ? 'true' : undefined"
-      class="fixed inset-y-2.5 left-2.5 z-50 w-[280px] max-w-[calc(100vw-1.25rem)] liquid-glass-strong rounded-sheet overflow-hidden transform transition-[transform,visibility] duration-300 ease-liquid md:hidden pt-[env(safe-area-inset-top)] focus:outline-none"
-      :class="
-        isMobileDrawerOpen
-          ? 'translate-x-0 visible'
-          : '-translate-x-[calc(100%+1.5rem)] invisible pointer-events-none'
-      "
-    >
-      <SidebarContent
-        v-if="props.state.user"
-        :user="props.state.user"
-        :bots="props.state.bots"
-        :groups="props.state.groups"
-        :selected-session-id="props.state.selectedSessionId"
-        :ws-status="props.state.wsStatus"
-        :bot-states="sessionVisualStatesById"
-        :active-bot-id-by-session-id="activeBotIdBySessionId"
-        :connector-count="enabledConnectorCount"
-        :routine-count="enabledRoutineCount"
-        :show-close-button="true"
-        @select-session="handleSelectSession"
-        @create-group="openCreateGroupModal"
-        @edit-group="openEditGroupModal"
-        @open-connectors="openConnectorsModal"
-        @open-routines="toggleRoutinesDrawer"
-        @open-settings="toggleSettingsDrawer"
-        @logout="emit('logout')"
-        @close-drawer="isMobileDrawerOpen = false"
-      />
-    </aside>
+    <!-- Desktop & Mobile Sidebar -->
+    <AppShellSidebar
+      :state="props.state"
+      :is-desktop-collapsed="isDesktopSidebarCollapsed"
+      :is-mobile-open="isMobileDrawerOpen"
+      :active-space-id="artifactPreview.activeSpaceId.value"
+      :session-visual-states-by-id="sessionVisualStatesById"
+      :active-bot-id-by-session-id="activeBotIdBySessionId"
+      :connector-count="enabledConnectorCount"
+      :routine-count="enabledRoutineCount"
+      @select-session="handleSelectSession"
+      @select-space="handleSelectSpace"
+      @create-group="openCreateGroupModal"
+      @edit-group="openEditGroupModal"
+      @open-connectors="openConnectorsModal"
+      @open-routines="toggleRoutinesDrawer"
+      @open-settings="toggleSettingsDrawer"
+      @logout="emit('logout')"
+      @close-mobile="isMobileDrawerOpen = false"
+    />
 
     <!-- Main Stage -->
     <main
       class="relative z-10 flex-1 min-w-0 flex flex-col h-full stage-veil"
       :class="isDesktopSidebarCollapsed ? 'md:pl-0' : 'md:pl-[280px]'"
     >
+      <AppShellArtifactPanel
+        v-if="artifactPreview.activeSpaceId.value !== null"
+        mode="full"
+        :preview="artifactPreview"
+        :show-sidebar-toggle="isDesktopSidebarCollapsed"
+        @open-sidebar="isDesktopSidebarCollapsed = false"
+        @toggle-mobile-drawer="toggleMobileDrawer"
+      />
+
+      <template v-else>
       <AppTopBar
         :active-bot="activeBot"
         :active-group="activeGroup"
@@ -418,6 +371,8 @@ function handleGroupDelete(groupId: string): void {
         :approval-errors="props.approvalErrors"
         :upload-attachment="props.uploadAttachment"
         :fetch-attachment-blob="props.fetchAttachmentBlob"
+        :active-artifact-id="artifactPreview.isOpen.value ? artifactPreview.activeArtifactId.value : null"
+        :active-artifact-version="artifactPreview.isOpen.value ? artifactPreview.activeVersion.value : null"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
         @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
@@ -425,6 +380,7 @@ function handleGroupDelete(groupId: string): void {
         @resolve-approval="handleResolveApproval"
         @retry-action-error="handleRetryActionError"
         @dismiss-action-error="handleDismissActionError"
+        @open-artifact="artifactPreview.openArtifact"
       >
         <template #inline-card>
           <ConnectorSetupCard
@@ -440,7 +396,23 @@ function handleGroupDelete(groupId: string): void {
           />
         </template>
       </ChatStage>
+      </template>
     </main>
+
+    <!-- Sandboxed Artifact Split-Screen Preview (Desktop md+) / Full-Screen Sheet (Mobile < md) -->
+    <AppShellArtifactPanel
+      v-if="artifactPreview.isOpen.value && artifactPreview.mode.value === 'split'"
+      mode="split"
+      :preview="artifactPreview"
+    />
+
+    <ArtifactDeleteDialog
+      :artifact="artifactPreview.deleteCandidate.value"
+      :deleting="artifactPreview.deleting.value"
+      :error="artifactPreview.deleteError.value"
+      @cancel="artifactPreview.cancelDelete()"
+      @confirm="artifactPreview.confirmDelete()"
+    />
 
     <!-- Session Context Drawer (Single Bot Profile or Group Context) -->
     <ProfileDrawer
@@ -462,72 +434,47 @@ function handleGroupDelete(groupId: string): void {
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
     />
 
-    <!-- Global Routines Drawer -->
-    <RoutinesDrawer
-      :open="isRoutinesDrawerOpen"
-      :routines="props.state.routines"
-      :bots="props.state.bots"
-      :groups="props.state.groups"
-      :error="props.routineUi?.error ?? null"
-      :busy-ids="props.routineUi?.busyIds"
-      :run-feedback-by-id="props.routineUi?.runFeedbackById"
-      :rotated-webhook="props.state.rotatedRoutineWebhook"
-      @close="isRoutinesDrawerOpen = false"
+    <!-- Global Overlays (Routines, Account Settings, Connectors, Group Modal) -->
+    <AppShellOverlays
+      :state="props.state"
+      :is-settings-drawer-open="isSettingsDrawerOpen"
+      :is-routines-drawer-open="isRoutinesDrawerOpen"
+      :is-connector-modal-open="isConnectorModalOpen"
+      :is-group-modal-open="isGroupModalOpen"
+      :editing-group="editingGroup"
+      :machine-error="props.machineError"
+      :connector-error="props.connectorError"
+      :memory-error="props.memoryError"
+      :deleting-memory-ids="props.deletingMemoryIds"
+      :skill-error="props.skillError"
+      :deleting-skill-ids="props.deletingSkillIds"
+      :routine-ui="props.routineUi"
+      :group-error="props.groupError"
+      :is-saving-group="props.isSavingGroup"
+      :test-connector="props.testConnector"
+      :save-connector-update="props.saveConnectorUpdate"
+      :start-connector-o-auth="props.startConnectorOAuth"
+      :revoke-connector-o-auth="props.revokeConnectorOAuth"
+      @close-settings="isSettingsDrawerOpen = false"
+      @close-routines="isRoutinesDrawerOpen = false"
+      @close-connectors="isConnectorModalOpen = false"
+      @close-group="closeGroupModal"
+      @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
+      @remove-machine="(id) => emit('removeMachine', id)"
+      @create-connector="(p) => emit('createConnector', p)"
+      @update-connector="(p) => emit('updateConnector', p)"
+      @delete-connector="(id) => emit('deleteConnector', id)"
+      @delete-memory="(p) => emit('deleteMemory', p)"
+      @delete-skill="(id) => emit('deleteSkill', id)"
       @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
       @run-routine-now="(id) => emit('runRoutineNow', id)"
       @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
       @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
       @delete-routine="(id) => emit('deleteRoutine', id)"
-      @jump-to-target="handleJumpToRoutineTarget"
-    />
-
-    <!-- Global Account, Desktop Machines & Appearance Drawer -->
-    <AccountSettingsDrawer
-      :open="isSettingsDrawerOpen"
-      :user="props.state.user"
-      :ws-status="props.state.wsStatus"
-      :machines="props.state.machines"
-      :machine-error="props.machineError"
-      :user-memories="props.state.userMemories"
-      :memory-error="props.memoryError"
-      :deleting-memory-ids="props.deletingMemoryIds"
-      :skills="props.state.skills"
-      :bots="props.state.bots"
-      :skill-error="props.skillError"
-      :deleting-skill-ids="props.deletingSkillIds"
-      @close="isSettingsDrawerOpen = false"
-      @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
-      @remove-machine="(id) => emit('removeMachine', id)"
-      @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
-      @delete-skill="(id) => emit('deleteSkill', id)"
+      @jump-to-routine-target="handleJumpToRoutineTarget"
+      @submit-group="handleGroupSubmit"
+      @delete-group="handleGroupDelete"
       @logout="emit('logout')"
-    />
-
-    <!-- External MCP Connectors Modal -->
-    <ConnectorModal
-      :open="isConnectorModalOpen"
-      :connectors="props.state.connectors"
-      :error="props.connectorError"
-      :test-connector="props.testConnector"
-      :save-connector-update="props.saveConnectorUpdate"
-      :startOAuth="props.startConnectorOAuth"
-      :revokeOAuth="props.revokeConnectorOAuth"
-      @close="isConnectorModalOpen = false"
-      @create-connector="(p) => emit('createConnector', p)"
-      @update-connector="(p) => emit('updateConnector', p)"
-      @delete-connector="(id) => emit('deleteConnector', id)"
-    />
-
-    <!-- Create / Edit Group Modal -->
-    <GroupModal
-      :open="isGroupModalOpen"
-      :bots="props.state.bots"
-      :editing-group="editingGroup"
-      :error="props.groupError"
-      :submitting="props.isSavingGroup"
-      @close="closeGroupModal"
-      @submit="handleGroupSubmit"
-      @delete="handleGroupDelete"
     />
   </div>
 </template>

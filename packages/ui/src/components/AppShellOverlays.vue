@@ -1,0 +1,173 @@
+<script setup lang="ts">
+import type { ClientState } from '@bots/client-core';
+import type {
+  ConnectorsOAuthStartParams,
+  ConnectorsOAuthStartResult,
+  ConnectorsTestResult,
+  GroupDto,
+  McpConnectorApprovalMode,
+  McpConnectorTransport,
+  MemoryScope,
+} from '@bots/protocol';
+import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
+import ConnectorModal from './ConnectorModal.vue';
+import GroupModal from './GroupModal.vue';
+import RoutinesDrawer, { type RoutineUiFeedback } from './RoutinesDrawer.vue';
+
+const props = defineProps<{
+  state: ClientState;
+  isSettingsDrawerOpen: boolean;
+  isRoutinesDrawerOpen: boolean;
+  isConnectorModalOpen: boolean;
+  isGroupModalOpen: boolean;
+  editingGroup: GroupDto | null;
+  machineError?: string | null;
+  connectorError?: string | null;
+  memoryError?: string | null;
+  deletingMemoryIds?: Readonly<Record<string, boolean>>;
+  skillError?: string | null;
+  deletingSkillIds?: Readonly<Record<string, boolean>>;
+  routineUi?: RoutineUiFeedback;
+  groupError?: string | null;
+  isSavingGroup?: boolean;
+  testConnector?: (
+    input:
+      | { connectorId: string }
+      | {
+          transport?: McpConnectorTransport;
+          url: string;
+          headers?: Record<string, string>;
+        },
+  ) => Promise<ConnectorsTestResult>;
+  startConnectorOAuth?: (
+    input: ConnectorsOAuthStartParams,
+  ) => Promise<ConnectorsOAuthStartResult>;
+  revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
+  saveConnectorUpdate?: (payload: {
+    connectorId: string;
+    name?: string;
+    transport?: McpConnectorTransport;
+    url?: string;
+    headers?: Record<string, string>;
+    approvalMode?: McpConnectorApprovalMode;
+    enabled?: boolean;
+  }) => Promise<boolean>;
+}>();
+
+const emit = defineEmits<{
+  closeSettings: [];
+  closeRoutines: [];
+  closeConnectors: [];
+  closeGroup: [];
+  toggleMachineRemoteUse: [machineId: string, enabled: boolean];
+  removeMachine: [machineId: string];
+  createConnector: [
+    payload: {
+      name: string;
+      slug?: string;
+      transport?: McpConnectorTransport;
+      url: string;
+      headers?: Record<string, string>;
+      approvalMode: McpConnectorApprovalMode;
+      mountBotId?: string;
+    },
+  ];
+  updateConnector: [
+    payload: {
+      connectorId: string;
+      name?: string;
+      transport?: McpConnectorTransport;
+      url?: string;
+      headers?: Record<string, string>;
+      approvalMode?: McpConnectorApprovalMode;
+      enabled?: boolean;
+      onSuccess?: () => void;
+    },
+  ];
+  deleteConnector: [connectorId: string];
+  deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
+  deleteSkill: [skillId: string];
+  toggleRoutine: [routineId: string, enabled: boolean];
+  runRoutineNow: [routineId: string];
+  rotateRoutineWebhook: [routineId: string];
+  dismissRotatedWebhook: [];
+  deleteRoutine: [routineId: string];
+  jumpToRoutineTarget: [sessionId: string];
+  submitGroup: [
+    payload: {
+      groupId?: string;
+      name: string;
+      description: string;
+      memberBotIds: string[];
+    },
+  ];
+  deleteGroup: [groupId: string];
+  logout: [];
+}>();
+</script>
+
+<template>
+  <RoutinesDrawer
+    :open="props.isRoutinesDrawerOpen"
+    :routines="props.state.routines"
+    :bots="props.state.bots"
+    :groups="props.state.groups"
+    :error="props.routineUi?.error ?? null"
+    :busy-ids="props.routineUi?.busyIds"
+    :run-feedback-by-id="props.routineUi?.runFeedbackById"
+    :rotated-webhook="props.state.rotatedRoutineWebhook"
+    @close="emit('closeRoutines')"
+    @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
+    @run-routine-now="(id) => emit('runRoutineNow', id)"
+    @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
+    @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
+    @delete-routine="(id) => emit('deleteRoutine', id)"
+    @jump-to-target="(sessionId) => emit('jumpToRoutineTarget', sessionId)"
+  />
+
+  <AccountSettingsDrawer
+    :open="props.isSettingsDrawerOpen"
+    :user="props.state.user"
+    :ws-status="props.state.wsStatus"
+    :machines="props.state.machines"
+    :machine-error="props.machineError"
+    :user-memories="props.state.userMemories"
+    :memory-error="props.memoryError"
+    :deleting-memory-ids="props.deletingMemoryIds"
+    :skills="props.state.skills"
+    :bots="props.state.bots"
+    :skill-error="props.skillError"
+    :deleting-skill-ids="props.deletingSkillIds"
+    @close="emit('closeSettings')"
+    @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
+    @remove-machine="(id) => emit('removeMachine', id)"
+    @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
+    @delete-skill="(id) => emit('deleteSkill', id)"
+    @logout="emit('logout')"
+  />
+
+  <ConnectorModal
+    :open="props.isConnectorModalOpen"
+    :connectors="props.state.connectors"
+    :error="props.connectorError"
+    :test-connector="props.testConnector"
+    :save-connector-update="props.saveConnectorUpdate"
+    :startOAuth="props.startConnectorOAuth"
+    :revokeOAuth="props.revokeConnectorOAuth"
+    @close="emit('closeConnectors')"
+    @create-connector="(p) => emit('createConnector', p)"
+    @update-connector="(p) => emit('updateConnector', p)"
+    @delete-connector="(id) => emit('deleteConnector', id)"
+  />
+
+  <GroupModal
+    :open="props.isGroupModalOpen"
+    :bots="props.state.bots"
+    :editing-group="props.editingGroup"
+    :error="props.groupError"
+    :submitting="props.isSavingGroup"
+    @close="emit('closeGroup')"
+    @submit="(p) => emit('submitGroup', p)"
+    @delete="(id) => emit('deleteGroup', id)"
+  />
+</template>

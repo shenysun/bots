@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  ArtifactDetailDto,
+  ArtifactSummaryDto,
   BotDto,
   GroupDto,
   McpConnectorDto,
@@ -20,6 +22,7 @@ import {
   type FinishChatRunInput,
 } from './chat-runs-store.js';
 import { InMemoryGroupsStore } from './groups-store.js';
+import { InMemoryArtifactStore } from './memory-artifacts.js';
 import { InMemoryAttachmentStore } from './memory-attachments.js';
 import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
@@ -41,6 +44,7 @@ import {
   type CloudSandboxRecord,
   type CloudSandboxStatus,
   type ConsumeAutomaticRunQuotaInput,
+  type CreateArtifactInput,
   type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
@@ -52,13 +56,16 @@ import {
   type CreateUserWithDefaultBotResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
+  type GetArtifactResult,
   type GroupUpdatePatch,
+  type ListArtifactsOptions,
   type McpConnectorRecord,
   type RecordRoutineOutcomeInput,
   type RemoveBotFromGroupsResult,
   type RotateRoutineWebhookTokenInput,
   type RoutineRecord,
   type TranscriptEntryInsert,
+  type UpdateArtifactInput,
   type UpdateMcpConnectorPatch,
   type UpdateRoutinePatch,
   type UpdateSkillPatch,
@@ -90,6 +97,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly connectors = new InMemoryConnectorStore();
   private readonly skills: InMemorySkillStore;
   private readonly attachments = new InMemoryAttachmentStore();
+  private readonly artifacts = new InMemoryArtifactStore();
   private readonly routines = new InMemoryRoutineStore();
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
@@ -451,6 +459,13 @@ export class InMemoryBotsRepository implements BotsRepository {
   listAttachmentsByScope(scopeType: AttachmentScopeType, scopeId: string): Promise<AttachmentRecord[]> { return this.attachments.listAttachmentsByScope(scopeType, scopeId); }
   listExpiredPendingAttachments(olderThan: Date, limit?: number): Promise<AttachmentRecord[]> { return this.attachments.listExpiredPendingAttachments(olderThan, limit); }
   deleteAttachmentsByIds(ids: readonly string[]): Promise<number> { return this.attachments.deleteAttachmentsByIds(ids); }
+
+  createArtifact(input: CreateArtifactInput): Promise<ArtifactDetailDto> { return this.artifacts.createArtifact(input); }
+  updateArtifact(input: UpdateArtifactInput): Promise<ArtifactDetailDto | null> { return this.artifacts.updateArtifact(input); }
+  listArtifactsByUserId(userId: string, options?: ListArtifactsOptions): Promise<ArtifactSummaryDto[]> { return this.artifacts.listArtifactsByUserId(userId, options); }
+  getArtifactForUser(userId: string, artifactId: string, version?: number): Promise<GetArtifactResult> { return this.artifacts.getArtifactForUser(userId, artifactId, version); }
+  setArtifactPinned(userId: string, artifactId: string, pinned: boolean): Promise<ArtifactSummaryDto | null> { return this.artifacts.setArtifactPinned(userId, artifactId, pinned); }
+  deleteArtifactForUser(userId: string, artifactId: string): Promise<boolean> { return this.artifacts.deleteArtifactForUser(userId, artifactId); }
 
   listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> { return this.routines.listRoutinesByUserId(userId); }
   findRoutineById(routineId: string): Promise<RoutineRecord | null> { return this.routines.findRoutineById(routineId); }

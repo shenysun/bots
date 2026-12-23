@@ -50,6 +50,12 @@ import {
   handleConnectorsUpdate,
 } from './connector-handlers.js';
 import {
+  handleArtifactsDelete,
+  handleArtifactsGet,
+  handleArtifactsList,
+  handleArtifactsPin,
+} from './artifact-handlers.js';
+import {
   handleMemoriesDelete,
   handleMemoriesList,
 } from './memory-handlers.js';
@@ -402,6 +408,10 @@ const handlers: Record<string, RequestHandler> = {
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
   'memories.list': (_req, ctx) => handleMemoriesList(ctx),
   'memories.delete': (_req, ctx) => handleMemoriesDelete(ctx),
+  'artifacts.list': (_req, ctx) => handleArtifactsList(ctx),
+  'artifacts.get': (_req, ctx) => handleArtifactsGet(ctx),
+  'artifacts.pin': (_req, ctx) => handleArtifactsPin(ctx),
+  'artifacts.delete': (_req, ctx) => handleArtifactsDelete(ctx),
   'skills.list': (_req, ctx) => handleSkillsList(ctx),
   'skills.delete': (_req, ctx) => handleSkillsDelete(ctx),
   'routines.list': (_req, ctx) => handleRoutinesList(ctx),

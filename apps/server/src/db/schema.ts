@@ -290,6 +290,52 @@ export const botsAttachments = botsTable(
   ],
 );
 
+export const botsArtifacts = botsTable(
+  'artifacts',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    title: varchar('title', { length: 200 }).notNull(),
+    kind: varchar('kind', { length: 16 }).notNull(),
+    currentVersion: int('current_version').notNull().default(1),
+    pinned: boolean('pinned').notNull().default(false),
+    summary: text('summary'),
+    sourceSessionId: varchar('source_session_id', { length: 36 }),
+    creatorBotId: varchar('creator_bot_id', { length: 36 }).notNull(),
+    lastAuthorBotId: varchar('last_author_bot_id', { length: 36 }).notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_artifacts_user_updated').on(table.userId, table.updatedAt),
+    index('idx_bots_artifacts_user_pinned').on(
+      table.userId,
+      table.pinned,
+      table.updatedAt,
+    ),
+  ],
+);
+
+export const botsArtifactRevisions = botsTable(
+  'artifact_revisions',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    artifactId: varchar('artifact_id', { length: 36 }).notNull(),
+    version: int('version').notNull(),
+    content: longtext('content').notNull(),
+    summary: text('summary'),
+    authorBotId: varchar('author_bot_id', { length: 36 }).notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_artifact_revisions_artifact_version').on(
+      table.artifactId,
+      table.version,
+    ),
+    index('idx_bots_artifact_revisions_artifact_id').on(table.artifactId),
+  ],
+);
+
 export const botsRoutines = botsTable(
   'routines',
   {

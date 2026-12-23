@@ -11,7 +11,7 @@ export default defineConfig({
       fileName: 'index',
     },
     rollupOptions: {
-      external: ['vue', '@bots/client-core', '@bots/protocol'],
+      external: ['vue', '@bots/client-core', '@bots/protocol', 'mermaid'],
     },
   },
   test: {

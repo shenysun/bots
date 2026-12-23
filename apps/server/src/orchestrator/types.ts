@@ -11,6 +11,7 @@ import type {
   ExecutionApprovalOutcome,
   SubagentTaskProjection,
 } from '@bots/protocol';
+import type { ArtifactToolDispatcher } from '../mcp/artifact-mcp.js';
 import type { ComputerToolDispatcher } from '../mcp/computer-mcp.js';
 import type { SelfConfigToolDispatcher } from '../mcp/self-config-mcp.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
@@ -89,6 +90,8 @@ export interface InferenceRunRequest {
   selfConfigTools: SelfConfigToolDispatcher;
   computerMcpServer: McpSdkServerConfigWithInstance;
   computerTools: ComputerToolDispatcher;
+  artifactMcpServer?: McpSdkServerConfigWithInstance;
+  artifactTools?: ArtifactToolDispatcher;
   externalMcpServers?: Record<string, McpHttpServerConfig | McpSSEServerConfig>;
   mountedSkillSlugs?: readonly string[];
   canUseTool?: CanUseTool;

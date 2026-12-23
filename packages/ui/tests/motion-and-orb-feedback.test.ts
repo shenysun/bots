@@ -73,6 +73,9 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     rotatedRoutineWebhook: null,
     userMemories: [],
     botMemoriesByBotId: {},
+    artifacts: [],
+    artifactRevisionsByKey: {},
+    lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,
     cloudSandboxStatus: {

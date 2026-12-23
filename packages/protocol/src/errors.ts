@@ -18,6 +18,10 @@ export const ErrorCodeSchema = z.enum([
   'INTERNAL_ERROR',
   'NOT_CONNECTED',
   'REQUEST_TIMEOUT',
+  'ARTIFACT_NOT_FOUND',
+  'ARTIFACT_VERSION_NOT_FOUND',
+  'ARTIFACT_CONTENT_TOO_LARGE',
+  'ARTIFACT_INVALID_KIND',
 ]);
 
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

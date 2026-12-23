@@ -1,5 +1,8 @@
 import {
   resolveExecutionTargetStatus,
+  type ArtifactDetailDto,
+  type ArtifactSummaryDto,
+  type ArtifactsUpdatedPayload,
   type BotDto,
   type ConnectorsOAuthCompletedPayload,
   type ConnectorsSetupRequestedPayload,
@@ -39,6 +42,9 @@ export interface ClientState extends RunSyncState {
   rotatedRoutineWebhook: RotatedRoutineWebhookSecret | null;
   userMemories: MemoryDto[];
   botMemoriesByBotId: Record<string, MemoryDto[]>;
+  artifacts: ArtifactSummaryDto[];
+  artifactRevisionsByKey: Record<string, ArtifactDetailDto>;
+  lastArtifactUpdatedEvent: ArtifactsUpdatedPayload | null;
   pendingConnectorSetup: ConnectorsSetupRequestedPayload | null;
   lastConnectorOAuthResult: ConnectorsOAuthCompletedPayload | null;
 }
@@ -82,6 +88,9 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   rotatedRoutineWebhook: null,
   userMemories: [],
   botMemoriesByBotId: {},
+  artifacts: [],
+  artifactRevisionsByKey: {},
+  lastArtifactUpdatedEvent: null,
   pendingConnectorSetup: null,
   lastConnectorOAuthResult: null,
 };
@@ -381,6 +390,9 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     rotatedRoutineWebhook: null,
     userMemories: [],
     botMemoriesByBotId: {},
+    artifacts: [],
+    artifactRevisionsByKey: {},
+    lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
   };
 }

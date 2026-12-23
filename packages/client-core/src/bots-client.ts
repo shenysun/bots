@@ -1,4 +1,6 @@
 import type {
+  ArtifactDetailDto,
+  ArtifactSummaryDto,
   AttachmentDto,
   BotDto,
   ChatMessageDto,
@@ -19,6 +21,7 @@ import type {
   WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
+import { deleteArtifactInClient, getArtifactInClient, listArtifactsInClient, pinArtifactInClient } from './bots-client-artifacts.js';
 import {
   fetchAttachmentBlobViaBridge,
   uploadAttachmentViaBridge,
@@ -433,6 +436,11 @@ export class BotsClient {
     return this.ws.call('chat.approval.resolve', input);
   }
 
+  listArtifacts(params?: { pinnedOnly?: boolean }): Promise<ArtifactSummaryDto[]> { return listArtifactsInClient(this.sessionContext(), params); }
+  getArtifact(artifactId: string, version?: number): Promise<ArtifactDetailDto> { return getArtifactInClient(this.sessionContext(), artifactId, version); }
+  pinArtifact(artifactId: string, pinned: boolean): Promise<ArtifactSummaryDto> { return pinArtifactInClient(this.sessionContext(), artifactId, pinned); }
+  deleteArtifact(artifactId: string): Promise<void> { return deleteArtifactInClient(this.sessionContext(), artifactId); }
+
   clearAuthError(): void {
     if (this.state.authError !== null) {
       this.updateState({ authError: null });
@@ -495,6 +503,7 @@ export class BotsClient {
       void this.refreshConnectors().catch(() => []);
       void this.refreshRoutines().catch(() => []);
       void this.refreshMemories({ scope: 'user' }).catch(() => []);
+      void this.listArtifacts().catch(() => []);
       void this.refreshSkills().catch(() => []);
     } finally {
       if (!this.disposed) {
@@ -528,6 +537,7 @@ export class BotsClient {
     void this.refreshConnectors().catch(() => undefined);
     void this.refreshRoutines().catch(() => undefined);
     void this.refreshMemories({ scope: 'user' }).catch(() => undefined);
+    void this.listArtifacts().catch(() => undefined);
     void this.refreshSkills().catch(() => undefined);
   }
 
