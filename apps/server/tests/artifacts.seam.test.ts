@@ -99,17 +99,150 @@ describe('Artifact MCP tools & WS control handlers', () => {
     };
   }
 
-  it('exposes exactly the 5 non-destructive MCP tools and never exposes artifact_delete', () => {
+  it('exposes the 7 non-destructive MCP tools and never exposes delete, share, or revoke', () => {
     expect([...ARTIFACT_TOOL_NAMES]).toEqual([
       'artifact_create',
       'artifact_update',
       'artifact_get',
       'artifact_list',
       'artifact_pin',
+      'artifact_state_get',
+      'artifact_state_patch',
     ]);
-    expect(ARTIFACT_ALLOWED_MCP_TOOLS.some((t) => t.includes('delete'))).toBe(
-      false,
+    for (const forbidden of ['delete', 'share', 'revoke']) {
+      expect(ARTIFACT_ALLOWED_MCP_TOOLS.some((t) => t.includes(forbidden))).toBe(
+        false,
+      );
+    }
+  });
+
+  it('supports artifact_state_get and artifact_state_patch with OCC conflict and State-before-Broadcast omitting sourceSessionId/runId', async () => {
+    const { repository, user, defaultBot, secondBot, otherUser, registry } =
+      await setup();
+
+    const created = await repository.createArtifact({
+      userId: user.id,
+      title: 'Reading List',
+      kind: 'html',
+      content: '<h1>Reading List</h1>',
+      authorBotId: defaultBot.id,
+    });
+
+    const broadcasts: Array<{
+      userId: string;
+      event: string;
+      payload: Record<string, unknown>;
+      persistedVersionDuringBroadcast: number | null;
+    }> = [];
+    vi.spyOn(registry, 'broadcastToUser').mockImplementation(
+      (userId, event, payload) => {
+        broadcasts.push({
+          userId,
+          event,
+          payload: payload as Record<string, unknown>,
+          persistedVersionDuringBroadcast: null,
+        });
+        return 1;
+      },
     );
+
+    const botDispatcher = createArtifactToolDispatcher({
+      userId: user.id,
+      authorBotId: secondBot.id,
+      sourceSessionId: secondBot.id,
+      runId: 'run-state-1',
+      repository,
+      registry,
+    });
+    const otherUserDispatcher = createArtifactToolDispatcher({
+      userId: otherUser.id,
+      authorBotId: secondBot.id,
+      sourceSessionId: secondBot.id,
+      runId: 'run-other-1',
+      repository,
+      registry,
+    });
+
+    // Empty initial state
+    const initial = await botDispatcher.invoke('artifact_state_get', {
+      artifactId: created.artifact.id,
+    });
+    expect(initial).toEqual({
+      ok: true,
+      data: {
+        state: {
+          artifactId: created.artifact.id,
+          version: 0,
+          state: {},
+          updatedBy: null,
+          updatedAt: null,
+        },
+      },
+    });
+
+    // Cross-user isolation
+    const foreignGet = await otherUserDispatcher.invoke('artifact_state_get', {
+      artifactId: created.artifact.id,
+    });
+    expect(foreignGet.ok).toBe(false);
+    expect(foreignGet.code).toBe('ARTIFACT_NOT_FOUND');
+
+    // Patch state and verify State-before-Broadcast without sourceSessionId/runId
+    const callOrder: string[] = [];
+    const origPatchState = repository.patchArtifactState.bind(repository);
+    vi.spyOn(repository, 'patchArtifactState').mockImplementation(async (input) => {
+      const res = await origPatchState(input);
+      callOrder.push(`persisted:${res.status === 'ok' ? res.state.version : res.status}`);
+      return res;
+    });
+    vi.spyOn(registry, 'broadcastToUser').mockImplementation(
+      (userId, event, payload) => {
+        callOrder.push(`broadcast:${event}`);
+        broadcasts.push({
+          userId,
+          event,
+          payload: payload as Record<string, unknown>,
+          persistedVersionDuringBroadcast: null,
+        });
+        return 1;
+      },
+    );
+
+    const patched = await botDispatcher.invoke('artifact_state_patch', {
+      artifactId: created.artifact.id,
+      patch: { items: ['Dune'], filter: 'all' },
+      expectedVersion: 0,
+    });
+    expect(patched.ok).toBe(true);
+    expect((patched.data as { state: { version: number; state: unknown; updatedBy: string } }).state).toMatchObject({
+      artifactId: created.artifact.id,
+      version: 1,
+      state: { items: ['Dune'], filter: 'all' },
+      updatedBy: secondBot.id,
+    });
+    expect(callOrder).toEqual(['persisted:1', 'broadcast:artifacts.state.updated']);
+
+    expect(broadcasts).toHaveLength(1);
+    const evt = broadcasts[0]!;
+    expect(evt.userId).toBe(user.id);
+    expect(evt.event).toBe('artifacts.state.updated');
+    expect(evt.payload).not.toHaveProperty('sourceSessionId');
+    expect(evt.payload).not.toHaveProperty('runId');
+    expect((evt.payload.state as { version: number }).version).toBe(1);
+
+    // OCC conflict does not broadcast and returns current state
+    const conflict = await botDispatcher.invoke('artifact_state_patch', {
+      artifactId: created.artifact.id,
+      patch: { filter: 'stale' },
+      expectedVersion: 0,
+    });
+    expect(conflict.ok).toBe(false);
+    expect(conflict.code).toBe('ARTIFACT_STATE_CONFLICT');
+    expect(conflict.data).toMatchObject({
+      version: 1,
+      state: { items: ['Dune'], filter: 'all' },
+    });
+    expect(broadcasts).toHaveLength(1);
   });
 
   it('supports cross-Bot create, read, update, list, pin with per-revision authorBotId and metadata-only broadcasts', async () => {
