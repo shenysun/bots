@@ -183,12 +183,31 @@ export interface SandboxFileEntry {
   size?: number;
 }
 
+export interface SandboxStreamingCommandOptions {
+  cwd: string;
+  timeoutMs: number;
+  onStdout?: (chunk: string) => void | Promise<void>;
+  onStderr?: (chunk: string) => void | Promise<void>;
+}
+
+export interface SandboxStreamingCommandHandle {
+  readonly pid: number;
+  sendInput(data: string): Promise<void>;
+  closeInput(): Promise<void>;
+  kill(): Promise<void>;
+  wait(): Promise<{ exitCode: number; error?: string }>;
+}
+
 export interface SandboxInstance {
   readonly sandboxId: string;
   runCommand(
     command: string,
     options: SandboxCommandOptions,
   ): Promise<SandboxCommandResult>;
+  startStreamingCommand?(
+    command: string,
+    options: SandboxStreamingCommandOptions,
+  ): Promise<SandboxStreamingCommandHandle>;
   readFileText(path: string): Promise<string>;
   writeFileText(path: string, content: string): Promise<void>;
   makeDir(path: string): Promise<void>;

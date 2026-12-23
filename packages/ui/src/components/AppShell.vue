@@ -9,6 +9,7 @@ import type {
 } from '@bots/protocol';
 import { useAppShellOverlays } from '../composables/useAppShellOverlays.js';
 import { useArtifactPreview } from '../composables/useArtifactPreview.js';
+import { useBrowserLiveView } from '../composables/useBrowserLiveView.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
 import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
 import {
@@ -23,6 +24,7 @@ import AppShellOverlays from './AppShellOverlays.vue';
 import AppShellSidebar from './AppShellSidebar.vue';
 import AppTopBar from './AppTopBar.vue';
 import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
+import BrowserLiveViewPanel from './BrowserLiveViewPanel.vue';
 import ChatStage, {
   type ChatActionError,
   type SendMessagePayload,
@@ -293,6 +295,12 @@ function handleGroupDelete(groupId: string): void {
     onSuccess: forceCloseGroupModal,
   });
 }
+
+const liveView = useBrowserLiveView({
+  getSelectedSessionId: () => props.state.selectedSessionId,
+  openBrowserLive: props.openBrowserLive,
+  resolveBrowserLiveWsUrl: props.resolveBrowserLiveWsUrl,
+});
 </script>
 
 <template>
@@ -386,6 +394,7 @@ function handleGroupDelete(groupId: string): void {
         @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
         @select-session="handleSelectSession"
         @resolve-approval="handleResolveApproval"
+        @open-live-view="liveView.open"
         @retry-action-error="handleRetryActionError"
         @dismiss-action-error="handleDismissActionError"
         @open-artifact="artifactPreview.openArtifact"
@@ -412,6 +421,20 @@ function handleGroupDelete(groupId: string): void {
       v-if="artifactPreview.isOpen.value && artifactPreview.mode.value === 'split'"
       mode="split"
       :preview="artifactPreview"
+    />
+
+    <BrowserLiveViewPanel
+      v-if="liveView.isOpen.value"
+      :status="liveView.status.value"
+      :mode="liveView.mode.value"
+      :frame-url="liveView.frameUrl.value"
+      :frame-meta="liveView.frameMeta.value"
+      :page-url="liveView.pageUrl.value"
+      :page-title="liveView.pageTitle.value"
+      :reason="liveView.reason.value"
+      @close="liveView.close"
+      @set-mode="liveView.setMode"
+      @input="liveView.sendInput"
     />
 
     <ArtifactDeleteDialog
