@@ -58,6 +58,14 @@ _Avoid_: 定时任务, Cron, Job, Workflow
 唤醒 `Routine` 执行的触发条件，包含按时间触发的定时触发（一次性或周期）与按外部事件唤醒的 Webhook 触发。
 _Avoid_: 定时器, 调度规则, 回调地址
 
+**Attention Inbox（待处理收件箱）**:
+跨所有 `Thread` 与 `Group` 聚合当前待用户处理的活跃 `Execution Approval`（以及既有待完成连接器配置提示）的实时视图，支持一键审批与跳转目标对话。
+_Avoid_: 通知中心, 消息箱, 审批后台
+
+**Activity Feed（动态流）**:
+按时间倒序展示近期后台 `Routine` 执行结果、耗时、触发来源与截断错误摘要的有界历史视图，支持跳转目标对话与快捷重试。
+_Avoid_: 审计日志, 执行流水表, 监控大盘
+
 ### 远端执行
 
 **Execution Target（执行目标）**:
