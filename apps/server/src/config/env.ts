@@ -5,6 +5,11 @@ const BooleanFlagSchema = z
   .default('false')
   .transform((val) => val === 'true');
 
+const DefaultTrueBooleanFlagSchema = z
+  .enum(['true', 'false'])
+  .default('true')
+  .transform((val) => val === 'true');
+
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().min(1).default('0.0.0.0'),
@@ -24,6 +29,7 @@ const BaseEnvSchema = z.object({
     .min(16, 'CONNECTOR_ENCRYPTION_KEY must be at least 16 characters long')
     .optional(),
   ENABLE_DEV_LOGIN: BooleanFlagSchema,
+  CHANNELS_ENABLED: DefaultTrueBooleanFlagSchema,
   CORS_ORIGIN: z.string().trim().min(1).optional(),
   PUBLIC_BASE_URL: z.string().trim().min(1).optional(),
   WS_TICKET_TTL_MS: z.coerce.number().int().positive().default(60_000),

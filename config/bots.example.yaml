@@ -72,3 +72,7 @@ memory:
 #     accessKeyId: ""
 #     secretAccessKey: ""
 #     forcePathStyle: false # MinIO 通常设为 true
+
+# 外部 IM 渠道配置（可选；单活轮询实例默认启用，多副本部署可在从节点设为 false）
+# channels:
+#   enabled: true
