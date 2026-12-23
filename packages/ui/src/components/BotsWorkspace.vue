@@ -508,6 +508,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :action-error-by-session-id="actionErrorBySessionId"
     :upload-attachment="handleUploadAttachment"
     :fetch-attachment-blob="handleFetchAttachmentBlob"
+    :transcribe-audio="(audio, options) => props.client.transcribeAudio(audio, options)"
     :get-artifact="(id, version) => props.client.getArtifact(id, version)"
     :pin-artifact="(id, pinned) => props.client.pinArtifact(id, pinned)"
     :delete-artifact="(id) => props.client.deleteArtifact(id)"

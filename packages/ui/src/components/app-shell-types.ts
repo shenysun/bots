@@ -2,6 +2,7 @@ import type {
   ClientState,
   FetchAttachmentBlobResult,
   InstallListingResult,
+  TranscribeAudioOptions,
   UploadAttachmentOptions,
 } from '@bots/client-core';
 import type {
@@ -16,6 +17,7 @@ import type {
   ConnectorsTestResult,
   McpConnectorApprovalMode,
   McpConnectorTransport,
+  VoiceTranscribeResult,
 } from '@bots/protocol';
 import type { ChatActionError } from './ChatStage.vue';
 import type { InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
@@ -66,6 +68,10 @@ export interface AppShellProps {
     urlOrId: string,
     options?: { signal?: AbortSignal },
   ) => Promise<FetchAttachmentBlobResult>;
+  transcribeAudio?: (
+    audio: Blob,
+    options?: TranscribeAudioOptions,
+  ) => Promise<VoiceTranscribeResult>;
   getArtifact?: (
     artifactId: string,
     version?: number,

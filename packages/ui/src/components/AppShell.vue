@@ -377,6 +377,8 @@ function handleGroupDelete(groupId: string): void {
         :approval-errors="props.approvalErrors"
         :upload-attachment="props.uploadAttachment"
         :fetch-attachment-blob="props.fetchAttachmentBlob"
+        :voice-stt-enabled="props.state.voiceSttEnabled"
+        :transcribe-audio="props.transcribeAudio"
         :active-artifact-id="artifactPreview.isOpen.value ? artifactPreview.activeArtifactId.value : null"
         :active-artifact-version="artifactPreview.isOpen.value ? artifactPreview.activeVersion.value : null"
         @send-message="handleSendMessage"

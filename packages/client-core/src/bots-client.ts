@@ -21,6 +21,7 @@ import type {
   RoutineDto,
   SkillDto,
   UserDto,
+  VoiceTranscribeResult,
   WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
@@ -82,6 +83,10 @@ import {
   refreshSkillsInClient,
 } from './bots-client-skills.js';
 import {
+  transcribeAudioViaBridge,
+  type TranscribeAudioOptions,
+} from './bots-client-voice.js';
+import {
   INITIAL_CLIENT_STATE,
   applyClientStatePatch,
   createUnauthenticatedStatePatch,
@@ -113,6 +118,7 @@ export type {
   ClientState,
   FetchAttachmentBlobResult,
   RotatedRoutineWebhookSecret,
+  TranscribeAudioOptions,
   UploadAttachmentOptions,
   UploadAttachmentProgress,
 };
@@ -295,6 +301,9 @@ export class BotsClient {
   fetchAttachmentBlob(urlOrId: string, options?: { signal?: AbortSignal }): Promise<FetchAttachmentBlobResult> {
     return fetchAttachmentBlobViaBridge(this.baseUrl, this.bridge, urlOrId, options);
   }
+  transcribeAudio(audio: Blob, options?: TranscribeAudioOptions): Promise<VoiceTranscribeResult> {
+    return transcribeAudioViaBridge(this.baseUrl, this.bridge, audio, options);
+  }
 
   async selectSession(sessionId: string): Promise<void> {
     if (this.state.selectedSessionId === sessionId) {
@@ -475,10 +484,11 @@ export class BotsClient {
   private applyWsStatus(wsStatus: WsConnectionStatus): void {
     if (wsStatus !== 'connected') {
       this.machinesLoaded = false;
+      this.updateState({ wsStatus, voiceSttEnabled: false });
+      return;
     }
     this.updateState({ wsStatus });
     if (
-      wsStatus !== 'connected' ||
       this.state.authStatus !== 'authenticated' ||
       this.state.isLoadingWorkspace
     ) {
