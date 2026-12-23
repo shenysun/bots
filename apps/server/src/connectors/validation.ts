@@ -36,7 +36,7 @@ function isPrivateOrLoopbackIpv4(ip: string): boolean {
   return false;
 }
 
-function isPrivateOrLoopbackHost(hostname: string): boolean {
+export function isPrivateOrLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
     lower === 'localhost' ||

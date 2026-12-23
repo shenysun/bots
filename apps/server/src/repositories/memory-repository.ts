@@ -3,6 +3,9 @@ import type {
   ArtifactDetailDto,
   ArtifactSummaryDto,
   BotDto,
+  BotListingDetailDto,
+  BotListingSnapshot,
+  BotListingSummaryDto,
   GroupDto,
   McpConnectorDto,
   RoutineTargetType,
@@ -26,6 +29,7 @@ import { InMemoryArtifactStore } from './memory-artifacts.js';
 import { InMemoryAttachmentStore } from './memory-attachments.js';
 import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
+import { InMemoryListingStore } from './memory-listings.js';
 import { InMemoryRoutineStore } from './memory-routines.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
 import { InMemorySkillStore } from './memory-skills.js';
@@ -58,6 +62,7 @@ import {
   type DesktopHostRecord,
   type GetArtifactResult,
   type GroupUpdatePatch,
+  type InstallListingResult,
   type ListArtifactsOptions,
   type McpConnectorRecord,
   type RecordRoutineOutcomeInput,
@@ -99,6 +104,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly attachments = new InMemoryAttachmentStore();
   private readonly artifacts = new InMemoryArtifactStore();
   private readonly routines = new InMemoryRoutineStore();
+  private readonly listings: InMemoryListingStore;
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
@@ -117,6 +123,27 @@ export class InMemoryBotsRepository implements BotsRepository {
         return true;
       }
       return this.groups.hasActiveGroup(sessionId, userId);
+    });
+    this.listings = new InMemoryListingStore({
+      getAuthorDisplayName: (userId) => this.usersById.get(userId)?.displayName ?? null,
+      findBotForUser: (botId, userId) => {
+        const bot = this.botsById.get(botId);
+        return bot && bot.userId === userId && bot.deletedAt === null
+          ? this.hydrateBotDto(bot)
+          : null;
+      },
+      listSkillsByIds: (userId, ids) => this.skills.listByIds(userId, ids),
+      listAllSkillsByUserId: (userId) => this.skills.listByUserId(userId),
+      listConnectorsByIds: (userId, ids) =>
+        this.connectors.listRecordsByIds(userId, ids),
+      createDerivedBotSync: (input) => this.createDerivedBotSync(input),
+      createSkillSync: (input) => this.skills.create(input),
+      hydrateBotDto: (botId, userId) => {
+        const bot = this.botsById.get(botId);
+        return bot && bot.userId === userId && bot.deletedAt === null
+          ? this.hydrateBotDto(bot)
+          : null;
+      },
     });
   }
 
@@ -282,9 +309,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     return this.hydrateBotRecord(updated);
   }
 
-  async createDerivedBot(
-    input: CreateDerivedBotInput,
-  ): Promise<CreateDerivedBotResult> {
+  private createDerivedBotSync(input: CreateDerivedBotInput): BotDto {
     const nowIso = new Date().toISOString();
     const botId = randomUUID();
 
@@ -312,7 +337,13 @@ export class InMemoryBotsRepository implements BotsRepository {
     };
 
     this.botsById.set(botId, storedBot);
-    return { bot: this.hydrateBotDto(storedBot) };
+    return this.hydrateBotDto(storedBot);
+  }
+
+  async createDerivedBot(
+    input: CreateDerivedBotInput,
+  ): Promise<CreateDerivedBotResult> {
+    return { bot: this.createDerivedBotSync(input) };
   }
 
   async updateBot(
@@ -480,4 +511,11 @@ export class InMemoryBotsRepository implements BotsRepository {
   claimScheduledRoutine(input: ClaimScheduledRoutineInput): Promise<RoutineRecord | null> { return this.routines.claimScheduledRoutine(input); }
   recordRoutineRunOutcome(routineId: string, input: RecordRoutineOutcomeInput): Promise<RoutineRecord | null> { return this.routines.recordRoutineRunOutcome(routineId, input); }
   tryConsumeAutomaticRunQuota(input: ConsumeAutomaticRunQuotaInput): Promise<boolean> { return this.routines.tryConsumeAutomaticRunQuota(input); }
+
+  async listListings(): Promise<BotListingSummaryDto[]> { return this.listings.listListings(); }
+  async getListingById(listingId: string): Promise<BotListingDetailDto | null> { return this.listings.getListingById(listingId); }
+  async previewListing(botId: string, authorUserId: string): Promise<BotListingSnapshot> { return this.listings.previewListing(botId, authorUserId); }
+  async publishListing(botId: string, authorUserId: string): Promise<BotListingDetailDto> { return this.listings.publishListing(botId, authorUserId); }
+  async unpublishListing(listingId: string, userId: string): Promise<void> { this.listings.unpublishListing(listingId, userId); }
+  async installListing(listingId: string, installerUserId: string): Promise<InstallListingResult> { return this.listings.installListing(listingId, installerUserId); }
 }
