@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { DesktopHostDto, MemoryDto, UserDto } from '@bots/protocol';
+import type { BotDto, DesktopHostDto, MemoryDto, SkillDto, UserDto } from '@bots/protocol';
 import type { WsConnectionStatus } from '@bots/client-core';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import MemoryListSection from './MemoryListSection.vue';
+import SkillListSection from './SkillListSection.vue';
+import SkillPreviewModal from './SkillPreviewModal.vue';
 import {
   useTheme,
   type GlassVariant,
   type ThemeMode,
 } from '../composables/useTheme.js';
 import { formatWsStatusLabel } from '../utils/botVisualState.js';
+import { resolveMountedBots } from '../utils/resolveMountedBots.js';
 
 const props = withDefaults(
   defineProps<{
@@ -21,6 +24,10 @@ const props = withDefaults(
     userMemories?: readonly MemoryDto[];
     memoryError?: string | null;
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
+    skills?: readonly SkillDto[];
+    bots?: readonly BotDto[];
+    skillError?: string | null;
+    deletingSkillIds?: Readonly<Record<string, boolean>>;
   }>(),
   {
     machines: () => [],
@@ -28,6 +35,10 @@ const props = withDefaults(
     userMemories: () => [],
     memoryError: null,
     deletingMemoryIds: () => ({}),
+    skills: () => [],
+    bots: () => [],
+    skillError: null,
+    deletingSkillIds: () => ({}),
   },
 );
 
@@ -36,6 +47,7 @@ const emit = defineEmits<{
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
   deleteUserMemory: [memoryId: string];
+  deleteSkill: [skillId: string];
   logout: [];
 }>();
 
@@ -43,12 +55,25 @@ const { mode, variant, setMode, setVariant } = useTheme();
 const drawerRef = ref<HTMLElement | null>(null);
 const isDrawerOpen = computed(() => props.open);
 const confirmingRemoveMachineId = ref<string | null>(null);
+const previewSkillId = ref<string | null>(null);
+
+const activePreviewSkill = computed(
+  () => props.skills.find((s) => s.id === previewSkillId.value) ?? null,
+);
+
+const previewMountedBots = computed(() => {
+  const skill = activePreviewSkill.value;
+  return skill ? resolveMountedBots(skill, props.bots) : [];
+});
+
+const isPreviewOpen = computed(() => activePreviewSkill.value !== null);
 
 watch(
   () => props.open,
   (open) => {
     if (!open) {
       confirmingRemoveMachineId.value = null;
+      previewSkillId.value = null;
     }
   },
 );
@@ -71,6 +96,7 @@ useDialogFocusTrap({
   containerRef: drawerRef,
   isOpen: isDrawerOpen,
   onClose: () => emit('close'),
+  paused: isPreviewOpen,
 });
 
 const THEME_MODES: readonly { readonly id: ThemeMode; readonly label: string }[] = [
@@ -307,6 +333,18 @@ const wsStatusDotClass = computed(() => {
         />
       </div>
 
+      <!-- Reusable Skills (Account-wide read-only + confirmed delete) -->
+      <div class="pt-2 border-t border-hairline">
+        <SkillListSection
+          :skills="props.skills"
+          :bots="props.bots"
+          :deleting-ids="props.deletingSkillIds"
+          :error="props.skillError"
+          @preview-skill="(skill) => (previewSkillId = skill.id)"
+          @delete-skill="(id) => emit('deleteSkill', id)"
+        />
+      </div>
+
       <!-- Appearance & Liquid Glass Variant -->
       <section class="space-y-2.5 pt-2 border-t border-hairline" data-testid="settings-drawer-appearance">
         <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
@@ -352,4 +390,10 @@ const wsStatusDotClass = computed(() => {
     </div>
     </aside>
   </Transition>
+
+  <SkillPreviewModal
+    :skill="activePreviewSkill"
+    :mounted-bots="previewMountedBots"
+    @close="previewSkillId = null"
+  />
 </template>

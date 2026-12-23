@@ -12,10 +12,12 @@ import type {
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
 import ConnectorModal from './ConnectorModal.vue';
 import GroupModal from './GroupModal.vue';
+import RoutinesDrawer, { type RoutineUiFeedback } from './RoutinesDrawer.vue';
 
 const props = defineProps<{
   state: ClientState;
   isSettingsDrawerOpen: boolean;
+  isRoutinesDrawerOpen: boolean;
   isConnectorModalOpen: boolean;
   isGroupModalOpen: boolean;
   editingGroup: GroupDto | null;
@@ -23,6 +25,9 @@ const props = defineProps<{
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
+  skillError?: string | null;
+  deletingSkillIds?: Readonly<Record<string, boolean>>;
+  routineUi?: RoutineUiFeedback;
   groupError?: string | null;
   isSavingGroup?: boolean;
   testConnector?: (
@@ -51,6 +56,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   closeSettings: [];
+  closeRoutines: [];
   closeConnectors: [];
   closeGroup: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
@@ -80,6 +86,13 @@ const emit = defineEmits<{
   ];
   deleteConnector: [connectorId: string];
   deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
+  deleteSkill: [skillId: string];
+  toggleRoutine: [routineId: string, enabled: boolean];
+  runRoutineNow: [routineId: string];
+  rotateRoutineWebhook: [routineId: string];
+  dismissRotatedWebhook: [];
+  deleteRoutine: [routineId: string];
+  jumpToRoutineTarget: [sessionId: string];
   submitGroup: [
     payload: {
       groupId?: string;
@@ -94,6 +107,24 @@ const emit = defineEmits<{
 </script>
 
 <template>
+  <RoutinesDrawer
+    :open="props.isRoutinesDrawerOpen"
+    :routines="props.state.routines"
+    :bots="props.state.bots"
+    :groups="props.state.groups"
+    :error="props.routineUi?.error ?? null"
+    :busy-ids="props.routineUi?.busyIds"
+    :run-feedback-by-id="props.routineUi?.runFeedbackById"
+    :rotated-webhook="props.state.rotatedRoutineWebhook"
+    @close="emit('closeRoutines')"
+    @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
+    @run-routine-now="(id) => emit('runRoutineNow', id)"
+    @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
+    @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
+    @delete-routine="(id) => emit('deleteRoutine', id)"
+    @jump-to-target="(sessionId) => emit('jumpToRoutineTarget', sessionId)"
+  />
+
   <AccountSettingsDrawer
     :open="props.isSettingsDrawerOpen"
     :user="props.state.user"
@@ -103,10 +134,15 @@ const emit = defineEmits<{
     :user-memories="props.state.userMemories"
     :memory-error="props.memoryError"
     :deleting-memory-ids="props.deletingMemoryIds"
+    :skills="props.state.skills"
+    :bots="props.state.bots"
+    :skill-error="props.skillError"
+    :deleting-skill-ids="props.deletingSkillIds"
     @close="emit('closeSettings')"
     @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
     @remove-machine="(id) => emit('removeMachine', id)"
     @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
+    @delete-skill="(id) => emit('deleteSkill', id)"
     @logout="emit('logout')"
   />
 

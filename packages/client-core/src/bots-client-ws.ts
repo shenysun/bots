@@ -4,6 +4,11 @@ import {
   reduceArtifactUpdated,
 } from './bots-client-artifacts.js';
 import { reduceMemoriesUpdated } from './bots-client-memories.js';
+import { reduceSkillsUpdated } from './bots-client-skills.js';
+import {
+  reduceRoutineNoticePosted,
+  reduceRoutinesUpdated,
+} from './bots-client-routines.js';
 import {
   reduceBotCreated,
   reduceBotsMerged,
@@ -100,6 +105,15 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('artifacts.deleted', (payload) => {
       updateState(reduceArtifactDeleted(getState(), payload.artifactId));
+    }),
+    ws.onEvent('skills.updated', (payload) => {
+      updateState(reduceSkillsUpdated(payload.skills));
+    }),
+    ws.onEvent('routines.updated', (payload) => {
+      updateState(reduceRoutinesUpdated(getState(), payload.routines));
+    }),
+    ws.onEvent('routines.notice.posted', (payload) => {
+      updateState(reduceRoutineNoticePosted(getState(), payload));
     }),
     ws.onEvent('bots.created', (payload) => {
       updateState(reduceBotCreated(getState(), payload));

@@ -6,12 +6,17 @@ import type {
   GroupDto,
   McpConnectorDto,
   MemoryDto,
+  RoutineDto,
+  SkillDto,
   TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
+import ProfileRoutinesSummary from './ProfileRoutinesSummary.vue';
+import ProfileSkillsSection from './ProfileSkillsSection.vue';
+import SkillPreviewModal from './SkillPreviewModal.vue';
 
 const COLLAPSE_CHAR_LIMIT = 220;
 const COLLAPSE_LINE_LIMIT = 4;
@@ -22,6 +27,8 @@ const props = withDefaults(
     group?: GroupDto | null;
     groupMembers?: readonly BotDto[];
     connectors?: readonly McpConnectorDto[];
+    skills?: readonly SkillDto[];
+    routines?: readonly RoutineDto[];
     botMemories?: readonly MemoryDto[];
     memoryError?: string | null;
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
@@ -32,6 +39,8 @@ const props = withDefaults(
     group: null,
     groupMembers: () => [],
     connectors: () => [],
+    skills: () => [],
+    routines: () => [],
     botMemories: () => [],
     memoryError: null,
     deletingMemoryIds: () => ({}),
@@ -43,21 +52,35 @@ const emit = defineEmits<{
   editGroup: [group: GroupDto];
   selectSession: [sessionId: string];
   deleteBotMemory: [memoryId: string];
+  openRoutines: [];
 }>();
 
 const drawerRef = ref<HTMLElement | null>(null);
 const isPromptExpanded = ref(false);
 const isMemoryExpanded = ref(false);
+const previewSkillId = ref<string | null>(null);
 
 const isGroupMode = computed(() => Boolean(props.group));
 const isDrawerOpen = computed(
   () => props.open && Boolean(props.group || props.bot),
 );
 
+const mountedSkills = computed(() => {
+  const ids = new Set(props.bot?.skillIds ?? []);
+  return props.skills.filter((s) => ids.has(s.id));
+});
+
+const activePreviewSkill = computed(
+  () => mountedSkills.value.find((s) => s.id === previewSkillId.value) ?? null,
+);
+
+const isPreviewOpen = computed(() => activePreviewSkill.value !== null);
+
 useDialogFocusTrap({
   containerRef: drawerRef,
   isOpen: isDrawerOpen,
   onClose: () => emit('close'),
+  paused: isPreviewOpen,
 });
 
 watch(
@@ -65,6 +88,7 @@ watch(
   () => {
     isPromptExpanded.value = false;
     isMemoryExpanded.value = false;
+    previewSkillId.value = null;
   },
 );
 
@@ -96,6 +120,22 @@ function formatTargetPreference(pref: TargetPreference): string {
 const mountedConnectors = computed(() => {
   const ids = new Set(props.bot?.connectorIds ?? []);
   return props.connectors.filter((c) => ids.has(c.id));
+});
+
+const scopedRoutines = computed(() => {
+  if (props.group) {
+    const groupId = props.group.id;
+    return props.routines.filter(
+      (r) => r.target.type === 'group' && r.target.id === groupId,
+    );
+  }
+  if (props.bot) {
+    const botId = props.bot.id;
+    return props.routines.filter(
+      (r) => r.target.type === 'bot' && r.target.id === botId,
+    );
+  }
+  return [];
 });
 
 const targetStatusDotClass = computed(() => {
@@ -263,6 +303,12 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
+      <!-- Scoped Group Routines Summary (Read-only) -->
+      <ProfileRoutinesSummary
+        :routines="scopedRoutines"
+        @open-routines="emit('openRoutines')"
+      />
+
       <!-- Edit Group Action -->
       <section class="pt-2 border-t border-hairline">
         <button
@@ -402,6 +448,18 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
+      <!-- Mounted Reusable Skills (Read-only, click to preview Markdown) -->
+      <ProfileSkillsSection
+        :skills="mountedSkills"
+        @preview-skill="(id) => (previewSkillId = id)"
+      />
+
+      <!-- Scoped Bot Routines Summary (Read-only) -->
+      <ProfileRoutinesSummary
+        :routines="scopedRoutines"
+        @open-routines="emit('openRoutines')"
+      />
+
       <!-- Persona / System Prompt (Progressive Disclosure) -->
       <section class="space-y-2">
         <div class="flex items-center justify-between gap-2">
@@ -477,4 +535,9 @@ const targetStatusLabel = computed(() => {
     </div>
     </aside>
   </Transition>
+
+  <SkillPreviewModal
+    :skill="activePreviewSkill"
+    @close="previewSkillId = null"
+  />
 </template>

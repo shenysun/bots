@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto, WsMethodMap } from '@bots/protocol';
+import type {
+  ChatMessageDto,
+  RoutineTriggerMeta,
+  WsMethodMap,
+} from '@bots/protocol';
 import {
   toAttachmentDto,
   type AttachmentRecord,
 } from '../repositories/attachment-types.js';
-import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import {
   AutoContinuationCoordinator,
   dispatchScopeContinuationTurn,
@@ -16,9 +19,8 @@ import {
 import { PendingMessageCoordinator } from './pending-messages.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
-  settleCancelledRun,
-  settleCompletedRun,
-  settleFailedRun,
+  announceStaleChatRun,
+  executeAndSettleThreadRun,
   type RunFailure,
   type RunSettlementHost,
   type TerminalRunStatus,
@@ -35,7 +37,7 @@ import {
   type RunDelivery,
   type RunSubscriptionSource,
 } from './run-subscription.js';
-import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
+import type { RunTurnDeps } from './run-turn.js';
 import {
   InvalidAttachmentError,
   SessionBusyError,
@@ -49,7 +51,10 @@ import type {
   TrackedRun,
 } from './session-orchestrator-types.js';
 import { resolveSessionScope, type SessionScope } from './session-scope.js';
-import { buildBotSystemPrompt } from './system-prompt.js';
+import {
+  buildBotSystemPrompt,
+  resolveEffectiveTimezone,
+} from './system-prompt.js';
 import {
   bindTurnAttachments,
   prepareTurnAttachments,
@@ -61,12 +66,21 @@ export { InvalidAttachmentError, SessionBusyError, SessionNotFoundError };
 export type { SessionOrchestratorOptions };
 
 type ChatSendParams = WsMethodMap['chat.send']['params'];
-type ChatSendInput = ChatSendParams & { readonly userId: string };
+type ChatSendInput = ChatSendParams & {
+  readonly userId: string;
+  readonly routineMeta?: RoutineTriggerMeta;
+};
 type ChatSendResult = WsMethodMap['chat.send']['result'];
 type ChatStopResult = WsMethodMap['chat.stop']['result'];
 type ChatPendingInterruptResult =
   WsMethodMap['chat.pending.interrupt']['result'];
 type ChatSubscribeParams = WsMethodMap['chat.subscribe']['params'];
+
+export interface StartedRoutineTurn {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly done: Promise<void>;
+}
 
 /** Run events kept in memory for subscribers that reconnect mid-stream. */
 const RUN_BUFFER_CAPACITY = 10_000;
@@ -103,6 +117,7 @@ export class SessionOrchestrator {
       memoryProvider: options.memoryProvider,
       attachmentStorage: options.attachmentStorage,
       attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
+      routineRuntime: options.routineRuntime,
       onConnectorSetupPrompted: (info) =>
         this.continuation.recordConnectorSetupPrompt(
           info.userId,
@@ -153,7 +168,8 @@ export class SessionOrchestrator {
       },
       {
         activeRunIds: () => this.activeRunIds(),
-        onStaleRunFailed: (record) => this.announceStaleRun(record),
+        onStaleRunFailed: (record) =>
+          announceStaleChatRun(this.deps.registry, record),
         afterSweep: () =>
           this.runLog.prune(Date.now(), options.bufferRetentionMs),
       },
@@ -222,15 +238,22 @@ export class SessionOrchestrator {
     const { uniqueIds, pendingRecords } = await prepareTurnAttachments(
       this.deps.repository, userId, input.attachmentIds, this.deps.attachmentMaxPerMessage,
     );
-    this.continuation.recordUserMessage(sessionId);
 
-    if (this.activeRuns.has(sessionId)) {
-      return this.pending.enqueue({
-        sessionId, userId, content: input.content, attachmentIds: uniqueIds,
-        attachments: pendingRecords.map(toAttachmentDto),
-        mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
-        clientMessageId: input.clientMessageId,
-      });
+    if (input.routineMeta) {
+      const active = this.activeRuns.get(sessionId);
+      if (active) throw new SessionBusyError(sessionId, active.run.runId);
+      if (this.pending.has(sessionId)) throw new SessionBusyError(sessionId, 'pending');
+    } else {
+      this.continuation.recordUserMessage(sessionId);
+      if (this.activeRuns.has(sessionId)) {
+        return this.pending.enqueue({
+          sessionId, userId, content: input.content, attachmentIds: uniqueIds,
+          attachments: pendingRecords.map(toAttachmentDto),
+          mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
+          clientMessageId: input.clientMessageId,
+          clientTimezone: input.clientTimezone,
+        });
+      }
     }
 
     if (scope.kind === 'group') {
@@ -248,15 +271,31 @@ export class SessionOrchestrator {
       sessionId, messageId: userMessageId, attachmentIds: uniqueIds,
     });
 
+    const clientTimezone = resolveEffectiveTimezone(input.clientTimezone);
     this.launchRun({
       runId: claimed.runId, sessionId, userId,
       botId: scope.bot.id, bot: scope.bot,
-      systemPrompt: buildBotSystemPrompt(scope.bot),
-      prompt: input.content, userMessageId,
+      clientTimezone,
+      systemPrompt: buildBotSystemPrompt(scope.bot, { clientTimezone }),
+      prompt: input.content, userMessageId, routineMeta: input.routineMeta,
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
       sdkSessionId: scope.botRecord.sdkSessionId,
     });
     return claimed;
+  }
+
+  /** Starts a Routine-triggered turn and returns its settlement promise. */
+  async startRoutineTurn(
+    input: ChatSendInput & { readonly routineMeta: RoutineTriggerMeta },
+  ): Promise<StartedRoutineTurn> {
+    const result = await this.startChatTurn(input);
+    if (!result.runId) {
+      throw new SessionBusyError(result.sessionId, 'pending');
+    }
+    const tracked = this.activeRuns.get(result.sessionId);
+    const done =
+      tracked?.run.runId === result.runId ? tracked.done : Promise.resolve();
+    return { runId: result.runId, sessionId: result.sessionId, done };
   }
 
   private async startGroupChatTurn(
@@ -285,6 +324,8 @@ export class SessionOrchestrator {
       runId: claimed.runId, sessionId, userId,
       group: scope.group, members: scope.members,
       prepared, content: input.content, uniqueAttIds,
+      routineMeta: input.routineMeta,
+      clientTimezone: resolveEffectiveTimezone(input.clientTimezone),
       runDeps: this.runDeps, host: this.groupRelayHost(),
       onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
     });
@@ -294,10 +335,7 @@ export class SessionOrchestrator {
   }
 
   private async claimRun(
-    sessionId: string,
-    botId: string,
-    userId: string,
-    clientMessageId?: string,
+    sessionId: string, botId: string, userId: string, clientMessageId?: string,
   ): Promise<ChatSendResult> {
     const runId = randomUUID();
     const claim = await this.deps.repository.claimChatRun({
@@ -314,11 +352,7 @@ export class SessionOrchestrator {
   }
 
   /** Stops the Session's active run and resolves once its outcome is settled. */
-  async stopChatRun(input: {
-    userId: string;
-    sessionId: string;
-    runId?: string;
-  }): Promise<ChatStopResult> {
+  async stopChatRun(input: { userId: string; sessionId: string; runId?: string }): Promise<ChatStopResult> {
     const { sessionId, userId } = input;
     if (!(await this.resolveScope(sessionId, userId))) {
       throw new SessionNotFoundError(sessionId);
@@ -327,13 +361,13 @@ export class SessionOrchestrator {
     if (!tracked || (input.runId !== undefined && input.runId !== tracked.run.runId)) {
       return { sessionId, runId: null, stopped: false };
     }
-    const { run, done } = tracked;
-    run.controller.abort();
-    await done;
+    tracked.run.controller.abort();
+    await tracked.done;
     const latest = this.runLog.get(sessionId)?.latest;
     return {
-      sessionId, runId: run.runId,
-      stopped: latest?.runId === run.runId && latest.status === 'cancelled',
+      sessionId,
+      runId: tracked.run.runId,
+      stopped: latest?.runId === tracked.run.runId && latest.status === 'cancelled',
     };
   }
 
@@ -376,18 +410,14 @@ export class SessionOrchestrator {
     await this.leases.drop(sessionId);
   }
 
-  async releaseLeasesForBot(botId: string): Promise<void> {
-    await this.leases.dropByBotId(botId);
-  }
+  async releaseLeasesForBot(botId: string): Promise<void> { await this.leases.dropByBotId(botId); }
 
   async dispose(): Promise<void> {
     this.continuation.dispose();
     this.pending.dispose();
     this.sweeper.stop();
     const tracked = [...this.activeRuns.values()];
-    for (const { run } of tracked) {
-      run.controller.abort();
-    }
+    for (const { run } of tracked) run.controller.abort();
     await Promise.allSettled(tracked.map(({ done }) => done));
     await this.leases.dropAll();
   }
@@ -453,26 +483,12 @@ export class SessionOrchestrator {
     };
   }
 
-  private async executeRun(run: ActiveRun): Promise<boolean> {
-    const host = this.settlementHost();
-    try {
-      const result = await streamRunTurn(run, this.runDeps, {
-        // Tracked as soon as it opens: from then on the transcript grows.
-        onOpen: (opened) => this.track(opened),
-        onEvent: (streamed, event) => this.publishRunEvent(streamed, event),
-      });
-      if (result.kind === 'completed') {
-        await settleCompletedRun(host, result.run, result.message, result.mutatedBotIds);
-        return result.continuationRequested === true;
-      } else if (result.kind === 'cancelled') {
-        await settleCancelledRun(host, result.run);
-      } else {
-        await settleFailedRun(host, result.run, result.error, result.mutatedBotIds);
-      }
-    } catch (err) {
-      await settleFailedRun(host, run, err, new Set());
-    }
-    return false;
+  private executeRun(run: ActiveRun): Promise<boolean> {
+    return executeAndSettleThreadRun(this.settlementHost(), run, {
+      // Tracked as soon as it opens: from then on the transcript grows.
+      onOpen: (opened) => this.track(opened),
+      onEvent: (streamed, event) => this.publishRunEvent(streamed, event),
+    });
   }
 
   private settlementHost(): RunSettlementHost {
@@ -575,15 +591,5 @@ export class SessionOrchestrator {
   }
   private activeRunIds(): string[] {
     return [...this.activeRuns.values()].map(({ run }) => run.runId);
-  }
-  private announceStaleRun(record: ChatRunRecord): void {
-    this.deps.registry.broadcastToUser(record.userId, 'chat.run.failed', {
-      sessionId: record.sessionId, runId: record.id,
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: record.errorMessage ?? 'The reply was interrupted.',
-        details: { reason: record.errorCode },
-      },
-    });
   }
 }

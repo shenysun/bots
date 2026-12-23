@@ -1,35 +1,27 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type {
-  ClientState,
-  FetchAttachmentBlobResult,
-  UploadAttachmentOptions,
-} from '@bots/client-core';
-import type {
-  ArtifactDetailDto,
-  ArtifactSummaryDto,
-  AttachmentDto,
   BotDto,
-  ConnectorsOAuthStartParams,
-  ConnectorsOAuthStartResult,
-  ConnectorsTestResult,
   ExecutionApprovalDecision,
-  GroupDto,
   McpConnectorApprovalMode,
   McpConnectorTransport,
   MemoryScope,
 } from '@bots/protocol';
+import { useAppShellOverlays } from '../composables/useAppShellOverlays.js';
 import { useArtifactPreview } from '../composables/useArtifactPreview.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
 import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
 import {
+  buildActiveBotIdBySessionId,
+  buildSessionVisualStates,
   resolveRunVisualState,
   type BotVisualState,
 } from '../utils/botVisualState.js';
+import type { AppShellProps } from './app-shell-types.js';
+import AppShellArtifactPanel from './AppShellArtifactPanel.vue';
 import AppShellOverlays from './AppShellOverlays.vue';
 import AppShellSidebar from './AppShellSidebar.vue';
 import AppTopBar from './AppTopBar.vue';
-import AppShellArtifactPanel from './AppShellArtifactPanel.vue';
 import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
 import ChatStage, {
   type ChatActionError,
@@ -40,42 +32,14 @@ import ConnectorSetupCard, {
 } from './ConnectorSetupCard.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
 
-const props = defineProps<{
-  state: ClientState;
-  machineError?: string | null;
-  connectorError?: string | null;
-  memoryError?: string | null;
-  deletingMemoryIds?: Readonly<Record<string, boolean>>;
-  testConnector?: (input: { connectorId: string } | { transport?: McpConnectorTransport; url: string; headers?: Record<string, string> }) => Promise<ConnectorsTestResult>;
-  startConnectorOAuth?: (input: ConnectorsOAuthStartParams) => Promise<ConnectorsOAuthStartResult>;
-  revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
-  saveInlineConnector?: (payload: InlineConnectorSavePayload) => Promise<boolean>;
-  saveConnectorUpdate?: (payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean }) => Promise<boolean>;
-  groupError?: string | null;
-  isSavingGroup?: boolean;
-  pendingApprovalIds?: Readonly<Record<string, boolean>>;
-  approvalErrors?: Readonly<Record<string, string | undefined>>;
-  actionErrorBySessionId?: Readonly<Record<string, ChatActionError | undefined>>;
-  uploadAttachment?: (file: Blob, options?: UploadAttachmentOptions) => Promise<AttachmentDto>;
-  fetchAttachmentBlob?: (urlOrId: string, options?: { signal?: AbortSignal }) => Promise<FetchAttachmentBlobResult>;
-  getArtifact?: (artifactId: string, version?: number) => Promise<ArtifactDetailDto>;
-  pinArtifact?: (artifactId: string, pinned: boolean) => Promise<ArtifactSummaryDto>;
-  deleteArtifact?: (artifactId: string) => Promise<void>;
-}>();
+const props = defineProps<AppShellProps>();
 
 const emit = defineEmits<{
   selectSession: [sessionId: string];
   sendMessage: [sessionId: string, payload: SendMessagePayload];
   stopRun: [sessionId: string];
   interruptAndSend: [sessionId: string];
-  resolveApproval: [
-    payload: {
-      sessionId: string;
-      runId: string;
-      approvalId: string;
-      decision: ExecutionApprovalDecision;
-    },
-  ];
+  resolveApproval: [payload: { sessionId: string; runId: string; approvalId: string; decision: ExecutionApprovalDecision }];
   retryActionError: [sessionId: string];
   dismissActionError: [sessionId: string];
   createGroup: [payload: { name: string; description: string; memberBotIds: string[]; onSuccess?: () => void }];
@@ -88,24 +52,106 @@ const emit = defineEmits<{
   updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
   deleteConnector: [connectorId: string];
   clearPendingConnectorSetup: [];
+  refreshRoutines: [];
+  toggleRoutine: [routineId: string, enabled: boolean];
+  runRoutineNow: [routineId: string];
+  rotateRoutineWebhook: [routineId: string];
+  dismissRotatedWebhook: [];
+  deleteRoutine: [routineId: string];
   refreshMemories: [payload: { scope: MemoryScope; botId?: string }];
   deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
+  refreshSkills: [];
+  deleteSkill: [skillId: string];
   logout: [];
 }>();
 
 const shellRootRef = ref<HTMLElement | null>(null);
-const isMobileDrawerOpen = ref(false);
 const isDesktopSidebarCollapsed = ref(false);
-const isProfileDrawerOpen = ref(false);
-const isSettingsDrawerOpen = ref(false);
-const isConnectorModalOpen = ref(false);
-const isGroupModalOpen = ref(false);
-const editingGroup = ref<GroupDto | null>(null);
 const userSendCount = ref(0);
 
 const enabledConnectorCount = computed(
   () => props.state.connectors.filter((c) => c.enabled).length,
 );
+const enabledRoutineCount = computed(
+  () => props.state.routines.filter((r) => r.enabled).length,
+);
+
+usePointerSheen(shellRootRef);
+
+const activeRunMapRef = computed(() => props.state.activeRunBySessionId);
+const { doneBySessionId, markManualStop } = useSessionDoneFeedback({
+  activeRunBySessionId: activeRunMapRef,
+  getSessionError: (sessionId) =>
+    props.actionErrorBySessionId?.[sessionId]?.message ??
+    props.state.chatErrorBySessionId[sessionId],
+});
+
+const botById = computed(() => new Map(props.state.bots.map((b) => [b.id, b])));
+const activeBot = computed(
+  () => props.state.bots.find((b) => b.id === props.state.selectedSessionId) ?? null,
+);
+const activeGroup = computed(
+  () => props.state.groups.find((g) => g.id === props.state.selectedSessionId) ?? null,
+);
+const activeGroupMembers = computed<BotDto[]>(() =>
+  (activeGroup.value?.memberBotIds ?? [])
+    .map((id) => botById.value.get(id))
+    .filter((b): b is BotDto => b !== undefined),
+);
+const activeMessages = computed(() =>
+  props.state.selectedSessionId
+    ? (props.state.messagesBySessionId[props.state.selectedSessionId] ?? [])
+    : [],
+);
+const activeRun = computed(() =>
+  props.state.selectedSessionId
+    ? props.state.activeRunBySessionId[props.state.selectedSessionId]
+    : undefined,
+);
+const activePendingMessage = computed(() =>
+  props.state.selectedSessionId
+    ? (props.state.pendingMessageBySessionId[props.state.selectedSessionId] ?? null)
+    : null,
+);
+const activeChatError = computed(() =>
+  props.state.selectedSessionId
+    ? (props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null)
+    : null,
+);
+const activeActionError = computed<ChatActionError | null>(() =>
+  props.state.selectedSessionId
+    ? (props.actionErrorBySessionId?.[props.state.selectedSessionId] ?? null)
+    : null,
+);
+
+const {
+  isMobileDrawerOpen,
+  isProfileDrawerOpen,
+  isSettingsDrawerOpen,
+  isRoutinesDrawerOpen,
+  isConnectorModalOpen,
+  isGroupModalOpen,
+  editingGroup,
+  toggleMobileDrawer,
+  toggleProfileDrawer,
+  toggleSettingsDrawer,
+  openConnectorsModal,
+  openRoutinesDrawer,
+  toggleRoutinesDrawer,
+  openCreateGroupModal,
+  openEditGroupModal,
+  forceCloseGroupModal,
+  closeGroupModal,
+} = useAppShellOverlays({
+  activeBot,
+  isSavingGroup: () => Boolean(props.isSavingGroup),
+  onClearGroupError: () => emit('clearGroupError'),
+  onRefreshBotMemories: (botId) => emit('refreshMemories', { scope: 'bot', botId }),
+  onRefreshUserMemories: () => emit('refreshMemories', { scope: 'user' }),
+  onRefreshRoutines: () => emit('refreshRoutines'),
+  onRefreshSkills: () => emit('refreshSkills'),
+  onProfileWillOpen: () => artifactPreview.closePreview(),
+});
 
 const artifactPreview = useArtifactPreview({
   state: computed(() => props.state),
@@ -118,75 +164,6 @@ const artifactPreview = useArtifactPreview({
   onSelectSession: (sessionId) => emit('selectSession', sessionId),
 });
 
-usePointerSheen(shellRootRef);
-
-const activeRunMapRef = computed(() => props.state.activeRunBySessionId);
-const { doneBySessionId, markManualStop } = useSessionDoneFeedback({
-  activeRunBySessionId: activeRunMapRef,
-  getSessionError: (sessionId) =>
-    props.actionErrorBySessionId?.[sessionId]?.message ??
-    props.state.chatErrorBySessionId[sessionId],
-});
-
-const botById = computed(() => {
-  const map = new Map<string, BotDto>();
-  for (const bot of props.state.bots) {
-    map.set(bot.id, bot);
-  }
-  return map;
-});
-
-const activeBot = computed(
-  () =>
-    props.state.bots.find((b) => b.id === props.state.selectedSessionId) ??
-    null,
-);
-
-const activeGroup = computed(
-  () =>
-    props.state.groups.find((g) => g.id === props.state.selectedSessionId) ??
-    null,
-);
-
-const activeGroupMembers = computed<BotDto[]>(() => {
-  if (!activeGroup.value) return [];
-  const members: BotDto[] = [];
-  for (const id of activeGroup.value.memberBotIds) {
-    const bot = botById.value.get(id);
-    if (bot) {
-      members.push(bot);
-    }
-  }
-  return members;
-});
-
-const activeMessages = computed(() => {
-  if (!props.state.selectedSessionId) return [];
-  return props.state.messagesBySessionId[props.state.selectedSessionId] ?? [];
-});
-
-const activeRun = computed(() => {
-  if (!props.state.selectedSessionId) return undefined;
-  return props.state.activeRunBySessionId[props.state.selectedSessionId];
-});
-
-const activePendingMessage = computed(() => {
-  if (!props.state.selectedSessionId) return null;
-  return (
-    props.state.pendingMessageBySessionId[props.state.selectedSessionId] ?? null
-  );
-});
-
-const activeChatError = computed(() => {
-  if (!props.state.selectedSessionId) return null;
-  return props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null;
-});
-
-const activeActionError = computed<ChatActionError | null>(() => {
-  if (!props.state.selectedSessionId) return null;
-  return props.actionErrorBySessionId?.[props.state.selectedSessionId] ?? null;
-});
-
 const activeSessionVisualState = computed<BotVisualState>(() => {
   const sessionId = props.state.selectedSessionId;
   return resolveRunVisualState(
@@ -196,42 +173,22 @@ const activeSessionVisualState = computed<BotVisualState>(() => {
   );
 });
 
-const sessionVisualStatesById = computed<
-  Readonly<Record<string, BotVisualState>>
->(() => {
-  const result: Record<string, BotVisualState> = {};
-  for (const bot of props.state.bots) {
-    result[bot.id] = resolveRunVisualState(
-      props.state.activeRunBySessionId[bot.id],
-      props.actionErrorBySessionId?.[bot.id]?.message ??
-        props.state.chatErrorBySessionId[bot.id],
-      Boolean(doneBySessionId.value[bot.id]),
-    );
-  }
-  for (const group of props.state.groups) {
-    result[group.id] = resolveRunVisualState(
-      props.state.activeRunBySessionId[group.id],
-      props.actionErrorBySessionId?.[group.id]?.message ??
-        props.state.chatErrorBySessionId[group.id],
-      Boolean(doneBySessionId.value[group.id]),
-    );
-  }
-  return result;
-});
+const sessionVisualStatesById = computed(() =>
+  buildSessionVisualStates({
+    sessionIds: [
+      ...props.state.bots.map((b) => b.id),
+      ...props.state.groups.map((g) => g.id),
+    ],
+    activeRunBySessionId: props.state.activeRunBySessionId,
+    chatErrorBySessionId: props.state.chatErrorBySessionId,
+    actionErrorBySessionId: props.actionErrorBySessionId,
+    doneBySessionId: doneBySessionId.value,
+  }),
+);
 
-const activeBotIdBySessionId = computed<
-  Readonly<Record<string, string | undefined>>
->(() => {
-  const result: Record<string, string | undefined> = {};
-  for (const [sessionId, run] of Object.entries(
-    props.state.activeRunBySessionId,
-  )) {
-    if (run) {
-      result[sessionId] = run.botId;
-    }
-  }
-  return result;
-});
+const activeBotIdBySessionId = computed(() =>
+  buildActiveBotIdBySessionId(props.state.activeRunBySessionId),
+);
 
 function handleSelectSession(sessionId: string): void {
   if (artifactPreview.mode.value === 'full') {
@@ -277,47 +234,9 @@ function handleDismissActionError(): void {
   if (props.state.selectedSessionId) emit('dismissActionError', props.state.selectedSessionId);
 }
 
-function closeAllOverlays(): void {
-  isMobileDrawerOpen.value = false;
-  isProfileDrawerOpen.value = false;
-  isSettingsDrawerOpen.value = false;
-  isConnectorModalOpen.value = false;
-  if (!props.isSavingGroup) {
-    isGroupModalOpen.value = false;
-    editingGroup.value = null;
-  }
-}
-
-function toggleMobileDrawer(): void {
-  const nextOpen = !isMobileDrawerOpen.value;
-  closeAllOverlays();
-  isMobileDrawerOpen.value = nextOpen;
-}
-
-function toggleProfileDrawer(): void {
-  const nextOpen = !isProfileDrawerOpen.value;
-  closeAllOverlays();
-  if (nextOpen) {
-    artifactPreview.closePreview();
-  }
-  isProfileDrawerOpen.value = nextOpen;
-  if (nextOpen && activeBot.value) {
-    emit('refreshMemories', { scope: 'bot', botId: activeBot.value.id });
-  }
-}
-
-function toggleSettingsDrawer(): void {
-  const nextOpen = !isSettingsDrawerOpen.value;
-  closeAllOverlays();
-  isSettingsDrawerOpen.value = nextOpen;
-  if (nextOpen) {
-    emit('refreshMemories', { scope: 'user' });
-  }
-}
-
-function openConnectorsModal(): void {
-  closeAllOverlays();
-  isConnectorModalOpen.value = true;
+function handleJumpToRoutineTarget(sessionId: string): void {
+  isRoutinesDrawerOpen.value = false;
+  handleSelectSession(sessionId);
 }
 
 const activeInlineConnectorSetup = computed(() => {
@@ -335,31 +254,6 @@ async function handleInlineConnectorSave(
   }
   emit('createConnector', payload);
   return true;
-}
-
-function openCreateGroupModal(): void {
-  emit('clearGroupError');
-  closeAllOverlays();
-  editingGroup.value = null;
-  isGroupModalOpen.value = true;
-}
-
-function openEditGroupModal(group: GroupDto): void {
-  emit('clearGroupError');
-  closeAllOverlays();
-  editingGroup.value = group;
-  isGroupModalOpen.value = true;
-}
-
-function forceCloseGroupModal(): void {
-  emit('clearGroupError');
-  isGroupModalOpen.value = false;
-  editingGroup.value = null;
-}
-
-function closeGroupModal(): void {
-  if (props.isSavingGroup) return;
-  forceCloseGroupModal();
 }
 
 function handleGroupSubmit(payload: {
@@ -417,11 +311,13 @@ function handleGroupDelete(groupId: string): void {
       :session-visual-states-by-id="sessionVisualStatesById"
       :active-bot-id-by-session-id="activeBotIdBySessionId"
       :connector-count="enabledConnectorCount"
+      :routine-count="enabledRoutineCount"
       @select-session="handleSelectSession"
       @select-space="handleSelectSpace"
       @create-group="openCreateGroupModal"
       @edit-group="openEditGroupModal"
       @open-connectors="openConnectorsModal"
+      @open-routines="toggleRoutinesDrawer"
       @open-settings="toggleSettingsDrawer"
       @logout="emit('logout')"
       @close-mobile="isMobileDrawerOpen = false"
@@ -524,6 +420,8 @@ function handleGroupDelete(groupId: string): void {
       :group="activeGroup"
       :group-members="activeGroupMembers"
       :connectors="props.state.connectors"
+      :skills="props.state.skills"
+      :routines="props.state.routines"
       :bot-memories="activeBot ? (props.state.botMemoriesByBotId[activeBot.id] ?? []) : []"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
@@ -532,13 +430,15 @@ function handleGroupDelete(groupId: string): void {
       @close="isProfileDrawerOpen = false"
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
+      @open-routines="openRoutinesDrawer"
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
     />
 
-    <!-- Global Overlays (Account Settings, Connectors, Group Modal) -->
+    <!-- Global Overlays (Routines, Account Settings, Connectors, Group Modal) -->
     <AppShellOverlays
       :state="props.state"
       :is-settings-drawer-open="isSettingsDrawerOpen"
+      :is-routines-drawer-open="isRoutinesDrawerOpen"
       :is-connector-modal-open="isConnectorModalOpen"
       :is-group-modal-open="isGroupModalOpen"
       :editing-group="editingGroup"
@@ -546,6 +446,9 @@ function handleGroupDelete(groupId: string): void {
       :connector-error="props.connectorError"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
+      :skill-error="props.skillError"
+      :deleting-skill-ids="props.deletingSkillIds"
+      :routine-ui="props.routineUi"
       :group-error="props.groupError"
       :is-saving-group="props.isSavingGroup"
       :test-connector="props.testConnector"
@@ -553,6 +456,7 @@ function handleGroupDelete(groupId: string): void {
       :start-connector-o-auth="props.startConnectorOAuth"
       :revoke-connector-o-auth="props.revokeConnectorOAuth"
       @close-settings="isSettingsDrawerOpen = false"
+      @close-routines="isRoutinesDrawerOpen = false"
       @close-connectors="isConnectorModalOpen = false"
       @close-group="closeGroupModal"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
@@ -561,6 +465,13 @@ function handleGroupDelete(groupId: string): void {
       @update-connector="(p) => emit('updateConnector', p)"
       @delete-connector="(id) => emit('deleteConnector', id)"
       @delete-memory="(p) => emit('deleteMemory', p)"
+      @delete-skill="(id) => emit('deleteSkill', id)"
+      @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
+      @run-routine-now="(id) => emit('runRoutineNow', id)"
+      @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
+      @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
+      @delete-routine="(id) => emit('deleteRoutine', id)"
+      @jump-to-routine-target="handleJumpToRoutineTarget"
       @submit-group="handleGroupSubmit"
       @delete-group="handleGroupDelete"
       @logout="emit('logout')"

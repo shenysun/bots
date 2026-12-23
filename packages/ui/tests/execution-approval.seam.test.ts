@@ -38,6 +38,7 @@ function createApprovalUiChannel() {
       executionEnabled: true,
       webSearchEnabled: true,
       targetPreference: 'auto',
+      skillIds: [],
       isDefault: true,
       createdAt: now,
       updatedAt: now,
@@ -357,5 +358,49 @@ describe('Execution Approval UI Seam', () => {
         (tc) => tc.id === 'tc-deny',
       )?.status,
     ).toBe('error');
+  });
+
+  it('renders human-readable badge and summary for browser_action approval cards', async () => {
+    const { wrapper, channel } = await mountReadyWorkspace();
+
+    channel.emitEvent('chat.run.started', {
+      sessionId: 'bot-prime',
+      runId: 'run-browser',
+      botId: 'bot-prime',
+      userMessage: {
+        id: 'msg-user-browser',
+        role: 'user',
+        content: 'click sign in',
+        createdAt: new Date().toISOString(),
+      },
+    });
+    channel.emitEvent('chat.tool.started', {
+      sessionId: 'bot-prime',
+      runId: 'run-browser',
+      toolCallId: 'tc-browser-1',
+      toolName: 'mcp__computer__browser_act',
+      summary: 'browser_act click ref=e12',
+      input: { action: 'click', ref: 'e12' },
+    });
+    channel.emitEvent('chat.tool.approval.requested', {
+      sessionId: 'bot-prime',
+      runId: 'run-browser',
+      toolCallId: 'tc-browser-1',
+      approvalId: 'approval-browser-1',
+      category: 'browser_action',
+      machineId: 'mac-1',
+      machineLabel: 'Alice MacBook',
+      toolName: 'browser_act',
+      summary: 'browser_act click ref=e12',
+      input: { action: 'click', ref: 'e12' },
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    await flushPromises();
+
+    const card = wrapper.get('[data-testid="execution-approval-card"]');
+    expect(card.text()).toContain('浏览器操作');
+    expect(card.text()).not.toContain('写入文件');
+    expect(card.text()).toContain('browser_act click ref=e12');
+    expect(card.text()).toContain('Alice MacBook');
   });
 });

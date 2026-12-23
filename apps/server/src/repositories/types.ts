@@ -31,6 +31,22 @@ import type {
   UpdateArtifactInput,
 } from './artifact-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
+import type {
+  ClaimScheduledRoutineInput,
+  ConsumeAutomaticRunQuotaInput,
+  CreateRoutineInput,
+  RecordRoutineOutcomeInput,
+  RotateRoutineWebhookTokenInput,
+  RoutineRecord,
+  RoutineStore,
+  UpdateRoutinePatch,
+} from './routine-types.js';
+import type {
+  CreateSkillInput,
+  DeleteSkillResult,
+  SkillStore,
+  UpdateSkillPatch,
+} from './skill-types.js';
 
 export type {
   ArtifactStore,
@@ -40,19 +56,44 @@ export type {
   AttachmentStore,
   BindAttachmentsInput,
   BotUpdatePatch,
+  ClaimScheduledRoutineInput,
+  ConsumeAutomaticRunQuotaInput,
   CreateArtifactInput,
   CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
+  CreateRoutineInput,
+  CreateSkillInput,
+  DeleteSkillResult,
   GetArtifactResult,
   ListArtifactsOptions,
+  RecordRoutineOutcomeInput,
+  RotateRoutineWebhookTokenInput,
+  RoutineRecord,
+  RoutineStore,
+  SkillStore,
   UpdateArtifactInput,
+  UpdateRoutinePatch,
+  UpdateSkillPatch,
 };
 export {
   ArtifactContentTooLargeError,
   assertArtifactContentWithinLimit,
 } from './artifact-types.js';
 export { toAttachmentDto } from './attachment-types.js';
+export {
+  ActiveRoutineLimitExceededError,
+  AUTO_PAUSE_FAILURE_THRESHOLD,
+  AUTO_RUN_QUOTA_WINDOW_MS,
+  MAX_ACTIVE_ROUTINES_PER_USER,
+  MAX_AUTO_RUNS_PER_HOUR_PER_USER,
+  toRoutineDto,
+} from './routine-types.js';
+export {
+  DuplicateSkillSlugError,
+  SkillLimitExceededError,
+  SkillValidationError,
+} from './skill-types.js';
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
@@ -208,7 +249,9 @@ export interface RemoveBotFromGroupsResult {
 export interface BotsRepository
   extends ChatRunStore,
     AttachmentStore,
-    ArtifactStore {
+    ArtifactStore,
+    SkillStore,
+    RoutineStore {
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

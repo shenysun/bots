@@ -1,4 +1,5 @@
 import { MachineToolExecutionError } from '@bots/client-core';
+import type { BrowserController } from './browser-controller.js';
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   globToRegExp,
@@ -78,6 +79,7 @@ export class DesktopToolError extends MachineToolExecutionError {
 
 export interface DesktopExecutorOptions {
   readonly defaultCwd?: string;
+  readonly browserController?: BrowserController;
 }
 
 export function assertAborted(signal?: AbortSignal): void {

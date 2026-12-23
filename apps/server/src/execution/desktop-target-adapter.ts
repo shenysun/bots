@@ -5,6 +5,7 @@ import {
 import type { z } from 'zod';
 import type { MachineCallCoordinator } from '../ws/machine-call-coordinator.js';
 import {
+  assertBrowserHttpUrl,
   assertCommandLength,
   assertPathLength,
   assertToolArgsBudget,
@@ -13,6 +14,14 @@ import {
 } from './guards.js';
 import {
   ExecutionTargetError,
+  type BrowserActInput,
+  type BrowserActResult,
+  type BrowserNavigateInput,
+  type BrowserNavigateResult,
+  type BrowserScreenshotInput,
+  type BrowserScreenshotResult,
+  type BrowserSnapshotInput,
+  type BrowserSnapshotResult,
   type EditFileInput,
   type EditFileResult,
   type ExecutionTarget,
@@ -164,6 +173,47 @@ function buildFindFilesArgs(input: FindFilesInput): Record<string, unknown> {
   };
 }
 
+function buildBrowserNavigateArgs(
+  input: BrowserNavigateInput,
+): Record<string, unknown> {
+  if (input.url !== undefined) {
+    assertBrowserHttpUrl(input.url);
+  }
+  return {
+    ...(input.action !== undefined ? { action: input.action } : {}),
+    ...(input.url !== undefined ? { url: input.url } : {}),
+    ...(input.tabId !== undefined ? { tabId: input.tabId } : {}),
+    ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
+  };
+}
+
+function buildBrowserTabScopeArgs(input: {
+  tabId?: string;
+  threadId?: string;
+  fullPage?: boolean;
+}): Record<string, unknown> {
+  return {
+    ...(input.tabId !== undefined ? { tabId: input.tabId } : {}),
+    ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
+    ...(input.fullPage !== undefined ? { fullPage: input.fullPage } : {}),
+  };
+}
+
+function buildBrowserActArgs(input: BrowserActInput): Record<string, unknown> {
+  return {
+    action: input.action,
+    ...(input.ref !== undefined ? { ref: input.ref } : {}),
+    ...(input.text !== undefined ? { text: input.text } : {}),
+    ...(input.key !== undefined ? { key: input.key } : {}),
+    ...(input.value !== undefined ? { value: input.value } : {}),
+    ...(input.direction !== undefined ? { direction: input.direction } : {}),
+    ...(input.amount !== undefined ? { amount: input.amount } : {}),
+    ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+    ...(input.tabId !== undefined ? { tabId: input.tabId } : {}),
+    ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
+  };
+}
+
 export function createDesktopHostExecutionTarget(
   options: DesktopHostExecutionTargetOptions,
 ): ExecutionTarget {
@@ -187,5 +237,39 @@ export function createDesktopHostExecutionTarget(
       invokeMachineTool(options, 'find_files', buildFindFilesArgs(input), MachineToolResultSchemas.find_files),
     searchContent: (input: SearchContentInput): Promise<SearchContentResult> =>
       invokeMachineTool(options, 'search_content', buildSearchToolArgs(input), MachineToolResultSchemas.search_content),
+    browserNavigate: async (
+      input: BrowserNavigateInput,
+    ): Promise<BrowserNavigateResult> =>
+      invokeMachineTool(
+        options,
+        'browser_navigate',
+        buildBrowserNavigateArgs(input),
+        MachineToolResultSchemas.browser_navigate,
+      ),
+    browserSnapshot: (
+      input: BrowserSnapshotInput,
+    ): Promise<BrowserSnapshotResult> =>
+      invokeMachineTool(
+        options,
+        'browser_snapshot',
+        buildBrowserTabScopeArgs(input),
+        MachineToolResultSchemas.browser_snapshot,
+      ),
+    browserScreenshot: (
+      input: BrowserScreenshotInput,
+    ): Promise<BrowserScreenshotResult> =>
+      invokeMachineTool(
+        options,
+        'browser_screenshot',
+        buildBrowserTabScopeArgs(input),
+        MachineToolResultSchemas.browser_screenshot,
+      ),
+    browserAct: (input: BrowserActInput): Promise<BrowserActResult> =>
+      invokeMachineTool(
+        options,
+        'browser_act',
+        buildBrowserActArgs(input),
+        MachineToolResultSchemas.browser_act,
+      ),
   };
 }

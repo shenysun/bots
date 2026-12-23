@@ -1,21 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import {
   AuthSessionResponseSchema,
+  BotDtoSchema,
   ConnectionReadyPayloadSchema,
   DesktopHostDtoSchema,
+  ExecutionApprovalCategorySchema,
+  ExecutionErrorCodeSchema,
   ExecutionStatusGetParamsSchema,
   ExecutionStatusGetResultSchema,
   ExecutionTargetUpdatedPayloadSchema,
+  MachineToolArgsSchemas,
+  MachineToolNameSchema,
+  MachineToolResultSchemas,
   MachineToServerFrameSchema,
   MachinesRemoveParamsSchema,
   MachinesToggleRemoteUseParamsSchema,
   RegisterRequestSchema,
   ServerToMachineFrameSchema,
+  SKILL_CONTENT_MAX_BYTES,
+  SkillDtoSchema,
+  SkillsDeleteParamsSchema,
+  SkillsDeleteResultSchema,
+  SkillsListResultSchema,
+  SkillSlugSchema,
+  SkillsUpdatedPayloadSchema,
   TicketPurposeSchema,
   WsFrameSchema,
   WsTicketResponseSchema,
   ChatMessagesListParamsSchema,
   ChatSubscribeParamsSchema,
+  type WsEventMap,
+  type WsMethodMap,
 } from '../src/index.js';
 
 describe('@bots/protocol', () => {
@@ -237,5 +252,191 @@ describe('@bots/protocol', () => {
         cloudSandboxStatus: cloudStatus,
       }).cloudSandboxStatus,
     ).toEqual(cloudStatus);
+  });
+
+  it('validates SkillSlugSchema, SkillDtoSchema, BotDto.skillIds default, and skill WS contracts', () => {
+    expect(SkillSlugSchema.parse('code-review')).toBe('code-review');
+    expect(SkillSlugSchema.parse('a')).toBe('a');
+    expect(SkillSlugSchema.parse('a'.repeat(63))).toBe('a'.repeat(63));
+    expect(SkillSlugSchema.safeParse('').success).toBe(false);
+    expect(SkillSlugSchema.safeParse('-leading-dash').success).toBe(false);
+    expect(SkillSlugSchema.safeParse('Upper_Case').success).toBe(false);
+    expect(SkillSlugSchema.safeParse('path/traversal').success).toBe(false);
+    expect(SkillSlugSchema.safeParse('../escape').success).toBe(false);
+    expect(SkillSlugSchema.safeParse('a'.repeat(64)).success).toBe(false);
+
+    const skill = SkillDtoSchema.parse({
+      id: 'skill-1',
+      name: 'Code Review Playbook',
+      slug: 'code-review',
+      description: 'Review PRs for standards and regressions',
+      content: '# Steps\n1. Read diff\n2. Check tests',
+      mountedBotIds: ['bot-1'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    expect(skill.slug).toBe('code-review');
+    expect(skill.mountedBotIds).toEqual(['bot-1']);
+
+    // UTF-8 byte ceiling (32 KB) rejects oversized multibyte content even when char length < 32768
+    const oversizedUtf8 = '技'.repeat(Math.floor(SKILL_CONTENT_MAX_BYTES / 3) + 1);
+    expect(oversizedUtf8.length).toBeLessThan(SKILL_CONTENT_MAX_BYTES);
+    expect(
+      SkillDtoSchema.safeParse({ ...skill, content: oversizedUtf8 }).success,
+    ).toBe(false);
+
+    const bot = BotDtoSchema.parse({
+      id: 'bot-1',
+      userId: 'user-1',
+      name: 'Prime',
+      description: 'Main bot',
+      avatar: 'sparkles',
+      systemPrompt: 'Be helpful.',
+      memoryNotes: '',
+      executionEnabled: true,
+      webSearchEnabled: true,
+      targetPreference: 'auto',
+      isDefault: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    expect(bot.skillIds).toEqual([]);
+
+    const listRes: WsMethodMap['skills.list']['result'] =
+      SkillsListResultSchema.parse({ skills: [skill] });
+    expect(listRes.skills).toHaveLength(1);
+
+    const delParams: WsMethodMap['skills.delete']['params'] =
+      SkillsDeleteParamsSchema.parse({ skillId: 'skill-1' });
+    expect(delParams.skillId).toBe('skill-1');
+
+    const delRes: WsMethodMap['skills.delete']['result'] =
+      SkillsDeleteResultSchema.parse({ deleted: true, skillId: 'skill-1' });
+    expect(delRes.deleted).toBe(true);
+
+    const updatedEvent: WsEventMap['skills.updated'] =
+      SkillsUpdatedPayloadSchema.parse({ skills: [skill] });
+    expect(updatedEvent.skills).toHaveLength(1);
+  });
+
+  it('validates browser_action approval category, BROWSER_UNAVAILABLE error code, and 4 browser machine tool schemas', () => {
+    expect(ExecutionApprovalCategorySchema.parse('browser_action')).toBe(
+      'browser_action',
+    );
+    expect(ExecutionErrorCodeSchema.parse('BROWSER_UNAVAILABLE')).toBe(
+      'BROWSER_UNAVAILABLE',
+    );
+
+    for (const tool of [
+      'browser_navigate',
+      'browser_snapshot',
+      'browser_screenshot',
+      'browser_act',
+    ] as const) {
+      expect(MachineToolNameSchema.parse(tool)).toBe(tool);
+    }
+
+    expect(
+      MachineToolArgsSchemas.browser_navigate.parse({
+        action: 'goto',
+        url: 'https://example.com',
+        threadId: 'thread-1',
+      }),
+    ).toEqual({
+      action: 'goto',
+      url: 'https://example.com',
+      threadId: 'thread-1',
+    });
+    expect(MachineToolArgsSchemas.browser_navigate.parse({})).toEqual({});
+    expect(
+      MachineToolArgsSchemas.browser_navigate.safeParse({
+        action: 'invalid_action',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      MachineToolResultSchemas.browser_navigate.parse({
+        url: 'https://example.com',
+        title: 'Example',
+        activeTabId: 'tab-1',
+        tabs: [
+          {
+            tabId: 'tab-1',
+            url: 'https://example.com',
+            title: 'Example',
+            active: true,
+          },
+        ],
+      }).activeTabId,
+    ).toBe('tab-1');
+
+    expect(
+      MachineToolArgsSchemas.browser_snapshot.parse({
+        tabId: 'tab-1',
+        threadId: 'thread-1',
+      }),
+    ).toEqual({ tabId: 'tab-1', threadId: 'thread-1' });
+    expect(
+      MachineToolResultSchemas.browser_snapshot.parse({
+        url: 'https://example.com',
+        title: 'Example',
+        activeTabId: 'tab-1',
+        tabs: [
+          {
+            tabId: 'tab-1',
+            url: 'https://example.com',
+            title: 'Example',
+            active: true,
+          },
+        ],
+        snapshot: '- document [ref=e1]',
+        truncated: false,
+      }).snapshot,
+    ).toBe('- document [ref=e1]');
+
+    expect(
+      MachineToolArgsSchemas.browser_screenshot.parse({
+        fullPage: true,
+        threadId: 'thread-1',
+      }),
+    ).toEqual({ fullPage: true, threadId: 'thread-1' });
+    expect(
+      MachineToolResultSchemas.browser_screenshot.parse({
+        url: 'https://example.com',
+        title: 'Example',
+        mimeType: 'image/jpeg',
+        base64: 'AAAA',
+        width: 1280,
+        height: 720,
+      }).mimeType,
+    ).toBe('image/jpeg');
+
+    expect(
+      MachineToolArgsSchemas.browser_act.parse({
+        action: 'click',
+        ref: 'e12',
+        threadId: 'thread-1',
+      }),
+    ).toEqual({ action: 'click', ref: 'e12', threadId: 'thread-1' });
+    expect(
+      MachineToolArgsSchemas.browser_act.safeParse({
+        action: 'evaluate',
+        text: 'document.cookie',
+      }).success,
+    ).toBe(false);
+    expect(
+      MachineToolArgsSchemas.browser_act.safeParse({
+        action: 'upload',
+        ref: 'e1',
+      }).success,
+    ).toBe(false);
+    expect(
+      MachineToolResultSchemas.browser_act.parse({
+        action: 'click',
+        url: 'https://example.com',
+        title: 'Example',
+        activeTabId: 'tab-1',
+      }).action,
+    ).toBe('click');
   });
 });

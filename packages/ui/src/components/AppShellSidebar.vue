@@ -14,6 +14,7 @@ const props = defineProps<{
   sessionVisualStatesById: Readonly<Record<string, BotVisualState>>;
   activeBotIdBySessionId: Readonly<Record<string, string | undefined>>;
   connectorCount: number;
+  routineCount: number;
 }>();
 
 const emit = defineEmits<{
@@ -22,6 +23,7 @@ const emit = defineEmits<{
   createGroup: [];
   editGroup: [group: GroupDto];
   openConnectors: [];
+  openRoutines: [];
   openSettings: [];
   logout: [];
   closeMobile: [];
@@ -65,11 +67,13 @@ useDialogFocusTrap({
         :bot-states="props.sessionVisualStatesById"
         :active-bot-id-by-session-id="props.activeBotIdBySessionId"
         :connector-count="props.connectorCount"
+        :routine-count="props.routineCount"
         @select-session="(id) => emit('selectSession', id)"
         @select-space="(id) => emit('selectSpace', id)"
         @create-group="emit('createGroup')"
         @edit-group="(g) => emit('editGroup', g)"
         @open-connectors="emit('openConnectors')"
+        @open-routines="emit('openRoutines')"
         @open-settings="emit('openSettings')"
         @logout="emit('logout')"
       />
@@ -114,12 +118,14 @@ useDialogFocusTrap({
       :bot-states="props.sessionVisualStatesById"
       :active-bot-id-by-session-id="props.activeBotIdBySessionId"
       :connector-count="props.connectorCount"
+      :routine-count="props.routineCount"
       :show-close-button="true"
       @select-session="(id) => emit('selectSession', id)"
       @select-space="(id) => emit('selectSpace', id)"
       @create-group="emit('createGroup')"
       @edit-group="(g) => emit('editGroup', g)"
       @open-connectors="emit('openConnectors')"
+      @open-routines="emit('openRoutines')"
       @open-settings="emit('openSettings')"
       @logout="emit('logout')"
       @close-drawer="emit('closeMobile')"

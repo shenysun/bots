@@ -1,4 +1,15 @@
-import type { ExecutionErrorCode } from '@bots/protocol';
+import type {
+  ExecutionErrorCode,
+  MachineBrowserActArgsSchema,
+  MachineBrowserActResultSchema,
+  MachineBrowserNavigateArgsSchema,
+  MachineBrowserNavigateResultSchema,
+  MachineBrowserScreenshotArgsSchema,
+  MachineBrowserScreenshotResultSchema,
+  MachineBrowserSnapshotArgsSchema,
+  MachineBrowserSnapshotResultSchema,
+} from '@bots/protocol';
+import type { z } from 'zod';
 
 export type { ExecutionErrorCode };
 
@@ -112,6 +123,27 @@ export interface SearchContentResult {
   truncated: boolean;
 }
 
+export type BrowserNavigateInput = z.infer<
+  typeof MachineBrowserNavigateArgsSchema
+>;
+export type BrowserNavigateResult = z.infer<
+  typeof MachineBrowserNavigateResultSchema
+>;
+export type BrowserSnapshotInput = z.infer<
+  typeof MachineBrowserSnapshotArgsSchema
+>;
+export type BrowserSnapshotResult = z.infer<
+  typeof MachineBrowserSnapshotResultSchema
+>;
+export type BrowserScreenshotInput = z.infer<
+  typeof MachineBrowserScreenshotArgsSchema
+>;
+export type BrowserScreenshotResult = z.infer<
+  typeof MachineBrowserScreenshotResultSchema
+>;
+export type BrowserActInput = z.infer<typeof MachineBrowserActArgsSchema>;
+export type BrowserActResult = z.infer<typeof MachineBrowserActResultSchema>;
+
 /**
  * Host-agnostic Execution Target domain port.
  * Both personal E2B Cloud Sandbox and future Desktop Host implement this interface.
@@ -124,6 +156,12 @@ export interface ExecutionTarget {
   listDirectory(input: ListDirectoryInput): Promise<ListDirectoryResult>;
   findFiles(input: FindFilesInput): Promise<FindFilesResult>;
   searchContent(input: SearchContentInput): Promise<SearchContentResult>;
+  browserNavigate(input: BrowserNavigateInput): Promise<BrowserNavigateResult>;
+  browserSnapshot(input: BrowserSnapshotInput): Promise<BrowserSnapshotResult>;
+  browserScreenshot(
+    input: BrowserScreenshotInput,
+  ): Promise<BrowserScreenshotResult>;
+  browserAct(input: BrowserActInput): Promise<BrowserActResult>;
 }
 
 export interface SandboxCommandOptions {

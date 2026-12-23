@@ -27,6 +27,7 @@ function makeBot(overrides: Partial<BotDto> = {}): BotDto {
     executionEnabled: true,
     webSearchEnabled: true,
     targetPreference: 'auto',
+    skillIds: [],
     isDefault: true,
     createdAt: now,
     updatedAt: now,
@@ -266,30 +267,44 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
     const cloudPrompt = buildBotSystemPrompt(bot);
     expect(cloudPrompt).toContain('# Execution Workspace (Personal Cloud Sandbox)');
     expect(cloudPrompt).toContain('/home/user/workspace/bots/bot-42');
+    expect(cloudPrompt).toContain('browser_navigate');
+    expect(cloudPrompt).toContain('browser_act');
+    expect(cloudPrompt).toMatch(/plaintext password/i);
 
     const desktopPrompt = buildBotSystemPrompt(bot, {
-      kind: 'desktop_host',
-      available: true,
-      label: 'MacBook Pro',
-      platform: 'darwin',
-      arch: 'arm64',
-      defaultCwd: '/Users/alice',
+      workspaceContext: {
+        kind: 'desktop_host',
+        available: true,
+        label: 'MacBook Pro',
+        platform: 'darwin',
+        arch: 'arm64',
+        defaultCwd: '/Users/alice',
+      },
     });
     expect(desktopPrompt).toContain('# Execution Workspace (Desktop Host)');
     expect(desktopPrompt).toContain('MacBook Pro');
     expect(desktopPrompt).toContain('darwin');
     expect(desktopPrompt).toContain('/Users/alice');
+    expect(desktopPrompt).toContain('browser_navigate');
+    expect(desktopPrompt).toContain('browser_snapshot');
+    expect(desktopPrompt).toContain('browser_screenshot');
+    expect(desktopPrompt).toContain('browser_act');
+    expect(desktopPrompt).toMatch(/plaintext password/i);
+    expect(desktopPrompt).toMatch(/2FA|CAPTCHA/i);
     expect(desktopPrompt).not.toContain('Personal Cloud Sandbox');
 
     const unavailablePrompt = buildBotSystemPrompt(bot, {
-      kind: 'desktop_host',
-      available: false,
-      reason: 'offline',
+      workspaceContext: {
+        kind: 'desktop_host',
+        available: false,
+        reason: 'offline',
+      },
     });
     expect(unavailablePrompt).toContain(
       '# Execution Workspace (Desktop Host — Unavailable)',
     );
     expect(unavailablePrompt).toContain('prefer_desktop');
+    expect(unavailablePrompt).toContain('browser_navigate');
   });
 
   it('honors bot.preferredMachineId at turn start before falling back to most recent online desktop host or cloud', async () => {

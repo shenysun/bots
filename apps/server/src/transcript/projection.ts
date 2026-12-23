@@ -6,6 +6,7 @@ import type {
 } from '@bots/protocol';
 import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
 import { isAutoContinuationPrompt } from '../orchestrator/auto-continuation.js';
+import { stripRoutineMeta } from '../routines/routine-prompt.js';
 
 export interface ProjectTranscriptOptions {
   readonly attachmentsById?: ReadonlyMap<string, AttachmentDto>;
@@ -38,7 +39,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function summarizeToolCall(name: string, input: unknown): string {
   if (isRecord(input)) {
-    for (const key of ['query', 'url', 'path', 'file_path', 'command', 'title']) {
+    for (const key of ['query', 'url', 'path', 'file_path', 'command', 'title', 'skill']) {
       const val = input[key];
       if (typeof val === 'string' && val.trim().length > 0) {
         const trimmed = val.trim();
@@ -143,7 +144,10 @@ export function projectTranscriptToMessages(
         if (isAutoContinuationPrompt(content)) {
           continue;
         }
-        const { cleanText, attachmentIds } = stripAttachmentManifest(content);
+        const { cleanText: withoutRoutine, routineMeta } =
+          stripRoutineMeta(content);
+        const { cleanText, attachmentIds } =
+          stripAttachmentManifest(withoutRoutine);
         const attachments = resolveProjectedAttachments(
           entryId,
           attachmentIds,
@@ -155,6 +159,7 @@ export function projectTranscriptToMessages(
             role: 'user',
             content: cleanText,
             ...(attachments.length > 0 ? { attachments } : {}),
+            ...(routineMeta ? { routineMeta } : {}),
             createdAt: resolveEntryTimestamp(entry, i),
           });
         }
@@ -212,9 +217,11 @@ export function projectTranscriptToMessages(
           }
         }
 
-        const { cleanText, attachmentIds } = stripAttachmentManifest(
+        const { cleanText: withoutRoutine, routineMeta } = stripRoutineMeta(
           textParts.join('\n'),
         );
+        const { cleanText, attachmentIds } =
+          stripAttachmentManifest(withoutRoutine);
         const attachments = resolveProjectedAttachments(
           entryId,
           attachmentIds,
@@ -226,6 +233,7 @@ export function projectTranscriptToMessages(
             role: 'user',
             content: cleanText,
             ...(attachments.length > 0 ? { attachments } : {}),
+            ...(routineMeta ? { routineMeta } : {}),
             createdAt: resolveEntryTimestamp(entry, i),
           });
         }

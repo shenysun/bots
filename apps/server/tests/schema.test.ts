@@ -6,13 +6,20 @@ import { parseServerEnv } from '../src/config/env.js';
 import {
   botsArtifactRevisions,
   botsArtifacts,
+  botsAttachments,
   botsAuthSessions,
+  botsBotConnectors,
+  botsBotSkills,
   botsBots,
   botsChatRuns,
   botsCloudSandboxes,
   botsDesktopHosts,
   botsGroupMembers,
   botsGroups,
+  botsMcpConnectors,
+  botsRoutineRuns,
+  botsRoutines,
+  botsSkills,
   botsTranscriptEntries,
   botsUsers,
 } from '../src/db/schema.js';
@@ -25,12 +32,19 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsBots,
       botsGroups,
       botsGroupMembers,
+      botsMcpConnectors,
+      botsBotConnectors,
+      botsAttachments,
+      botsRoutines,
+      botsRoutineRuns,
       botsTranscriptEntries,
       botsCloudSandboxes,
       botsChatRuns,
       botsDesktopHosts,
       botsArtifacts,
       botsArtifactRevisions,
+      botsSkills,
+      botsBotSkills,
     ];
 
     for (const table of tables) {
@@ -63,6 +77,10 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(getTableConfig(botsArtifactRevisions).name).toBe(
       'bots_artifact_revisions',
     );
+    expect(getTableConfig(botsSkills).name).toBe('bots_skills');
+    expect(getTableConfig(botsBotSkills).name).toBe('bots_bot_skills');
+    expect(getTableConfig(botsRoutines).name).toBe('bots_routines');
+    expect(getTableConfig(botsRoutineRuns).name).toBe('bots_routine_runs');
   });
 
   it('validates generated SQL migration files only touch bots_* tables', () => {

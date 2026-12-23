@@ -1,5 +1,16 @@
 import { z } from 'zod';
 
+export const RoutineTriggerKindSchema = z.enum(['schedule', 'webhook']);
+export type RoutineTriggerKind = z.infer<typeof RoutineTriggerKindSchema>;
+
+export const RoutineTriggerMetaSchema = z.object({
+  routineId: z.string().min(1),
+  routineName: z.string().min(1).max(120),
+  triggerKind: RoutineTriggerKindSchema,
+  triggeredAt: z.string().optional(),
+});
+export type RoutineTriggerMeta = z.infer<typeof RoutineTriggerMetaSchema>;
+
 export const UserDtoSchema = z.object({
   id: z.string().min(1),
   email: z.string().email(),
@@ -127,6 +138,7 @@ export const BotDtoSchema = z.object({
   targetPreference: TargetPreferenceSchema,
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   connectorIds: z.array(z.string().min(1)).optional(),
+  skillIds: z.array(z.string().min(1)).default([]),
   isDefault: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -150,6 +162,7 @@ export const ExecutionApprovalCategorySchema = z.enum([
   'file_write',
   'shell',
   'external_mcp',
+  'browser_action',
 ]);
 export type ExecutionApprovalCategory = z.infer<
   typeof ExecutionApprovalCategorySchema
@@ -258,6 +271,7 @@ export const ChatMessageDtoSchema = z.object({
   thinking: z.string().optional(),
   toolCalls: z.array(ToolCallProjectionSchema).optional(),
   attachments: z.array(AttachmentDtoSchema).optional(),
+  routineMeta: RoutineTriggerMetaSchema.optional(),
   createdAt: z.string(),
 });
 

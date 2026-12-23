@@ -1,19 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
+import type { ChatMessageDto } from '@bots/protocol';
 import {
   buildMultimodalUserContent,
   type MultimodalUserContent,
 } from '../attachments/multimodal-prompt.js';
 import type { AttachmentStorage } from '../attachments/types.js';
-import {
-  createExternalMcpCanUseTool,
-  resolveExternalMcpRuntimeConfig,
-} from '../connectors/can-use-tool.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
-import { createConnectorToolHintResolver } from '../connectors/probe.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
-import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
 import type {
   ExecutionTargetRouter,
   ResolvedExecutionTarget,
@@ -21,7 +15,6 @@ import type {
 import type { MachineRegistry } from '../ws/machine-registry.js';
 import { createArtifactMcpServer, createArtifactToolDispatcher } from '../mcp/artifact-mcp.js';
 import {
-  COMPUTER_MCP_SERVER_NAME,
   createComputerMcpServer,
   createComputerToolDispatcher,
   type ActiveComputerTargetSummary,
@@ -33,6 +26,7 @@ import {
 } from '../mcp/self-config-mcp.js';
 import { recallTurnMemoriesWithTimeout } from '../memory/memory-prompt.js';
 import type { MemoryProvider } from '../memory/types.js';
+import type { RoutineRuntimeConfig } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import {
   computeAllowedTools,
@@ -46,8 +40,15 @@ import {
 } from './run-state.js';
 import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
+  buildApprovalGate,
+  resolveExternalMcpSetup,
+  type LiveApprovalSink,
+} from './run-turn-approvals.js';
+import { materializeSkillsToConfigDir } from './skill-materializer.js';
+import {
   buildBotSystemPrompt,
   computeBotConfigFingerprint,
+  resolveEffectiveTimezone,
 } from './system-prompt.js';
 import type { InferenceRunner, InferenceStreamEvent } from './types.js';
 
@@ -65,6 +66,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
+  readonly routineRuntime?: RoutineRuntimeConfig;
   readonly onConnectorSetupPrompted?: (info: {
     userId: string;
     sessionId: string;
@@ -86,95 +88,6 @@ export type TurnResult =
   | WithRun<Extract<StreamOutcome, { kind: 'completed' }>, OpenedRun>
   | WithRun<Extract<StreamOutcome, { kind: 'cancelled' }>, OpenedRun>
   | WithRun<Extract<StreamOutcome, { kind: 'failed' }>, ActiveRun>;
-
-interface LiveApprovalSink {
-  getToolCalls(): readonly ToolCallProjection[];
-  emit(event: InferenceStreamEvent): void;
-}
-
-function findMatchingToolCallId(
-  toolCalls: readonly ToolCallProjection[],
-  toolName: string,
-  fallbackId: string,
-): string {
-  const mcpName = `mcp__${COMPUTER_MCP_SERVER_NAME}__${toolName}`;
-  for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
-    const tc = toolCalls[i]!;
-    if (tc.status === 'running' && (tc.name === mcpName || tc.name === toolName)) {
-      return tc.id;
-    }
-  }
-  return fallbackId;
-}
-
-function buildApprovalGate(
-  run: ActiveRun,
-  deps: RunTurnDeps,
-  sink: LiveApprovalSink,
-  getTargetMeta: () => { machineId?: string; machineLabel?: string },
-): DesktopHostExecutionTargetOptions['approvalGate'] | undefined {
-  const coordinator = deps.approvalCoordinator;
-  if (!coordinator) {
-    return undefined;
-  }
-  const toolCallIdByApprovalId = new Map<string, string>();
-  return async ({ tool, args, signal }) => {
-    const meta = getTargetMeta();
-    const label = meta.machineLabel ?? 'Desktop Host';
-    const machineId = meta.machineId ?? 'unknown';
-    await coordinator.requestApproval({
-      userId: run.userId,
-      sessionId: run.sessionId,
-      runId: run.runId,
-      machineId,
-      machineLabel: label,
-      tool,
-      args,
-      signal,
-      onRequested: (notice) => {
-        const toolCallId = findMatchingToolCallId(
-          sink.getToolCalls(),
-          notice.tool,
-          notice.approvalId,
-        );
-        toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
-        sink.emit({
-          type: 'tool_approval_requested',
-          toolCallId,
-          approvalId: notice.approvalId,
-          category: notice.category,
-          machineId: notice.machineId,
-          machineLabel: notice.machineLabel,
-          toolName: notice.tool,
-          summary: notice.summary,
-          input: notice.input,
-          expiresAt: notice.expiresAt,
-        });
-        deps.machineRegistry?.sendToMachine(notice.userId, notice.machineId, {
-          type: 'machine.approval.requested',
-          approvalId: notice.approvalId,
-          sessionId: notice.sessionId,
-          runId: notice.runId,
-          toolName: notice.tool,
-          category: notice.category,
-          summary: notice.summary,
-          expiresAt: notice.expiresAt,
-        });
-      },
-      onResolved: (notice) => {
-        const toolCallId =
-          toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
-        toolCallIdByApprovalId.delete(notice.approvalId);
-        sink.emit({
-          type: 'tool_approval_resolved',
-          toolCallId,
-          approvalId: notice.approvalId,
-          outcome: notice.outcome,
-        });
-      },
-    });
-  };
-}
 
 /** What a turn reports to its orchestrator as it goes. */
 export interface RunTurnSinks {
@@ -283,16 +196,25 @@ async function openRun(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
 ): Promise<OpenedRun> {
-  const resolvedExecutionTarget = await resolveTurnExecutionTarget(
-    run,
-    deps,
-    sink,
+  const [resolvedExecutionTarget, mountedSkills] = await Promise.all([
+    resolveTurnExecutionTarget(run, deps, sink),
+    run.bot.skillIds.length > 0
+      ? deps.repository.listSkillsByIds(run.userId, run.bot.skillIds)
+      : Promise.resolve([]),
+  ]);
+  const fingerprint = computeBotConfigFingerprint(
+    run.bot,
+    resolvedExecutionTarget?.targetKey,
+    mountedSkills,
   );
   const lease = await deps.leases.acquire(
     run.sessionId,
     run.sdkSessionId,
     run.bot.id,
-    computeBotConfigFingerprint(run.bot, resolvedExecutionTarget?.targetKey),
+    fingerprint,
+    mountedSkills.length > 0
+      ? async (dir) => { await materializeSkillsToConfigDir(dir, mountedSkills); }
+      : undefined,
   );
   const transcript = lease.sdkSessionId
     ? await deps.sessionStore.loadMainTranscript(lease.sdkSessionId)
@@ -310,12 +232,12 @@ async function openRun(
     recalledMemories.botMemories.length > 0;
   const baseSystemPrompt =
     resolvedExecutionTarget || accountConnectors.length > 0 || hasRecalledMemories
-      ? buildBotSystemPrompt(
-          run.bot,
-          resolvedExecutionTarget?.promptContext,
+      ? buildBotSystemPrompt(run.bot, {
+          workspaceContext: resolvedExecutionTarget?.promptContext,
           accountConnectors,
           recalledMemories,
-        )
+          clientTimezone: run.clientTimezone,
+        })
       : run.systemPrompt;
   const systemPrompt = run.systemPromptSuffix
     ? `${baseSystemPrompt}\n\n${run.systemPromptSuffix}`
@@ -327,6 +249,7 @@ async function openRun(
     claudeConfigDir: lease.claudeConfigDir,
     baselineEntryCount: transcript?.length ?? 0,
     resolvedExecutionTarget,
+    mountedSkillSlugs: mountedSkills.map((skill) => skill.slug),
   };
 }
 
@@ -386,6 +309,8 @@ function buildTurnRunnerInput(
   const selfConfigCtx = {
     userId: run.userId,
     currentBotId: run.bot.id,
+    ...(run.groupId ? { currentGroupId: run.groupId } : {}),
+    clientTimezone: resolveEffectiveTimezone(run.clientTimezone),
     sessionId: run.sessionId,
     repository: deps.repository,
     registry: deps.registry,
@@ -393,8 +318,10 @@ function buildTurnRunnerInput(
     connectorOAuthService: deps.connectorOAuthService,
     memoryProvider: deps.memoryProvider,
     attachmentStorage: deps.attachmentStorage,
+    routineRuntime: deps.routineRuntime,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
+      await deps.leases.dropByBotId(mutatedBotId);
       await deps.executionTargetRouter?.broadcastStatus(run.userId);
     },
     onGroupDeleted: async (deletedGroupId: string) => {
@@ -410,9 +337,11 @@ function buildTurnRunnerInput(
     },
   };
   const executionEnabled = Boolean(run.resolvedExecutionTarget);
+  const hasMountedSkills = (run.mountedSkillSlugs?.length ?? 0) > 0;
   const computerCtx = {
     executionEnabled,
     target: run.resolvedExecutionTarget?.target,
+    threadId: run.sessionId,
     listMachines: buildListMachinesQuery(run, deps),
   };
   const artifactCtx = { userId: run.userId, authorBotId: run.bot.id, sourceSessionId: run.sessionId, runId: run.runId, repository: deps.repository, registry: deps.registry };
@@ -427,82 +356,15 @@ function buildTurnRunnerInput(
     claudeConfigDir: run.claudeConfigDir,
     sessionStore: deps.sessionStore,
     signal: run.controller.signal,
-    disallowedTools: computeDisallowedTools(
-      run.bot.webSearchEnabled,
-      executionEnabled,
-    ),
-    allowedTools: computeAllowedTools(
-      run.bot.webSearchEnabled,
-      executionEnabled,
-    ),
+    disallowedTools: computeDisallowedTools(run.bot.webSearchEnabled, executionEnabled),
+    allowedTools: computeAllowedTools(run.bot.webSearchEnabled, executionEnabled),
+    ...(hasMountedSkills ? { mountedSkillSlugs: run.mountedSkillSlugs } : {}),
     selfConfigMcpServer: createSelfConfigMcpServer(selfConfigCtx),
     selfConfigTools: createSelfConfigToolDispatcher(selfConfigCtx),
     computerMcpServer: createComputerMcpServer(computerCtx),
     computerTools: createComputerToolDispatcher(computerCtx),
     artifactMcpServer: createArtifactMcpServer(artifactCtx),
     artifactTools: createArtifactToolDispatcher(artifactCtx),
-  };
-}
-
-async function resolveExternalMcpSetup(
-  run: OpenedRun,
-  deps: RunTurnDeps,
-  sink: LiveApprovalSink,
-) {
-  const connectorIds = run.bot.connectorIds ?? [];
-  if (connectorIds.length === 0 || !deps.connectorEncryptionKey) {
-    return {};
-  }
-  const records = await deps.repository.listConnectorRecordsByIds(
-    run.userId,
-    connectorIds,
-  );
-  const runtime = await resolveExternalMcpRuntimeConfig(
-    records,
-    deps.connectorEncryptionKey,
-    deps.connectorOAuthService,
-  );
-  if (Object.keys(runtime.servers).length === 0) {
-    return {};
-  }
-  const toolCallIdByApprovalId = new Map<string, string>();
-  const canUseTool = createExternalMcpCanUseTool({
-    userId: run.userId,
-    sessionId: run.sessionId,
-    runId: run.runId,
-    connectorsBySlug: runtime.connectorsBySlug,
-    approvalCoordinator: deps.approvalCoordinator,
-    resolveToolReadOnlyHint: createConnectorToolHintResolver(runtime.servers),
-    onRequested: (notice) => {
-      const toolCallId = findMatchingToolCallId(
-        sink.getToolCalls(), notice.toolName, notice.approvalId,
-      );
-      toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
-      sink.emit({
-        type: 'tool_approval_requested', toolCallId,
-        approvalId: notice.approvalId, category: notice.category,
-        machineId: notice.machineId, machineLabel: notice.machineLabel,
-        toolName: notice.toolName, summary: notice.summary,
-        input: notice.input, expiresAt: notice.expiresAt,
-      });
-      deps.machineRegistry?.broadcastToUser(run.userId, {
-        type: 'machine.approval.requested', approvalId: notice.approvalId,
-        sessionId: run.sessionId, runId: run.runId, toolName: notice.toolName,
-        category: notice.category, summary: notice.summary, expiresAt: notice.expiresAt,
-      });
-    },
-    onResolved: (notice) => {
-      const toolCallId = toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
-      toolCallIdByApprovalId.delete(notice.approvalId);
-      sink.emit({
-        type: 'tool_approval_resolved', toolCallId,
-        approvalId: notice.approvalId, outcome: notice.outcome,
-      });
-    },
-  });
-  return {
-    externalMcpServers: runtime.servers,
-    canUseTool,
   };
 }
 

@@ -5,6 +5,7 @@ import {
   type MachineToolName,
 } from '@bots/protocol';
 import { executeEditFile, executeWriteFile } from './atomic-write.js';
+import { BrowserController } from './browser-controller.js';
 import {
   executeFindFiles,
   executeListDirectory,
@@ -14,6 +15,7 @@ import {
 import { executeShell } from './shell-runner.js';
 import { DesktopToolError, type DesktopExecutorOptions } from './types.js';
 
+export { BrowserController } from './browser-controller.js';
 export { DesktopToolError, type DesktopExecutorOptions } from './types.js';
 
 type MachineToolArgs<K extends MachineToolName> =
@@ -38,6 +40,7 @@ export function createDesktopToolCallHandler(
   options: DesktopExecutorOptions = {},
 ): MachineToolCallHandler {
   const defaultCwd = options.defaultCwd ?? homedir();
+  const browserController = options.browserController ?? new BrowserController();
 
   return async (tool, rawArgs, context) => {
     switch (tool) {
@@ -81,6 +84,26 @@ export function createDesktopToolCallHandler(
         return executeSearchContent(
           parseToolArgs(tool, rawArgs),
           defaultCwd,
+          context.signal,
+        );
+      case 'browser_navigate':
+        return browserController.navigate(
+          parseToolArgs(tool, rawArgs),
+          context.signal,
+        );
+      case 'browser_snapshot':
+        return browserController.snapshot(
+          parseToolArgs(tool, rawArgs),
+          context.signal,
+        );
+      case 'browser_screenshot':
+        return browserController.screenshot(
+          parseToolArgs(tool, rawArgs),
+          context.signal,
+        );
+      case 'browser_act':
+        return browserController.act(
+          parseToolArgs(tool, rawArgs),
           context.signal,
         );
     }

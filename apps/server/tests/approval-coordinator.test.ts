@@ -522,4 +522,112 @@ describe('ApprovalCoordinator', () => {
 
     coordinator.dispose();
   });
+
+  it('classifies browser_act as browser_action, exempts read-only browser tools, sanitizes summaries, and supports allow_for_session', async () => {
+    expect(classifyToolApprovalCategory('browser_navigate')).toBeNull();
+    expect(classifyToolApprovalCategory('browser_snapshot')).toBeNull();
+    expect(classifyToolApprovalCategory('browser_screenshot')).toBeNull();
+    expect(classifyToolApprovalCategory('browser_act')).toBe('browser_action');
+
+    expect(
+      summarizeApprovalToolCall('browser_act', { action: 'click', ref: 'e12' }),
+    ).toBe('browser_act click ref=e12');
+    expect(
+      summarizeApprovalToolCall('browser_act', {
+        action: 'fill',
+        ref: 'e5\u202e\n',
+        text: 'do-not-echo-secret',
+      }),
+    ).toBe('browser_act fill ref=e5');
+    expect(
+      summarizeApprovalToolCall('browser_act', { action: 'press', key: 'Enter' }),
+    ).toBe('browser_act press Enter');
+    expect(
+      summarizeApprovalToolCall('browser_act', {
+        action: 'scroll',
+        direction: 'down',
+      }),
+    ).toBe('browser_act scroll down');
+
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    const requested: Array<{ approvalId: string; category: string; summary: string }> =
+      [];
+
+    // Read-only browser tools never prompt
+    await expect(
+      coordinator.requestApproval({
+        userId: 'u-1',
+        sessionId: 't-1',
+        runId: 'r-1',
+        machineId: 'm-1',
+        machineLabel: 'MacBook Pro',
+        tool: 'browser_navigate',
+        args: { action: 'goto', url: 'https://example.com' },
+        onRequested: (ev) =>
+          requested.push({
+            approvalId: ev.approvalId,
+            category: ev.category,
+            summary: ev.summary,
+          }),
+      }),
+    ).resolves.toBeUndefined();
+    expect(requested).toHaveLength(0);
+
+    // First browser_act prompts under browser_action
+    const first = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      tool: 'browser_act',
+      args: { action: 'click', ref: 'e12' },
+      onRequested: (ev) =>
+        requested.push({
+          approvalId: ev.approvalId,
+          category: ev.category,
+          summary: ev.summary,
+        }),
+    });
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.category).toBe('browser_action');
+    expect(requested[0]?.summary).toBe('browser_act click ref=e12');
+
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      approvalId: requested[0]!.approvalId,
+      decision: 'allow_for_session',
+    });
+    await expect(first).resolves.toBeUndefined();
+
+    // Subsequent browser_act in same thread + machine is auto-approved
+    await expect(
+      coordinator.requestApproval({
+        userId: 'u-1',
+        sessionId: 't-1',
+        runId: 'r-1',
+        machineId: 'm-1',
+        machineLabel: 'MacBook Pro',
+        tool: 'browser_act',
+        args: { action: 'press', key: 'Enter' },
+        onRequested: (ev) =>
+          requested.push({
+            approvalId: ev.approvalId,
+            category: ev.category,
+            summary: ev.summary,
+          }),
+      }),
+    ).resolves.toBeUndefined();
+    expect(requested).toHaveLength(1);
+    expect(
+      coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'browser_action'),
+    ).toBe(true);
+    expect(coordinator.hasSessionExemption('u-1', 't-1', 'm-1', 'shell')).toBe(
+      false,
+    );
+
+    coordinator.dispose();
+  });
 });

@@ -28,6 +28,7 @@ const props = withDefaults(
     botStates?: Readonly<Record<string, BotVisualState>>;
     activeBotIdBySessionId?: Readonly<Record<string, string | undefined>>;
     connectorCount?: number;
+    routineCount?: number;
     showCloseButton?: boolean;
   }>(),
   {
@@ -35,6 +36,7 @@ const props = withDefaults(
     artifacts: () => [],
     activeSpaceId: null,
     connectorCount: 0,
+    routineCount: 0,
   },
 );
 
@@ -44,6 +46,7 @@ const emit = defineEmits<{
   createGroup: [];
   editGroup: [group: GroupDto];
   openConnectors: [];
+  openRoutines: [];
   openSettings: [];
   logout: [];
   closeDrawer: [];
@@ -454,6 +457,30 @@ function stateBadgeClass(state: BotVisualState): string {
     <div
       class="border-t border-hairline px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-1.5 shrink-0"
     >
+      <button
+        type="button"
+        data-testid="open-routines-drawer-btn"
+        aria-label="打开例程总览"
+        title="查看并管理定时与 Webhook 例程"
+        class="liquid-interactive w-full min-h-[40px] flex items-center justify-between gap-2 rounded-item px-2.5 py-1.5 text-left hover:bg-[var(--glass-item-hover)] transition-colors duration-200 ease-liquid"
+        @click="emit('openRoutines')"
+      >
+        <span class="inline-flex items-center gap-2 text-xs font-medium text-ink">
+          <svg class="w-4 h-4 text-ink-secondary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="9" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
+          </svg>
+          <span>例程</span>
+        </span>
+        <span
+          v-if="props.routineCount > 0"
+          data-testid="sidebar-routine-count"
+          class="rounded-pill bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent"
+        >
+          {{ props.routineCount }}
+        </span>
+      </button>
+
       <button
         type="button"
         data-testid="open-connectors-modal-btn"

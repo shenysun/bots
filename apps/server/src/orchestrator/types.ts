@@ -93,6 +93,7 @@ export interface InferenceRunRequest {
   artifactMcpServer?: McpSdkServerConfigWithInstance;
   artifactTools?: ArtifactToolDispatcher;
   externalMcpServers?: Record<string, McpHttpServerConfig | McpSSEServerConfig>;
+  mountedSkillSlugs?: readonly string[];
   canUseTool?: CanUseTool;
   signal?: AbortSignal;
 }

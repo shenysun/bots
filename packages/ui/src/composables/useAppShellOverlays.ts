@@ -1,0 +1,131 @@
+import { ref, type ComputedRef } from 'vue';
+import type { BotDto, GroupDto } from '@bots/protocol';
+
+export interface AppShellOverlayCallbacks {
+  readonly activeBot: ComputedRef<BotDto | null>;
+  readonly isSavingGroup: () => boolean;
+  readonly onClearGroupError: () => void;
+  readonly onRefreshBotMemories: (botId: string) => void;
+  readonly onRefreshUserMemories: () => void;
+  readonly onRefreshRoutines: () => void;
+  readonly onRefreshSkills: () => void;
+  readonly onProfileWillOpen?: () => void;
+}
+
+/**
+ * Manages mutually-exclusive drawer and modal open states inside `AppShell`.
+ */
+export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
+  const isMobileDrawerOpen = ref(false);
+  const isProfileDrawerOpen = ref(false);
+  const isSettingsDrawerOpen = ref(false);
+  const isRoutinesDrawerOpen = ref(false);
+  const isConnectorModalOpen = ref(false);
+  const isGroupModalOpen = ref(false);
+  const editingGroup = ref<GroupDto | null>(null);
+
+  function closeAllOverlays(): void {
+    isMobileDrawerOpen.value = false;
+    isProfileDrawerOpen.value = false;
+    isSettingsDrawerOpen.value = false;
+    isRoutinesDrawerOpen.value = false;
+    isConnectorModalOpen.value = false;
+    if (!callbacks.isSavingGroup()) {
+      isGroupModalOpen.value = false;
+      editingGroup.value = null;
+    }
+  }
+
+  function toggleMobileDrawer(): void {
+    const nextOpen = !isMobileDrawerOpen.value;
+    closeAllOverlays();
+    isMobileDrawerOpen.value = nextOpen;
+  }
+
+  function toggleProfileDrawer(): void {
+    const nextOpen = !isProfileDrawerOpen.value;
+    closeAllOverlays();
+    if (nextOpen) {
+      callbacks.onProfileWillOpen?.();
+    }
+    isProfileDrawerOpen.value = nextOpen;
+    if (nextOpen && callbacks.activeBot.value) {
+      callbacks.onRefreshBotMemories(callbacks.activeBot.value.id);
+      callbacks.onRefreshSkills();
+    }
+  }
+
+  function toggleSettingsDrawer(): void {
+    const nextOpen = !isSettingsDrawerOpen.value;
+    closeAllOverlays();
+    isSettingsDrawerOpen.value = nextOpen;
+    if (nextOpen) {
+      callbacks.onRefreshUserMemories();
+      callbacks.onRefreshSkills();
+    }
+  }
+
+  function openConnectorsModal(): void {
+    closeAllOverlays();
+    isConnectorModalOpen.value = true;
+  }
+
+  function openRoutinesDrawer(): void {
+    closeAllOverlays();
+    isRoutinesDrawerOpen.value = true;
+    callbacks.onRefreshRoutines();
+  }
+
+  function toggleRoutinesDrawer(): void {
+    if (isRoutinesDrawerOpen.value) {
+      isRoutinesDrawerOpen.value = false;
+      return;
+    }
+    openRoutinesDrawer();
+  }
+
+  function openCreateGroupModal(): void {
+    callbacks.onClearGroupError();
+    closeAllOverlays();
+    editingGroup.value = null;
+    isGroupModalOpen.value = true;
+  }
+
+  function openEditGroupModal(group: GroupDto): void {
+    callbacks.onClearGroupError();
+    closeAllOverlays();
+    editingGroup.value = group;
+    isGroupModalOpen.value = true;
+  }
+
+  function forceCloseGroupModal(): void {
+    callbacks.onClearGroupError();
+    isGroupModalOpen.value = false;
+    editingGroup.value = null;
+  }
+
+  function closeGroupModal(): void {
+    if (callbacks.isSavingGroup()) return;
+    forceCloseGroupModal();
+  }
+
+  return {
+    isMobileDrawerOpen,
+    isProfileDrawerOpen,
+    isSettingsDrawerOpen,
+    isRoutinesDrawerOpen,
+    isConnectorModalOpen,
+    isGroupModalOpen,
+    editingGroup,
+    toggleMobileDrawer,
+    toggleProfileDrawer,
+    toggleSettingsDrawer,
+    openConnectorsModal,
+    openRoutinesDrawer,
+    toggleRoutinesDrawer,
+    openCreateGroupModal,
+    openEditGroupModal,
+    forceCloseGroupModal,
+    closeGroupModal,
+  };
+}

@@ -3,9 +3,19 @@ import {
   tool,
   type McpSdkServerConfigWithInstance,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { DesktopHostDto, TargetPreference } from '@bots/protocol';
+import {
+  MachineBrowserActArgsSchema,
+  MachineBrowserNavigateArgsSchema,
+  MachineBrowserScreenshotArgsSchema,
+  MachineBrowserSnapshotArgsSchema,
+  type DesktopHostDto,
+  type TargetPreference,
+} from '@bots/protocol';
 import { z } from 'zod';
-import { assertToolArgsBudget } from '../execution/guards.js';
+import {
+  assertBrowserHttpUrl,
+  assertToolArgsBudget,
+} from '../execution/guards.js';
 import {
   ExecutionTargetError,
   type ExecutionTarget,
@@ -15,6 +25,21 @@ export const COMPUTER_MCP_SERVER_NAME = 'computer';
 
 export const COMPUTER_READONLY_TOOL_NAMES = ['list_machines'] as const;
 
+export const BROWSER_TOOL_NAMES = [
+  'browser_navigate',
+  'browser_snapshot',
+  'browser_screenshot',
+  'browser_act',
+] as const;
+
+export type BrowserToolName = (typeof BROWSER_TOOL_NAMES)[number];
+
+const BROWSER_TOOL_NAME_SET: ReadonlySet<string> = new Set(BROWSER_TOOL_NAMES);
+
+export function isBrowserToolName(name: string): name is BrowserToolName {
+  return BROWSER_TOOL_NAME_SET.has(name);
+}
+
 export const COMPUTER_EXECUTION_TOOL_NAMES = [
   'shell',
   'read_file',
@@ -23,6 +48,7 @@ export const COMPUTER_EXECUTION_TOOL_NAMES = [
   'list_directory',
   'find_files',
   'search_content',
+  ...BROWSER_TOOL_NAMES,
 ] as const;
 
 export const COMPUTER_TOOL_NAMES = [
@@ -93,6 +119,14 @@ export const SearchContentShape = {
   caseSensitive: z.boolean().optional(),
 };
 
+export const BrowserNavigateShape = MachineBrowserNavigateArgsSchema.shape;
+
+export const BrowserSnapshotShape = MachineBrowserSnapshotArgsSchema.shape;
+
+export const BrowserScreenshotShape = MachineBrowserScreenshotArgsSchema.shape;
+
+export const BrowserActShape = MachineBrowserActArgsSchema.shape;
+
 const ListMachinesSchema = z.object(ListMachinesShape).strict();
 const ShellSchema = z.object(ShellShape);
 const ReadFileSchema = z.object(ReadFileShape);
@@ -101,6 +135,10 @@ const EditFileSchema = z.object(EditFileShape);
 const ListDirectorySchema = z.object(ListDirectoryShape);
 const FindFilesSchema = z.object(FindFilesShape);
 const SearchContentSchema = z.object(SearchContentShape);
+const BrowserNavigateSchema = MachineBrowserNavigateArgsSchema;
+const BrowserSnapshotSchema = MachineBrowserSnapshotArgsSchema;
+const BrowserScreenshotSchema = MachineBrowserScreenshotArgsSchema;
+const BrowserActSchema = MachineBrowserActArgsSchema;
 
 export type ActiveComputerTargetSummary =
   | {
@@ -130,7 +168,13 @@ export interface ComputerMachinesSnapshot {
 export interface ComputerToolContext {
   readonly executionEnabled: boolean;
   readonly target?: ExecutionTarget;
+  readonly threadId?: string;
   readonly listMachines?: () => Promise<ComputerMachinesSnapshot>;
+}
+
+export interface ComputerToolImageBlock {
+  readonly data: string;
+  readonly mimeType: string;
 }
 
 export interface ComputerToolResult {
@@ -138,6 +182,7 @@ export interface ComputerToolResult {
   readonly code: string;
   readonly message: string;
   readonly data?: unknown;
+  readonly images?: readonly ComputerToolImageBlock[];
 }
 
 export interface ComputerToolDispatcher {
@@ -147,9 +192,19 @@ export interface ComputerToolDispatcher {
   ): Promise<ComputerToolResult>;
 }
 
-function toMcpResult(result: ComputerToolResult) {
+export function toComputerMcpResult(result: ComputerToolResult) {
+  const { images, ...jsonPayload } = result;
+  const content: Array<
+    | { type: 'text'; text: string }
+    | { type: 'image'; data: string; mimeType: string }
+  > = [{ type: 'text', text: JSON.stringify(jsonPayload) }];
+  if (images) {
+    for (const img of images) {
+      content.push({ type: 'image', data: img.data, mimeType: img.mimeType });
+    }
+  }
   return {
-    content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+    content,
     isError: !result.ok,
   };
 }
@@ -204,8 +259,69 @@ async function handleListMachines(
   };
 }
 
+async function dispatchBrowserTool(
+  name: BrowserToolName,
+  rawArgs: unknown,
+  target: ExecutionTarget,
+  defaultThreadId?: string,
+): Promise<ComputerToolResult> {
+  const withThread = <T extends { threadId?: string }>(args: T): T =>
+    args.threadId === undefined && defaultThreadId !== undefined
+      ? { ...args, threadId: defaultThreadId }
+      : args;
+
+  switch (name) {
+    case 'browser_navigate': {
+      const args = withThread(parseOrThrow(BrowserNavigateSchema, rawArgs ?? {}));
+      if (args.url !== undefined) {
+        assertBrowserHttpUrl(args.url);
+      }
+      const data = await target.browserNavigate(args);
+      return {
+        ok: true,
+        code: 'BROWSER_NAVIGATED',
+        message: `Browser on ${data.url || 'about:blank'} (${data.tabs.length} open tab(s)).`,
+        data,
+      };
+    }
+    case 'browser_snapshot': {
+      const args = withThread(parseOrThrow(BrowserSnapshotSchema, rawArgs ?? {}));
+      const data = await target.browserSnapshot(args);
+      return {
+        ok: true,
+        code: 'BROWSER_SNAPSHOT',
+        message: `Captured ARIA snapshot for ${data.url || 'about:blank'}.`,
+        data,
+      };
+    }
+    case 'browser_screenshot': {
+      const args = withThread(
+        parseOrThrow(BrowserScreenshotSchema, rawArgs ?? {}),
+      );
+      const { base64, ...meta } = await target.browserScreenshot(args);
+      return {
+        ok: true,
+        code: 'BROWSER_SCREENSHOT',
+        message: `Captured ${meta.width}x${meta.height} screenshot of ${meta.url || 'about:blank'}.`,
+        data: meta,
+        images: [{ data: base64, mimeType: meta.mimeType }],
+      };
+    }
+    case 'browser_act': {
+      const args = withThread(parseOrThrow(BrowserActSchema, rawArgs));
+      const data = await target.browserAct(args);
+      return {
+        ok: true,
+        code: 'BROWSER_ACTED',
+        message: `Executed browser action "${data.action}" on ${data.url || 'about:blank'}.`,
+        data,
+      };
+    }
+  }
+}
+
 async function dispatchFileOrSearchTool(
-  name: Exclude<ComputerExecutionToolName, 'shell'>,
+  name: Exclude<ComputerExecutionToolName, 'shell' | BrowserToolName>,
   rawArgs: unknown,
   target: ExecutionTarget,
 ): Promise<ComputerToolResult> {
@@ -300,6 +416,9 @@ async function dispatchExecutionTool(
       data,
     };
   }
+  if (isBrowserToolName(name)) {
+    return dispatchBrowserTool(name, rawArgs, ctx.target, ctx.threadId);
+  }
   return dispatchFileOrSearchTool(name, rawArgs, ctx.target);
 }
 
@@ -335,53 +454,90 @@ export function createComputerMcpServer(
         'List the current user’s registered Desktop Host machines (online status, remoteUseEnabled flag, platform, arch, lastSeenAt) and this Bot’s active computer target.',
         ListMachinesShape,
         async (args) =>
-          toMcpResult(await dispatcher.invoke('list_machines', args)),
+          toComputerMcpResult(await dispatcher.invoke('list_machines', args)),
       ),
       tool(
         'shell',
         'Run a shell command in the active computer workspace (default cwd is the Bot dedicated directory or Desktop Host home).',
         ShellShape,
-        async (args) => toMcpResult(await dispatcher.invoke('shell', args)),
+        async (args) =>
+          toComputerMcpResult(await dispatcher.invoke('shell', args)),
       ),
       tool(
         'read_file',
         'Read text content from a file in the active computer workspace.',
         ReadFileShape,
-        async (args) => toMcpResult(await dispatcher.invoke('read_file', args)),
+        async (args) =>
+          toComputerMcpResult(await dispatcher.invoke('read_file', args)),
       ),
       tool(
         'write_file',
         'Write text content to a file in the active computer workspace (auto-creates parent directories).',
         WriteFileShape,
         async (args) =>
-          toMcpResult(await dispatcher.invoke('write_file', args)),
+          toComputerMcpResult(await dispatcher.invoke('write_file', args)),
       ),
       tool(
         'edit_file',
         'Replace exact text in a file (unique match by default, or replaceAll=true).',
         EditFileShape,
-        async (args) => toMcpResult(await dispatcher.invoke('edit_file', args)),
+        async (args) =>
+          toComputerMcpResult(await dispatcher.invoke('edit_file', args)),
       ),
       tool(
         'list_directory',
         'List files and subdirectories in a workspace directory.',
         ListDirectoryShape,
         async (args) =>
-          toMcpResult(await dispatcher.invoke('list_directory', args)),
+          toComputerMcpResult(await dispatcher.invoke('list_directory', args)),
       ),
       tool(
         'find_files',
         'Recursively find files matching a glob or filename pattern.',
         FindFilesShape,
         async (args) =>
-          toMcpResult(await dispatcher.invoke('find_files', args)),
+          toComputerMcpResult(await dispatcher.invoke('find_files', args)),
       ),
       tool(
         'search_content',
         'Search file contents by keyword or regular expression.',
         SearchContentShape,
         async (args) =>
-          toMcpResult(await dispatcher.invoke('search_content', args)),
+          toComputerMcpResult(await dispatcher.invoke('search_content', args)),
+      ),
+      tool(
+        'browser_navigate',
+        'Navigate the persistent browser (http:/https: URLs only), go back/forward/reload, or list/open/switch/close tabs.',
+        BrowserNavigateShape,
+        async (args) =>
+          toComputerMcpResult(
+            await dispatcher.invoke('browser_navigate', args),
+          ),
+      ),
+      tool(
+        'browser_snapshot',
+        'Capture the current page URL, title, open tabs, and ARIA accessibility snapshot with element refs for browser_act.',
+        BrowserSnapshotShape,
+        async (args) =>
+          toComputerMcpResult(
+            await dispatcher.invoke('browser_snapshot', args),
+          ),
+      ),
+      tool(
+        'browser_screenshot',
+        'Capture a JPEG screenshot of the current browser page for visual inspection.',
+        BrowserScreenshotShape,
+        async (args) =>
+          toComputerMcpResult(
+            await dispatcher.invoke('browser_screenshot', args),
+          ),
+      ),
+      tool(
+        'browser_act',
+        'Perform a structured DOM/ARIA interaction (click, fill, type, press, select, hover, scroll, wait) in the persistent browser.',
+        BrowserActShape,
+        async (args) =>
+          toComputerMcpResult(await dispatcher.invoke('browser_act', args)),
       ),
     ],
   });

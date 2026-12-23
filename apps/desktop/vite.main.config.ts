@@ -6,6 +6,7 @@ import { defineConfig } from 'vite';
 const ROOT_DIR = dirname(fileURLToPath(import.meta.url));
 const NODE_EXTERNALS = [
   'electron',
+  'playwright-core',
   ...builtinModules,
   ...builtinModules.map((m) => `node:${m}`),
 ];

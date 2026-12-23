@@ -11,6 +11,7 @@
     "src/shared/**/*.ts",
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
+    "tests/browser-controller.test.ts",
     "tests/credential-store.test.ts",
     "tests/lifecycle-controller.test.ts",
     "tests/packaging.smoke.test.ts",

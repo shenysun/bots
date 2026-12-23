@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   BotDto,
   ChatMessageDto,
+  RoutineTriggerMeta,
   SubagentTaskProjection,
   ToolCallProjection,
 } from '@bots/protocol';
@@ -10,6 +11,10 @@ import {
   toAttachmentDto,
   type AttachmentRecord,
 } from '../repositories/attachment-types.js';
+import {
+  escapeUserRoutineTag,
+  wrapPromptWithRoutineMeta,
+} from '../routines/routine-prompt.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import type { InferenceStreamEvent } from './types.js';
 
@@ -23,6 +28,10 @@ export interface ActiveRun {
   readonly userId: string;
   readonly botId: string;
   readonly bot: BotDto;
+  /** Present when this run executes inside a multi-Bot Group conversation. */
+  readonly groupId?: string;
+  /** Validated IANA timezone sent by the client for this turn, if any. */
+  readonly clientTimezone?: string;
   readonly systemPrompt: string;
   /** Optional extra system prompt section appended even when target context rebuilds the base prompt. */
   readonly systemPromptSuffix?: string;
@@ -48,6 +57,7 @@ export interface OpenedRun extends ActiveRun {
   /** Transcript length when the run opened: the turn's entries follow. */
   readonly baselineEntryCount: number;
   readonly resolvedExecutionTarget?: ResolvedExecutionTarget | null;
+  readonly mountedSkillSlugs?: readonly string[];
 }
 
 /** Whether a run has opened its lease, from when its own entries start. */
@@ -80,14 +90,23 @@ export function createActiveRun(
   seed: Omit<
     ActiveRun,
     'userMessage' | 'controller' | 'buffer' | 'projection'
-  > & { readonly userMessageId?: string },
+  > & {
+    readonly userMessageId?: string;
+    readonly routineMeta?: RoutineTriggerMeta;
+  },
   buffer: RunBuffer,
 ): ActiveRun {
-  const { userMessageId, ...rest } = seed;
+  const { userMessageId, routineMeta, ...rest } = seed;
   const isContinuation = (seed.continuationDepth ?? 0) > 0;
   const attachmentDtos = seed.attachments?.map(toAttachmentDto);
+  const modelPrompt = isContinuation
+    ? seed.prompt
+    : routineMeta
+      ? wrapPromptWithRoutineMeta(seed.prompt, routineMeta)
+      : escapeUserRoutineTag(seed.prompt);
   return {
     ...rest,
+    prompt: modelPrompt,
     userMessage: {
       id: userMessageId ?? randomUUID(),
       role: 'user',
@@ -95,6 +114,7 @@ export function createActiveRun(
       ...(attachmentDtos && attachmentDtos.length > 0
         ? { attachments: attachmentDtos }
         : {}),
+      ...(!isContinuation && routineMeta ? { routineMeta } : {}),
       createdAt: new Date().toISOString(),
     },
     controller: new AbortController(),

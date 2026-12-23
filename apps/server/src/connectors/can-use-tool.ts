@@ -173,6 +173,9 @@ export function createExternalMcpCanUseTool(
     if (options.mcpServer?.source === 'sdk') {
       return { behavior: 'allow', updatedInput: input };
     }
+    if (toolName === 'Skill' && !options.mcpServer) {
+      return { behavior: 'allow', updatedInput: input };
+    }
 
     const matched = matchConnector(
       toolName,

@@ -1,3 +1,4 @@
+import type { RoutineTriggerMeta } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
@@ -6,6 +7,7 @@ import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js'
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type { MemoryProvider } from '../memory/types.js';
 import type { BotsRepository } from '../repositories/types.js';
+import type { RoutineRuntimeConfig } from '../routines/routine-broadcast.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
@@ -22,6 +24,7 @@ export type RunSeed = Omit<
   'userMessage' | 'controller' | 'buffer' | 'projection'
 > & {
   readonly userMessageId?: string;
+  readonly routineMeta?: RoutineTriggerMeta;
 };
 
 export interface TrackedRun {
@@ -57,4 +60,5 @@ export interface SessionOrchestratorOptions {
   attachmentSignedUrlTtlSec?: number;
   attachmentMaxPerMessage?: number;
   groupResponderRouter?: GroupResponderRouter;
+  routineRuntime?: RoutineRuntimeConfig;
 }
