@@ -257,6 +257,38 @@ describe('browser-live session seam', () => {
       expect(forbiddenRes.ok).toBe(false);
       expect(forbiddenRes.error?.code).toBe('FORBIDDEN');
 
+      // Wrong user -> FORBIDDEN
+      const otherRegister = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        payload: {
+          email: 'other-viewer@example.com',
+          password: 'StrongPassword123!',
+          displayName: 'Other Viewer',
+        },
+      });
+      const { sessionToken: otherSessionToken } = otherRegister.json() as {
+        sessionToken: string;
+      };
+      const otherTicketRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/ws-ticket',
+        headers: { authorization: `Bearer ${otherSessionToken}` },
+        payload: { purpose: 'client' },
+      });
+      const otherClientWs = await openClientWs(
+        baseUrl,
+        (otherTicketRes.json() as { ticket: string }).ticket,
+      );
+      const wrongUserRes = await sendRpc(otherClientWs, 'r2b', 'browserLive.open', {
+        threadId: botId,
+        approvalId: 'approval-1',
+        mode: 'view',
+      });
+      expect(wrongUserRes.ok).toBe(false);
+      expect(wrongUserRes.error?.code).toBe('FORBIDDEN');
+      otherClientWs.close();
+
       // Valid open -> mints browser_live ticket
       const openRes = await sendRpc(clientWs, 'r3', 'browserLive.open', {
         threadId: botId,

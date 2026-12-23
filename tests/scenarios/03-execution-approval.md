@@ -1,13 +1,15 @@
-# Scenario S3: Cross-Client `Execution Approval` (Approve & Deny)
+# Scenario S3: Cross-Client `Execution Approval` & `Human Handoff`
 
-- **Fixed spec**: `tests/specs/desktop/execution-approval.spec.ts`
-- **Playwright project**: `desktop`
+- **Fixed specs**:
+  - `tests/specs/desktop/execution-approval.spec.ts` (`desktop` project)
+  - `tests/specs/web-browser-live-handoff.spec.ts` (`web` project)
 
 ## 1. Sub-features
 
 - **`S3-1` Remote-use authorization of online `Desktop Host`**: Sign into the same account on both Electron (`Desktop Host`) and Web browser, confirm the `Desktop Host` is online via `Machine Bridge`, and enable remote-use authorization.
 - **`S3-2` Cross-client `Execution Approval` — Approve path**: Trigger a side-effecting shell tool call from the Web `Thread`, verify the approval card appears on both Web and Desktop with zero side effect before approval, click Allow Once on Desktop, and verify both cards dismiss and the real shell command writes the proof file and returns stdout to the `Thread`.
 - **`S3-3` Cross-client `Execution Approval` — Deny path**: Trigger a second side-effecting shell tool call from Web, click Deny on Web, verify both cards dismiss, observe `Shell failed (APPROVAL_DENIED)` in the `Thread`, and verify the proof file was never created.
+- **`S3-4` Cross-device `Human Handoff` (Resume & Deny) & `browser_live` ticket boundary**: Trigger `[e2e:handoff]` from Web Device A, verify the `人工接管` card syncs to Web Device B without `approval-allow-session`, open `browser-live-view-panel` gracefully on `InMemoryCloudSandboxDriver`, resume from Device B, trigger a second handoff and deny from Device B without aborting the Thread, and confirm `POST /api/auth/ws-ticket` rejects `purpose: 'browser_live'`.
 
 ## 2. User-POV Entrypoints
 
