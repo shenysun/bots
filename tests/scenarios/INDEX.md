@@ -1,0 +1,15 @@
+# User-POV E2E Scenario Map
+
+Canonical user-journey inventory for **Bots** fixed E2E regressions. Every scenario follows the four-section contract (Sub-features, User-POV Entrypoints, Playwright Driving Steps, Gotchas) and uses domain terms from [`GLOSSARY.md`](../../GLOSSARY.md).
+
+| ID | Scenario | Canonical Domain Concepts | Fixed Spec(s) | Project / Tags |
+| --- | --- | --- | --- | --- |
+| **S1** | [Auth & 1v1 `Thread` Streaming / Reload](./01-auth-and-thread.md) | `Bot`, `Thread` | `tests/specs/web-auth-and-thread.spec.ts`, `tests/specs/web-live.spec.ts` | `web` (`@smoke`, `@live`) |
+| **S2** | [`Desktop Host` Startup & `Machine Bridge` Online](./02-desktop-host-machine-bridge.md) | `Desktop Host`, `Machine Bridge` | `tests/specs/desktop/smoke.spec.ts` | `desktop` (`@smoke`) |
+| **S3** | [Cross-Client `Execution Approval` (Approve & Deny)](./03-execution-approval.md) | `Desktop Host`, `Machine Bridge`, `Execution Approval`, `Thread` | `tests/specs/desktop/execution-approval.spec.ts` | `desktop` |
+| **S4** | [`Artifact` Creation, Sandboxed Preview & Space Pinning](./04-artifact-preview-space.md) | `Bot`, `Thread`, `Artifact`, sidebar `Space` | `tests/specs/web-artifact.spec.ts` | `web` |
+| **S5** | [`Routine` Webhook `Trigger` Run in Bound `Thread`](./05-routine-webhook-trigger.md) | `Bot`, `Thread`, `Routine`, `Trigger` (Webhook) | `tests/specs/web-routine-webhook.spec.ts` | `web` |
+
+## Known Coverage Gaps
+
+Uncovered product journeys (`Group` multi-bot routing, `Skill` authoring & mounting, `Browser Profile` automation, and external E2B `Cloud Sandbox` provisioning) are tracked explicitly in [`GAP_LEDGER.md`](./GAP_LEDGER.md) and are never implied to be covered by fixed regressions.
