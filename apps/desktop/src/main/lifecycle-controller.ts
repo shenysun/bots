@@ -1,4 +1,7 @@
-import type { MachineApprovalRequestedFrame } from '@bots/protocol';
+import type {
+  MachineActivityNotifiedFrame,
+  MachineApprovalRequestedFrame,
+} from '@bots/protocol';
 import type {
   MachineBridgeSnapshot,
   MachineBridgeStatus,
@@ -76,7 +79,7 @@ export interface DesktopLifecycleControllerOptions {
 }
 
 const MAX_NOTIFICATION_BODY_CHARS = 120;
-const MAX_SEEN_APPROVAL_IDS = 200;
+const MAX_SEEN_ALERT_IDS = 200;
 const NOTIFICATION_CONTROL_AND_BIDI_RE =
   // eslint-disable-next-line no-control-regex
   /[\u0000-\u001F\u007F‎‏‪-‮⁦-⁩]/g;
@@ -104,6 +107,17 @@ function formatApprovalNotificationTitle(
       return 'Approval required: External tool';
     case 'browser_action':
       return 'Approval required: Browser action';
+  }
+}
+
+function formatActivityNotificationTitle(
+  frame: Pick<MachineActivityNotifiedFrame, 'kind' | 'routineName'>,
+): string {
+  switch (frame.kind) {
+    case 'routine_failed':
+      return `Routine failed: ${frame.routineName}`;
+    case 'routine_auto_paused':
+      return `Routine paused: ${frame.routineName}`;
   }
 }
 
@@ -135,7 +149,7 @@ export class DesktopLifecycleController {
   private lastRemoteUseEnabled: boolean | null = null;
   private isQuitting = false;
   private pendingNavigateSessionId: string | null = null;
-  private readonly notifiedApprovalIds = new Set<string>();
+  private readonly notifiedAlertKeys = new Set<string>();
 
   constructor(options: DesktopLifecycleControllerOptions) {
     this.app = options.app;
@@ -217,34 +231,65 @@ export class DesktopLifecycleController {
       'approvalId' | 'sessionId' | 'toolName' | 'category' | 'summary'
     >,
   ): void {
+    this.notifyAlert({
+      dedupeKey: `approval:${frame.approvalId}`,
+      title: formatApprovalNotificationTitle(frame.category),
+      body: frame.summary,
+      sessionId: frame.sessionId,
+      errorLabel: 'approval notification',
+    });
+  }
+
+  notifyActivityNotified(
+    frame: Pick<
+      MachineActivityNotifiedFrame,
+      'eventId' | 'kind' | 'routineName' | 'sessionId' | 'summary'
+    >,
+  ): void {
+    this.notifyAlert({
+      dedupeKey: `activity:${frame.eventId}`,
+      title: formatActivityNotificationTitle(frame),
+      body: frame.summary,
+      sessionId: frame.sessionId,
+      errorLabel: 'activity notification',
+    });
+  }
+
+  private notifyAlert(alert: {
+    readonly dedupeKey: string;
+    readonly title: string;
+    readonly body: string;
+    readonly sessionId?: string;
+    readonly errorLabel: string;
+  }): void {
     if (!this.notification || this.isMainWindowForeground()) {
       return;
     }
-    if (this.notifiedApprovalIds.has(frame.approvalId)) {
+    if (this.notifiedAlertKeys.has(alert.dedupeKey)) {
       return;
     }
-    this.rememberNotifiedApprovalId(frame.approvalId);
+    this.rememberNotifiedAlertKey(alert.dedupeKey);
 
     this.notification.show({
-      title: formatApprovalNotificationTitle(frame.category),
-      body: sanitizeNotificationBody(frame.summary),
+      title: alert.title,
+      body: sanitizeNotificationBody(alert.body),
       onClick: () => {
         const isCold = !this.mainWindow || this.mainWindow.isDestroyed();
-        if (frame.sessionId && isCold) {
-          this.pendingNavigateSessionId = frame.sessionId;
+        if (alert.sessionId && isCold) {
+          this.pendingNavigateSessionId = alert.sessionId;
         }
         void this.showOrCreateMainWindow()
           .then((win) => {
-            if (!frame.sessionId || win.isDestroyed()) {
+            if (!alert.sessionId || win.isDestroyed()) {
               return;
             }
-            if (!isCold || this.pendingNavigateSessionId === frame.sessionId) {
-              win.sendNavigateSession?.(frame.sessionId);
+            if (!isCold || this.pendingNavigateSessionId === alert.sessionId) {
+              win.sendNavigateSession?.(alert.sessionId);
             }
           })
           .catch((error) => {
             console.error(
-              'Failed to open main window from approval notification:',
+              `Failed to open main window from ${alert.errorLabel}:`,
               error,
             );
           });
@@ -260,12 +305,12 @@ export class DesktopLifecycleController {
     return win.isFocused?.() ?? true;
   }
 
-  private rememberNotifiedApprovalId(approvalId: string): void {
-    this.notifiedApprovalIds.add(approvalId);
-    if (this.notifiedApprovalIds.size > MAX_SEEN_APPROVAL_IDS) {
-      const oldest = this.notifiedApprovalIds.values().next().value;
+  private rememberNotifiedAlertKey(key: string): void {
+    this.notifiedAlertKeys.add(key);
+    if (this.notifiedAlertKeys.size > MAX_SEEN_ALERT_IDS) {
+      const oldest = this.notifiedAlertKeys.values().next().value;
       if (oldest !== undefined) {
-        this.notifiedApprovalIds.delete(oldest);
+        this.notifiedAlertKeys.delete(oldest);
       }
     }
   }

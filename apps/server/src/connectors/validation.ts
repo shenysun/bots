@@ -59,6 +59,15 @@ export function isPrivateOrLoopbackHost(hostname: string): boolean {
       if (isIP(mapped) === 4) {
         return isPrivateOrLoopbackIpv4(mapped);
       }
+      // Node's URL parser normalizes IPv4-mapped IPv6 to hex (e.g. ::ffff:7f00:1).
+      const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped);
+      if (hexMatch) {
+        const hi = Number.parseInt(hexMatch[1]!, 16);
+        const lo = Number.parseInt(hexMatch[2]!, 16);
+        return isPrivateOrLoopbackIpv4(
+          `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`,
+        );
+      }
     }
   }
   return false;
