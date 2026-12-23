@@ -202,6 +202,7 @@ export class RoutineDispatcher {
             ? { mentionBotIds: [...fresh.target.mentionBotIds] }
             : {}),
           routineMeta,
+          routineModelTier: fresh.modelTier,
         });
         return await this.settleStartedRun(
           fresh.id,

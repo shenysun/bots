@@ -78,7 +78,7 @@ const CreateBotSchema = z.object(CreateBotShape);
 const ResetSelfBotSchema = z.object(ResetSelfBotShape);
 const DeleteBotSchema = z.object(DeleteBotShape);
 
-function unmappedTierWarning(
+export function unmappedTierWarning(
   tier: ModelTier | null | undefined,
   modelTiers: ModelTierMap | undefined,
 ): string {

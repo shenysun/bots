@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { RotatedRoutineWebhookSecret } from '@bots/client-core';
-import type { BotDto, GroupDto, RoutineDto } from '@bots/protocol';
+import type { BotDto, GroupDto, ModelTier, RoutineDto } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import {
   formatRoutineStatusMeta,
@@ -82,6 +82,12 @@ watch(
     }
   },
 );
+
+const MODEL_TIER_LABELS: Readonly<Record<ModelTier, string>> = {
+  fast: 'Fast',
+  balanced: 'Balanced',
+  deep: 'Deep',
+};
 
 function nextRunLabel(routine: RoutineDto): string {
   if (routine.trigger.kind === 'webhook') {
@@ -193,6 +199,13 @@ function confirmDelete(routineId: string): void {
                     :class="formatRoutineStatusMeta(routine.lastRunStatus).badgeClass"
                   >
                     {{ formatRoutineStatusMeta(routine.lastRunStatus).label }}
+                  </span>
+                  <span
+                    v-if="routine.modelTier"
+                    :data-testid="`routine-model-tier-${routine.id}`"
+                    class="rounded-pill border border-hairline bg-ink/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary shrink-0"
+                  >
+                    {{ MODEL_TIER_LABELS[routine.modelTier] }}
                   </span>
                 </div>
                 <button

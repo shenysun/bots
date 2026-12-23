@@ -14,6 +14,7 @@ import {
   toggleRoutineOperation,
   type GeneratedWebhookToken,
 } from '../routines/index.js';
+import { unmappedTierWarning } from './self-config-bot-tools.js';
 import type {
   SelfConfigToolContext,
   SelfConfigToolDispatcher,
@@ -141,6 +142,9 @@ export async function handleCreateRoutine(
       name: parsed.data.name,
       prompt: parsed.data.prompt,
       target: targetRes.target,
+      ...(parsed.data.modelTier !== undefined
+        ? { modelTier: parsed.data.modelTier }
+        : {}),
       trigger,
       webhookTokenHash: generatedWebhook?.tokenHash ?? null,
       enabled,
@@ -165,11 +169,12 @@ export async function handleCreateRoutine(
     ctx.routineRuntime?.buildWebhookUrlForId,
   );
   const dto = toRoutineDto(created, ctx.routineRuntime?.buildWebhookUrlForId);
+  const warning = unmappedTierWarning(parsed.data.modelTier, ctx.modelTiers);
   if (generatedWebhook) {
     return {
       ok: true,
       code: 'ROUTINE_CREATED',
-      message: `Created webhook Routine "${dto.name}". Share the webhook URL and one-time secret token with the user now; the token cannot be displayed again.`,
+      message: `Created webhook Routine "${dto.name}". Share the webhook URL and one-time secret token with the user now; the token cannot be displayed again.${warning}`,
       data: {
         routine: dto,
         webhookToken: generatedWebhook.token,
@@ -180,7 +185,7 @@ export async function handleCreateRoutine(
   return {
     ok: true,
     code: 'ROUTINE_CREATED',
-    message: `Created scheduled Routine "${dto.name}".`,
+    message: `Created scheduled Routine "${dto.name}".${warning}`,
     data: { routine: dto },
   };
 }
@@ -306,6 +311,9 @@ export async function handleUpdateRoutine(
       ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
       ...(parsed.data.prompt !== undefined ? { prompt: parsed.data.prompt } : {}),
       ...(nextTarget !== undefined ? { target: nextTarget } : {}),
+      ...(parsed.data.modelTier !== undefined
+        ? { modelTier: parsed.data.modelTier }
+        : {}),
       ...(nextTrigger !== undefined ? { trigger: nextTrigger } : {}),
       ...(nextWebhookHash !== undefined
         ? { webhookTokenHash: nextWebhookHash }
@@ -344,10 +352,11 @@ export async function handleUpdateRoutine(
     ctx.routineRuntime?.buildWebhookUrlForId,
   );
   const dto = toRoutineDto(updated, ctx.routineRuntime?.buildWebhookUrlForId);
+  const warning = unmappedTierWarning(parsed.data.modelTier, ctx.modelTiers);
   return {
     ok: true,
     code: 'ROUTINE_UPDATED',
-    message: `Updated Routine "${dto.name}".`,
+    message: `Updated Routine "${dto.name}".${warning}`,
     data: generatedWebhook
       ? {
           routine: dto,
@@ -518,13 +527,13 @@ export function createSelfConfigRoutineMcpTools(
     ),
     tool(
       'create_routine',
-      'Create a new scheduled (cron >= 5m interval or one-shot once) or webhook Routine. Defaults to the current Bot or Group when targetType/targetId are omitted; supports cross-target creation for any owned Bot or Group. Returns plaintext webhook URL/token once for webhook routines.',
+      'Create a new scheduled (cron >= 5m interval or one-shot once) or webhook Routine. Defaults to the current Bot or Group when targetType/targetId are omitted; supports cross-target creation for any owned Bot or Group. Optional modelTier ("fast" | "balanced" | "deep" | null) overrides the target Bot model tier. Returns plaintext webhook URL/token once for webhook routines.',
       CreateRoutineShape,
       async (args) => toMcpResult(await dispatcher.invoke('create_routine', args)),
     ),
     tool(
       'update_routine',
-      'Update an existing Routine’s name, prompt, target Bot/Group, mentionBotIds, schedule/webhook trigger, or enabled state.',
+      'Update an existing Routine’s name, prompt, target Bot/Group, mentionBotIds, schedule/webhook trigger, modelTier ("fast" | "balanced" | "deep" | null to inherit), or enabled state.',
       UpdateRoutineShape,
       async (args) => toMcpResult(await dispatcher.invoke('update_routine', args)),
     ),
