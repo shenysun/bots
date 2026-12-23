@@ -137,12 +137,17 @@ function createElectronTrayAdapter(): DesktopTrayAdapter {
     setToolTip: (text) => tray.setToolTip(text),
     setContextMenu: (items) => {
       const menu = Menu.buildFromTemplate(toElectronMenuTemplate(items));
+      // Expose main-process tray menu ref so Electron E2E can trigger the production menu path.
+      (globalThis as { __botsTrayMenu?: Menu }).__botsTrayMenu = menu;
       tray.setContextMenu(menu);
     },
     onClick: (handler) => {
       tray.on('click', () => handler());
     },
-    destroy: () => tray.destroy(),
+    destroy: () => {
+      delete (globalThis as { __botsTrayMenu?: Menu }).__botsTrayMenu;
+      tray.destroy();
+    },
   };
 }
 
