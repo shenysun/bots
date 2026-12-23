@@ -36,10 +36,16 @@ export const WsTicketResponseSchema = z.object({
 
 export type WsTicketResponse = z.infer<typeof WsTicketResponseSchema>;
 
+export const HealthStorageModeSchema = z.enum(['memory', 'mysql']);
+
+export type HealthStorageMode = z.infer<typeof HealthStorageModeSchema>;
+
 export const HealthResponseSchema = z.object({
   ok: z.literal(true),
   service: z.string(),
   devLoginEnabled: z.boolean(),
+  storageMode: HealthStorageModeSchema.optional(),
+  buildCommit: z.string().min(1).optional(),
 });
 
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

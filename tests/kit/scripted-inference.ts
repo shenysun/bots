@@ -1,0 +1,283 @@
+import { randomUUID } from 'node:crypto';
+import type { ChatMessageDto } from '@bots/protocol';
+import {
+  HOST_TRANSCRIPT_PROJECT_KEY,
+  type InferenceRunRequest,
+  type InferenceRunner,
+  type InferenceStreamEvent,
+  type SessionStoreEntry,
+} from '@bots/server/testing';
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('The turn was aborted'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('The turn was aborted'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function splitIntoChunks(text: string, chunkCount = 3): readonly string[] {
+  if (text.length <= chunkCount) {
+    return [text];
+  }
+  const size = Math.ceil(text.length / chunkCount);
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length; i += size) {
+    chunks.push(text.slice(i, i + size));
+  }
+  return chunks;
+}
+
+interface PersistedToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly input: unknown;
+  readonly outputText: string;
+  readonly isError: boolean;
+}
+
+async function persistTurn(
+  request: InferenceRunRequest,
+  sdkSessionId: string,
+  replyText: string,
+  toolCall?: PersistedToolCall,
+): Promise<ChatMessageDto> {
+  const timestamp = new Date().toISOString();
+  const messageId = randomUUID();
+
+  const assistantBlocks: Array<Record<string, unknown>> = [];
+  if (toolCall) {
+    assistantBlocks.push({
+      type: 'tool_use',
+      id: toolCall.id,
+      name: toolCall.name,
+      input: toolCall.input,
+    });
+  }
+  assistantBlocks.push({ type: 'text', text: replyText });
+
+  const entries: SessionStoreEntry[] = [
+    {
+      type: 'user',
+      uuid: randomUUID(),
+      timestamp,
+      message: { role: 'user', content: request.userMessage },
+    },
+    {
+      type: 'assistant',
+      uuid: messageId,
+      timestamp,
+      message: { role: 'assistant', content: assistantBlocks },
+    },
+  ];
+
+  if (toolCall) {
+    entries.push({
+      type: 'user',
+      uuid: randomUUID(),
+      timestamp,
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: toolCall.id,
+            content: toolCall.outputText,
+            is_error: toolCall.isError,
+          },
+        ],
+      },
+    });
+  }
+
+  await request.sessionStore.append(
+    { projectKey: HOST_TRANSCRIPT_PROJECT_KEY, sessionId: sdkSessionId },
+    entries,
+  );
+
+  return {
+    id: messageId,
+    role: 'assistant',
+    content: replyText,
+    createdAt: timestamp,
+  };
+}
+
+function splitFirstPipe(raw: string): readonly [string, string] {
+  const idx = raw.indexOf('|');
+  if (idx === -1) {
+    return [raw.trim(), ''];
+  }
+  return [raw.slice(0, idx).trim(), raw.slice(idx + 1).trim()];
+}
+
+const ROUTINE_META_PREFIX_RE = /^<bots_routine\s+meta="[^"]+"\s*\/>\r?\n?/;
+
+function stripRoutineTagForReply(message: string): string {
+  return message.replace(ROUTINE_META_PREFIX_RE, '').trim();
+}
+
+function parseDirective(message: string): {
+  readonly kind: 'shell' | 'artifact' | 'routine-webhook' | 'default';
+  readonly arg: string;
+} {
+  const trimmed = stripRoutineTagForReply(message.trim());
+  const shellMatch = /^\[e2e:shell\]\s+(.+)$/is.exec(trimmed);
+  if (shellMatch?.[1]) {
+    return { kind: 'shell', arg: shellMatch[1].trim() };
+  }
+  const artifactMatch = /^\[e2e:artifact\]\s*(.*)$/is.exec(trimmed);
+  if (artifactMatch) {
+    return { kind: 'artifact', arg: (artifactMatch[1] ?? '').trim() };
+  }
+  const routineMatch = /^\[e2e:routine-webhook\]\s*(.*)$/is.exec(trimmed);
+  if (routineMatch) {
+    return { kind: 'routine-webhook', arg: (routineMatch[1] ?? '').trim() };
+  }
+  return { kind: 'default', arg: trimmed };
+}
+
+async function* executeScriptedTool<
+  TResult extends { readonly ok: boolean },
+>(params: {
+  readonly name: string;
+  readonly summary: string;
+  readonly input: unknown;
+  readonly invoke: () => Promise<TResult>;
+  readonly formatOutputText?: (result: TResult) => string;
+  readonly rawCompletedOutput?: boolean;
+}): AsyncGenerator<
+  InferenceStreamEvent,
+  { readonly result: TResult; readonly persistedTool: PersistedToolCall }
+> {
+  const toolCallId = `call-${randomUUID().slice(0, 8)}`;
+  yield {
+    type: 'tool_started',
+    toolCallId,
+    name: params.name,
+    summary: params.summary,
+    input: params.input,
+  };
+  const result = await params.invoke();
+  const outputText = params.formatOutputText
+    ? params.formatOutputText(result)
+    : JSON.stringify(result);
+  yield {
+    type: 'tool_completed',
+    toolCallId,
+    name: params.name,
+    summary: params.summary,
+    output: params.rawCompletedOutput ? result : outputText,
+    isError: !result.ok,
+  };
+  return {
+    result,
+    persistedTool: {
+      id: toolCallId,
+      name: params.name,
+      input: params.input,
+      outputText,
+      isError: !result.ok,
+    },
+  };
+}
+
+/**
+ * Deterministic InferenceRunner for real-stack E2E tests.
+ * Exercises real SessionOrchestrator, SessionStore, ApprovalCoordinator,
+ * Machine Bridge, Artifact, and Routine dispatchers without external LLM calls.
+ */
+export class ScriptedInferenceRunner implements InferenceRunner {
+  constructor(private readonly chunkDelayMs = 20) {}
+
+  async *runTurn(
+    request: InferenceRunRequest,
+  ): AsyncIterable<InferenceStreamEvent> {
+    const sdkSessionId = request.resumeSessionId ?? randomUUID();
+    yield { type: 'session_id', sessionId: sdkSessionId };
+
+    const directive = parseDirective(request.userMessage);
+    let replyText: string;
+    let persistedTool: PersistedToolCall | undefined;
+
+    if (directive.kind === 'shell') {
+      const input = { command: directive.arg };
+      const executed = yield* executeScriptedTool({
+        name: 'shell',
+        summary: `shell: ${directive.arg}`,
+        input,
+        invoke: () => request.computerTools.invoke('shell', input),
+        rawCompletedOutput: true,
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Shell executed: ${JSON.stringify(executed.result.data ?? {})}`
+        : `Shell failed (${executed.result.code}): ${executed.result.message}`;
+    } else if (directive.kind === 'artifact' && request.artifactTools) {
+      const artifactTools = request.artifactTools;
+      const [rawTitle, rawContent] = splitFirstPipe(directive.arg);
+      const title = rawTitle || 'E2E Demo Artifact';
+      const content =
+        rawContent ||
+        `<!doctype html><html><body><h1 data-e2e-artifact="true">${title}</h1></body></html>`;
+      const input = { title, kind: 'html' as const, content, pin: false };
+      const executed = yield* executeScriptedTool({
+        name: 'mcp__artifacts__artifact_create',
+        summary: `artifact_create: ${title}`,
+        input,
+        invoke: () => artifactTools.invoke('artifact_create', input),
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Created artifact "${title}".`
+        : `Artifact creation failed: ${executed.result.message}`;
+    } else if (directive.kind === 'routine-webhook') {
+      const [rawName, rawPrompt] = splitFirstPipe(directive.arg);
+      const name = rawName || 'E2E Webhook Routine';
+      const prompt = rawPrompt || 'Summarize incoming webhook payload.';
+      const input = { name, prompt, triggerKind: 'webhook' as const };
+      const executed = yield* executeScriptedTool({
+        name: 'create_routine',
+        summary: `create_routine: ${name}`,
+        input,
+        invoke: () => request.selfConfigTools.invoke('create_routine', input),
+        formatOutputText: (r) =>
+          JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Created webhook routine "${name}".`
+        : `Routine creation failed: ${executed.result.message}`;
+    } else {
+      yield { type: 'thinking_delta', delta: 'Preparing deterministic reply…' };
+      await sleep(this.chunkDelayMs, request.signal);
+      replyText = `Scripted reply to: ${directive.arg}`;
+    }
+
+    for (const chunk of splitIntoChunks(replyText, 3)) {
+      await sleep(this.chunkDelayMs, request.signal);
+      yield { type: 'text_delta', delta: chunk };
+    }
+
+    const message = await persistTurn(
+      request,
+      sdkSessionId,
+      replyText,
+      persistedTool,
+    );
+    yield { type: 'completed', message };
+  }
+}

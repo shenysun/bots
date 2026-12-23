@@ -13,5 +13,11 @@ coverage/
 .DS_Store
 .impeccable/
 .playwright-mcp/
-.claude
-.agents
+tests/artifacts/
+tests/models/.tools/
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/verify
+.agents/*
+!.agents/skills/

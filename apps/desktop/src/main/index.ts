@@ -17,6 +17,7 @@ import { DESKTOP_IPC_CHANNELS } from '../shared/ipc.js';
 import { DesktopCredentialStore } from './credential-store.js';
 import { BrowserController } from './executor/browser-controller.js';
 import {
+  applyUserDataDirOverride,
   BROWSER_WINDOW_SECURITY_PREFERENCES,
   resolveDesktopServerEndpoints,
   resolveRendererDevUrl,
@@ -248,6 +249,9 @@ function createElectronNotificationAdapter(): DesktopNotificationAdapter {
 }
 
 function bootstrapDesktopMain(): void {
+  // Apply isolated userData path before reading userData or taking the single-instance lock.
+  applyUserDataDirOverride(app, process.env);
+
   const endpoints = resolveDesktopServerEndpoints(process.env);
   const rendererDevUrl = resolveRendererDevUrl(process.env);
   const allowedDevOrigin = rendererDevUrl
