@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -341,7 +342,9 @@ export const botsArtifactStates = botsTable(
   {
     artifactId: varchar('artifact_id', { length: 36 }).primaryKey(),
     userId: varchar('user_id', { length: 36 }).notNull(),
-    stateJson: longtext('state_json').notNull(),
+    stateJson: longtext('state_json')
+      .notNull()
+      .default(sql`('{}')`),
     version: int('version').notNull().default(0),
     updatedBy: varchar('updated_by', { length: 36 }),
     updatedAt: timestamp('updated_at', { fsp: 3 }),

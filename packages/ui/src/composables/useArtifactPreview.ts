@@ -4,13 +4,14 @@ import {
   computeRetainedArtifactVersions,
   type ClientState,
 } from '@bots/client-core';
-import type {
-  ArtifactDetailDto,
-  ArtifactKind,
-  ArtifactShareDto,
-  ArtifactStateDto,
-  ArtifactSummaryDto,
-  JsonObject,
+import {
+  createEmptyArtifactState,
+  type ArtifactDetailDto,
+  type ArtifactKind,
+  type ArtifactShareDto,
+  type ArtifactStateDto,
+  type ArtifactSummaryDto,
+  type JsonObject,
 } from '@bots/protocol';
 import type { ArtifactUnavailableState } from '../components/ArtifactPreviewPanel.vue';
 import {
@@ -484,13 +485,8 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     const fetchState = options.getArtifactState?.();
     if (!fetchState) {
       return (
-        options.state.value.artifactStatesById[artifactId] ?? {
-          artifactId,
-          version: 0,
-          state: {},
-          updatedBy: null,
-          updatedAt: null,
-        }
+        options.state.value.artifactStatesById[artifactId] ??
+        createEmptyArtifactState(artifactId)
       );
     }
     return fetchState(artifactId);

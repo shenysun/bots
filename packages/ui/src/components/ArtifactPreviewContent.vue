@@ -5,6 +5,7 @@ import {
   ARTIFACT_STATE_MAX_WRITES_PER_SECOND,
   ArtifactBridgeGuestMessageSchema,
   createEmptyArtifactState,
+  type ArtifactBridgeHostMessage,
   type ArtifactKind,
   type ArtifactStateDto,
   type JsonObject,
@@ -98,7 +99,7 @@ const svgSrcdoc = computed(() =>
   props.kind === 'svg' ? buildSandboxedSvgSrcdoc(props.content) : '',
 );
 
-function postToGuest(message: Record<string, unknown>): void {
+function postToGuest(message: ArtifactBridgeHostMessage): void {
   const win = iframeEl.value?.contentWindow;
   if (!win) return;
   win.postMessage(message, '*');

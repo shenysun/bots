@@ -1,5 +1,6 @@
 import {
   ARTIFACT_BRIDGE_CHANNEL,
+  createEmptyArtifactState,
   type ArtifactStateDto,
 } from './artifact-state.js';
 
@@ -57,13 +58,8 @@ export function buildArtifactBridgeScript(params: {
     artifactId: params.artifactId,
     nonce: params.nonce,
     mode: params.mode,
-    initialSnapshot: params.initialSnapshot ?? {
-      artifactId: params.artifactId,
-      version: 0,
-      state: {},
-      updatedBy: null,
-      updatedAt: null,
-    },
+    initialSnapshot:
+      params.initialSnapshot ?? createEmptyArtifactState(params.artifactId),
   });
 
   const body = `(function(){
