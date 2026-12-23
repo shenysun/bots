@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto } from '@bots/protocol';
+import type { ChatMessageDto, ExecutionApprovalCategory } from '@bots/protocol';
 import {
   buildMultimodalUserContent,
   type MultimodalUserContent,
@@ -52,6 +52,20 @@ import {
 } from './system-prompt.js';
 import type { InferenceRunner, InferenceStreamEvent } from './types.js';
 
+/** Immediate approval alert payload fired on every requested approval. */
+export interface ApprovalAlertNotice {
+  readonly approvalId: string;
+  readonly userId: string;
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly machineId: string;
+  readonly machineLabel: string;
+  readonly toolName: string;
+  readonly category: ExecutionApprovalCategory;
+  readonly summary: string;
+  readonly expiresAt: string;
+}
+
 /** What running a turn needs, and what writing its transcript needs. */
 export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly runner: InferenceRunner;
@@ -67,6 +81,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
   readonly routineRuntime?: RoutineRuntimeConfig;
+  readonly onApprovalRequested?: (notice: ApprovalAlertNotice) => void;
   readonly onConnectorSetupPrompted?: (info: {
     userId: string;
     sessionId: string;

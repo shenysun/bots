@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   EXECUTION_APPROVAL_TIMEOUT_MS,
+  type AttentionItem,
   type ExecutionApprovalCategory,
   type ExecutionApprovalDecision,
   type ExecutionApprovalOutcome,
@@ -83,7 +84,12 @@ interface PendingApproval {
   readonly sessionId: string;
   readonly runId: string;
   readonly machineId: string;
+  readonly machineLabel: string;
+  readonly toolName: string;
   readonly category: ExecutionApprovalCategory;
+  readonly summary: string;
+  readonly expiresAt: string;
+  readonly createdAt: string;
   readonly timer: ReturnType<typeof setTimeout>;
   readonly cleanupSignal: () => void;
   readonly onResolved?: (notice: ApprovalResolvedNotice) => void;
@@ -236,13 +242,8 @@ export function sanitizeApprovalInputPreview(
   };
 }
 
-function exemptionKey(scope: ExemptionScope): string {
-  return JSON.stringify([
-    scope.userId,
-    scope.sessionId,
-    scope.machineId,
-    scope.category,
-  ]);
+function exemptionKey(s: ExemptionScope): string {
+  return JSON.stringify([s.userId, s.sessionId, s.machineId, s.category]);
 }
 
 /**
@@ -267,6 +268,31 @@ export class ApprovalCoordinator {
 
   get pendingCount(): number {
     return this.pending.size;
+  }
+
+  /** Returns immutable AttentionItem snapshots for `userId`, oldest first. */
+  listPendingByUser(userId: string): readonly AttentionItem[] {
+    const items: AttentionItem[] = [];
+    for (const entry of this.pending.values()) {
+      if (entry.userId !== userId) continue;
+      items.push(
+        Object.freeze({
+          kind: 'execution_approval' as const,
+          approvalId: entry.approvalId,
+          sessionId: entry.sessionId,
+          runId: entry.runId,
+          machineId: entry.machineId,
+          machineLabel: entry.machineLabel,
+          toolName: entry.toolName,
+          category: entry.category,
+          summary: entry.summary,
+          expiresAt: entry.expiresAt,
+          createdAt: entry.createdAt,
+        }),
+      );
+    }
+    items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.approvalId.localeCompare(b.approvalId));
+    return Object.freeze(items);
   }
 
   hasSessionExemption(
@@ -416,7 +442,9 @@ export class ApprovalCoordinator {
     category: ExecutionApprovalCategory,
   ): Promise<void> {
     const approvalId = randomUUID();
-    const expiresAt = new Date(this.now() + this.approvalTimeoutMs).toISOString();
+    const createdAtMs = this.now();
+    const createdAt = new Date(createdAtMs).toISOString();
+    const expiresAt = new Date(createdAtMs + this.approvalTimeoutMs).toISOString();
     const summary = summarizeApprovalToolCall(input.tool, input.args);
     const inputPreview = sanitizeApprovalInputPreview(input.args);
 
@@ -450,7 +478,12 @@ export class ApprovalCoordinator {
         sessionId: input.sessionId,
         runId: input.runId,
         machineId: input.machineId,
+        machineLabel: input.machineLabel,
+        toolName: input.tool,
         category,
+        summary,
+        expiresAt,
+        createdAt,
         timer,
         cleanupSignal,
         onResolved: input.onResolved,

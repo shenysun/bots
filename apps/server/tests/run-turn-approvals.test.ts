@@ -1,0 +1,260 @@
+import { describe, expect, it, vi } from 'vitest';
+import { deriveConnectorEncryptionKey, encryptConnectorHeaders } from '../src/connectors/crypto.js';
+import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
+import type { ActiveRun, OpenedRun } from '../src/orchestrator/run-state.js';
+import type { RunTurnDeps } from '../src/orchestrator/run-turn.js';
+import {
+  buildApprovalGate,
+  resolveExternalMcpSetup,
+  type LiveApprovalSink,
+} from '../src/orchestrator/run-turn-approvals.js';
+import type { InferenceStreamEvent } from '../src/orchestrator/types.js';
+
+function createSink() {
+  const events: InferenceStreamEvent[] = [];
+  const sink: LiveApprovalSink = {
+    getToolCalls: () => [],
+    emit: (event) => {
+      events.push(event);
+    },
+  };
+  return { sink, events };
+}
+
+function createFakeRun(): OpenedRun {
+  return {
+    userId: 'u-1',
+    sessionId: 's-1',
+    runId: 'r-1',
+    bot: {
+      id: 'b-1',
+      connectorIds: ['c-1'],
+    },
+  } as unknown as OpenedRun;
+}
+
+describe('run-turn-approvals', () => {
+  it('broadcasts attention.updated synchronously and invokes onApprovalRequested on Desktop-tool path even without machineRegistry', async () => {
+    const coordinator = new ApprovalCoordinator({
+      approvalTimeoutMs: 5_000,
+      now: () => 1_700_000_000_000,
+    });
+    const broadcasts: Array<{ userId: string; event: string; payload: unknown }> = [];
+    const alerts: Array<Record<string, unknown>> = [];
+
+    const deps = {
+      approvalCoordinator: coordinator,
+      registry: {
+        broadcastToUser: (userId: string, event: string, payload: unknown) => {
+          broadcasts.push({ userId, event, payload });
+          return 1;
+        },
+      },
+      // Intentionally omit machineRegistry to simulate no active /ws/machine connection
+      onApprovalRequested: (notice: Record<string, unknown>) => {
+        alerts.push(notice);
+      },
+    } as unknown as RunTurnDeps;
+
+    const { sink, events } = createSink();
+    const gate = buildApprovalGate(
+      createFakeRun() as unknown as ActiveRun,
+      deps,
+      sink,
+      () => ({ machineId: 'm-1', machineLabel: 'MacBook Pro' }),
+    );
+    expect(gate).toBeDefined();
+
+    const pending = gate!({
+      tool: 'shell',
+      args: { command: 'rm -rf ./dist' },
+      signal: new AbortController().signal,
+    });
+
+    // Synchronous broadcast happened before await settles
+    expect(broadcasts).toHaveLength(1);
+    expect(broadcasts[0]?.userId).toBe('u-1');
+    expect(broadcasts[0]?.event).toBe('attention.updated');
+    const requestedItems = (
+      broadcasts[0]?.payload as { items: Array<{ approvalId: string; toolName: string }> }
+    ).items;
+    expect(requestedItems).toHaveLength(1);
+    expect(requestedItems[0]?.toolName).toBe('shell');
+
+    // Immediate alert callback fired even with no active /ws/machine connection
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({
+      approvalId: requestedItems[0]?.approvalId,
+      userId: 'u-1',
+      sessionId: 's-1',
+      runId: 'r-1',
+      machineId: 'm-1',
+      machineLabel: 'MacBook Pro',
+      toolName: 'shell',
+      category: 'shell',
+      summary: 'rm -rf ./dist',
+    });
+
+    // Resolve and verify second synchronous attention.updated removes the item
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 's-1',
+      runId: 'r-1',
+      approvalId: requestedItems[0]!.approvalId,
+      decision: 'allow_once',
+    });
+    await pending;
+
+    expect(broadcasts).toHaveLength(2);
+    expect(broadcasts[1]).toEqual({
+      userId: 'u-1',
+      event: 'attention.updated',
+      payload: { items: [] },
+    });
+    expect(events.map((e) => e.type)).toEqual([
+      'tool_approval_requested',
+      'tool_approval_resolved',
+    ]);
+    coordinator.dispose();
+  });
+
+  it('swallows synchronous errors from onApprovalRequested so alerts never block approvals', async () => {
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    const broadcasts: Array<{ event: string; payload: unknown }> = [];
+    const deps = {
+      approvalCoordinator: coordinator,
+      registry: {
+        broadcastToUser: (_userId: string, event: string, payload: unknown) => {
+          broadcasts.push({ event, payload });
+          return 1;
+        },
+      },
+      onApprovalRequested: () => {
+        throw new Error('push failed');
+      },
+    } as unknown as RunTurnDeps;
+
+    const { sink } = createSink();
+    const gate = buildApprovalGate(
+      createFakeRun() as unknown as ActiveRun,
+      deps,
+      sink,
+      () => ({ machineId: 'm-1', machineLabel: 'MacBook Pro' }),
+    );
+    const pending = gate!({
+      tool: 'shell',
+      args: { command: 'echo ok' },
+      signal: new AbortController().signal,
+    });
+
+    expect(coordinator.pendingCount).toBe(1);
+    const item = coordinator.listPendingByUser('u-1')[0]!;
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 's-1',
+      runId: 'r-1',
+      approvalId: item.approvalId,
+      decision: 'allow_once',
+    });
+    await expect(pending).resolves.toBeUndefined();
+    expect(broadcasts).toHaveLength(2);
+    coordinator.dispose();
+  });
+
+  it('broadcasts attention.updated synchronously and invokes onApprovalRequested on external MCP path', async () => {
+    const encryptionKey = deriveConnectorEncryptionKey('test-secret-key-123456');
+    const encrypted = encryptConnectorHeaders({}, encryptionKey);
+    const coordinator = new ApprovalCoordinator({
+      approvalTimeoutMs: 5_000,
+      now: () => 1_700_000_000_000,
+    });
+    const broadcasts: Array<{ userId: string; event: string; payload: unknown }> = [];
+    const alerts: Array<Record<string, unknown>> = [];
+    const sendMachineBroadcast = vi.fn(() => 0);
+
+    const deps = {
+      approvalCoordinator: coordinator,
+      connectorEncryptionKey: encryptionKey,
+      repository: {
+        listConnectorRecordsByIds: vi.fn(async () => [
+          {
+            id: 'c-1',
+            userId: 'u-1',
+            slug: 'github',
+            displayName: 'GitHub',
+            transport: 'http',
+            url: 'https://mcp.example.com',
+            authType: 'headers',
+            encryptedHeaders: encrypted.ciphertext,
+            headerKeys: encrypted.headerKeys,
+            approvalMode: 'always',
+            enabled: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        ]),
+      },
+      registry: {
+        broadcastToUser: (userId: string, event: string, payload: unknown) => {
+          broadcasts.push({ userId, event, payload });
+          return 1;
+        },
+      },
+      machineRegistry: {
+        broadcastToUser: sendMachineBroadcast,
+      },
+      onApprovalRequested: (notice: Record<string, unknown>) => {
+        alerts.push(notice);
+      },
+    } as unknown as RunTurnDeps;
+
+    const { sink } = createSink();
+    const setup = await resolveExternalMcpSetup(createFakeRun(), deps, sink);
+    expect(setup.canUseTool).toBeDefined();
+
+    const controller = new AbortController();
+    const pending = setup.canUseTool!(
+      'mcp__github__create_issue',
+      { title: 'Bug' },
+      { signal: controller.signal, toolUseID: 'tu-1', requestId: 'req-1' },
+    );
+
+    // Wait one microtask for async readOnlyHint probe to resolve before requestApproval runs
+    await vi.waitFor(() => {
+      expect(broadcasts).toHaveLength(1);
+    });
+
+    expect(broadcasts[0]?.event).toBe('attention.updated');
+    const requestedItems = (
+      broadcasts[0]?.payload as { items: Array<{ approvalId: string; category: string }> }
+    ).items;
+    expect(requestedItems).toHaveLength(1);
+    expect(requestedItems[0]?.category).toBe('external_mcp');
+
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({
+      approvalId: requestedItems[0]?.approvalId,
+      userId: 'u-1',
+      sessionId: 's-1',
+      runId: 'r-1',
+      category: 'external_mcp',
+    });
+
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 's-1',
+      runId: 'r-1',
+      approvalId: requestedItems[0]!.approvalId,
+      decision: 'allow_once',
+    });
+    await pending;
+
+    expect(broadcasts).toHaveLength(2);
+    expect(broadcasts[1]).toEqual({
+      userId: 'u-1',
+      event: 'attention.updated',
+      payload: { items: [] },
+    });
+    coordinator.dispose();
+  });
+});
