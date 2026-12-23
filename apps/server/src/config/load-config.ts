@@ -122,6 +122,12 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    channels: z
+      .object({
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -274,6 +280,10 @@ function yamlConfigToEnvMap(
     ATTACHMENT_S3_FORCE_PATH_STYLE:
       config.attachments?.s3?.forcePathStyle !== undefined
         ? String(config.attachments.s3.forcePathStyle)
+        : undefined,
+    CHANNELS_ENABLED:
+      config.channels?.enabled !== undefined
+        ? String(config.channels.enabled)
         : undefined,
   };
 }
