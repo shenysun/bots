@@ -13,10 +13,20 @@ export interface DesktopWindowAdapter {
   hide(): void;
   restore(): void;
   focus(): void;
+  destroy?(): void;
   onClose(handler: (event: { preventDefault: () => void }) => void): void;
   onClosed(handler: () => void): void;
+  onBlur?(handler: () => void): void;
+  sendQuickCaptureHidden?(): void;
   sendSessionCleared?(): void;
+  sendSessionUpdated?(): void;
   sendNavigateSession?(sessionId: string): void;
+  repositionToCursorDisplay?(): void;
+}
+
+export interface DesktopGlobalShortcutAdapter {
+  register(accelerator: string, callback: () => void): boolean;
+  unregister(accelerator: string): void;
 }
 
 export interface DesktopTrayMenuItem {
@@ -69,11 +79,16 @@ export interface DesktopLifecycleControllerOptions {
   readonly app: DesktopAppAdapter;
   readonly onReadySetup?: () => void | Promise<void>;
   readonly createMainWindow: () => Promise<DesktopWindowAdapter>;
+  readonly createQuickCaptureWindow?: () => Promise<DesktopWindowAdapter>;
   readonly createTray: () => DesktopTrayAdapter;
+  readonly globalShortcut?: DesktopGlobalShortcutAdapter;
+  readonly quickCaptureAccelerator?: string;
   readonly machineBridge?: MachineBridgeControllerLike;
   readonly browserController?: BrowserControllerLike;
   readonly notification?: DesktopNotificationAdapter;
 }
+
+const DEFAULT_QUICK_CAPTURE_ACCELERATOR = 'CommandOrControl+Shift+Space';
 
 const MAX_NOTIFICATION_BODY_CHARS = 120;
 const MAX_SEEN_APPROVAL_IDS = 200;
@@ -124,12 +139,21 @@ export class DesktopLifecycleController {
   private readonly app: DesktopAppAdapter;
   private readonly onReadySetup?: () => void | Promise<void>;
   private readonly createMainWindow: () => Promise<DesktopWindowAdapter>;
+  private readonly createQuickCaptureWindow?: () => Promise<DesktopWindowAdapter>;
   private readonly createTray: () => DesktopTrayAdapter;
+  private readonly globalShortcut?: DesktopGlobalShortcutAdapter;
+  private readonly quickCaptureAccelerator: string;
   private readonly machineBridge?: MachineBridgeControllerLike;
   private readonly browserController?: BrowserControllerLike;
   private readonly notification?: DesktopNotificationAdapter;
   private mainWindow: DesktopWindowAdapter | null = null;
   private windowCreationPromise: Promise<DesktopWindowAdapter> | null = null;
+  private quickCaptureWindow: DesktopWindowAdapter | null = null;
+  private quickCaptureCreationPromise: Promise<DesktopWindowAdapter | null> | null =
+    null;
+  private quickCaptureGeneration = 0;
+  private quickCaptureSuppressBlurHide = false;
+  private quickCaptureShortcutRegistered = false;
   private tray: DesktopTrayAdapter | null = null;
   private unsubscribeBridge: (() => void) | null = null;
   private lastRemoteUseEnabled: boolean | null = null;
@@ -141,7 +165,11 @@ export class DesktopLifecycleController {
     this.app = options.app;
     this.onReadySetup = options.onReadySetup;
     this.createMainWindow = options.createMainWindow;
+    this.createQuickCaptureWindow = options.createQuickCaptureWindow;
     this.createTray = options.createTray;
+    this.globalShortcut = options.globalShortcut;
+    this.quickCaptureAccelerator =
+      options.quickCaptureAccelerator ?? DEFAULT_QUICK_CAPTURE_ACCELERATOR;
     this.machineBridge = options.machineBridge;
     this.browserController = options.browserController;
     this.notification = options.notification;
@@ -156,6 +184,17 @@ export class DesktopLifecycleController {
 
     this.app.onBeforeQuit(async () => {
       this.isQuitting = true;
+      this.quickCaptureGeneration += 1;
+      if (this.quickCaptureShortcutRegistered) {
+        this.quickCaptureShortcutRegistered = false;
+        this.globalShortcut?.unregister(this.quickCaptureAccelerator);
+      }
+      if (this.quickCaptureWindow && !this.quickCaptureWindow.isDestroyed()) {
+        const win = this.quickCaptureWindow;
+        this.quickCaptureWindow = null;
+        this.quickCaptureSuppressBlurHide = false;
+        win.destroy?.();
+      }
       this.unsubscribeBridge?.();
       this.unsubscribeBridge = null;
       this.machineBridge?.dispose();
@@ -183,6 +222,7 @@ export class DesktopLifecycleController {
     this.app.onReady(async () => {
       try {
         await this.onReadySetup?.();
+        this.registerQuickCaptureShortcut();
         this.initializeTray();
         await this.ensureMainWindow();
       } catch (error) {
@@ -206,9 +246,49 @@ export class DesktopLifecycleController {
   }
 
   notifySessionCleared(): void {
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.sendSessionCleared?.();
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.sendSessionCleared?.();
+    this.getQuickCaptureWindow()?.sendSessionCleared?.();
+  }
+
+  notifySessionUpdated(): void {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.sendSessionUpdated?.();
+    this.getQuickCaptureWindow()?.sendSessionUpdated?.();
+  }
+
+  getQuickCaptureWindow(): DesktopWindowAdapter | null {
+    return this.quickCaptureWindow && !this.quickCaptureWindow.isDestroyed()
+      ? this.quickCaptureWindow
+      : null;
+  }
+
+  setQuickCaptureInteractionState(state: { suppressBlurHide: boolean }): void {
+    this.quickCaptureSuppressBlurHide = state.suppressBlurHide;
+  }
+
+  async toggleQuickCapture(): Promise<DesktopWindowAdapter | null> {
+    if (this.isQuitting || !this.createQuickCaptureWindow) return null;
+    if (this.getQuickCaptureWindow()?.isVisible()) {
+      this.hideQuickCapture();
+      return null;
     }
+    return this.showOrCreateQuickCapture();
+  }
+
+  async showOrCreateQuickCapture(): Promise<DesktopWindowAdapter | null> {
+    if (this.isQuitting || !this.createQuickCaptureWindow) return null;
+    const win = await this.ensureQuickCaptureWindow();
+    if (!win || win.isDestroyed() || this.isQuitting) return null;
+    win.repositionToCursorDisplay?.();
+    this.revealAndFocusWindow(win);
+    return win;
+  }
+
+  hideQuickCapture(): void {
+    this.quickCaptureSuppressBlurHide = false;
+    const win = this.getQuickCaptureWindow();
+    if (!win) return;
+    win.hide();
+    win.sendQuickCaptureHidden?.();
   }
 
   notifyApprovalRequested(
@@ -362,6 +442,22 @@ export class DesktopLifecycleController {
           });
         },
       },
+      ...(this.createQuickCaptureWindow
+        ? [
+            {
+              id: 'quick-capture',
+              label: this.formatQuickCaptureMenuLabel(),
+              onSelect: () => {
+                void this.toggleQuickCapture().catch((error) => {
+                  console.error(
+                    'Failed to toggle Quick Capture from tray menu:',
+                    error,
+                  );
+                });
+              },
+            },
+          ]
+        : []),
       {
         id: 'quit-app',
         label: 'Quit Bots',
@@ -408,6 +504,74 @@ export class DesktopLifecycleController {
     win.onClosed(() => {
       if (this.mainWindow === win) {
         this.mainWindow = null;
+      }
+    });
+  }
+
+  private registerQuickCaptureShortcut(): void {
+    if (!this.globalShortcut || !this.createQuickCaptureWindow) return;
+    try {
+      const ok = this.globalShortcut.register(this.quickCaptureAccelerator, () => {
+        void this.toggleQuickCapture().catch((error) => {
+          console.error('Failed to toggle Quick Capture from global shortcut:', error);
+        });
+      });
+      this.quickCaptureShortcutRegistered = ok;
+      if (!ok) {
+        console.warn(`Global shortcut "${this.quickCaptureAccelerator}" could not be registered; Quick Capture remains available from the tray menu.`);
+      }
+    } catch (error) {
+      this.quickCaptureShortcutRegistered = false;
+      console.warn(`Failed to register global shortcut "${this.quickCaptureAccelerator}"; Quick Capture remains available from the tray menu.`, error);
+    }
+  }
+
+  private formatQuickCaptureMenuLabel(): string {
+    if (!this.globalShortcut) return 'Quick Capture';
+    return this.quickCaptureShortcutRegistered
+      ? `Quick Capture (${this.quickCaptureAccelerator})`
+      : 'Quick Capture (shortcut unavailable)';
+  }
+
+  private async ensureQuickCaptureWindow(): Promise<DesktopWindowAdapter | null> {
+    if (this.isQuitting || !this.createQuickCaptureWindow) return null;
+    const existing = this.getQuickCaptureWindow();
+    if (existing) return existing;
+    if (this.quickCaptureCreationPromise) return this.quickCaptureCreationPromise;
+
+    const generation = this.quickCaptureGeneration;
+    const pending = this.createQuickCaptureWindow().then((win) => {
+      if (this.isQuitting || generation !== this.quickCaptureGeneration) {
+        if (!win.isDestroyed()) win.destroy?.();
+        return null;
+      }
+      if (win.isDestroyed()) return null;
+      this.attachQuickCaptureWindowListeners(win);
+      this.quickCaptureWindow = win;
+      return win;
+    });
+    this.quickCaptureCreationPromise = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.quickCaptureCreationPromise === pending) this.quickCaptureCreationPromise = null;
+    }
+  }
+
+  private attachQuickCaptureWindowListeners(win: DesktopWindowAdapter): void {
+    win.onClose((event) => {
+      if (!this.isQuitting) {
+        event.preventDefault();
+        this.hideQuickCapture();
+      }
+    });
+    win.onBlur?.(() => {
+      if (!this.isQuitting && !this.quickCaptureSuppressBlurHide) this.hideQuickCapture();
+    });
+    win.onClosed(() => {
+      if (this.quickCaptureWindow === win) {
+        this.quickCaptureWindow = null;
+        this.quickCaptureSuppressBlurHide = false;
       }
     });
   }
