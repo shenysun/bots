@@ -11,6 +11,7 @@ export * from './self-config.js';
 export * from './target-routing.js';
 export * from './artifacts.js';
 export * from './artifact-state.js';
+export * from './artifact-shares.js';
 export * from './artifact-bridge.js';
 export * from './listings.js';
 export * from './voice.js';

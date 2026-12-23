@@ -27,6 +27,8 @@ export const ErrorCodeSchema = z.enum([
   'ARTIFACT_STATE_TOO_LARGE',
   'ARTIFACT_STATE_INVALID',
   'ARTIFACT_STATE_CONFLICT',
+  'ARTIFACT_SHARE_NOT_FOUND',
+  'ARTIFACT_SHARE_UNSUPPORTED_KIND',
 ]);
 
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

@@ -32,6 +32,8 @@ import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import { InMemoryBotsRepository } from './repositories/memory-repository.js';
 import type { BotsRepository } from './repositories/types.js';
+import { buildArtifactShareUrl } from './artifacts/share-token.js';
+import { registerArtifactShareRoutes } from './routes/artifact-shares.js';
 import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
@@ -208,6 +210,9 @@ async function registerPluginsAndRoutes(
     routineDispatcher: ctx.routineDispatcher,
     routineScheduler: ctx.routineScheduler,
   });
+  registerArtifactShareRoutes(app, {
+    repository,
+  });
   registerWsGateway(app, {
     repository,
     wsTicketStore: ctx.wsTicketStore,
@@ -225,6 +230,11 @@ async function registerPluginsAndRoutes(
     attachmentStorage: ctx.attachmentStorage,
     routineScheduler: ctx.routineScheduler,
     routineRuntime,
+    buildArtifactShareUrlForToken: (token: string) =>
+      buildArtifactShareUrl(token, {
+        publicBaseUrl: env.PUBLIC_BASE_URL,
+        fallbackPort: env.PORT,
+      }),
     voiceSttEnabled: Boolean(ctx.sttProvider),
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });

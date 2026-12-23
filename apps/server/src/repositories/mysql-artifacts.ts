@@ -16,17 +16,29 @@ import {
 } from '@bots/protocol';
 import {
   botsArtifactRevisions,
+  botsArtifactShares,
   botsArtifactStates,
   botsArtifacts,
 } from '../db/schema.js';
 import {
+  createOrReplaceMysqlArtifactShare,
+  getMysqlArtifactShare,
+  resolveMysqlArtifactShareByTokenHash,
+  revokeMysqlArtifactShare,
+} from './mysql-artifact-shares.js';
+import {
   assertArtifactContentWithinLimit,
   type ArtifactStore,
   type CreateArtifactInput,
+  type CreateOrReplaceShareInput,
+  type CreateOrReplaceShareResult,
   type GetArtifactResult,
+  type GetShareResult,
   type ListArtifactsOptions,
   type PatchArtifactStateInput,
   type PatchArtifactStateResult,
+  type ResolvedArtifactShare,
+  type RevokeShareResult,
   type UpdateArtifactInput,
 } from './artifact-types.js';
 
@@ -323,6 +335,9 @@ export class MysqlArtifactStore implements ArtifactStore {
         return false;
       }
       await tx
+        .delete(botsArtifactShares)
+        .where(eq(botsArtifactShares.artifactId, artifactId));
+      await tx
         .delete(botsArtifactStates)
         .where(eq(botsArtifactStates.artifactId, artifactId));
       await tx
@@ -452,6 +467,26 @@ export class MysqlArtifactStore implements ArtifactStore {
         },
       };
     });
+  }
+
+  getShare(userId: string, artifactId: string): Promise<GetShareResult> {
+    return getMysqlArtifactShare(this.db, userId, artifactId);
+  }
+
+  createOrReplaceShare(
+    input: CreateOrReplaceShareInput,
+  ): Promise<CreateOrReplaceShareResult> {
+    return createOrReplaceMysqlArtifactShare(this.db, input);
+  }
+
+  revokeShare(userId: string, artifactId: string): Promise<RevokeShareResult> {
+    return revokeMysqlArtifactShare(this.db, userId, artifactId);
+  }
+
+  resolveShareByTokenHash(
+    tokenHash: string,
+  ): Promise<ResolvedArtifactShare | null> {
+    return resolveMysqlArtifactShareByTokenHash(this.db, tokenHash);
   }
 }
 

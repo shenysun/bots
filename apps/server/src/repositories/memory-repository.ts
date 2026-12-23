@@ -55,6 +55,8 @@ import {
   type CreateDerivedBotResult,
   type CreateGroupInput,
   type CreateMcpConnectorInput,
+  type CreateOrReplaceShareInput,
+  type CreateOrReplaceShareResult,
   type CreateRoutineInput,
   type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
@@ -62,6 +64,7 @@ import {
   type DeleteSkillResult,
   type DesktopHostRecord,
   type GetArtifactResult,
+  type GetShareResult,
   type GroupUpdatePatch,
   type InstallListingResult,
   type ListArtifactsOptions,
@@ -70,6 +73,8 @@ import {
   type McpConnectorRecord,
   type RecordRoutineOutcomeInput,
   type RemoveBotFromGroupsResult,
+  type ResolvedArtifactShare,
+  type RevokeShareResult,
   type RotateRoutineWebhookTokenInput,
   type RoutineRecord,
   type TranscriptEntryInsert,
@@ -502,6 +507,10 @@ export class InMemoryBotsRepository implements BotsRepository {
   deleteArtifactForUser(userId: string, artifactId: string): Promise<boolean> { return this.artifacts.deleteArtifactForUser(userId, artifactId); }
   getArtifactState(userId: string, artifactId: string): Promise<ArtifactStateDto | null> { return this.artifacts.getArtifactState(userId, artifactId); }
   patchArtifactState(input: PatchArtifactStateInput): Promise<PatchArtifactStateResult> { return this.artifacts.patchArtifactState(input); }
+  getShare(userId: string, artifactId: string): Promise<GetShareResult> { return this.artifacts.getShare(userId, artifactId); }
+  createOrReplaceShare(input: CreateOrReplaceShareInput): Promise<CreateOrReplaceShareResult> { return this.artifacts.createOrReplaceShare(input); }
+  revokeShare(userId: string, artifactId: string): Promise<RevokeShareResult> { return this.artifacts.revokeShare(userId, artifactId); }
+  resolveShareByTokenHash(tokenHash: string): Promise<ResolvedArtifactShare | null> { return this.artifacts.resolveShareByTokenHash(tokenHash); }
 
   listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> { return this.routines.listRoutinesByUserId(userId); }
   findRoutineById(routineId: string): Promise<RoutineRecord | null> { return this.routines.findRoutineById(routineId); }

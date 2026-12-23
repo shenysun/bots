@@ -3,11 +3,18 @@ import {
   ArtifactsGetParamsSchema,
   ArtifactsListParamsSchema,
   ArtifactsPinParamsSchema,
+  ArtifactsShareCreateParamsSchema,
+  ArtifactsShareGetParamsSchema,
+  ArtifactsShareRevokeParamsSchema,
   ArtifactsStateGetParamsSchema,
   ArtifactsStatePatchParamsSchema,
   type ErrorCode,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
+import {
+  buildArtifactShareUrl,
+  generateArtifactShareToken,
+} from '../artifacts/share-token.js';
 import type { BotsRepository } from '../repositories/types.js';
 import type { WsConnectionRegistry } from './connection.js';
 
@@ -15,6 +22,7 @@ export interface ArtifactHandlerContext {
   readonly conn: { readonly userId: string };
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
+  readonly buildArtifactShareUrlForToken?: (token: string) => string;
   readonly reply: {
     ok(data: unknown): void;
     error(code: ErrorCode, message: string, details?: unknown): void;
@@ -186,4 +194,84 @@ export async function handleArtifactsStatePatch(
     state: result.state,
   });
   ctx.reply.ok({ state: result.state });
+}
+
+export async function handleArtifactsShareGet(
+  ctx: ArtifactHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    ArtifactsShareGetParamsSchema,
+    'Invalid artifacts.share.get params',
+  );
+  if (!params) {
+    return;
+  }
+  const result = await ctx.repository.getShare(
+    ctx.conn.userId,
+    params.artifactId,
+  );
+  if (result.status === 'not_found') {
+    ctx.reply.error('ARTIFACT_NOT_FOUND', 'Artifact not found');
+    return;
+  }
+  ctx.reply.ok({ share: result.share });
+}
+
+export async function handleArtifactsShareCreate(
+  ctx: ArtifactHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    ArtifactsShareCreateParamsSchema,
+    'Invalid artifacts.share.create params',
+  );
+  if (!params) {
+    return;
+  }
+  const generated = generateArtifactShareToken();
+  const result = await ctx.repository.createOrReplaceShare({
+    userId: ctx.conn.userId,
+    artifactId: params.artifactId,
+    tokenHash: generated.tokenHash,
+    tokenPrefix: generated.tokenPrefix,
+  });
+  if (result.status === 'not_found') {
+    ctx.reply.error('ARTIFACT_NOT_FOUND', 'Artifact not found');
+    return;
+  }
+  if (result.status === 'unsupported_kind') {
+    ctx.reply.error(
+      'ARTIFACT_SHARE_UNSUPPORTED_KIND',
+      `Sharing is only supported for html artifacts (got ${result.kind})`,
+    );
+    return;
+  }
+  const url = ctx.buildArtifactShareUrlForToken
+    ? ctx.buildArtifactShareUrlForToken(generated.token)
+    : buildArtifactShareUrl(generated.token);
+  ctx.reply.ok({ share: result.share, url });
+}
+
+export async function handleArtifactsShareRevoke(
+  ctx: ArtifactHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    ArtifactsShareRevokeParamsSchema,
+    'Invalid artifacts.share.revoke params',
+  );
+  if (!params) {
+    return;
+  }
+  const result = await ctx.repository.revokeShare(
+    ctx.conn.userId,
+    params.artifactId,
+  );
+  if (result.status === 'not_found') {
+    ctx.reply.error('ARTIFACT_NOT_FOUND', 'Artifact not found');
+    return;
+  }
+  if (result.status === 'share_not_found') {
+    ctx.reply.error('ARTIFACT_SHARE_NOT_FOUND', 'Share link not found');
+    return;
+  }
+  ctx.reply.ok({ revoked: true as const, artifactId: params.artifactId });
 }

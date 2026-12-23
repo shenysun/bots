@@ -54,6 +54,9 @@ import {
   handleArtifactsGet,
   handleArtifactsList,
   handleArtifactsPin,
+  handleArtifactsShareCreate,
+  handleArtifactsShareGet,
+  handleArtifactsShareRevoke,
   handleArtifactsStateGet,
   handleArtifactsStatePatch,
 } from './artifact-handlers.js';
@@ -109,6 +112,7 @@ export interface RequestDeps {
   readonly attachmentStorage?: AttachmentStorage;
   readonly routineScheduler?: RoutineScheduler;
   readonly routineRuntime?: RoutineRuntimeConfig;
+  readonly buildArtifactShareUrlForToken?: (token: string) => string;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -424,6 +428,9 @@ const handlers: Record<string, RequestHandler> = {
   'artifacts.delete': (_req, ctx) => handleArtifactsDelete(ctx),
   'artifacts.state.get': (_req, ctx) => handleArtifactsStateGet(ctx),
   'artifacts.state.patch': (_req, ctx) => handleArtifactsStatePatch(ctx),
+  'artifacts.share.get': (_req, ctx) => handleArtifactsShareGet(ctx),
+  'artifacts.share.create': (_req, ctx) => handleArtifactsShareCreate(ctx),
+  'artifacts.share.revoke': (_req, ctx) => handleArtifactsShareRevoke(ctx),
   'skills.list': (_req, ctx) => handleSkillsList(ctx),
   'skills.delete': (_req, ctx) => handleSkillsDelete(ctx),
   'listings.list': (_req, ctx) => handleListingsList(ctx),

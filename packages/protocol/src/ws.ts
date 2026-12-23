@@ -82,6 +82,7 @@ import type {
   ArtifactStateWsEventMap,
   ArtifactStateWsMethodMap,
 } from './artifact-state.js';
+import type { ArtifactSharesWsMethodMap } from './artifact-shares.js';
 import type { RoutinesWsEventMap, RoutinesWsMethodMap } from './routines.js';
 import type { ListingsWsMethodMap } from './listings.js';
 
@@ -404,7 +405,8 @@ export const MachinesUpdatedPayloadSchema = z.object({
 export interface WsMethodMap
   extends RoutinesWsMethodMap,
     ListingsWsMethodMap,
-    ArtifactStateWsMethodMap {
+    ArtifactStateWsMethodMap,
+    ArtifactSharesWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;

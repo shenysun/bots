@@ -120,6 +120,13 @@
       "when": 1798020000000,
       "tag": "0016_artifact_state",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "5",
+      "when": 1798020060000,
+      "tag": "0017_artifact_shares",
+      "breakpoints": true
     }
   ]
 }

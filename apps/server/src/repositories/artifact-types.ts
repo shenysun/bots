@@ -3,6 +3,7 @@ import {
   getArtifactContentByteLength,
   type ArtifactDetailDto,
   type ArtifactKind,
+  type ArtifactShareDto,
   type ArtifactStateDto,
   type ArtifactSummaryDto,
   type JsonObject,
@@ -78,6 +79,39 @@ export type PatchArtifactStateResult =
   | { status: 'invalid'; message: string }
   | { status: 'too_large'; message: string };
 
+export interface ResolvedArtifactShare {
+  id: string;
+  artifactId: string;
+  userId: string;
+  tokenHash: string;
+  tokenPrefix: string;
+  snapshotVersion: number;
+  snapshotContent: string;
+  snapshotStateJson: string;
+  createdAt: string;
+}
+
+export interface CreateOrReplaceShareInput {
+  userId: string;
+  artifactId: string;
+  tokenHash: string;
+  tokenPrefix: string;
+}
+
+export type GetShareResult =
+  | { status: 'ok'; share: ArtifactShareDto | null }
+  | { status: 'not_found' };
+
+export type CreateOrReplaceShareResult =
+  | { status: 'ok'; share: ArtifactShareDto }
+  | { status: 'not_found' }
+  | { status: 'unsupported_kind'; kind: ArtifactKind };
+
+export type RevokeShareResult =
+  | { status: 'ok' }
+  | { status: 'not_found' }
+  | { status: 'share_not_found' };
+
 export interface ArtifactStore {
   createArtifact(input: CreateArtifactInput): Promise<ArtifactDetailDto>;
   updateArtifact(input: UpdateArtifactInput): Promise<ArtifactDetailDto | null>;
@@ -103,4 +137,12 @@ export interface ArtifactStore {
   patchArtifactState(
     input: PatchArtifactStateInput,
   ): Promise<PatchArtifactStateResult>;
+  getShare(userId: string, artifactId: string): Promise<GetShareResult>;
+  createOrReplaceShare(
+    input: CreateOrReplaceShareInput,
+  ): Promise<CreateOrReplaceShareResult>;
+  revokeShare(userId: string, artifactId: string): Promise<RevokeShareResult>;
+  resolveShareByTokenHash(
+    tokenHash: string,
+  ): Promise<ResolvedArtifactShare | null>;
 }
