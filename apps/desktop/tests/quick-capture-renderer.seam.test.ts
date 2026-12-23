@@ -627,10 +627,11 @@ describe('QuickCaptureApp renderer seam', () => {
     expect(recorderInstance).not.toBeNull();
     expect(trackStop).toHaveBeenCalled();
 
-    // Hide Quick Capture -> aborts in-flight STT immediately & clears suppressBlurHide
+    // Hide Quick Capture -> aborts in-flight STT immediately (main already resets its suppressBlurHide flag).
+    const interactionCountBeforeHide = harness.interactionStates.length;
     harness.emitHidden();
     await waitUntil(() => aborted === true);
-    expect(harness.interactionStates.at(-1)).toEqual({ suppressBlurHide: false });
+    expect(harness.interactionStates.slice(interactionCountBeforeHide)).toEqual([]);
     resolveTranscribe(
       new Response(JSON.stringify({ text: 'late transcript' }), {
         status: 200,
@@ -663,6 +664,85 @@ describe('QuickCaptureApp renderer seam', () => {
     harness.setToken('tok-qc-2');
     harness.emitSessionUpdated();
     await waitUntil(() => wrapper.find('[data-testid="qc-input"]').exists());
+
+    // Subsequent SESSION_UPDATED while already authenticated should not re-call /api/auth/me
+    const meCallsWhenAuthed = harness.getMeCallCount();
+    harness.emitSessionUpdated();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(harness.getMeCallCount()).toBe(meCallsWhenAuthed);
+
+    wrapper.unmount();
+  });
+
+  it('attaches pasted and dropped image/file objects with preview-before-send', async () => {
+    const harness = createHarness();
+    const wrapper = mount(QuickCaptureApp, {
+      props: {
+        hostBridge: harness.hostBridge,
+        customFetch: harness.fakeFetch,
+        customCreateWebSocket: harness.createSocket,
+      },
+    });
+
+    await waitUntil(() => wrapper.find('[data-testid="qc-input"]').exists());
+    const overlay = wrapper.get('[data-testid="quick-capture-overlay"]');
+
+    const pastedBytes = Uint8Array.from(atob(TINY_PNG_BASE64), (c) => c.charCodeAt(0));
+    const pastedFile = new File([pastedBytes], 'pasted.png', { type: 'image/png' });
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        items: [{ kind: 'file', getAsFile: () => pastedFile }],
+        files: [pastedFile],
+      },
+    });
+    overlay.element.dispatchEvent(pasteEvent);
+
+    const droppedFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: { files: [droppedFile] },
+    });
+    overlay.element.dispatchEvent(dropEvent);
+
+    await waitUntil(
+      () => wrapper.findAll('[data-testid="pending-attachment-item"]').length === 2,
+    );
+    expect(pasteEvent.defaultPrevented).toBe(true);
+    expect(harness.uploadCalls).toHaveLength(0);
+
+    wrapper.unmount();
+  });
+
+  it('resets suppressBlurHide sync state on hide and re-syncs on window focus when still active', async () => {
+    const harness = createHarness({
+      clipboardResult: { ok: false, reason: 'empty' },
+    });
+    const wrapper = mount(QuickCaptureApp, {
+      props: {
+        hostBridge: harness.hostBridge,
+        customFetch: harness.fakeFetch,
+        customCreateWebSocket: harness.createSocket,
+      },
+    });
+
+    await waitUntil(() => wrapper.find('[data-testid="qc-clipboard-btn"]').exists());
+
+    // Trigger inline error so suppressBlurHide becomes true
+    await wrapper.get('[data-testid="qc-clipboard-btn"]').trigger('click');
+    await waitUntil(() => wrapper.find('[data-testid="qc-inline-error"]').exists());
+    expect(harness.interactionStates.at(-1)).toEqual({ suppressBlurHide: true });
+
+    // Hide while inline error is still visible: must NOT re-send true on hide
+    const countBeforeHide = harness.interactionStates.length;
+    harness.emitHidden();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(harness.interactionStates.length).toBe(countBeforeHide);
+
+    // Focusing again while inline error is still visible must force re-sync true
+    window.dispatchEvent(new Event('focus'));
+    await waitUntil(() => harness.interactionStates.length === countBeforeHide + 1);
+    expect(harness.interactionStates.at(-1)).toEqual({ suppressBlurHide: true });
 
     wrapper.unmount();
   });

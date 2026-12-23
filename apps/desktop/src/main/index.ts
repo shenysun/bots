@@ -132,20 +132,25 @@ function toElectronMenuTemplate(
 function createElectronTrayAdapter(): DesktopTrayAdapter {
   const icon = nativeImage.createFromBuffer(createTrayIconPngBuffer(16));
   const tray = new Tray(icon);
+  const exposeTrayMenu = process.env.BOTS_TEST_EXPOSE_TRAY_MENU === '1';
 
   return {
     setToolTip: (text) => tray.setToolTip(text),
     setContextMenu: (items) => {
       const menu = Menu.buildFromTemplate(toElectronMenuTemplate(items));
-      // Expose main-process tray menu ref so Electron E2E can trigger the production menu path.
-      (globalThis as { __botsTrayMenu?: Menu }).__botsTrayMenu = menu;
+      // Expose main-process tray menu ref only when E2E explicitly opts in.
+      if (exposeTrayMenu) {
+        (globalThis as { __botsTrayMenu?: Menu }).__botsTrayMenu = menu;
+      }
       tray.setContextMenu(menu);
     },
     onClick: (handler) => {
       tray.on('click', () => handler());
     },
     destroy: () => {
-      delete (globalThis as { __botsTrayMenu?: Menu }).__botsTrayMenu;
+      if (exposeTrayMenu) {
+        delete (globalThis as { __botsTrayMenu?: Menu }).__botsTrayMenu;
+      }
       tray.destroy();
     },
   };

@@ -261,6 +261,32 @@ function openFilePicker(): void {
   fileInputRef.value?.click();
 }
 
+function handleDrop(event: DragEvent): void {
+  if (!isAuthenticated.value) return;
+  const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+  if (files.length === 0) return;
+  queueLocalFiles(files);
+}
+
+function handlePaste(event: ClipboardEvent): void {
+  if (!isAuthenticated.value) return;
+  const files: File[] = [];
+  const items = event.clipboardData?.items;
+  if (items) {
+    for (const item of Array.from(items)) {
+      if (item.kind !== 'file') continue;
+      const file = item.getAsFile();
+      if (file) files.push(file);
+    }
+  }
+  if (files.length === 0 && event.clipboardData?.files) {
+    files.push(...Array.from(event.clipboardData.files));
+  }
+  if (files.length === 0) return;
+  event.preventDefault();
+  queueLocalFiles(files);
+}
+
 function handleFileInputChange(event: Event): void {
   isFilePickerOpen.value = false;
   const input = event.target as HTMLInputElement | null;
@@ -360,6 +386,7 @@ function handleVoiceToggle(): void {
 
 function handleWindowFocus(): void {
   if (isFilePickerOpen.value) isFilePickerOpen.value = false;
+  if (suppressBlurHide.value) syncSuppressBlurHide(true);
   if (!isAuthenticated.value && !isInitializingSession) void reinitializeSession();
 }
 
@@ -410,13 +437,18 @@ async function boot(): Promise<void> {
         selectedTargetId.value = null;
         createdClient.resetSessionState('Desktop credential cleared');
       }),
-      hostBridge.onSessionUpdated(() => { if (!unmounted) void reinitializeSession(); }),
+      hostBridge.onSessionUpdated(() => {
+        if (!unmounted && state.value?.authStatus !== 'authenticated') {
+          void reinitializeSession();
+        }
+      }),
       hostBridge.onQuickCaptureHidden(() => {
         if (unmounted) return;
         voice.cancel();
         isFilePickerOpen.value = false;
         isTargetMenuOpen.value = false;
-        syncSuppressBlurHide();
+        // Main already resets its suppressBlurHide flag during hideQuickCapture().
+        lastSentSuppressBlurHide = false;
       }),
     );
     syncSuppressBlurHide(true);
@@ -451,7 +483,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div data-testid="quick-capture-overlay" class="min-h-dvh w-full bg-canvas/95 text-ink flex flex-col justify-center p-3 select-none">
+  <div
+    data-testid="quick-capture-overlay"
+    class="min-h-dvh w-full bg-canvas/95 text-ink flex flex-col justify-center p-3 select-none"
+    @paste="handlePaste"
+    @dragover.prevent
+    @drop.prevent="handleDrop"
+  >
     <div class="liquid-glass-strong w-full max-w-[680px] mx-auto rounded-modal p-3 space-y-2.5 shadow-glass-md ring-1 ring-inset ring-hairline">
       <div v-if="bootError" data-testid="qc-boot-error" class="text-xs text-danger-foreground px-2 py-3 text-center">
         {{ bootError }}

@@ -351,6 +351,60 @@ describe('@bots/client-core Bearer session token bridge', () => {
     await initPromise;
     expect(tokenStore.value).toBe('tok-new');
     expect(tokenStore.clearCount).toBe(0);
+    expect(client.getState().authStatus).not.toBe('unauthenticated');
+    client.dispose();
+  });
+
+  it('preserves token and auth state when sessionToken.get() throws during 401 handling', async () => {
+    let shouldThrow = false;
+    let clearCount = 0;
+    const bridge: PlatformBridge = {
+      sessionToken: {
+        get: () => {
+          if (shouldThrow) throw new Error('keychain locked');
+          return 'tok-live';
+        },
+        set: () => undefined,
+        clear: () => {
+          clearCount += 1;
+        },
+      },
+      fetch: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/healthz') {
+          return new Response(
+            JSON.stringify({ ok: true, service: 'bots-server', devLoginEnabled: true }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (path === '/api/auth/me') {
+          shouldThrow = true;
+          return new Response(
+            JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Expired' } }),
+            { status: 401, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      },
+      createWebSocket: () => new AutoReadySocket(),
+      storage: {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
+      randomUUID: () => 'uuid-throw',
+    };
+
+    const client = createBotsClient({
+      baseUrl: 'http://127.0.0.1:3000',
+      wsUrl: 'ws://127.0.0.1:3000/ws',
+      bridge,
+      heartbeatIntervalMs: 0,
+    });
+
+    await client.initialize();
+    expect(clearCount).toBe(0);
+    expect(client.getState().authStatus).toBe('unknown');
     client.dispose();
   });
 });

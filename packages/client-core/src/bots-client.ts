@@ -206,13 +206,20 @@ export class BotsClient {
       await this.enterAuthenticatedWorkspace(user);
     } catch (err) {
       if (err instanceof ClientApiError && err.status === 401) {
-        // Only clear the stored token if it still matches the token sent with /api/auth/me.
-        const currentToken = this.bridge.sessionToken
-          ? await Promise.resolve(this.bridge.sessionToken.get()).catch(() => null)
-          : null;
-        if (currentToken === meToken) {
-          await this.auth.clearLocalSession().catch(() => undefined);
+        // Only clear the stored token and transition to unauthenticated if the token
+        // still matches the one sent with /api/auth/me.
+        if (this.bridge.sessionToken) {
+          let currentToken: string | null;
+          try {
+            currentToken = await Promise.resolve(this.bridge.sessionToken.get());
+          } catch {
+            return;
+          }
+          if (currentToken !== meToken) {
+            return;
+          }
         }
+        await this.auth.clearLocalSession().catch(() => undefined);
       }
       this.updateState({
         authStatus: 'unauthenticated',
