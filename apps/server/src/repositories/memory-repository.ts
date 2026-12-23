@@ -24,6 +24,7 @@ import {
 import { InMemoryGroupsStore } from './groups-store.js';
 import { InMemoryArtifactStore } from './memory-artifacts.js';
 import { InMemoryAttachmentStore } from './memory-attachments.js';
+import { InMemoryChannelStore } from './memory-channels.js';
 import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
 import { InMemoryRoutineStore } from './memory-routines.js';
@@ -99,6 +100,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly attachments = new InMemoryAttachmentStore();
   private readonly artifacts = new InMemoryArtifactStore();
   private readonly routines = new InMemoryRoutineStore();
+  readonly channels: InMemoryChannelStore;
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly botsById = new Map<string, StoredBot>();
@@ -112,6 +114,11 @@ export class InMemoryBotsRepository implements BotsRepository {
     };
     this.skills = new InMemorySkillStore(isActiveBot);
     this.groups = new InMemoryGroupsStore(isActiveBot);
+    this.channels = new InMemoryChannelStore((targetType, targetId, userId) =>
+      targetType === 'bot'
+        ? isActiveBot(targetId, userId)
+        : this.groups.hasActiveGroup(targetId, userId),
+    );
     this.chatRuns = new InMemoryChatRunStore(async (sessionId, userId) => {
       if (isActiveBot(sessionId, userId)) {
         return true;
@@ -376,6 +383,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     });
     this.skills.clearBotSkills(botId);
     await this.routines.cascadeDeleteRoutinesByTarget('bot', botId, userId, now);
+    await this.channels.cascadeDeleteBindingsByTarget('bot', botId, userId);
     return true;
   }
 
@@ -385,13 +393,17 @@ export class InMemoryBotsRepository implements BotsRepository {
   async updateGroup(groupId: string, userId: string, patch: GroupUpdatePatch): Promise<GroupDto | null> { return this.groups.update(groupId, userId, patch); }
   async deleteGroup(groupId: string, userId: string): Promise<boolean> {
     const deleted = this.groups.delete(groupId, userId);
-    if (deleted) await this.routines.cascadeDeleteRoutinesByTarget('group', groupId, userId);
+    if (deleted) {
+      await this.routines.cascadeDeleteRoutinesByTarget('group', groupId, userId);
+      await this.channels.cascadeDeleteBindingsByTarget('group', groupId, userId);
+    }
     return deleted;
   }
   async removeBotFromGroups(botId: string, userId: string): Promise<RemoveBotFromGroupsResult> {
     const result = this.groups.removeBotFromGroups(botId, userId);
     for (const groupId of result.deletedGroupIds) {
       await this.routines.cascadeDeleteRoutinesByTarget('group', groupId, userId);
+      await this.channels.cascadeDeleteBindingsByTarget('group', groupId, userId);
     }
     return result;
   }

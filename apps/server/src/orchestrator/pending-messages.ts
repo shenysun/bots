@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AttachmentDto,
   PendingChatMessage,
+  RoutineTriggerMeta,
   WsMethodMap,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
@@ -10,7 +11,12 @@ import { SessionNotFoundError } from './session-errors.js';
 import type { TrackedRun } from './session-orchestrator-types.js';
 
 type ChatSendParams = WsMethodMap['chat.send']['params'];
-type ChatSendInput = ChatSendParams & { readonly userId: string };
+export type ChatSendInput = ChatSendParams & {
+  readonly userId: string;
+  readonly routineMeta?: RoutineTriggerMeta;
+  readonly rejectIfPending?: boolean;
+  readonly onRunClaimed?: (runId: string) => void;
+};
 type ChatSendResult = WsMethodMap['chat.send']['result'];
 type ChatPendingInterruptResult =
   WsMethodMap['chat.pending.interrupt']['result'];
@@ -26,6 +32,7 @@ export interface StoredPendingMessage {
   readonly mentionAll?: boolean;
   readonly clientMessageId?: string;
   readonly clientTimezone?: string;
+  readonly onRunClaimed?: (runId: string) => void;
   readonly createdAt: string;
 }
 
@@ -39,6 +46,7 @@ export interface EnqueuePendingMessageInput {
   readonly mentionAll?: boolean;
   readonly clientMessageId?: string;
   readonly clientTimezone?: string;
+  readonly onRunClaimed?: (runId: string) => void;
 }
 
 export interface PendingCoordinatorHost {
@@ -120,6 +128,7 @@ export class PendingMessageCoordinator {
       ...(input.mentionAll ? { mentionAll: true } : {}),
       ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
       ...(input.clientTimezone ? { clientTimezone: input.clientTimezone } : {}),
+      ...(input.onRunClaimed ? { onRunClaimed: input.onRunClaimed } : {}),
       createdAt: new Date().toISOString(),
     };
     this.slots.set(input.sessionId, entry);
@@ -222,6 +231,7 @@ export class PendingMessageCoordinator {
         ...(pending.clientTimezone
           ? { clientTimezone: pending.clientTimezone }
           : {}),
+        ...(pending.onRunClaimed ? { onRunClaimed: pending.onRunClaimed } : {}),
       });
     } catch (err) {
       if (err instanceof SessionNotFoundError) {
