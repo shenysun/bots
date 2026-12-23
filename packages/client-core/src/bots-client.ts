@@ -194,16 +194,25 @@ export class BotsClient {
 
   async initialize(): Promise<void> {
     this.updateState({ isLoadingAuth: true, authError: null });
+    let meToken: string | null = null;
     try {
       const health = await this.auth.health().catch(() => null);
       if (health) {
         this.updateState({ devLoginEnabled: health.devLoginEnabled });
       }
-      const { user } = await this.auth.me();
+      const { user } = await this.auth.me((token) => {
+        meToken = token;
+      });
       await this.enterAuthenticatedWorkspace(user);
     } catch (err) {
       if (err instanceof ClientApiError && err.status === 401) {
-        await this.auth.clearLocalSession().catch(() => undefined);
+        // Only clear the stored token if it still matches the token sent with /api/auth/me.
+        const currentToken = this.bridge.sessionToken
+          ? await Promise.resolve(this.bridge.sessionToken.get()).catch(() => null)
+          : null;
+        if (currentToken === meToken) {
+          await this.auth.clearLocalSession().catch(() => undefined);
+        }
       }
       this.updateState({
         authStatus: 'unauthenticated',
