@@ -323,6 +323,7 @@ export class SessionOrchestrator {
       group: scope.group, members: scope.members,
       prepared, content: input.content, uniqueAttIds,
       routineMeta: input.routineMeta,
+      ...(input.routineModelTier !== undefined ? { routineModelTier: input.routineModelTier } : {}),
       clientTimezone: resolveEffectiveTimezone(input.clientTimezone),
       runDeps: this.runDeps, host: this.groupRelayHost(),
       onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
@@ -432,7 +433,7 @@ export class SessionOrchestrator {
         this.onRunSettled(
           run.sessionId, run.runId, run.userId,
           continuationRequested
-            ? { depth: run.continuationDepth ?? 0, botId: run.botId }
+            ? { depth: run.continuationDepth ?? 0, botId: run.botId, routineModelTier: run.routineModelTier }
             : undefined,
         ),
       );
@@ -445,7 +446,7 @@ export class SessionOrchestrator {
     sessionId: string,
     runId: string,
     userId: string,
-    continuation?: { readonly depth: number; readonly botId: string },
+    continuation?: { readonly depth: number; readonly botId: string; readonly routineModelTier?: ModelTier | null },
   ): void {
     if (this.pending.has(sessionId)) {
       this.pending.scheduleDrain(sessionId, runId);
@@ -454,6 +455,7 @@ export class SessionOrchestrator {
     if (continuation) {
       this.continuation.scheduleSelfConfigContinuation({
         userId, sessionId, depth: continuation.depth, preferredBotId: continuation.botId,
+        ...(continuation.routineModelTier !== undefined ? { routineModelTier: continuation.routineModelTier } : {}),
       });
     }
   }

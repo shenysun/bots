@@ -14,6 +14,11 @@ import { waitFor } from './support/async.js';
 class RecordingInferenceRunner implements InferenceRunner {
   readonly requests: InferenceRunRequest[] = [];
   readonly sessionIds: string[] = [];
+  private readonly onTurnQueue: Array<(request: InferenceRunRequest) => Promise<void>> = [];
+
+  queueBeforeComplete(fn: (request: InferenceRunRequest) => Promise<void>): void {
+    this.onTurnQueue.push(fn);
+  }
 
   async *runTurn(
     request: InferenceRunRequest,
@@ -22,6 +27,10 @@ class RecordingInferenceRunner implements InferenceRunner {
     const sessionId = request.resumeSessionId ?? `sdk-sess-${randomUUID()}`;
     this.sessionIds.push(sessionId);
     yield { type: 'session_id', sessionId };
+    const beforeComplete = this.onTurnQueue.shift();
+    if (beforeComplete) {
+      await beforeComplete(request);
+    }
     yield { type: 'text_delta', delta: `model:${request.model}` };
     yield {
       type: 'completed',
@@ -130,6 +139,123 @@ describe('Model tiering vertical slice (orchestrator & self-config)', () => {
       routineModelTier: 'fast',
     });
     expect(runner.requests[4]!.model).toBe('claude-haiku-fast');
+  });
+
+  it('propagates routineModelTier across multi-responder Group relay steps', async () => {
+    const { ctx, repository, runner, user, defaultBot } = await startTestServer({
+      BOTS_LLM_TIER_FAST: 'claude-haiku-fast',
+      BOTS_LLM_TIER_BALANCED: 'claude-sonnet-balanced',
+      BOTS_LLM_TIER_DEEP: 'claude-opus-deep',
+    });
+
+    await repository.updateBot(defaultBot.id, user.id, { modelTier: 'deep' });
+    const { bot: balancedBot } = await repository.createDerivedBot({
+      userId: user.id,
+      name: 'Balanced Bot',
+      systemPrompt: 'Respond concisely.',
+      modelTier: 'balanced',
+    });
+    const { bot: defaultTierBot } = await repository.createDerivedBot({
+      userId: user.id,
+      name: 'Default Tier Bot',
+      systemPrompt: 'Respond concisely.',
+    });
+    const group = await repository.createGroup({
+      userId: user.id,
+      name: 'Tier Relay Group',
+      memberBotIds: [defaultBot.id, balancedBot.id, defaultTierBot.id],
+    });
+
+    // When routineModelTier is null, each responder resolves its own bot.modelTier
+    const nullRun = await ctx.orchestrator.startChatTurn({
+      userId: user.id,
+      sessionId: group.id,
+      content: 'relay with null override',
+      mentionAll: true,
+      routineModelTier: null,
+    });
+    await waitFor(
+      async () =>
+        (await ctx.repository.findChatRunById(nullRun.runId!))?.status ===
+        'completed',
+      2_000,
+    );
+    expect(runner.requests).toHaveLength(3);
+    expect(runner.requests.map((r) => [r.bot.id, r.model])).toEqual([
+      [defaultBot.id, 'claude-opus-deep'],
+      [balancedBot.id, 'claude-sonnet-balanced'],
+      [defaultTierBot.id, 'claude-sonnet-default'],
+    ]);
+
+    // When routineModelTier is 'fast', every responder resolves 'fast'
+    const fastRun = await ctx.orchestrator.startChatTurn({
+      userId: user.id,
+      sessionId: group.id,
+      content: 'relay with fast override',
+      mentionAll: true,
+      routineModelTier: 'fast',
+    });
+    await waitFor(
+      async () =>
+        (await ctx.repository.findChatRunById(fastRun.runId!))?.status ===
+        'completed',
+      2_000,
+    );
+    expect(runner.requests).toHaveLength(6);
+    expect(runner.requests.slice(3).map((r) => [r.bot.id, r.model])).toEqual([
+      [defaultBot.id, 'claude-haiku-fast'],
+      [balancedBot.id, 'claude-haiku-fast'],
+      [defaultTierBot.id, 'claude-haiku-fast'],
+    ]);
+  });
+
+  it('keeps routineModelTier across continueAfterApply continuations on both Thread and Group', async () => {
+    const { ctx, repository, runner, user, defaultBot } = await startTestServer({
+      BOTS_LLM_TIER_FAST: 'claude-haiku-fast',
+      BOTS_LLM_TIER_DEEP: 'claude-opus-deep',
+    });
+
+    await repository.updateBot(defaultBot.id, user.id, { modelTier: 'deep' });
+
+    // 1. Thread continuation keeps routineModelTier='fast'
+    runner.queueBeforeComplete(async (req) => {
+      await req.selfConfigTools.invoke('update_self_bot', {
+        description: 'updated by thread routine',
+        continueAfterApply: true,
+      });
+    });
+    await ctx.orchestrator.startChatTurn({
+      userId: user.id,
+      sessionId: defaultBot.id,
+      content: 'thread routine with continuation',
+      routineModelTier: 'fast',
+    });
+    await waitFor(async () => runner.requests.length === 2, 2_000);
+    expect(runner.requests[0]!.model).toBe('claude-haiku-fast');
+    expect(runner.requests[1]!.model).toBe('claude-haiku-fast');
+
+    // 2. Group continuation keeps routineModelTier='fast'
+    const group = await repository.createGroup({
+      userId: user.id,
+      name: 'Continuation Relay Group',
+      memberBotIds: [defaultBot.id],
+    });
+    runner.queueBeforeComplete(async (req) => {
+      await req.selfConfigTools.invoke('update_self_bot', {
+        description: 'updated by group routine',
+        continueAfterApply: true,
+      });
+    });
+    await ctx.orchestrator.startChatTurn({
+      userId: user.id,
+      sessionId: group.id,
+      content: 'group routine with continuation',
+      mentionBotIds: [defaultBot.id],
+      routineModelTier: 'fast',
+    });
+    await waitFor(async () => runner.requests.length === 4, 2_000);
+    expect(runner.requests[2]!.model).toBe('claude-haiku-fast');
+    expect(runner.requests[3]!.model).toBe('claude-haiku-fast');
   });
 
   it('supports modelTier in update_self_bot, create_bot, list_bots, reset_self_bot, and warns on unmapped tier', async () => {

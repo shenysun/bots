@@ -1,3 +1,4 @@
+import type { ModelTier } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { BotsRepository } from '../repositories/types.js';
 import { launchGroupChatTurn, prepareGroupRelay, type GroupRelayHost } from './group-relay.js';
@@ -39,6 +40,7 @@ export interface AutoContinuationDispatchInput {
   readonly prompt: string;
   readonly depth: number;
   readonly preferredBotId?: string;
+  readonly routineModelTier?: ModelTier | null;
 }
 
 export interface AutoContinuationHost {
@@ -110,6 +112,7 @@ export class AutoContinuationCoordinator {
     readonly sessionId: string;
     readonly depth: number;
     readonly preferredBotId?: string;
+    readonly routineModelTier?: ModelTier | null;
   }): void {
     if (this.disposing || input.depth >= MAX_AUTO_CONTINUATION_DEPTH) {
       return;
@@ -132,6 +135,9 @@ export class AutoContinuationCoordinator {
           prompt: buildSelfConfigContinuationPrompt(),
           depth: input.depth + 1,
           preferredBotId: input.preferredBotId,
+          ...(input.routineModelTier !== undefined
+            ? { routineModelTier: input.routineModelTier }
+            : {}),
         })
         .catch((err: unknown) => {
           this.host.logger.error(
@@ -218,7 +224,11 @@ export async function dispatchScopeContinuationTurn(
       sessionId: string,
       runId: string,
       userId: string,
-      continuation?: { readonly depth: number; readonly botId: string },
+      continuation?: {
+        readonly depth: number;
+        readonly botId: string;
+        readonly routineModelTier?: ModelTier | null;
+      },
     ): void;
   },
 ): Promise<boolean> {
@@ -252,6 +262,9 @@ export async function dispatchScopeContinuationTurn(
       content: input.prompt,
       uniqueAttIds: [],
       continuationDepth: input.depth,
+      ...(input.routineModelTier !== undefined
+        ? { routineModelTier: input.routineModelTier }
+        : {}),
       runDeps: deps.runDeps,
       host: deps.groupRelayHost(),
       onSettled: (sid, rid, cont) => deps.onSettled(sid, rid, input.userId, cont),
@@ -270,6 +283,9 @@ export async function dispatchScopeContinuationTurn(
     systemPrompt: buildBotSystemPrompt(scope.bot),
     prompt: input.prompt,
     continuationDepth: input.depth,
+    ...(input.routineModelTier !== undefined
+      ? { routineModelTier: input.routineModelTier }
+      : {}),
     sdkSessionId: scope.botRecord.sdkSessionId,
   });
   return true;
