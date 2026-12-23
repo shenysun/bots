@@ -4,6 +4,9 @@ import {
   type BrowserLiveClientHandle,
 } from '@bots/client-core';
 import type {
+  BrowserLiveClientCommand,
+  BrowserLiveFrameMeta,
+  BrowserLiveMode,
   BrowserLiveOpenParams,
   BrowserLiveOpenResult,
 } from '@bots/protocol';
@@ -20,7 +23,9 @@ export interface UseBrowserLiveViewOptions {
 export function useBrowserLiveView(options: UseBrowserLiveViewOptions) {
   const isOpen = ref(false);
   const status = ref<BrowserLiveViewStatus>('connecting');
+  const mode = ref<BrowserLiveMode>('takeover');
   const frameUrl = ref<string | null>(null);
+  const frameMeta = ref<BrowserLiveFrameMeta | null>(null);
   const pageUrl = ref('');
   const pageTitle = ref('');
   const reason = ref<string | null>(null);
@@ -39,13 +44,24 @@ export function useBrowserLiveView(options: UseBrowserLiveViewOptions) {
     handle = null;
     revokeObjectUrl();
     frameUrl.value = null;
+    frameMeta.value = null;
     pageUrl.value = '';
     pageTitle.value = '';
     reason.value = null;
     isOpen.value = false;
   }
 
-  async function open(payload: { approvalId: string }): Promise<void> {
+  function setMode(nextMode: BrowserLiveMode): void {
+    mode.value = nextMode;
+    handle?.setMode(nextMode);
+  }
+
+  function sendInput(command: BrowserLiveClientCommand): void {
+    if (mode.value !== 'takeover') return;
+    handle?.sendCommand(command);
+  }
+
+  async function open(payload: { approvalId: string; mode?: BrowserLiveMode }): Promise<void> {
     const threadId = options.getSelectedSessionId();
     if (!threadId || !options.openBrowserLive || !options.resolveBrowserLiveWsUrl) {
       return;
@@ -53,19 +69,25 @@ export function useBrowserLiveView(options: UseBrowserLiveViewOptions) {
     close();
     isOpen.value = true;
     status.value = 'connecting';
+    mode.value = payload.mode ?? 'takeover';
     reason.value = null;
     try {
       const opened = await options.openBrowserLive({
         threadId,
         approvalId: payload.approvalId,
-        mode: 'view',
+        mode: mode.value,
       });
+      mode.value = opened.mode;
       const wsUrl = options.resolveBrowserLiveWsUrl(opened.wsPath, opened.ticket);
       handle = createBrowserLiveClient(wsUrl, {
         onReady(msg) {
           status.value = 'streaming';
+          mode.value = msg.mode;
           pageUrl.value = msg.url;
           pageTitle.value = msg.title;
+        },
+        onMode(msg) {
+          mode.value = msg.mode;
         },
         onFrame(meta, jpeg) {
           const blobBytes = new Uint8Array(jpeg.byteLength);
@@ -76,12 +98,15 @@ export function useBrowserLiveView(options: UseBrowserLiveViewOptions) {
           revokeObjectUrl();
           objectUrl = nextUrl;
           frameUrl.value = nextUrl;
+          frameMeta.value = meta;
           pageUrl.value = meta.url;
           pageTitle.value = meta.title;
+          mode.value = meta.mode;
           status.value = 'streaming';
         },
         onFallback(msg) {
           revokeObjectUrl();
+          frameMeta.value = null;
           frameUrl.value = `data:${msg.mimeType};base64,${msg.base64}`;
           pageUrl.value = msg.url;
           pageTitle.value = msg.title;
@@ -90,6 +115,7 @@ export function useBrowserLiveView(options: UseBrowserLiveViewOptions) {
         },
         onUnavailable(msg) {
           revokeObjectUrl();
+          frameMeta.value = null;
           frameUrl.value = null;
           reason.value = msg.reason;
           status.value = 'unavailable';
@@ -114,11 +140,15 @@ export function useBrowserLiveView(options: UseBrowserLiveViewOptions) {
   return {
     isOpen,
     status,
+    mode,
     frameUrl,
+    frameMeta,
     pageUrl,
     pageTitle,
     reason,
     open,
     close,
+    setMode,
+    sendInput,
   };
 }

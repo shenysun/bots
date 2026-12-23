@@ -3,6 +3,7 @@ import {
   BROWSER_LIVE_MAX_LEASE_MS,
   BROWSER_LIVE_WS_PATH,
   BrowserLiveBridgeEventSchema,
+  BrowserLiveClientCommandSchema,
   encodeBrowserLiveFrameEnvelope,
   type BrowserLiveMode,
   type BrowserLiveOpenResult,
@@ -195,6 +196,8 @@ export class BrowserLiveSessionManager {
     let leaseTimer: SandboxTimerHandle | null = null;
     let fallbackSent = false;
     let stdoutBuffer = '';
+    let currentMode: BrowserLiveMode = payload.mode;
+    let inputChain: Promise<void> = Promise.resolve();
 
     const clearTimers = () => {
       if (idleTimer !== null) {
@@ -296,9 +299,73 @@ export class BrowserLiveSessionManager {
     socket.once('close', () => {
       void session.close('Viewer disconnected', 1000);
     });
-    socket.on('message', () => {
+    socket.on('message', (data, isBinary) => {
       // Any client activity resets the idle timer.
       resetIdleTimer();
+      if (isBinary || closed) return;
+      let raw: unknown;
+      try {
+        const text =
+          typeof data === 'string'
+            ? data
+            : Buffer.isBuffer(data)
+              ? data.toString('utf8')
+              : Array.isArray(data)
+                ? Buffer.concat(data).toString('utf8')
+                : Buffer.from(data).toString('utf8');
+        raw = JSON.parse(text);
+      } catch {
+        sendJson(socket, {
+          type: 'input_rejected',
+          code: 'VALIDATION_ERROR',
+          message: 'Invalid live view command JSON.',
+        });
+        return;
+      }
+      const parsed = BrowserLiveClientCommandSchema.safeParse(raw);
+      if (!parsed.success) {
+        sendJson(socket, {
+          type: 'input_rejected',
+          code: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid live view command.',
+        });
+        return;
+      }
+      const cmd = parsed.data;
+      if (cmd.type === 'stop') {
+        void session.close(cmd.reason ?? 'Viewer requested stop', 1000);
+        return;
+      }
+      if (cmd.type === 'set_mode') {
+        currentMode = cmd.mode;
+        inputChain = inputChain
+          .then(async () => {
+            if (closed || !bridgeHandle) return;
+            await bridgeHandle
+              .sendInput(`${JSON.stringify(cmd)}\n`)
+              .catch(() => undefined);
+          })
+          .then(() => {
+            if (!closed) {
+              sendJson(socket, { type: 'mode', mode: currentMode });
+            }
+          });
+        return;
+      }
+      if (currentMode !== 'takeover') {
+        sendJson(socket, {
+          type: 'input_rejected',
+          code: 'VIEW_MODE_READ_ONLY',
+          message: 'Input rejected while live view is in view mode.',
+        });
+        return;
+      }
+      inputChain = inputChain.then(async () => {
+        if (closed || !bridgeHandle) return;
+        await bridgeHandle
+          .sendInput(`${JSON.stringify(cmd)}\n`)
+          .catch(() => undefined);
+      });
     });
 
     leaseTimer = this.clock.setTimeout(() => {

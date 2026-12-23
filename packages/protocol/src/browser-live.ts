@@ -154,6 +154,84 @@ export type BrowserLiveBridgeCommand = z.infer<
   typeof BrowserLiveBridgeCommandSchema
 >;
 
+/** Commands a browser viewer client may send over `/ws/browser-live` (excludes `start` and `ack`). */
+export const BrowserLiveClientCommandSchema = z.discriminatedUnion('type', [
+  BrowserLiveMouseCommandSchema,
+  BrowserLiveWheelCommandSchema,
+  BrowserLiveKeyCommandSchema,
+  BrowserLiveInsertTextCommandSchema,
+  BrowserLiveSetModeCommandSchema,
+  BrowserLiveStopCommandSchema,
+]);
+export type BrowserLiveClientCommand = z.infer<
+  typeof BrowserLiveClientCommandSchema
+>;
+
+export interface BrowserLiveClientRect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Converts client pointer coordinates over an `object-fit: contain` frame element
+ * into main-frame viewport CSS pixels using CDP screencast metadata.
+ * Returns `null` if the pointer falls inside letterbox/pillarbox margins, the
+ * `offsetTop` chrome strip, or when dimensions are invalid.
+ */
+export function mapClientPointToViewport(
+  clientX: number,
+  clientY: number,
+  rect: BrowserLiveClientRect,
+  meta: Pick<
+    BrowserLiveFrameMeta,
+    'width' | 'height' | 'offsetTop' | 'pageScaleFactor' | 'deviceWidth' | 'deviceHeight'
+  >,
+): { x: number; y: number } | null {
+  if (
+    rect.width <= 0 ||
+    rect.height <= 0 ||
+    meta.width <= 0 ||
+    meta.height <= 0 ||
+    meta.deviceWidth <= 0 ||
+    meta.deviceHeight <= 0 ||
+    meta.pageScaleFactor <= 0
+  ) {
+    return null;
+  }
+  const imgAspect = meta.width / meta.height;
+  const boxAspect = rect.width / rect.height;
+  let renderWidth: number;
+  let renderHeight: number;
+  let padX: number;
+  let padY: number;
+  if (boxAspect > imgAspect) {
+    renderHeight = rect.height;
+    renderWidth = renderHeight * imgAspect;
+    padX = (rect.width - renderWidth) / 2;
+    padY = 0;
+  } else {
+    renderWidth = rect.width;
+    renderHeight = renderWidth / imgAspect;
+    padX = 0;
+    padY = (rect.height - renderHeight) / 2;
+  }
+  const relX = clientX - rect.left - padX;
+  const relY = clientY - rect.top - padY;
+  if (relX < 0 || relX > renderWidth || relY < 0 || relY > renderHeight) {
+    return null;
+  }
+  const u = relX / renderWidth;
+  const v = relY / renderHeight;
+  const rawY = (v * meta.deviceHeight - meta.offsetTop) / meta.pageScaleFactor;
+  if (rawY < 0) {
+    return null;
+  }
+  const x = (u * meta.deviceWidth) / meta.pageScaleFactor;
+  return { x: Math.round(x * 100) / 100, y: Math.round(rawY * 100) / 100 };
+}
+
 export const BrowserLiveFrameMetaSchema = z.object({
   seq: z.number().int().nonnegative(),
   timestampMs: z.number().finite(),

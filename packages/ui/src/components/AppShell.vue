@@ -426,11 +426,15 @@ const liveView = useBrowserLiveView({
     <BrowserLiveViewPanel
       v-if="liveView.isOpen.value"
       :status="liveView.status.value"
+      :mode="liveView.mode.value"
       :frame-url="liveView.frameUrl.value"
+      :frame-meta="liveView.frameMeta.value"
       :page-url="liveView.pageUrl.value"
       :page-title="liveView.pageTitle.value"
       :reason="liveView.reason.value"
       @close="liveView.close"
+      @set-mode="liveView.setMode"
+      @input="liveView.sendInput"
     />
 
     <ArtifactDeleteDialog

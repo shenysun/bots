@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import {
+  mapClientPointToViewport,
+  type BrowserLiveClientCommand,
+  type BrowserLiveFrameMeta,
+  type BrowserLiveMode,
+} from '@bots/protocol';
 
 export type BrowserLiveViewStatus =
   | 'connecting'
@@ -11,13 +17,17 @@ export type BrowserLiveViewStatus =
 const props = withDefaults(
   defineProps<{
     status: BrowserLiveViewStatus;
+    mode?: BrowserLiveMode;
     frameUrl?: string | null;
+    frameMeta?: BrowserLiveFrameMeta | null;
     pageUrl?: string;
     pageTitle?: string;
     reason?: string | null;
   }>(),
   {
+    mode: 'view',
     frameUrl: null,
+    frameMeta: null,
     pageUrl: '',
     pageTitle: '',
     reason: null,
@@ -26,14 +36,21 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: [];
+  setMode: [mode: BrowserLiveMode];
+  input: [command: BrowserLiveClientCommand];
 }>();
+
+const imgRef = ref<HTMLImageElement | null>(null);
+const canInteract = computed(
+  () => props.status === 'streaming' && props.mode === 'takeover',
+);
 
 const statusLabel = computed(() => {
   switch (props.status) {
     case 'connecting':
       return '正在连接实时画面…';
     case 'streaming':
-      return '实时画面（只读）';
+      return props.mode === 'takeover' ? '实时画面（接管中）' : '实时画面（只读）';
     case 'fallback':
       return '静态快照降级';
     case 'unavailable':
@@ -42,6 +59,130 @@ const statusLabel = computed(() => {
       return '已断开';
   }
 });
+
+function eventModifiers(e: MouseEvent | KeyboardEvent): number {
+  return (
+    (e.altKey ? 1 : 0) |
+    (e.ctrlKey ? 2 : 0) |
+    (e.metaKey ? 4 : 0) |
+    (e.shiftKey ? 8 : 0)
+  );
+}
+
+function mouseButton(button: number): 'left' | 'right' | 'middle' | 'none' {
+  if (button === 0) return 'left';
+  if (button === 1) return 'middle';
+  if (button === 2) return 'right';
+  return 'none';
+}
+
+function resolvePointerCoords(e: MouseEvent): { x: number; y: number } | null {
+  const el = imgRef.value;
+  if (!el || !props.frameMeta) return null;
+  return mapClientPointToViewport(
+    e.clientX,
+    e.clientY,
+    el.getBoundingClientRect(),
+    props.frameMeta,
+  );
+}
+
+function toggleMode(): void {
+  emit('setMode', props.mode === 'takeover' ? 'view' : 'takeover');
+}
+
+function handlePointerDown(e: MouseEvent): void {
+  if (!canInteract.value) return;
+  const pt = resolvePointerCoords(e);
+  if (!pt) return;
+  emit('input', {
+    type: 'input_mouse',
+    event: 'down',
+    x: pt.x,
+    y: pt.y,
+    button: mouseButton(e.button),
+    clickCount: 1,
+    modifiers: eventModifiers(e),
+  });
+}
+
+function handlePointerUp(e: MouseEvent): void {
+  if (!canInteract.value) return;
+  const pt = resolvePointerCoords(e);
+  if (!pt) return;
+  emit('input', {
+    type: 'input_mouse',
+    event: 'up',
+    x: pt.x,
+    y: pt.y,
+    button: mouseButton(e.button),
+    clickCount: 1,
+    modifiers: eventModifiers(e),
+  });
+}
+
+function handlePointerMove(e: MouseEvent): void {
+  if (!canInteract.value) return;
+  const pt = resolvePointerCoords(e);
+  if (!pt) return;
+  emit('input', {
+    type: 'input_mouse',
+    event: 'move',
+    x: pt.x,
+    y: pt.y,
+    button: 'none',
+    clickCount: 0,
+    modifiers: eventModifiers(e),
+  });
+}
+
+function handleWheel(e: WheelEvent): void {
+  if (!canInteract.value) return;
+  const pt = resolvePointerCoords(e);
+  if (!pt) return;
+  e.preventDefault();
+  emit('input', {
+    type: 'input_wheel',
+    x: pt.x,
+    y: pt.y,
+    deltaX: e.deltaX,
+    deltaY: e.deltaY,
+    modifiers: eventModifiers(e),
+  });
+}
+
+function handleKeyDown(e: KeyboardEvent): void {
+  if (!canInteract.value) return;
+  e.preventDefault();
+  emit('input', {
+    type: 'input_key',
+    event: 'keyDown',
+    key: e.key,
+    code: e.code || undefined,
+    text: e.key.length === 1 && !e.ctrlKey && !e.metaKey ? e.key : undefined,
+    modifiers: eventModifiers(e),
+  });
+}
+
+function handleKeyUp(e: KeyboardEvent): void {
+  if (!canInteract.value) return;
+  e.preventDefault();
+  emit('input', {
+    type: 'input_key',
+    event: 'keyUp',
+    key: e.key,
+    code: e.code || undefined,
+    modifiers: eventModifiers(e),
+  });
+}
+
+function handlePaste(e: ClipboardEvent): void {
+  if (!canInteract.value) return;
+  const text = e.clipboardData?.getData('text/plain');
+  if (!text) return;
+  e.preventDefault();
+  emit('input', { type: 'input_text', text });
+}
 </script>
 
 <template>
@@ -76,14 +217,30 @@ const statusLabel = computed(() => {
           {{ props.pageTitle || props.pageUrl }}
         </p>
       </div>
-      <button
-        type="button"
-        data-testid="browser-live-close-btn"
-        class="rounded-pill border border-hairline bg-ink/[0.04] px-2.5 py-1 text-xs text-ink-secondary hover:text-ink hover:bg-ink/[0.08] transition-colors shrink-0"
-        @click="emit('close')"
-      >
-        关闭
-      </button>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          v-if="props.status === 'streaming'"
+          type="button"
+          data-testid="browser-live-mode-toggle"
+          class="rounded-pill border border-hairline px-2.5 py-1 text-xs transition-colors"
+          :class="
+            props.mode === 'takeover'
+              ? 'bg-accent text-accent-foreground border-accent'
+              : 'bg-ink/[0.04] text-ink-secondary hover:text-ink hover:bg-ink/[0.08]'
+          "
+          @click="toggleMode"
+        >
+          {{ props.mode === 'takeover' ? '切换只读' : '接管操作' }}
+        </button>
+        <button
+          type="button"
+          data-testid="browser-live-close-btn"
+          class="rounded-pill border border-hairline bg-ink/[0.04] px-2.5 py-1 text-xs text-ink-secondary hover:text-ink hover:bg-ink/[0.08] transition-colors shrink-0"
+          @click="emit('close')"
+        >
+          关闭
+        </button>
+      </div>
     </header>
 
     <div
@@ -94,13 +251,28 @@ const statusLabel = computed(() => {
       实时流暂不可用，当前显示单次快照：{{ props.reason || '已降级为静态截图' }}
     </div>
 
-    <div class="flex-1 min-h-0 flex items-center justify-center p-3 overflow-auto bg-black/5">
+    <div
+      data-testid="browser-live-stage"
+      tabindex="0"
+      class="flex-1 min-h-0 flex items-center justify-center p-3 overflow-auto bg-black/5 focus:outline-none"
+      @keydown="handleKeyDown"
+      @keyup="handleKeyUp"
+      @paste="handlePaste"
+    >
       <img
         v-if="(props.status === 'streaming' || props.status === 'fallback') && props.frameUrl"
+        ref="imgRef"
         data-testid="browser-live-frame-img"
         :src="props.frameUrl"
         :alt="props.pageTitle || '云端浏览器画面'"
-        class="max-w-full max-h-full rounded-control border border-hairline object-contain bg-white"
+        draggable="false"
+        class="max-w-full max-h-full rounded-control border border-hairline object-contain bg-white select-none"
+        :class="canInteract ? 'cursor-crosshair' : 'cursor-default'"
+        @mousedown="handlePointerDown"
+        @mouseup="handlePointerUp"
+        @mousemove="handlePointerMove"
+        @wheel="handleWheel"
+        @contextmenu.prevent
       />
 
       <div

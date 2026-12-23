@@ -5,6 +5,7 @@ import {
   BROWSER_LIVE_WS_MAX_PAYLOAD_BYTES,
   BrowserLiveBridgeCommandSchema,
   BrowserLiveBridgeEventSchema,
+  BrowserLiveClientCommandSchema,
   BrowserLiveOpenParamsSchema,
   BrowserLiveOpenResultSchema,
   BrowserRequestHandoffInputSchema,
@@ -15,6 +16,7 @@ import {
   TicketPurposeSchema,
   decodeBrowserLiveFrameEnvelope,
   encodeBrowserLiveFrameEnvelope,
+  mapClientPointToViewport,
   type BrowserLiveFrameMeta,
 } from '../src/index.js';
 
@@ -288,5 +290,117 @@ describe('browser-live protocol contracts', () => {
       ok: false,
       error: 'JPEG_LENGTH_MISMATCH',
     });
+  });
+
+  it('validates client-to-server live commands and rejects start/ack', () => {
+    expect(
+      BrowserLiveClientCommandSchema.safeParse({
+        type: 'input_mouse',
+        event: 'down',
+        x: 10,
+        y: 20,
+      }).success,
+    ).toBe(true);
+    expect(
+      BrowserLiveClientCommandSchema.safeParse({
+        type: 'input_wheel',
+        x: 10,
+        y: 20,
+        deltaX: 0,
+        deltaY: 120,
+      }).success,
+    ).toBe(true);
+    expect(
+      BrowserLiveClientCommandSchema.safeParse({
+        type: 'input_key',
+        event: 'keyDown',
+        key: 'Enter',
+      }).success,
+    ).toBe(true);
+    expect(
+      BrowserLiveClientCommandSchema.safeParse({
+        type: 'input_text',
+        text: 'hello',
+      }).success,
+    ).toBe(true);
+    expect(
+      BrowserLiveClientCommandSchema.safeParse({
+        type: 'set_mode',
+        mode: 'view',
+      }).success,
+    ).toBe(true);
+    expect(
+      BrowserLiveClientCommandSchema.safeParse({
+        type: 'start',
+        liveSessionId: 'ls-1',
+        threadId: 't-1',
+        tabId: 'tab-1',
+        mode: 'takeover',
+      }).success,
+    ).toBe(false);
+    expect(
+      BrowserLiveClientCommandSchema.safeParse({ type: 'ack', seq: 0 }).success,
+    ).toBe(false);
+  });
+
+  it('maps client pointer coordinates to main-frame viewport CSS pixels across scaling, letterboxing, offsetTop, and pageScaleFactor', () => {
+    // 1:1 unscaled
+    expect(
+      mapClientPointToViewport(
+        640,
+        360,
+        { left: 0, top: 0, width: 1280, height: 720 },
+        makeMeta(10),
+      ),
+    ).toEqual({ x: 640, y: 360 });
+
+    // Letterboxed vertically (box 1280x1000, 16:9 image -> 1280x720 centered, padY=140)
+    const letterboxRect = { left: 10, top: 20, width: 1280, height: 1000 };
+    expect(
+      mapClientPointToViewport(10, 20 + 50, letterboxRect, makeMeta(10)),
+    ).toBeNull();
+    expect(
+      mapClientPointToViewport(10 + 640, 20 + 140 + 360, letterboxRect, makeMeta(10)),
+    ).toEqual({ x: 640, y: 360 });
+
+    // Pillarboxed horizontally (box 1000x360, 16:9 image -> 640x360 centered, padX=180)
+    const pillarboxRect = { left: 0, top: 0, width: 1000, height: 360 };
+    expect(
+      mapClientPointToViewport(100, 180, pillarboxRect, makeMeta(10)),
+    ).toBeNull();
+    expect(
+      mapClientPointToViewport(180 + 320, 180, pillarboxRect, makeMeta(10)),
+    ).toEqual({ x: 640, y: 360 });
+
+    // Scaled with offsetTop > 0 and pageScaleFactor !== 1
+    // At center (u=0.5, v=0.5): x = (0.5 * 1280) / 2 = 320, y = (0.5 * 720 - 40) / 2 = 160
+    const scaledMeta = makeMeta(10, { offsetTop: 40, pageScaleFactor: 2 });
+    expect(
+      mapClientPointToViewport(
+        320,
+        180,
+        { left: 0, top: 0, width: 640, height: 360 },
+        scaledMeta,
+      ),
+    ).toEqual({ x: 320, y: 160 });
+    // Pointer inside top offsetTop chrome strip returns null
+    expect(
+      mapClientPointToViewport(
+        320,
+        10,
+        { left: 0, top: 0, width: 640, height: 360 },
+        scaledMeta,
+      ),
+    ).toBeNull();
+
+    // Degenerate container
+    expect(
+      mapClientPointToViewport(
+        10,
+        10,
+        { left: 0, top: 0, width: 0, height: 0 },
+        makeMeta(10),
+      ),
+    ).toBeNull();
   });
 });

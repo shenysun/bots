@@ -412,4 +412,225 @@ describe('browser-live session seam', () => {
       await server.app.close();
     }
   });
+
+  it('rejects input frames from view-mode clients server-side, forwards ordered takeover input, and downgrades takeover to view', async () => {
+    const repository = new InMemoryBotsRepository();
+    const clock = new FakeSandboxClock();
+    const instance = new FakeStreamingSandboxInstance();
+    const handoffs = new Map<string, HandoffRegistryEntry>();
+    const handoffLookup: HandoffLookup = {
+      getByApprovalId: (id) => handoffs.get(id),
+    };
+
+    const server = await buildServer({
+      env: makeTestEnv(),
+      repository,
+      sandboxDriver: createFakeDriver(instance),
+      sandboxClock: clock,
+      handoffLookup,
+    });
+    const baseUrl = await server.app.listen({ host: '127.0.0.1', port: 0 });
+    const sockets: WebSocket[] = [];
+
+    try {
+      const loginRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/dev-login',
+      });
+      const { user, sessionToken } = loginRes.json() as {
+        user: { id: string };
+        sessionToken: string;
+      };
+      const bots = await repository.listBotsByUserId(user.id);
+      const botId = bots[0]!.id;
+
+      handoffs.set('approval-mode', {
+        userId: user.id,
+        threadId: botId,
+        runId: 'run-mode',
+        botId,
+        approvalId: 'approval-mode',
+        liveSessionId: 'live-1',
+        tabId: 'tab-1',
+        expiresAt: new Date(clock.now() + 10 * 60 * 1000).toISOString(),
+      });
+
+      const wsTicketRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/ws-ticket',
+        headers: { authorization: `Bearer ${sessionToken}` },
+        payload: { purpose: 'client' },
+      });
+      const clientWs = await openClientWs(
+        baseUrl,
+        (wsTicketRes.json() as { ticket: string }).ticket,
+      );
+      sockets.push(clientWs);
+      let takeoverWs: WebSocket | undefined;
+
+      // 1) Open in view mode — tampered client input MUST be rejected server-side
+      const viewOpen = await sendRpc(clientWs, 'm1', 'browserLive.open', {
+        threadId: botId,
+        approvalId: 'approval-mode',
+        mode: 'view',
+      });
+      if (!viewOpen.ok) throw new Error(`m1 failed: ${JSON.stringify(viewOpen.error)}`);
+      const viewWs = new WebSocket(
+        `${baseUrl.replace(/^http/, 'ws')}${BROWSER_LIVE_WS_PATH}?ticket=${encodeURIComponent(viewOpen.data!.ticket as string)}`,
+      );
+      sockets.push(viewWs);
+      const viewMsgs: Array<Record<string, unknown>> = [];
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('timeout waiting view ready')), 500);
+        viewWs.on('message', (data, isBinary) => {
+          if (isBinary) return;
+          const parsed = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+          viewMsgs.push(parsed);
+          if (parsed.type === 'ready') {
+            clearTimeout(t);
+            resolve();
+          }
+        });
+        viewWs.once('error', reject);
+      });
+
+      const rejectedPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('timeout view rejected')), 400);
+        const onMsg = (data: WebSocket.RawData, isBinary: boolean) => {
+          if (isBinary) return;
+          const parsed = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+          if (parsed.type === 'input_rejected') {
+            clearTimeout(t);
+            viewWs.off('message', onMsg);
+            resolve(parsed);
+          }
+        };
+        viewWs.on('message', onMsg);
+      });
+      viewWs.send(JSON.stringify({ type: 'input_text', text: 'sneaky' }));
+      const rejected = await rejectedPromise;
+      expect(rejected).toMatchObject({
+        type: 'input_rejected',
+        code: 'VIEW_MODE_READ_ONLY',
+      });
+      expect(instance.sentInputs.some((s) => s.includes('sneaky'))).toBe(false);
+
+      // Forged start command from client is also rejected
+      const forgedRejectedPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('timeout forged rejected')), 400);
+        const onMsg = (data: WebSocket.RawData, isBinary: boolean) => {
+          if (isBinary) return;
+          const parsed = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+          if (parsed.type === 'input_rejected') {
+            clearTimeout(t);
+            viewWs.off('message', onMsg);
+            resolve(parsed);
+          }
+        };
+        viewWs.on('message', onMsg);
+      });
+      viewWs.send(
+        JSON.stringify({
+          type: 'start',
+          liveSessionId: 'live-1',
+          threadId: botId,
+          tabId: 'tab-1',
+          mode: 'takeover',
+        }),
+      );
+      expect(await forgedRejectedPromise).toMatchObject({
+        type: 'input_rejected',
+        code: 'VALIDATION_ERROR',
+      });
+      viewWs.close();
+
+      // 2) Open in takeover mode — ordered input forwarded, downgrade to view releases lock and blocks further input
+      instance.sentInputs.length = 0;
+      const takeoverOpen = await sendRpc(clientWs, 'm2', 'browserLive.open', {
+        threadId: botId,
+        approvalId: 'approval-mode',
+        mode: 'takeover',
+      });
+      takeoverWs = new WebSocket(
+        `${baseUrl.replace(/^http/, 'ws')}${BROWSER_LIVE_WS_PATH}?ticket=${encodeURIComponent(takeoverOpen.data!.ticket as string)}`,
+      );
+      sockets.push(takeoverWs);
+      const takeoverWsRef = takeoverWs;
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('timeout waiting takeover ready')), 500);
+        takeoverWsRef.on('message', (data, isBinary) => {
+          if (isBinary) return;
+          const parsed = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+          if (parsed.type === 'ready') {
+            clearTimeout(t);
+            resolve();
+          }
+        });
+        takeoverWsRef.once('error', reject);
+      });
+
+      const modeChangedPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('timeout modeChanged')), 400);
+        const onMsg = (data: WebSocket.RawData, isBinary: boolean) => {
+          if (isBinary) return;
+          const parsed = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+          if (parsed.type === 'mode') {
+            clearTimeout(t);
+            takeoverWs.off('message', onMsg);
+            resolve(parsed);
+          }
+        };
+        takeoverWs.on('message', onMsg);
+      });
+
+      takeoverWs.send(
+        JSON.stringify({
+          type: 'input_mouse',
+          event: 'click',
+          x: 42,
+          y: 84,
+          button: 'left',
+          clickCount: 1,
+        }),
+      );
+      takeoverWs.send(JSON.stringify({ type: 'input_text', text: 'user@example.com' }));
+      takeoverWs.send(JSON.stringify({ type: 'set_mode', mode: 'view' }));
+      expect(await modeChangedPromise).toEqual({ type: 'mode', mode: 'view' });
+
+      const postDowngradeRejected = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('timeout postDowngradeRejected')), 400);
+        const onMsg = (data: WebSocket.RawData, isBinary: boolean) => {
+          if (isBinary) return;
+          const parsed = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+          if (parsed.type === 'input_rejected') {
+            clearTimeout(t);
+            takeoverWs.off('message', onMsg);
+            resolve(parsed);
+          }
+        };
+        takeoverWs.on('message', onMsg);
+      });
+      takeoverWs.send(JSON.stringify({ type: 'input_text', text: 'after-downgrade' }));
+      expect(await postDowngradeRejected).toMatchObject({
+        type: 'input_rejected',
+        code: 'VIEW_MODE_READ_ONLY',
+      });
+
+      const forwardedTypes = instance.sentInputs
+        .map((line) => JSON.parse(line) as { type: string; text?: string; mode?: string })
+        .filter((cmd) => cmd.type !== 'start' && cmd.type !== 'ack' && cmd.type !== 'stop');
+      expect(forwardedTypes.map((c) => c.type)).toEqual([
+        'input_mouse',
+        'input_text',
+        'set_mode',
+      ]);
+      expect(forwardedTypes[2]).toEqual({ type: 'set_mode', mode: 'view' });
+
+      takeoverWs.close();
+      clientWs.close();
+    } finally {
+      for (const s of sockets) s.terminate();
+      await server.app.close();
+    }
+  });
 });

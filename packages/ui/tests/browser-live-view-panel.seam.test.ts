@@ -63,6 +63,90 @@ describe('BrowserLiveViewPanel', () => {
       wrapper.find('[data-testid="browser-live-unavailable"]').text(),
     ).toContain('Sandbox unavailable');
   });
+
+  it('toggles mode between takeover and view and forwards scaled pointer/key input only in takeover mode', async () => {
+    const frameMeta = {
+      seq: 1,
+      timestampMs: 1_700_000_000_000,
+      width: 1280,
+      height: 720,
+      offsetTop: 0,
+      pageScaleFactor: 1,
+      deviceWidth: 1280,
+      deviceHeight: 720,
+      url: 'https://example.com/login',
+      title: 'Example Login',
+      tabId: 'tab-1',
+      mode: 'takeover' as const,
+      jpegByteLength: 10,
+    };
+
+    const wrapper = mount(BrowserLiveViewPanel, {
+      props: {
+        status: 'streaming',
+        mode: 'takeover',
+        frameUrl: 'blob:http://localhost/frame-1',
+        frameMeta,
+      },
+    });
+
+    expect(wrapper.find('[data-testid="browser-live-status"]').text()).toContain(
+      '接管中',
+    );
+
+    const img = wrapper.find('[data-testid="browser-live-frame-img"]');
+    (img.element as HTMLImageElement).getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 640,
+        height: 360,
+        right: 640,
+        bottom: 360,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    await img.trigger('mousedown', { clientX: 320, clientY: 180, button: 0 });
+    await wrapper
+      .find('[data-testid="browser-live-stage"]')
+      .trigger('keydown', { key: 'a', code: 'KeyA' });
+
+    expect(wrapper.emitted('input')).toEqual([
+      [
+        {
+          type: 'input_mouse',
+          event: 'down',
+          x: 640,
+          y: 360,
+          button: 'left',
+          clickCount: 1,
+          modifiers: 0,
+        },
+      ],
+      [
+        {
+          type: 'input_key',
+          event: 'keyDown',
+          key: 'a',
+          code: 'KeyA',
+          text: 'a',
+          modifiers: 0,
+        },
+      ],
+    ]);
+
+    await wrapper.find('[data-testid="browser-live-mode-toggle"]').trigger('click');
+    expect(wrapper.emitted('setMode')).toEqual([['view']]);
+
+    await wrapper.setProps({ mode: 'view' });
+    expect(wrapper.find('[data-testid="browser-live-status"]').text()).toContain(
+      '只读',
+    );
+    await img.trigger('mousedown', { clientX: 100, clientY: 100, button: 0 });
+    expect(wrapper.emitted('input')).toHaveLength(2);
+  });
 });
 
 describe('ExecutionApprovalCard human_handoff live view trigger', () => {
