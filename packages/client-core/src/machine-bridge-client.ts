@@ -2,6 +2,7 @@ import {
   ServerToMachineFrameSchema,
   type DesktopHostDto,
   type DesktopPlatform,
+  type MachineActivityNotifiedFrame,
   type MachineApprovalRequestedFrame,
   type MachineToServerFrame,
   type ServerToMachineFrame,
@@ -62,6 +63,7 @@ export interface MachineBridgeClientOptions {
   readonly tombstoneMaxEntries?: number;
   readonly tombstoneTtlMs?: number;
   readonly onApprovalRequested?: (frame: MachineApprovalRequestedFrame) => void;
+  readonly onActivityNotified?: (frame: MachineActivityNotifiedFrame) => void;
 }
 
 export function normalizeDesktopPlatform(raw: string): DesktopPlatform {
@@ -439,6 +441,8 @@ export class MachineBridgeClient {
       this.dispatcher.handleCancel(frame);
     } else if (frame.type === 'machine.approval.requested') {
       this.options.onApprovalRequested?.(frame);
+    } else if (frame.type === 'machine.activity.notified') {
+      this.options.onActivityNotified?.(frame);
     }
   }
 
