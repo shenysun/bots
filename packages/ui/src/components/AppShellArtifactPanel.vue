@@ -57,6 +57,7 @@ const editInChatTitle = computed(() => {
         :edit-in-chat-title="editInChatTitle"
         @toggle-pin="props.preview.togglePin()"
         @edit-in-chat="props.preview.editInChat()"
+        @request-share="props.preview.openShare()"
         @request-delete="props.preview.requestDelete()"
       />
     </template>

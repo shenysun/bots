@@ -1,5 +1,6 @@
 import type {
   ArtifactDetailDto,
+  ArtifactShareDto,
   ArtifactStateDto,
   ArtifactSummaryDto,
   AttachmentDto,
@@ -28,12 +29,15 @@ import type {
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import {
+  createArtifactShareInClient,
   deleteArtifactInClient,
   getArtifactInClient,
+  getArtifactShareInClient,
   getArtifactStateInClient,
   listArtifactsInClient,
   patchArtifactStateInClient,
   pinArtifactInClient,
+  revokeArtifactShareInClient,
 } from './bots-client-artifacts.js';
 import {
   fetchAttachmentBlobViaBridge,
@@ -420,6 +424,9 @@ export class BotsClient {
   deleteArtifact(artifactId: string): Promise<void> { return deleteArtifactInClient(this.sessionContext(), artifactId); }
   getArtifactState(artifactId: string): Promise<ArtifactStateDto> { return getArtifactStateInClient(this.sessionContext(), artifactId); }
   patchArtifactState(input: { artifactId: string; patch: JsonObject; expectedVersion?: number }): Promise<ArtifactStateDto> { return patchArtifactStateInClient(this.sessionContext(), input); }
+  getArtifactShare(artifactId: string): Promise<ArtifactShareDto | null> { return getArtifactShareInClient(this.sessionContext(), artifactId); }
+  createArtifactShare(artifactId: string): Promise<{ share: ArtifactShareDto; url: string }> { return createArtifactShareInClient(this.sessionContext(), artifactId); }
+  revokeArtifactShare(artifactId: string): Promise<{ revoked: true; artifactId: string }> { return revokeArtifactShareInClient(this.sessionContext(), artifactId); }
 
   clearAuthError(): void {
     if (this.state.authError !== null) {

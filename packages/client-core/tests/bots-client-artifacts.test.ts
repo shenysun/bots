@@ -8,10 +8,13 @@ import {
   artifactRevisionCacheKey,
   deleteArtifactInClient,
   getArtifactInClient,
+  getArtifactShareInClient,
   getArtifactStateInClient,
   listArtifactsInClient,
   patchArtifactStateInClient,
   pinArtifactInClient,
+  createArtifactShareInClient,
+  revokeArtifactShareInClient,
   reduceArtifactDeleted,
   reduceArtifactStateUpdated,
   reduceArtifactUpdated,
@@ -308,5 +311,39 @@ describe('@bots/client-core artifacts store', () => {
     });
     expect(patched.version).toBe(2);
     expect(harness.getState().artifactStatesById['art-1']?.state).toEqual({ step: 2 });
+  });
+
+  it('supports getArtifactShare, createArtifactShare, and revokeArtifactShare RPC methods', async () => {
+    const shareDto = {
+      artifactId: 'art-1',
+      tokenPrefix: 'shr_abc12345',
+      snapshotVersion: 2,
+      createdAt: '2026-04-02T00:00:00.000Z',
+    };
+    const shareUrl = 'http://127.0.0.1:8787/api/shared/artifacts/shr_abc12345_full';
+    const harness = createStoreHarness(async (method, params) => {
+      if (method === 'artifacts.share.get') {
+        expect(params).toEqual({ artifactId: 'art-1' });
+        return { share: shareDto };
+      }
+      if (method === 'artifacts.share.create') {
+        expect(params).toEqual({ artifactId: 'art-1' });
+        return { share: shareDto, url: shareUrl };
+      }
+      if (method === 'artifacts.share.revoke') {
+        expect(params).toEqual({ artifactId: 'art-1' });
+        return { revoked: true as const, artifactId: 'art-1' };
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+
+    const existing = await getArtifactShareInClient(harness.ctx, 'art-1');
+    expect(existing).toEqual(shareDto);
+
+    const created = await createArtifactShareInClient(harness.ctx, 'art-1');
+    expect(created).toEqual({ share: shareDto, url: shareUrl });
+
+    const revoked = await revokeArtifactShareInClient(harness.ctx, 'art-1');
+    expect(revoked).toEqual({ revoked: true, artifactId: 'art-1' });
   });
 });

@@ -1,6 +1,7 @@
 import {
   ARTIFACT_MAX_REVISIONS,
   type ArtifactDetailDto,
+  type ArtifactShareDto,
   type ArtifactStateDto,
   type ArtifactSummaryDto,
   type ArtifactsUpdatedPayload,
@@ -241,4 +242,26 @@ export async function patchArtifactStateInClient(
     ctx.updateState(patch);
   }
   return ctx.getState().artifactStatesById[input.artifactId] ?? state;
+}
+
+export async function getArtifactShareInClient(
+  ctx: BotsClientArtifactContext,
+  artifactId: string,
+): Promise<ArtifactShareDto | null> {
+  const { share } = await ctx.ws.call('artifacts.share.get', { artifactId });
+  return share;
+}
+
+export async function createArtifactShareInClient(
+  ctx: BotsClientArtifactContext,
+  artifactId: string,
+): Promise<{ share: ArtifactShareDto; url: string }> {
+  return ctx.ws.call('artifacts.share.create', { artifactId });
+}
+
+export async function revokeArtifactShareInClient(
+  ctx: BotsClientArtifactContext,
+  artifactId: string,
+): Promise<{ revoked: true; artifactId: string }> {
+  return ctx.ws.call('artifacts.share.revoke', { artifactId });
 }

@@ -7,6 +7,7 @@ import type {
 } from '@bots/client-core';
 import type {
   ArtifactDetailDto,
+  ArtifactShareDto,
   ArtifactStateDto,
   ArtifactSummaryDto,
   AttachmentDto,
@@ -89,6 +90,13 @@ export interface AppShellProps {
     patch: JsonObject;
     expectedVersion?: number;
   }) => Promise<ArtifactStateDto>;
+  getArtifactShare?: (artifactId: string) => Promise<ArtifactShareDto | null>;
+  createArtifactShare?: (
+    artifactId: string,
+  ) => Promise<{ share: ArtifactShareDto; url: string }>;
+  revokeArtifactShare?: (
+    artifactId: string,
+  ) => Promise<{ revoked: true; artifactId: string }>;
   listListings?: () => Promise<BotListingSummaryDto[]>;
   getListing?: (listingId: string) => Promise<BotListingDetailDto>;
   previewListing?: (botId: string) => Promise<BotListingSnapshot>;
