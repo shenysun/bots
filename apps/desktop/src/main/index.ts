@@ -6,14 +6,20 @@ import {
   Notification,
   Tray,
   app,
+  clipboard,
+  desktopCapturer,
+  globalShortcut,
   ipcMain,
   nativeImage,
   safeStorage,
+  screen,
   session,
   shell,
+  systemPreferences,
   type MenuItemConstructorOptions,
 } from 'electron';
 import { DESKTOP_IPC_CHANNELS } from '../shared/ipc.js';
+import { captureCursorDisplayScreen, readClipboardImage } from './capture.js';
 import { DesktopCredentialStore } from './credential-store.js';
 import { BrowserController } from './executor/browser-controller.js';
 import {
@@ -43,6 +49,9 @@ const PRELOAD_PATH = join(MAIN_DIR, '../preload/index.cjs');
 const RENDERER_INDEX_PATH = join(MAIN_DIR, '../renderer/index.html');
 const TRUSTED_RENDERER_FILE_URL = pathToFileURL(RENDERER_INDEX_PATH).href;
 const BEFORE_QUIT_TEARDOWN_TIMEOUT_MS = 5_000;
+const QUICK_CAPTURE_HASH = 'quick-capture';
+const QUICK_CAPTURE_WIDTH = 560;
+const QUICK_CAPTURE_HEIGHT = 260;
 
 function createElectronAppAdapter(): DesktopAppAdapter {
   return {
@@ -172,7 +181,25 @@ function attachWindowSecurityGuards(
   win.webContents.on('will-redirect', guardNavigation);
 }
 
-function toElectronWindowAdapter(win: BrowserWindow): DesktopWindowAdapter {
+function positionWindowOnCursorDisplay(win: BrowserWindow): void {
+  if (win.isDestroyed()) {
+    return;
+  }
+  const { workArea } = screen.getDisplayNearestPoint(
+    screen.getCursorScreenPoint(),
+  );
+  const bounds = win.getBounds();
+  const width = Math.min(bounds.width, workArea.width);
+  const height = Math.min(bounds.height, workArea.height);
+  const x = Math.round(workArea.x + (workArea.width - width) / 2);
+  const y = Math.round(workArea.y + (workArea.height - height) / 2);
+  win.setBounds({ x, y, width, height });
+}
+
+function toElectronWindowAdapter(
+  win: BrowserWindow,
+  options?: { repositionOnCursorDisplay?: boolean },
+): DesktopWindowAdapter {
   return {
     isDestroyed: () => win.isDestroyed(),
     isMinimized: () => win.isMinimized(),
@@ -182,15 +209,33 @@ function toElectronWindowAdapter(win: BrowserWindow): DesktopWindowAdapter {
     hide: () => win.hide(),
     restore: () => win.restore(),
     focus: () => win.focus(),
+    destroy: () => {
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+    },
     onClose: (handler) => {
       win.on('close', (event) => handler(event));
     },
     onClosed: (handler) => {
       win.on('closed', () => handler());
     },
+    onBlur: (handler) => {
+      win.on('blur', () => handler());
+    },
+    sendQuickCaptureHidden: () => {
+      if (!win.isDestroyed()) {
+        win.webContents.send(DESKTOP_IPC_CHANNELS.QUICK_CAPTURE_HIDDEN);
+      }
+    },
     sendSessionCleared: () => {
       if (!win.isDestroyed()) {
         win.webContents.send(DESKTOP_IPC_CHANNELS.SESSION_CLEARED);
+      }
+    },
+    sendSessionUpdated: () => {
+      if (!win.isDestroyed()) {
+        win.webContents.send(DESKTOP_IPC_CHANNELS.SESSION_UPDATED);
       }
     },
     sendNavigateSession: (sessionId: string) => {
@@ -198,12 +243,16 @@ function toElectronWindowAdapter(win: BrowserWindow): DesktopWindowAdapter {
         win.webContents.send(DESKTOP_IPC_CHANNELS.NAVIGATE_SESSION, sessionId);
       }
     },
+    ...(options?.repositionOnCursorDisplay
+      ? { repositionToCursorDisplay: () => positionWindowOnCursorDisplay(win) }
+      : {}),
   };
 }
 
 async function createElectronMainWindow(
   rendererDevUrl: string | null,
   allowedDevOrigin: string | null,
+  onWindowRef: (win: BrowserWindow | null) => void,
 ): Promise<DesktopWindowAdapter> {
   const win = new BrowserWindow({
     width: 1200,
@@ -219,6 +268,11 @@ async function createElectronMainWindow(
     },
   });
 
+  onWindowRef(win);
+  win.once('closed', () => {
+    onWindowRef(null);
+  });
+
   attachWindowSecurityGuards(win, allowedDevOrigin);
   win.once('ready-to-show', () => {
     win.show();
@@ -231,6 +285,47 @@ async function createElectronMainWindow(
   }
 
   return toElectronWindowAdapter(win);
+}
+
+async function createElectronQuickCaptureWindow(
+  rendererDevUrl: string | null,
+  allowedDevOrigin: string | null,
+  onWindowRef: (win: BrowserWindow | null) => void,
+): Promise<DesktopWindowAdapter> {
+  const win = new BrowserWindow({
+    width: QUICK_CAPTURE_WIDTH,
+    height: QUICK_CAPTURE_HEIGHT,
+    frame: false,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: true,
+    title: 'Bots Quick Capture',
+    backgroundColor: '#09090b',
+    show: false,
+    webPreferences: {
+      ...BROWSER_WINDOW_SECURITY_PREFERENCES,
+      preload: PRELOAD_PATH,
+    },
+  });
+
+  onWindowRef(win);
+  win.once('closed', () => {
+    onWindowRef(null);
+  });
+
+  positionWindowOnCursorDisplay(win);
+  attachWindowSecurityGuards(win, allowedDevOrigin);
+
+  if (rendererDevUrl) {
+    const devUrl = new URL(rendererDevUrl);
+    devUrl.hash = QUICK_CAPTURE_HASH;
+    await win.loadURL(devUrl.toString());
+  } else {
+    await win.loadFile(RENDERER_INDEX_PATH, { hash: QUICK_CAPTURE_HASH });
+  }
+
+  return toElectronWindowAdapter(win, { repositionOnCursorDisplay: true });
 }
 
 function createElectronNotificationAdapter(): DesktopNotificationAdapter {
@@ -289,6 +384,8 @@ function bootstrapDesktopMain(): void {
   });
 
   let lifecycle: DesktopLifecycleController | null = null;
+  let mainWindowRef: BrowserWindow | null = null;
+  let quickCaptureWindowRef: BrowserWindow | null = null;
   const machineBridge = new MachineBridgeClient({
     serverBaseUrl: endpoints.serverBaseUrl,
     serverMachineWsUrl: endpoints.serverMachineWsUrl,
@@ -302,6 +399,11 @@ function bootstrapDesktopMain(): void {
 
   lifecycle = new DesktopLifecycleController({
     app: createElectronAppAdapter(),
+    globalShortcut: {
+      register: (accelerator, callback) =>
+        globalShortcut.register(accelerator, callback),
+      unregister: (accelerator) => globalShortcut.unregister(accelerator),
+    },
     machineBridge,
     browserController,
     notification: createElectronNotificationAdapter(),
@@ -321,17 +423,50 @@ function bootstrapDesktopMain(): void {
         allowedDevOrigin,
         consumePendingNavigateSessionId: () =>
           lifecycle?.consumePendingNavigateSessionId() ?? null,
+        getMainWindowWebContentsId: () =>
+          mainWindowRef && !mainWindowRef.isDestroyed()
+            ? mainWindowRef.webContents.id
+            : null,
+        getQuickCaptureWebContentsId: () =>
+          quickCaptureWindowRef && !quickCaptureWindowRef.isDestroyed()
+            ? quickCaptureWindowRef.webContents.id
+            : null,
+        hideQuickCapture: () => lifecycle?.hideQuickCapture(),
+        openMainWindow: async () => {
+          await lifecycle?.showOrCreateMainWindow();
+        },
+        readClipboardImage: () => readClipboardImage(clipboard),
+        captureScreen: () =>
+          captureCursorDisplayScreen({
+            screen,
+            desktopCapturer,
+            systemPreferences,
+          }),
+        setQuickCaptureInteractionState: (state) =>
+          lifecycle?.setQuickCaptureInteractionState(state),
       });
       machineBridge.start();
       credentialStore.onTokenChange((token) => {
         if (token === null) {
           void browserController.close();
           lifecycle?.notifySessionCleared();
+        } else {
+          lifecycle?.notifySessionUpdated();
         }
       });
     },
     createMainWindow: () =>
-      createElectronMainWindow(rendererDevUrl, allowedDevOrigin),
+      createElectronMainWindow(rendererDevUrl, allowedDevOrigin, (win) => {
+        mainWindowRef = win;
+      }),
+    createQuickCaptureWindow: () =>
+      createElectronQuickCaptureWindow(
+        rendererDevUrl,
+        allowedDevOrigin,
+        (win) => {
+          quickCaptureWindowRef = win;
+        },
+      ),
     createTray: () => createElectronTrayAdapter(),
   });
 
