@@ -50,6 +50,8 @@ const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
 const approvalErrorById = ref<Readonly<Record<string, string | undefined>>>({});
+const pushBusy = ref(false);
+const pushError = ref<string | null>(null);
 const actionErrorBySessionId = ref<
   Readonly<Record<string, StoredChatActionError | undefined>>
 >({});
@@ -405,6 +407,32 @@ async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
   }
 }
 
+async function handleRefreshActivity(): Promise<void> {
+  await Promise.allSettled([
+    props.client.refreshAttention(),
+    props.client.refreshActivity(),
+    props.client.refreshPushStatus(),
+  ]);
+}
+
+async function handleTogglePush(enabled: boolean): Promise<void> {
+  if (pushBusy.value) return;
+  pushError.value = null;
+  pushBusy.value = true;
+  try {
+    if (enabled) {
+      await props.client.subscribePush();
+    } else {
+      await props.client.unsubscribePush();
+    }
+  } catch (err) {
+    pushError.value =
+      err instanceof Error && err.message ? err.message : '更新推送设置失败，请重试';
+  } finally {
+    pushBusy.value = false;
+  }
+}
+
 async function handleRefreshMemories(payload: {
   scope: MemoryScope;
   botId?: string;
@@ -505,6 +533,8 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :is-saving-group="isSavingGroup"
     :pending-approval-ids="pendingApprovalIds"
     :approval-errors="approvalErrorById"
+    :push-busy="pushBusy"
+    :push-error="pushError"
     :action-error-by-session-id="actionErrorBySessionId"
     :upload-attachment="handleUploadAttachment"
     :fetch-attachment-blob="handleFetchAttachmentBlob"
@@ -536,6 +566,8 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     @delete-connector="handleDeleteConnector"
     @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
     @refresh-routines="handleRefreshRoutines"
+    @refresh-activity="handleRefreshActivity"
+    @toggle-push="handleTogglePush"
     @toggle-routine="handleToggleRoutine"
     @run-routine-now="handleRunRoutineNow"
     @rotate-routine-webhook="handleRotateRoutineWebhook"

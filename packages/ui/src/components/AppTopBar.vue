@@ -16,12 +16,14 @@ const props = defineProps<{
   activeSessionVisualState: BotVisualState;
   isDesktopSidebarCollapsed: boolean;
   isContextDrawerOpen?: boolean;
+  attentionCount?: number;
 }>();
 
 const emit = defineEmits<{
   toggleMobileDrawer: [];
   toggleDesktopSidebar: [];
   openPresence: [];
+  openActivity: [];
 }>();
 
 const { resolvedTheme, toggleTheme } = useTheme();
@@ -240,6 +242,25 @@ const { resolvedTheme, toggleTheme } = useTheme();
 
     <!-- Right Quick Controls -->
     <div class="flex items-center justify-end gap-2">
+      <button
+        type="button"
+        data-testid="topbar-activity-btn"
+        aria-label="打开动态与待处理"
+        title="待审批与例程动态"
+        class="liquid-glass-pill liquid-interactive relative w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink transition-transform duration-200 ease-liquid active:scale-95"
+        @click="emit('openActivity')"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0a3 3 0 1 1-6 0m6 0H9" />
+        </svg>
+        <span
+          v-if="(props.attentionCount ?? 0) > 0"
+          data-testid="topbar-attention-count"
+          class="absolute -top-1 -right-1 min-w-[16px] h-4 rounded-pill bg-warn px-1 text-[10px] font-semibold leading-4 text-ink text-center tabular-nums"
+        >
+          {{ props.attentionCount }}
+        </span>
+      </button>
       <button
         type="button"
         data-testid="theme-toggle-btn"

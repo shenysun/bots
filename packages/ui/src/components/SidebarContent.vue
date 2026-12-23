@@ -29,6 +29,7 @@ const props = withDefaults(
     activeBotIdBySessionId?: Readonly<Record<string, string | undefined>>;
     connectorCount?: number;
     routineCount?: number;
+    attentionCount?: number;
     showCloseButton?: boolean;
   }>(),
   {
@@ -37,6 +38,7 @@ const props = withDefaults(
     activeSpaceId: null,
     connectorCount: 0,
     routineCount: 0,
+    attentionCount: 0,
   },
 );
 
@@ -48,6 +50,7 @@ const emit = defineEmits<{
   openMarketplace: [];
   openConnectors: [];
   openRoutines: [];
+  openActivity: [];
   openSettings: [];
   logout: [];
   closeDrawer: [];
@@ -441,8 +444,10 @@ function stateBadgeClass(state: BotVisualState): string {
       :ws-status="props.wsStatus"
       :connector-count="props.connectorCount"
       :routine-count="props.routineCount"
+      :attention-count="props.attentionCount"
       @open-marketplace="emit('openMarketplace')"
       @open-routines="emit('openRoutines')"
+      @open-activity="emit('openActivity')"
       @open-connectors="emit('openConnectors')"
       @open-settings="emit('openSettings')"
       @logout="emit('logout')"

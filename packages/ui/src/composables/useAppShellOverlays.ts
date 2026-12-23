@@ -8,6 +8,7 @@ export interface AppShellOverlayCallbacks {
   readonly onRefreshBotMemories: (botId: string) => void;
   readonly onRefreshUserMemories: () => void;
   readonly onRefreshRoutines: () => void;
+  readonly onRefreshActivity?: () => void;
   readonly onRefreshSkills: () => void;
   readonly onProfileWillOpen?: () => void;
 }
@@ -20,6 +21,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
   const isProfileDrawerOpen = ref(false);
   const isSettingsDrawerOpen = ref(false);
   const isRoutinesDrawerOpen = ref(false);
+  const isActivityDrawerOpen = ref(false);
   const isConnectorModalOpen = ref(false);
   const isMarketplaceModalOpen = ref(false);
   const publishingBotId = ref<string | null>(null);
@@ -31,6 +33,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isProfileDrawerOpen.value = false;
     isSettingsDrawerOpen.value = false;
     isRoutinesDrawerOpen.value = false;
+    isActivityDrawerOpen.value = false;
     isConnectorModalOpen.value = false;
     isMarketplaceModalOpen.value = false;
     publishingBotId.value = null;
@@ -102,6 +105,20 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     openRoutinesDrawer();
   }
 
+  function openActivityDrawer(): void {
+    closeAllOverlays();
+    isActivityDrawerOpen.value = true;
+    callbacks.onRefreshActivity?.();
+  }
+
+  function toggleActivityDrawer(): void {
+    if (isActivityDrawerOpen.value) {
+      isActivityDrawerOpen.value = false;
+      return;
+    }
+    openActivityDrawer();
+  }
+
   function openCreateGroupModal(): void {
     callbacks.onClearGroupError();
     closeAllOverlays();
@@ -132,6 +149,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isProfileDrawerOpen,
     isSettingsDrawerOpen,
     isRoutinesDrawerOpen,
+    isActivityDrawerOpen,
     isConnectorModalOpen,
     isMarketplaceModalOpen,
     publishingBotId,
@@ -146,6 +164,8 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     closePublishListingDialog,
     openRoutinesDrawer,
     toggleRoutinesDrawer,
+    openActivityDrawer,
+    toggleActivityDrawer,
     openCreateGroupModal,
     openEditGroupModal,
     forceCloseGroupModal,
