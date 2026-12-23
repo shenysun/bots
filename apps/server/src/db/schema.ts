@@ -336,6 +336,19 @@ export const botsArtifactRevisions = botsTable(
   ],
 );
 
+export const botsArtifactStates = botsTable(
+  'artifact_states',
+  {
+    artifactId: varchar('artifact_id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    stateJson: longtext('state_json').notNull(),
+    version: int('version').notNull().default(0),
+    updatedBy: varchar('updated_by', { length: 36 }),
+    updatedAt: timestamp('updated_at', { fsp: 3 }),
+  },
+  (table) => [index('idx_bots_artifact_states_user_id').on(table.userId)],
+);
+
 export const botsRoutines = botsTable(
   'routines',
   {

@@ -1,6 +1,7 @@
 import {
   resolveExecutionTargetStatus,
   type ArtifactDetailDto,
+  type ArtifactStateDto,
   type ArtifactSummaryDto,
   type ArtifactsUpdatedPayload,
   type BotDto,
@@ -45,6 +46,7 @@ export interface ClientState extends RunSyncState {
   botMemoriesByBotId: Record<string, MemoryDto[]>;
   artifacts: ArtifactSummaryDto[];
   artifactRevisionsByKey: Record<string, ArtifactDetailDto>;
+  artifactStatesById: Record<string, ArtifactStateDto>;
   lastArtifactUpdatedEvent: ArtifactsUpdatedPayload | null;
   pendingConnectorSetup: ConnectorsSetupRequestedPayload | null;
   lastConnectorOAuthResult: ConnectorsOAuthCompletedPayload | null;
@@ -92,6 +94,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   botMemoriesByBotId: {},
   artifacts: [],
   artifactRevisionsByKey: {},
+  artifactStatesById: {},
   lastArtifactUpdatedEvent: null,
   pendingConnectorSetup: null,
   lastConnectorOAuthResult: null,
@@ -395,6 +398,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     botMemoriesByBotId: {},
     artifacts: [],
     artifactRevisionsByKey: {},
+    artifactStatesById: {},
     lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
   };

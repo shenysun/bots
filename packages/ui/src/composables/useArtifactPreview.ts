@@ -7,7 +7,9 @@ import {
 import type {
   ArtifactDetailDto,
   ArtifactKind,
+  ArtifactStateDto,
   ArtifactSummaryDto,
+  JsonObject,
 } from '@bots/protocol';
 import type { ArtifactUnavailableState } from '../components/ArtifactPreviewPanel.vue';
 import {
@@ -34,6 +36,16 @@ export interface UseArtifactPreviewOptions {
   readonly deleteArtifact?: () =>
     | ((artifactId: string) => Promise<void>)
     | undefined;
+  readonly getArtifactState?: () =>
+    | ((artifactId: string) => Promise<ArtifactStateDto>)
+    | undefined;
+  readonly patchArtifactState?: () =>
+    | ((input: {
+        artifactId: string;
+        patch: JsonObject;
+        expectedVersion?: number;
+      }) => Promise<ArtifactStateDto>)
+    | undefined;
   readonly onWillOpen?: () => void;
   readonly onSelectSession?: (sessionId: string) => void;
 }
@@ -57,6 +69,12 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
 
   const activeSpaceId = computed(() =>
     isOpen.value && mode.value === 'full' ? activeArtifactId.value : null,
+  );
+
+  const activeStateSnapshot = computed<ArtifactStateDto | null>(() =>
+    activeArtifactId.value
+      ? (options.state.value.artifactStatesById[activeArtifactId.value] ?? null)
+      : null,
   );
 
   const liveSummary = computed(() =>
@@ -99,6 +117,11 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     if (summary) {
       fallbackTitle.value = summary.title;
       fallbackKind.value = summary.kind;
+    }
+
+    const fetchState = options.getArtifactState?.();
+    if (fetchState && (summary?.kind ?? meta?.kind) === 'html') {
+      void fetchState(artifactId).catch(() => {});
     }
 
     const targetVersion = version ?? summary?.currentVersion;
@@ -345,12 +368,41 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     },
   );
 
+  async function getState(artifactId: string): Promise<ArtifactStateDto> {
+    const fetchState = options.getArtifactState?.();
+    if (!fetchState) {
+      return (
+        options.state.value.artifactStatesById[artifactId] ?? {
+          artifactId,
+          version: 0,
+          state: {},
+          updatedBy: null,
+          updatedAt: null,
+        }
+      );
+    }
+    return fetchState(artifactId);
+  }
+
+  async function patchState(input: {
+    artifactId: string;
+    patch: JsonObject;
+    expectedVersion?: number;
+  }): Promise<ArtifactStateDto> {
+    const doPatch = options.patchArtifactState?.();
+    if (!doPatch) {
+      throw new Error('Artifact state persistence is unavailable');
+    }
+    return doPatch(input);
+  }
+
   return {
     isOpen,
     mode,
     activeSpaceId,
     activeArtifactId,
     activeVersion,
+    stateSnapshot: activeStateSnapshot,
     fallbackTitle,
     fallbackKind,
     detail: liveDetail,
@@ -371,5 +423,7 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     confirmDelete,
     selectVersion,
     closePreview,
+    getState,
+    patchState,
   };
 }

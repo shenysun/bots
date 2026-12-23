@@ -28,6 +28,8 @@ import type {
   CreateArtifactInput,
   GetArtifactResult,
   ListArtifactsOptions,
+  PatchArtifactStateInput,
+  PatchArtifactStateResult,
   UpdateArtifactInput,
 } from './artifact-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
@@ -70,6 +72,8 @@ export type {
   InstallListingResult,
   ListArtifactsOptions,
   ListingStore,
+  PatchArtifactStateInput,
+  PatchArtifactStateResult,
   RecordRoutineOutcomeInput,
   RotateRoutineWebhookTokenInput,
   RoutineRecord,

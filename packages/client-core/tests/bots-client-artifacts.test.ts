@@ -8,9 +8,12 @@ import {
   artifactRevisionCacheKey,
   deleteArtifactInClient,
   getArtifactInClient,
+  getArtifactStateInClient,
   listArtifactsInClient,
+  patchArtifactStateInClient,
   pinArtifactInClient,
   reduceArtifactDeleted,
+  reduceArtifactStateUpdated,
   reduceArtifactUpdated,
 } from '../src/bots-client-artifacts.js';
 import {
@@ -254,5 +257,56 @@ describe('@bots/client-core artifacts store', () => {
     expect(cachedV10?.availableVersions.at(-1)).toBe(
       ARTIFACT_MAX_REVISIONS + 5,
     );
+  });
+
+  it('deduplicates artifact state updates monotonically (drops v1 arriving after v2) and cleans up on delete', async () => {
+    const v1State = {
+      artifactId: 'art-1',
+      version: 1,
+      state: { step: 1 },
+      updatedBy: 'user-1',
+      updatedAt: '2026-04-01T00:00:00.000Z',
+    };
+    const v2State = {
+      artifactId: 'art-1',
+      version: 2,
+      state: { step: 2 },
+      updatedBy: 'bot-1',
+      updatedAt: '2026-04-01T00:01:00.000Z',
+    };
+
+    const s0: ClientState = { ...INITIAL_CLIENT_STATE };
+    const s1: ClientState = { ...s0, ...reduceArtifactStateUpdated(s0, v2State) };
+    expect(s1.artifactStatesById['art-1']?.version).toBe(2);
+    expect(s0.artifactStatesById['art-1']).toBeUndefined();
+
+    // Stale v1 arriving after v2 is ignored
+    const stalePatch = reduceArtifactStateUpdated(s1, v1State);
+    expect(stalePatch).toEqual({});
+    expect(s1.artifactStatesById['art-1']?.version).toBe(2);
+
+    // Delete evicts artifact state
+    const afterDelete: ClientState = { ...s1, ...reduceArtifactDeleted(s1, 'art-1') };
+    expect(afterDelete.artifactStatesById['art-1']).toBeUndefined();
+
+    // RPC helpers update store
+    const harness = createStoreHarness(async (method) => {
+      if (method === 'artifacts.state.get') {
+        return { state: v1State };
+      }
+      if (method === 'artifacts.state.patch') {
+        return { state: v2State };
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+    const fetched = await getArtifactStateInClient(harness.ctx, 'art-1');
+    expect(fetched.version).toBe(1);
+    const patched = await patchArtifactStateInClient(harness.ctx, {
+      artifactId: 'art-1',
+      patch: { step: 2 },
+      expectedVersion: 1,
+    });
+    expect(patched.version).toBe(2);
+    expect(harness.getState().artifactStatesById['art-1']?.state).toEqual({ step: 2 });
   });
 });

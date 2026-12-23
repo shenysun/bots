@@ -54,6 +54,8 @@ import {
   handleArtifactsGet,
   handleArtifactsList,
   handleArtifactsPin,
+  handleArtifactsStateGet,
+  handleArtifactsStatePatch,
 } from './artifact-handlers.js';
 import {
   handleMemoriesDelete,
@@ -420,6 +422,8 @@ const handlers: Record<string, RequestHandler> = {
   'artifacts.get': (_req, ctx) => handleArtifactsGet(ctx),
   'artifacts.pin': (_req, ctx) => handleArtifactsPin(ctx),
   'artifacts.delete': (_req, ctx) => handleArtifactsDelete(ctx),
+  'artifacts.state.get': (_req, ctx) => handleArtifactsStateGet(ctx),
+  'artifacts.state.patch': (_req, ctx) => handleArtifactsStatePatch(ctx),
   'skills.list': (_req, ctx) => handleSkillsList(ctx),
   'skills.delete': (_req, ctx) => handleSkillsDelete(ctx),
   'listings.list': (_req, ctx) => handleListingsList(ctx),

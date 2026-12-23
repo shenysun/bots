@@ -3,6 +3,8 @@ import {
   ArtifactsGetParamsSchema,
   ArtifactsListParamsSchema,
   ArtifactsPinParamsSchema,
+  ArtifactsStateGetParamsSchema,
+  ArtifactsStatePatchParamsSchema,
   type ErrorCode,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
@@ -116,4 +118,72 @@ export async function handleArtifactsDelete(
     artifactId: params.artifactId,
   });
   ctx.reply.ok({ deleted: true as const, artifactId: params.artifactId });
+}
+
+export async function handleArtifactsStateGet(
+  ctx: ArtifactHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    ArtifactsStateGetParamsSchema,
+    'Invalid artifacts.state.get params',
+  );
+  if (!params) {
+    return;
+  }
+  const state = await ctx.repository.getArtifactState(
+    ctx.conn.userId,
+    params.artifactId,
+  );
+  if (!state) {
+    ctx.reply.error('ARTIFACT_NOT_FOUND', 'Artifact not found');
+    return;
+  }
+  ctx.reply.ok({ state });
+}
+
+export async function handleArtifactsStatePatch(
+  ctx: ArtifactHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    ArtifactsStatePatchParamsSchema,
+    'Invalid artifacts.state.patch params',
+  );
+  if (!params) {
+    return;
+  }
+  const result = await ctx.repository.patchArtifactState({
+    userId: ctx.conn.userId,
+    artifactId: params.artifactId,
+    patch: params.patch,
+    expectedVersion: params.expectedVersion,
+    updatedBy: ctx.conn.userId,
+  });
+  if (result.status === 'not_found') {
+    ctx.reply.error('ARTIFACT_NOT_FOUND', 'Artifact not found');
+    return;
+  }
+  if (result.status === 'conflict') {
+    ctx.reply.error(
+      'ARTIFACT_STATE_CONFLICT',
+      'Artifact state version conflict',
+      {
+        version: result.current.version,
+        state: result.current.state,
+      },
+    );
+    return;
+  }
+  if (result.status === 'too_large') {
+    ctx.reply.error('ARTIFACT_STATE_TOO_LARGE', result.message);
+    return;
+  }
+  if (result.status === 'invalid') {
+    ctx.reply.error('ARTIFACT_STATE_INVALID', result.message);
+    return;
+  }
+  // State-before-Broadcast: emit state-only update (no sourceSessionId/runId) after DB settles
+  ctx.registry.broadcastToUser(ctx.conn.userId, 'artifacts.state.updated', {
+    state: result.state,
+  });
+  ctx.reply.ok({ state: result.state });
 }

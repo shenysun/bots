@@ -1,8 +1,10 @@
 import {
   ARTIFACT_MAX_REVISIONS,
   type ArtifactDetailDto,
+  type ArtifactStateDto,
   type ArtifactSummaryDto,
   type ArtifactsUpdatedPayload,
+  type JsonObject,
 } from '@bots/protocol';
 import type { ClientState } from './bots-client-state.js';
 import type { WsClient } from './ws-client.js';
@@ -103,10 +105,37 @@ export function reduceArtifactDeleted(
   }
   const clearLastEvent =
     state.lastArtifactUpdatedEvent?.artifact.id === artifactId;
+  const nextStates: Record<string, ArtifactStateDto> = {};
+  for (const [id, entry] of Object.entries(state.artifactStatesById)) {
+    if (id !== artifactId) {
+      nextStates[id] = entry;
+    }
+  }
   return {
     artifacts: nextArtifacts,
     artifactRevisionsByKey: nextCache,
+    artifactStatesById: nextStates,
     ...(clearLastEvent ? { lastArtifactUpdatedEvent: null } : {}),
+  };
+}
+
+/**
+ * Monotonic version deduplication: ignores stale snapshots whose `version` is
+ * strictly lower than the version already held for that artifact.
+ */
+export function reduceArtifactStateUpdated(
+  state: ClientState,
+  snapshot: ArtifactStateDto,
+): Partial<ClientState> {
+  const existing = state.artifactStatesById[snapshot.artifactId];
+  if (existing && snapshot.version < existing.version) {
+    return {};
+  }
+  return {
+    artifactStatesById: {
+      ...state.artifactStatesById,
+      [snapshot.artifactId]: snapshot,
+    },
   };
 }
 
@@ -184,4 +213,32 @@ export async function deleteArtifactInClient(
 ): Promise<void> {
   await ctx.ws.call('artifacts.delete', { artifactId });
   ctx.updateState(reduceArtifactDeleted(ctx.getState(), artifactId));
+}
+
+export async function getArtifactStateInClient(
+  ctx: BotsClientArtifactContext,
+  artifactId: string,
+): Promise<ArtifactStateDto> {
+  const { state } = await ctx.ws.call('artifacts.state.get', { artifactId });
+  const patch = reduceArtifactStateUpdated(ctx.getState(), state);
+  if (Object.keys(patch).length > 0) {
+    ctx.updateState(patch);
+  }
+  return ctx.getState().artifactStatesById[artifactId] ?? state;
+}
+
+export async function patchArtifactStateInClient(
+  ctx: BotsClientArtifactContext,
+  input: {
+    artifactId: string;
+    patch: JsonObject;
+    expectedVersion?: number;
+  },
+): Promise<ArtifactStateDto> {
+  const { state } = await ctx.ws.call('artifacts.state.patch', input);
+  const patch = reduceArtifactStateUpdated(ctx.getState(), state);
+  if (Object.keys(patch).length > 0) {
+    ctx.updateState(patch);
+  }
+  return ctx.getState().artifactStatesById[input.artifactId] ?? state;
 }

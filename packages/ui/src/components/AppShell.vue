@@ -163,6 +163,8 @@ const artifactPreview = useArtifactPreview({
   getArtifact: () => props.getArtifact,
   pinArtifact: () => props.pinArtifact,
   deleteArtifact: () => props.deleteArtifact,
+  getArtifactState: () => props.getArtifactState,
+  patchArtifactState: () => props.patchArtifactState,
   onWillOpen: () => {
     isProfileDrawerOpen.value = false;
   },

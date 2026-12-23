@@ -76,6 +76,7 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     botMemoriesByBotId: {},
     artifacts: [],
     artifactRevisionsByKey: {},
+    artifactStatesById: {},
     lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,

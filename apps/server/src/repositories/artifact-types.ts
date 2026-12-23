@@ -3,7 +3,9 @@ import {
   getArtifactContentByteLength,
   type ArtifactDetailDto,
   type ArtifactKind,
+  type ArtifactStateDto,
   type ArtifactSummaryDto,
+  type JsonObject,
 } from '@bots/protocol';
 
 export class ArtifactContentTooLargeError extends Error {
@@ -61,6 +63,21 @@ export type GetArtifactResult =
       availableVersions: number[];
     };
 
+export interface PatchArtifactStateInput {
+  userId: string;
+  artifactId: string;
+  patch: JsonObject;
+  expectedVersion?: number;
+  updatedBy: string;
+}
+
+export type PatchArtifactStateResult =
+  | { status: 'ok'; state: ArtifactStateDto }
+  | { status: 'not_found' }
+  | { status: 'conflict'; current: ArtifactStateDto }
+  | { status: 'invalid'; message: string }
+  | { status: 'too_large'; message: string };
+
 export interface ArtifactStore {
   createArtifact(input: CreateArtifactInput): Promise<ArtifactDetailDto>;
   updateArtifact(input: UpdateArtifactInput): Promise<ArtifactDetailDto | null>;
@@ -79,4 +96,11 @@ export interface ArtifactStore {
     pinned: boolean,
   ): Promise<ArtifactSummaryDto | null>;
   deleteArtifactForUser(userId: string, artifactId: string): Promise<boolean>;
+  getArtifactState(
+    userId: string,
+    artifactId: string,
+  ): Promise<ArtifactStateDto | null>;
+  patchArtifactState(
+    input: PatchArtifactStateInput,
+  ): Promise<PatchArtifactStateResult>;
 }

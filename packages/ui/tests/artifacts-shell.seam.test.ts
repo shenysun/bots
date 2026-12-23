@@ -162,6 +162,7 @@ function createState(options?: {
     botMemoriesByBotId: {},
     artifacts: options?.artifacts ?? [],
     artifactRevisionsByKey: {},
+    artifactStatesById: {},
     lastArtifactUpdatedEvent: options?.lastArtifactUpdatedEvent ?? null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,

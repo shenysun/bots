@@ -512,6 +512,8 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :get-artifact="(id, version) => props.client.getArtifact(id, version)"
     :pin-artifact="(id, pinned) => props.client.pinArtifact(id, pinned)"
     :delete-artifact="(id) => props.client.deleteArtifact(id)"
+    :get-artifact-state="(id) => props.client.getArtifactState(id)"
+    :patch-artifact-state="(input) => props.client.patchArtifactState(input)"
     :list-listings="() => props.client.listListings()"
     :get-listing="(id) => props.client.getListing(id)"
     :preview-listing="(botId) => props.client.previewListing(botId)"

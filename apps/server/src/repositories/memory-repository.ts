@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   ArtifactDetailDto,
+  ArtifactStateDto,
   ArtifactSummaryDto,
   BotDto,
   BotListingDetailDto,
@@ -64,6 +65,8 @@ import {
   type GroupUpdatePatch,
   type InstallListingResult,
   type ListArtifactsOptions,
+  type PatchArtifactStateInput,
+  type PatchArtifactStateResult,
   type McpConnectorRecord,
   type RecordRoutineOutcomeInput,
   type RemoveBotFromGroupsResult,
@@ -497,6 +500,8 @@ export class InMemoryBotsRepository implements BotsRepository {
   getArtifactForUser(userId: string, artifactId: string, version?: number): Promise<GetArtifactResult> { return this.artifacts.getArtifactForUser(userId, artifactId, version); }
   setArtifactPinned(userId: string, artifactId: string, pinned: boolean): Promise<ArtifactSummaryDto | null> { return this.artifacts.setArtifactPinned(userId, artifactId, pinned); }
   deleteArtifactForUser(userId: string, artifactId: string): Promise<boolean> { return this.artifacts.deleteArtifactForUser(userId, artifactId); }
+  getArtifactState(userId: string, artifactId: string): Promise<ArtifactStateDto | null> { return this.artifacts.getArtifactState(userId, artifactId); }
+  patchArtifactState(input: PatchArtifactStateInput): Promise<PatchArtifactStateResult> { return this.artifacts.patchArtifactState(input); }
 
   listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> { return this.routines.listRoutinesByUserId(userId); }
   findRoutineById(routineId: string): Promise<RoutineRecord | null> { return this.routines.findRoutineById(routineId); }
