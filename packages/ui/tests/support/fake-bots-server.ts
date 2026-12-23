@@ -13,6 +13,7 @@ import type {
   WsReqFrame,
 } from '@bots/protocol';
 import { createFakeChannel, DEV_USER, type FakeSocket } from './fake-channel.js';
+import { FakeListingsStore, type FakeListingRpcContext } from './fake-listings.js';
 
 type ChatSendParams = WsMethodMap['chat.send']['params'];
 type ChatStopParams = WsMethodMap['chat.stop']['params'];
@@ -88,6 +89,8 @@ export class FakeBotsServer {
     pendingBySessionId: {},
   };
 
+  readonly listings = new FakeListingsStore();
+  private listingPreviewOverrides: FakeListingRpcContext['previewOverrides'] = {};
   private readonly sockets = new Set<FakeSocket>();
   private readonly sent: ChatSendParams[] = [];
   private readonly subscribed: SubscribeParams[] = [];
@@ -160,6 +163,17 @@ export class FakeBotsServer {
       'completed',
     );
     this.drainPending(sessionId);
+  }
+
+  /** Overrides bundled skills / sanitized connector declarations for listing preview. */
+  setListingPreview(
+    botId: string,
+    override: NonNullable<FakeListingRpcContext['previewOverrides']>[string],
+  ): void {
+    this.listingPreviewOverrides = {
+      ...this.listingPreviewOverrides,
+      [botId]: override,
+    };
   }
 
   /** Cuts every connection at once, as a lost network does. */
@@ -264,8 +278,25 @@ export class FakeBotsServer {
       case 'chat.subscribe':
         this.subscribe(socket, id, of as SubscribeParams);
         return;
-      default:
+      default: {
+        const listingRes = this.listings.handle(method, of, {
+          getBots: () => this.state.bots,
+          addClonedBot: (bot) => {
+            this.state = {
+              ...this.state,
+              bots: [...this.state.bots, bot],
+              messages: { ...this.state.messages, [bot.id]: [] },
+            };
+          },
+          previewOverrides: this.listingPreviewOverrides,
+        });
+        if (listingRes) {
+          if (listingRes.ok) this.answer(socket, id, listingRes.data);
+          else this.refuse(socket, id, listingRes.code, listingRes.message);
+          return;
+        }
         this.refuse(socket, id, 'BAD_REQUEST', `Unknown method: ${method}`);
+      }
     }
   }
 

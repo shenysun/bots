@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import type {
   ActiveSessionRun,
   FetchAttachmentBlobResult,
+  TranscribeAudioOptions,
   UploadAttachmentOptions,
   WsConnectionStatus,
 } from '@bots/client-core';
@@ -14,6 +15,7 @@ import type {
   ExecutionApprovalDecision,
   GroupDto,
   PendingChatMessage,
+  VoiceTranscribeResult,
 } from '@bots/protocol';
 import { extractArtifactToolCards } from '../utils/artifactCards.js';
 import {
@@ -22,6 +24,7 @@ import {
 } from '../utils/botVisualState.js';
 import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
 import { formatRoutineTriggerKindLabel } from '../utils/routineFormat.js';
+import { useVoiceSpeech } from '../composables/useVoiceSpeech.js';
 import ArtifactInlineCard from './ArtifactInlineCard.vue';
 import BotAvatar from './BotAvatar.vue';
 import ChatComposer, { type ComposerSendPayload } from './ChatComposer.vue';
@@ -31,6 +34,7 @@ import GroupAvatar from './GroupAvatar.vue';
 import ImageLightbox from './ImageLightbox.vue';
 import MarkdownContent from './MarkdownContent.vue';
 import MessageAttachments from './MessageAttachments.vue';
+import MessageSpeechButton from './MessageSpeechButton.vue';
 import SubagentActivityCard from './SubagentActivityCard.vue';
 
 export type SendMessagePayload = ComposerSendPayload;
@@ -64,6 +68,11 @@ const props = withDefaults(
       urlOrId: string,
       options?: { signal?: AbortSignal },
     ) => Promise<FetchAttachmentBlobResult>;
+    voiceSttEnabled?: boolean;
+    transcribeAudio?: (
+      audio: Blob,
+      options?: TranscribeAudioOptions,
+    ) => Promise<VoiceTranscribeResult>;
     activeArtifactId?: string | null;
     activeArtifactVersion?: number | null;
   }>(),
@@ -110,6 +119,7 @@ const isGroupSession = computed(() => Boolean(props.group));
 const activeSessionId = computed(
   () => props.group?.id ?? props.bot?.id ?? null,
 );
+const voiceSpeech = useVoiceSpeech(activeSessionId);
 
 const memberById = computed(() => {
   const map = new Map<string, BotDto>();
@@ -383,6 +393,18 @@ watch(
                   :content="msg.content"
                 />
 
+                <div
+                  v-if="
+                    voiceSpeech.isSupported.value && msg.content.trim().length > 0
+                  "
+                  class="flex items-center"
+                >
+                  <MessageSpeechButton
+                    :speaking="voiceSpeech.speakingMessageId.value === msg.id"
+                    @toggle="voiceSpeech.toggle(msg.id, msg.content)"
+                  />
+                </div>
+
                 <CreatedSessionJumpCard
                   :targets="
                     extractCreatedSessionJumps(
@@ -549,6 +571,8 @@ watch(
         :pending-message="props.pendingMessage"
         :ws-status="props.wsStatus"
         :upload-attachment="props.uploadAttachment"
+        :voice-stt-enabled="props.voiceSttEnabled"
+        :transcribe-audio="props.transcribeAudio"
         @send-message="(payload) => emit('sendMessage', payload)"
         @stop-run="emit('stopRun')"
         @interrupt-and-send="emit('interruptAndSend')"

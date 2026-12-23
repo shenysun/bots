@@ -33,6 +33,7 @@ export interface ClientState extends RunSyncState {
   isLoadingWorkspace: boolean;
   authError: string | null;
   devLoginEnabled: boolean;
+  voiceSttEnabled: boolean;
   cloudSandboxStatus: ExecutionTargetStatus;
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
@@ -79,6 +80,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   isLoadingWorkspace: false,
   authError: null,
   devLoginEnabled: false,
+  voiceSttEnabled: false,
   cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
@@ -381,6 +383,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     isLoadingAuth: false,
     isLoadingWorkspace: false,
     authError: null,
+    voiceSttEnabled: false,
     cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],

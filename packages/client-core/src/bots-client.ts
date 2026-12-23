@@ -3,6 +3,9 @@ import type {
   ArtifactSummaryDto,
   AttachmentDto,
   BotDto,
+  BotListingDetailDto,
+  BotListingSnapshot,
+  BotListingSummaryDto,
   ChatMessageDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
@@ -18,6 +21,7 @@ import type {
   RoutineDto,
   SkillDto,
   UserDto,
+  VoiceTranscribeResult,
   WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
@@ -47,6 +51,25 @@ import {
   refreshMemoriesInClient,
 } from './bots-client-memories.js';
 import {
+  createGroupInClient,
+  deleteGroupInClient,
+  refreshGroupsInClient,
+  refreshMachinesInClient,
+  removeMachineInClient,
+  toggleMachineRemoteUseInClient,
+  updateGroupInClient,
+  type BotsClientGroupMachineContext,
+} from './bots-client-groups-machines.js';
+import {
+  getListingInClient,
+  installListingInClient,
+  listListingsInClient,
+  previewListingInClient,
+  publishListingInClient,
+  unpublishListingInClient,
+  type InstallListingResult,
+} from './bots-client-listings.js';
+import {
   clearRotatedRoutineWebhookInClient,
   deleteRoutineInClient,
   refreshRoutinesInClient,
@@ -60,15 +83,16 @@ import {
   refreshSkillsInClient,
 } from './bots-client-skills.js';
 import {
+  transcribeAudioViaBridge,
+  type TranscribeAudioOptions,
+} from './bots-client-voice.js';
+import {
   INITIAL_CLIENT_STATE,
   applyClientStatePatch,
   createUnauthenticatedStatePatch,
   reduceBotDeleted,
   reduceBotsList,
   reduceGroupDeleted,
-  reduceGroupsList,
-  reduceGroupUpserted,
-  reduceMachineUpserted,
   type AuthStatus,
   type BotsClientOptions,
   type ClientState,
@@ -94,6 +118,7 @@ export type {
   ClientState,
   FetchAttachmentBlobResult,
   RotatedRoutineWebhookSecret,
+  TranscribeAudioOptions,
   UploadAttachmentOptions,
   UploadAttachmentProgress,
 };
@@ -226,96 +251,37 @@ export class BotsClient {
       await showSessionInClient(this.sessionContext(), activeSessionId, false);
     }
   }
-  async refreshGroups(): Promise<GroupDto[]> {
-    const { groups } = await this.ws.call('groups.list', {});
-    this.updateState(reduceGroupsList(this.state, groups));
-    return groups;
-  }
-  async createGroup(input: { name: string; description?: string; memberBotIds: string[] }): Promise<GroupDto> {
-    const { group } = await this.ws.call('groups.create', input);
-    this.updateState(reduceGroupUpserted(this.state, group));
-    return group;
-  }
-  async updateGroup(input: { groupId: string; name?: string; description?: string; memberBotIds?: string[] }): Promise<GroupDto> {
-    const { group } = await this.ws.call('groups.update', input);
-    this.updateState(reduceGroupUpserted(this.state, group));
-    return group;
-  }
-  async deleteGroup(groupId: string): Promise<void> {
-    await this.ws.call('groups.delete', { groupId });
-    this.applyGroupDeleted(groupId);
-  }
-  async refreshMachines(): Promise<DesktopHostDto[]> {
-    const { machines } = await this.ws.call('machines.list', {});
-    this.machinesLoaded = true;
-    this.updateState({ machines });
-    return machines;
-  }
-  async toggleMachineRemoteUse(machineId: string, enabled: boolean): Promise<DesktopHostDto> {
-    const { machine } = await this.ws.call('machines.toggleRemoteUse', { machineId, enabled });
-    this.machinesLoaded = true;
-    this.updateState({ machines: reduceMachineUpserted(this.state.machines, machine) });
-    return machine;
-  }
-  async removeMachine(machineId: string): Promise<void> {
-    await this.ws.call('machines.remove', { machineId });
-    this.machinesLoaded = true;
-    this.updateState({ machines: this.state.machines.filter((m) => m.machineId !== machineId) });
-  }
+  refreshGroups(): Promise<GroupDto[]> { return refreshGroupsInClient(this.groupMachineContext()); }
+  createGroup(input: { name: string; description?: string; memberBotIds: string[] }): Promise<GroupDto> { return createGroupInClient(this.groupMachineContext(), input); }
+  updateGroup(input: { groupId: string; name?: string; description?: string; memberBotIds?: string[] }): Promise<GroupDto> { return updateGroupInClient(this.groupMachineContext(), input); }
+  deleteGroup(groupId: string): Promise<void> { return deleteGroupInClient(this.groupMachineContext(), groupId); }
+  refreshMachines(): Promise<DesktopHostDto[]> { return refreshMachinesInClient(this.groupMachineContext()); }
+  toggleMachineRemoteUse(machineId: string, enabled: boolean): Promise<DesktopHostDto> { return toggleMachineRemoteUseInClient(this.groupMachineContext(), machineId, enabled); }
+  removeMachine(machineId: string): Promise<void> { return removeMachineInClient(this.groupMachineContext(), machineId); }
+  listListings(): Promise<BotListingSummaryDto[]> { return listListingsInClient(this.sessionContext()); }
+  getListing(listingId: string): Promise<BotListingDetailDto> { return getListingInClient(this.sessionContext(), listingId); }
+  previewListing(botId: string): Promise<BotListingSnapshot> { return previewListingInClient(this.sessionContext(), botId); }
+  publishListing(botId: string): Promise<BotListingDetailDto> { return publishListingInClient(this.sessionContext(), botId); }
+  unpublishListing(listingId: string): Promise<void> { return unpublishListingInClient(this.sessionContext(), listingId); }
+  installListing(listingId: string): Promise<InstallListingResult> { return installListingInClient(this.sessionContext(), listingId); }
 
-  refreshConnectors(): Promise<McpConnectorDto[]> {
-    return refreshConnectorsInClient(this.sessionContext());
-  }
-  createConnector(input: CreateConnectorInput): Promise<McpConnectorDto> {
-    return createConnectorInClient(this.sessionContext(), input);
-  }
-  updateConnector(input: UpdateConnectorInput): Promise<McpConnectorDto> {
-    return updateConnectorInClient(this.sessionContext(), input);
-  }
-  deleteConnector(connectorId: string): Promise<void> {
-    return deleteConnectorInClient(this.sessionContext(), connectorId);
-  }
-  testConnector(input: TestConnectorInput): Promise<ConnectorsTestResult> {
-    return testConnectorInClient(this.sessionContext(), input);
-  }
-  startConnectorOAuth(
-    input: ConnectorsOAuthStartParams,
-  ): Promise<ConnectorsOAuthStartResult> {
-    return startConnectorOAuthInClient(this.sessionContext(), input);
-  }
-  revokeConnectorOAuth(connectorId: string): Promise<McpConnectorDto> {
-    return revokeConnectorOAuthInClient(this.sessionContext(), connectorId);
-  }
+  refreshConnectors(): Promise<McpConnectorDto[]> { return refreshConnectorsInClient(this.sessionContext()); }
+  createConnector(input: CreateConnectorInput): Promise<McpConnectorDto> { return createConnectorInClient(this.sessionContext(), input); }
+  updateConnector(input: UpdateConnectorInput): Promise<McpConnectorDto> { return updateConnectorInClient(this.sessionContext(), input); }
+  deleteConnector(connectorId: string): Promise<void> { return deleteConnectorInClient(this.sessionContext(), connectorId); }
+  testConnector(input: TestConnectorInput): Promise<ConnectorsTestResult> { return testConnectorInClient(this.sessionContext(), input); }
+  startConnectorOAuth(input: ConnectorsOAuthStartParams): Promise<ConnectorsOAuthStartResult> { return startConnectorOAuthInClient(this.sessionContext(), input); }
+  revokeConnectorOAuth(connectorId: string): Promise<McpConnectorDto> { return revokeConnectorOAuthInClient(this.sessionContext(), connectorId); }
   clearPendingConnectorSetup(): void {
-    if (this.state.pendingConnectorSetup !== null) {
-      this.updateState({ pendingConnectorSetup: null });
-    }
+    if (this.state.pendingConnectorSetup !== null) this.updateState({ pendingConnectorSetup: null });
   }
-  setBotConnectors(botId: string, connectorIds: string[]): Promise<BotDto> {
-    return setBotConnectorsInClient(this.sessionContext(), botId, connectorIds);
-  }
-  refreshRoutines(): Promise<RoutineDto[]> {
-    return refreshRoutinesInClient(this.sessionContext());
-  }
-  toggleRoutine(routineId: string, enabled: boolean): Promise<RoutineDto> {
-    return toggleRoutineInClient(this.sessionContext(), routineId, enabled);
-  }
-  runRoutineNow(
-    routineId: string,
-  ): Promise<WsMethodMap['routines.runNow']['result']> {
-    return runRoutineNowInClient(this.sessionContext(), routineId);
-  }
-  rotateRoutineWebhookToken(
-    routineId: string,
-  ): Promise<WsMethodMap['routines.rotateWebhookToken']['result']> {
-    return rotateRoutineWebhookTokenInClient(this.sessionContext(), routineId);
-  }
-  clearRotatedRoutineWebhook(): void {
-    clearRotatedRoutineWebhookInClient(this.sessionContext());
-  }
-  deleteRoutine(routineId: string): Promise<void> {
-    return deleteRoutineInClient(this.sessionContext(), routineId);
-  }
+  setBotConnectors(botId: string, connectorIds: string[]): Promise<BotDto> { return setBotConnectorsInClient(this.sessionContext(), botId, connectorIds); }
+  refreshRoutines(): Promise<RoutineDto[]> { return refreshRoutinesInClient(this.sessionContext()); }
+  toggleRoutine(routineId: string, enabled: boolean): Promise<RoutineDto> { return toggleRoutineInClient(this.sessionContext(), routineId, enabled); }
+  runRoutineNow(routineId: string): Promise<WsMethodMap['routines.runNow']['result']> { return runRoutineNowInClient(this.sessionContext(), routineId); }
+  rotateRoutineWebhookToken(routineId: string): Promise<WsMethodMap['routines.rotateWebhookToken']['result']> { return rotateRoutineWebhookTokenInClient(this.sessionContext(), routineId); }
+  clearRotatedRoutineWebhook(): void { clearRotatedRoutineWebhookInClient(this.sessionContext()); }
+  deleteRoutine(routineId: string): Promise<void> { return deleteRoutineInClient(this.sessionContext(), routineId); }
 
   refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
     return refreshMemoriesInClient(this.sessionContext(), params);
@@ -334,6 +300,9 @@ export class BotsClient {
   }
   fetchAttachmentBlob(urlOrId: string, options?: { signal?: AbortSignal }): Promise<FetchAttachmentBlobResult> {
     return fetchAttachmentBlobViaBridge(this.baseUrl, this.bridge, urlOrId, options);
+  }
+  transcribeAudio(audio: Blob, options?: TranscribeAudioOptions): Promise<VoiceTranscribeResult> {
+    return transcribeAudioViaBridge(this.baseUrl, this.bridge, audio, options);
   }
 
   async selectSession(sessionId: string): Promise<void> {
@@ -515,10 +484,11 @@ export class BotsClient {
   private applyWsStatus(wsStatus: WsConnectionStatus): void {
     if (wsStatus !== 'connected') {
       this.machinesLoaded = false;
+      this.updateState({ wsStatus, voiceSttEnabled: false });
+      return;
     }
     this.updateState({ wsStatus });
     if (
-      wsStatus !== 'connected' ||
       this.state.authStatus !== 'authenticated' ||
       this.state.isLoadingWorkspace
     ) {
@@ -581,6 +551,18 @@ export class BotsClient {
     for (const listener of this.listeners) {
       listener(this.state);
     }
+  }
+
+  private groupMachineContext(): BotsClientGroupMachineContext {
+    return {
+      ws: this.ws,
+      getState: () => this.state,
+      updateState: (patch) => this.updateState(patch),
+      setMachinesLoaded: (loaded) => {
+        this.machinesLoaded = loaded;
+      },
+      applyGroupDeleted: (groupId) => this.applyGroupDeleted(groupId),
+    };
   }
 
   private sessionContext(): BotsClientSessionContext {

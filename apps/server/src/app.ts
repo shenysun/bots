@@ -36,6 +36,11 @@ import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
 import { registerRoutineWebhookRoutes } from './routes/routine-webhooks.js';
+import { registerVoiceRoutes } from './routes/voice.js';
+import {
+  createSttProviderFromEnv,
+  type SttProvider,
+} from './voice/stt-provider.js';
 import {
   buildWebhookUrl,
   RoutineDispatcher,
@@ -70,6 +75,8 @@ export interface BuildServerOptions {
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
   attachmentNowMs?: () => number;
+  sttProvider?: SttProvider;
+  voiceNowMs?: () => number;
   routineNowMs?: () => number;
   routinePollIntervalMs?: number;
   routineRetryIntervalMs?: number;
@@ -93,6 +100,7 @@ export interface BotsServerContext {
   memoryProvider: MemoryProvider;
   attachmentStorage: AttachmentStorage;
   attachmentCleanupSweeper: AttachmentCleanupSweeper;
+  sttProvider?: SttProvider;
   routineDispatcher: RoutineDispatcher;
   routineScheduler: RoutineScheduler;
 }
@@ -188,6 +196,12 @@ async function registerPluginsAndRoutes(
     attachmentStorage: ctx.attachmentStorage,
     nowMs: options.attachmentNowMs,
   });
+  registerVoiceRoutes(app, {
+    env,
+    repository,
+    sttProvider: ctx.sttProvider,
+    nowMs: options.voiceNowMs,
+  });
   registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
   await registerRoutineWebhookRoutes(app, {
     repository,
@@ -211,6 +225,7 @@ async function registerPluginsAndRoutes(
     attachmentStorage: ctx.attachmentStorage,
     routineScheduler: ctx.routineScheduler,
     routineRuntime,
+    voiceSttEnabled: Boolean(ctx.sttProvider),
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -336,6 +351,8 @@ export async function buildServer(
     nowMs: options.attachmentNowMs,
     logger: core.app.log,
   });
+  const sttProvider =
+    options.sttProvider ?? createSttProviderFromEnv(options.env);
   const routineRuntime: RoutineRuntimeConfig = {
     buildWebhookUrlForId: (routineId: string) =>
       buildWebhookUrl(routineId, {
@@ -392,6 +409,7 @@ export async function buildServer(
     memoryProvider,
     attachmentStorage,
     attachmentCleanupSweeper,
+    sttProvider,
     routineDispatcher,
     routineScheduler,
   };

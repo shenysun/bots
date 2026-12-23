@@ -26,6 +26,7 @@ import {
   isTrustedRendererUrl,
   registerDesktopIpcHandlers,
 } from './ipc-handlers.js';
+import { createDesktopPermissionRequestHandler } from './permissions.js';
 import {
   DesktopLifecycleController,
   type DesktopAppAdapter,
@@ -306,7 +307,10 @@ function bootstrapDesktopMain(): void {
     notification: createElectronNotificationAdapter(),
     onReadySetup: () => {
       session.defaultSession.setPermissionRequestHandler(
-        (_webContents, _permission, callback) => callback(false),
+        createDesktopPermissionRequestHandler({
+          trustedRendererFileUrl: TRUSTED_RENDERER_FILE_URL,
+          allowedDevOrigin,
+        }),
       );
       registerDesktopIpcHandlers({
         ipcMain,

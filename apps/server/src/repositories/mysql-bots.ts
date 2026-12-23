@@ -1,0 +1,274 @@
+import { randomUUID } from 'node:crypto';
+import type { BotDto } from '@bots/protocol';
+import { and, asc, desc, eq, isNull } from 'drizzle-orm';
+import type { MySql2Database } from 'drizzle-orm/mysql2';
+import { botsBotSkills, botsBots } from '../db/schema.js';
+import {
+  buildResetBotValues,
+  DEFAULT_BOT_CAPABILITIES,
+  type BotUpdatePatch,
+  type CreateDerivedBotInput,
+  type CreateDerivedBotResult,
+} from './bot-defaults.js';
+import { toBotDto, toBotRecord } from './mappers.js';
+import type { MysqlConnectorStore } from './mysql-connectors.js';
+import { cascadeDeleteRoutinesByTargetTx } from './mysql-routines.js';
+import type { MysqlSkillStore } from './mysql-skills.js';
+import { DefaultBotProtectedError, type BotRecord } from './types.js';
+
+export class MySqlBotHelpers {
+  constructor(
+    private readonly db: MySql2Database,
+    private readonly connectors: MysqlConnectorStore,
+    private readonly skills: MysqlSkillStore,
+  ) {}
+
+  async hydrateDto(row: typeof botsBots.$inferSelect): Promise<BotDto> {
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap([row.id]),
+      this.skills.loadBotSkillIdsMap([row.id]),
+    ]);
+    return toBotDto(
+      row,
+      connectorMap.get(row.id) ?? [],
+      skillMap.get(row.id) ?? [],
+    );
+  }
+
+  async hydrateRecord(row: typeof botsBots.$inferSelect): Promise<BotRecord> {
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap([row.id]),
+      this.skills.loadBotSkillIdsMap([row.id]),
+    ]);
+    return toBotRecord(
+      row,
+      connectorMap.get(row.id) ?? [],
+      skillMap.get(row.id) ?? [],
+    );
+  }
+
+  async listByUserId(userId: string): Promise<BotDto[]> {
+    const rows = await this.db
+      .select()
+      .from(botsBots)
+      .where(and(eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
+      .orderBy(desc(botsBots.isDefault), asc(botsBots.createdAt));
+    const botIds = rows.map((r) => r.id);
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap(botIds),
+      this.skills.loadBotSkillIdsMap(botIds),
+    ]);
+    return rows.map((r) =>
+      toBotDto(r, connectorMap.get(r.id) ?? [], skillMap.get(r.id) ?? []),
+    );
+  }
+
+  async findByIdForUser(botId: string, userId: string): Promise<BotDto | null> {
+    const rows = await this.db
+      .select()
+      .from(botsBots)
+      .where(
+        and(
+          eq(botsBots.id, botId),
+          eq(botsBots.userId, userId),
+          isNull(botsBots.deletedAt),
+        ),
+      )
+      .limit(1);
+    return rows[0] ? this.hydrateDto(rows[0]) : null;
+  }
+
+  async findRecordByIdForUser(
+    botId: string,
+    userId: string,
+  ): Promise<BotRecord | null> {
+    const rows = await this.db
+      .select()
+      .from(botsBots)
+      .where(
+        and(
+          eq(botsBots.id, botId),
+          eq(botsBots.userId, userId),
+          isNull(botsBots.deletedAt),
+        ),
+      )
+      .limit(1);
+    return rows[0] ? this.hydrateRecord(rows[0]) : null;
+  }
+
+  async updateSdkSessionId(
+    botId: string,
+    userId: string,
+    sdkSessionId: string,
+  ): Promise<BotRecord | null> {
+    const updatedRow = await this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+      const existing = rows[0];
+      if (!existing) {
+        return null;
+      }
+      const now = new Date();
+      await tx
+        .update(botsBots)
+        .set({ sdkSessionId, updatedAt: now })
+        .where(eq(botsBots.id, botId));
+      return { ...existing, sdkSessionId, updatedAt: now };
+    });
+    return updatedRow ? this.hydrateRecord(updatedRow) : null;
+  }
+
+  async createDerived(
+    input: CreateDerivedBotInput,
+  ): Promise<CreateDerivedBotResult> {
+    const now = new Date();
+    const botId = randomUUID();
+    const botRow = {
+      id: botId,
+      userId: input.userId,
+      name: input.name,
+      description: input.description ?? '',
+      avatar: input.avatar ?? 'bot',
+      systemPrompt: input.systemPrompt,
+      memoryNotes: input.memoryNotes ?? DEFAULT_BOT_CAPABILITIES.memoryNotes,
+      executionEnabled:
+        input.executionEnabled ?? DEFAULT_BOT_CAPABILITIES.executionEnabled,
+      webSearchEnabled:
+        input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
+      targetPreference:
+        input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
+      preferredMachineId: input.preferredMachineId ?? null,
+      isDefault: false,
+      sdkSessionId: null,
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.db.insert(botsBots).values(botRow);
+    return { bot: toBotDto(botRow) };
+  }
+
+  async update(
+    botId: string,
+    userId: string,
+    patch: BotUpdatePatch,
+  ): Promise<BotDto | null> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+      const existing = rows[0];
+      if (!existing) {
+        return null;
+      }
+      const now = new Date();
+      const nextValues = {
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.description !== undefined
+          ? { description: patch.description }
+          : {}),
+        ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+        ...(patch.systemPrompt !== undefined
+          ? { systemPrompt: patch.systemPrompt }
+          : {}),
+        ...(patch.memoryNotes !== undefined
+          ? { memoryNotes: patch.memoryNotes }
+          : {}),
+        ...(patch.executionEnabled !== undefined
+          ? { executionEnabled: patch.executionEnabled }
+          : {}),
+        ...(patch.webSearchEnabled !== undefined
+          ? { webSearchEnabled: patch.webSearchEnabled }
+          : {}),
+        ...(patch.targetPreference !== undefined
+          ? { targetPreference: patch.targetPreference }
+          : {}),
+        ...(patch.preferredMachineId !== undefined
+          ? { preferredMachineId: patch.preferredMachineId }
+          : {}),
+        updatedAt: now,
+      };
+      await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
+      return this.hydrateDto({ ...existing, ...nextValues });
+    });
+  }
+
+  async resetToDefaults(botId: string, userId: string): Promise<BotDto | null> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+      const existing = rows[0];
+      if (!existing) {
+        return null;
+      }
+      const now = new Date();
+      const defaults = buildResetBotValues(existing.isDefault);
+      const nextValues = {
+        ...defaults,
+        updatedAt: now,
+      };
+      await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
+      await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
+      const map = await this.connectors.loadBotConnectorIdsMap([botId]);
+      return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? [], []);
+    });
+  }
+
+  async delete(botId: string, userId: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      const bot = rows[0];
+      if (!bot) {
+        return false;
+      }
+      if (bot.isDefault) {
+        throw new DefaultBotProtectedError();
+      }
+      const now = new Date();
+      await tx
+        .update(botsBots)
+        .set({ deletedAt: now, updatedAt: now })
+        .where(eq(botsBots.id, botId));
+      await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
+      await cascadeDeleteRoutinesByTargetTx(tx, 'bot', botId, userId, now);
+      return true;
+    });
+  }
+}

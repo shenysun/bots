@@ -79,11 +79,13 @@ import {
   PendingChatMessageSchema,
 } from './chat-pending.js';
 import type { RoutinesWsEventMap, RoutinesWsMethodMap } from './routines.js';
+import type { ListingsWsMethodMap } from './listings.js';
 
 export * from './chat-events.js';
 export * from './chat-pending.js';
 export * from './connectors-ws.js';
 export * from './routines.js';
+export * from './listings.js';
 
 export const WsReqFrameSchema = z.object({
   type: z.literal('req'),
@@ -355,6 +357,7 @@ export const ConnectionReadyPayloadSchema = z.object({
   connectionId: z.string().min(1),
   executionTargetStatus: ExecutionTargetStatusSchema.optional(),
   cloudSandboxStatus: ExecutionTargetStatusSchema.optional(),
+  voiceSttEnabled: z.boolean().optional(),
 });
 
 export const ExecutionTargetUpdatedPayloadSchema = z.object({
@@ -394,7 +397,9 @@ export const MachinesUpdatedPayloadSchema = z.object({
   machines: z.array(DesktopHostDtoSchema),
 });
 
-export interface WsMethodMap extends RoutinesWsMethodMap {
+export interface WsMethodMap
+  extends RoutinesWsMethodMap,
+    ListingsWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;

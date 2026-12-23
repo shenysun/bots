@@ -71,6 +71,14 @@ import {
   handleSkillsList,
 } from './skill-handlers.js';
 import {
+  handleListingsGet,
+  handleListingsInstall,
+  handleListingsList,
+  handleListingsPreview,
+  handleListingsPublish,
+  handleListingsUnpublish,
+} from './listing-handlers.js';
+import {
   handleMachinesList,
   handleMachinesRemove,
   handleMachinesToggleRemoteUse,
@@ -414,6 +422,12 @@ const handlers: Record<string, RequestHandler> = {
   'artifacts.delete': (_req, ctx) => handleArtifactsDelete(ctx),
   'skills.list': (_req, ctx) => handleSkillsList(ctx),
   'skills.delete': (_req, ctx) => handleSkillsDelete(ctx),
+  'listings.list': (_req, ctx) => handleListingsList(ctx),
+  'listings.get': (_req, ctx) => handleListingsGet(ctx),
+  'listings.preview': (_req, ctx) => handleListingsPreview(ctx),
+  'listings.publish': (_req, ctx) => handleListingsPublish(ctx),
+  'listings.unpublish': (_req, ctx) => handleListingsUnpublish(ctx),
+  'listings.install': (_req, ctx) => handleListingsInstall(ctx),
   'routines.list': (_req, ctx) => handleRoutinesList(ctx),
   'routines.toggle': (_req, ctx) => handleRoutinesToggle(ctx),
   'routines.runNow': (_req, ctx) => handleRoutinesRunNow(ctx),

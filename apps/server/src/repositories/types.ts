@@ -47,6 +47,7 @@ import type {
   SkillStore,
   UpdateSkillPatch,
 } from './skill-types.js';
+import type { InstallListingResult, ListingStore } from './listing-types.js';
 
 export type {
   ArtifactStore,
@@ -66,7 +67,9 @@ export type {
   CreateSkillInput,
   DeleteSkillResult,
   GetArtifactResult,
+  InstallListingResult,
   ListArtifactsOptions,
+  ListingStore,
   RecordRoutineOutcomeInput,
   RotateRoutineWebhookTokenInput,
   RoutineRecord,
@@ -94,6 +97,12 @@ export {
   SkillLimitExceededError,
   SkillValidationError,
 } from './skill-types.js';
+export {
+  ListingForbiddenError,
+  ListingLimitExceededError,
+  ListingNotFoundError,
+  ListingSourceBotNotFoundError,
+} from './listing-types.js';
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
@@ -251,7 +260,8 @@ export interface BotsRepository
     AttachmentStore,
     ArtifactStore,
     SkillStore,
-    RoutineStore {
+    RoutineStore,
+    ListingStore {
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;
