@@ -36,7 +36,7 @@ export async function handleListingsList(
     ListingsListParamsSchema,
     'Invalid listings.list params',
   );
-  if (params === null) {
+  if (!params) {
     return;
   }
   const listings = await ctx.repository.listListings();

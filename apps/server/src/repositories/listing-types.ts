@@ -220,14 +220,12 @@ export function parseConnectorDeclarationsJson(
   }
 }
 
-export function toBotListingSummaryDto(
-  row: typeof botsBotListings.$inferSelect,
-): BotListingSummaryDto {
+function mapBotListingRow(row: typeof botsBotListings.$inferSelect) {
   const bundledSkills = parseBundledSkillsJson(row.bundledSkillsJson);
   const connectorDeclarations = parseConnectorDeclarationsJson(
     row.connectorDeclarationsJson,
   );
-  return {
+  const summary: BotListingSummaryDto = {
     id: row.id,
     authorUserId: row.authorUserId,
     authorDisplayName: row.authorDisplayName,
@@ -243,32 +241,24 @@ export function toBotListingSummaryDto(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+  return { summary, bundledSkills, connectorDeclarations };
+}
+
+export function toBotListingSummaryDto(
+  row: typeof botsBotListings.$inferSelect,
+): BotListingSummaryDto {
+  return mapBotListingRow(row).summary;
 }
 
 export function toBotListingDetailDto(
   row: typeof botsBotListings.$inferSelect,
 ): BotListingDetailDto {
-  const bundledSkills = parseBundledSkillsJson(row.bundledSkillsJson);
-  const connectorDeclarations = parseConnectorDeclarationsJson(
-    row.connectorDeclarationsJson,
-  );
+  const { summary, bundledSkills, connectorDeclarations } =
+    mapBotListingRow(row);
   return {
-    id: row.id,
-    authorUserId: row.authorUserId,
-    authorDisplayName: row.authorDisplayName,
-    sourceBotId: row.sourceBotId ?? null,
-    name: row.name,
-    description: row.description,
-    avatar: row.avatar,
+    ...summary,
     systemPrompt: row.systemPrompt,
-    executionEnabled: row.executionEnabled,
-    webSearchEnabled: row.webSearchEnabled,
-    targetPreference: parseTargetPreference(row.targetPreference),
-    skillCount: bundledSkills.length,
-    connectorCount: connectorDeclarations.length,
     bundledSkills,
     connectorDeclarations,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
   };
 }

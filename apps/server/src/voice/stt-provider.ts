@@ -1,7 +1,14 @@
 import type { VoiceTranscribeResult } from '@bots/protocol';
+import { z } from 'zod';
 import type { ServerEnv } from '../config/env.js';
 
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+
+const SttTranscriptionResponseSchema = z.object({
+  text: z.string(),
+  language: z.string().min(1).optional().catch(undefined),
+  duration: z.number().finite().nonnegative().optional().catch(undefined),
+});
 
 export interface SttTranscribeInput {
   readonly audio: Buffer;
@@ -121,30 +128,19 @@ export class OpenAiCompatibleSttProvider implements SttProvider {
       );
     }
 
-    if (
-      typeof payload !== 'object' ||
-      payload === null ||
-      typeof (payload as { text?: unknown }).text !== 'string'
-    ) {
+    const parsed = SttTranscriptionResponseSchema.safeParse(payload);
+    if (!parsed.success) {
       throw new SttUpstreamError(
         'UPSTREAM_ERROR',
         'Upstream transcription response missing text field',
       );
     }
 
-    const record = payload as {
-      text: string;
-      language?: unknown;
-      duration?: unknown;
-    };
+    const { text, language, duration } = parsed.data;
     const result: VoiceTranscribeResult = {
-      text: record.text.trim(),
-      ...(typeof record.language === 'string' && record.language.length > 0
-        ? { language: record.language }
-        : {}),
-      ...(typeof record.duration === 'number' && Number.isFinite(record.duration) && record.duration >= 0
-        ? { durationMs: Math.round(record.duration * 1000) }
-        : {}),
+      text: text.trim(),
+      ...(language !== undefined ? { language } : {}),
+      ...(duration !== undefined ? { durationMs: Math.round(duration * 1000) } : {}),
     };
     return result;
   }

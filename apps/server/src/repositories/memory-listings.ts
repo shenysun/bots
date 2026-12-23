@@ -67,17 +67,24 @@ export class InMemoryListingStore {
     return existing ? cloneDetail(existing) : null;
   }
 
-  previewListing(botId: string, authorUserId: string): BotListingSnapshot {
-    const bot = this.deps.findBotForUser(botId, authorUserId);
-    if (!bot) {
-      throw new ListingSourceBotNotFoundError(botId);
-    }
+  private buildSnapshotForBot(
+    bot: BotDto,
+    authorUserId: string,
+  ): BotListingSnapshot {
     const skills = this.deps.listSkillsByIds(authorUserId, bot.skillIds);
     const connectors = this.deps.listConnectorsByIds(
       authorUserId,
       bot.connectorIds ?? [],
     );
     return buildListingSnapshot(bot, skills, connectors);
+  }
+
+  previewListing(botId: string, authorUserId: string): BotListingSnapshot {
+    const bot = this.deps.findBotForUser(botId, authorUserId);
+    if (!bot) {
+      throw new ListingSourceBotNotFoundError(botId);
+    }
+    return this.buildSnapshotForBot(bot, authorUserId);
   }
 
   publishListing(botId: string, authorUserId: string): BotListingDetailDto {
@@ -94,7 +101,7 @@ export class InMemoryListingStore {
     }
     assertListingUserLimit(authorCount);
 
-    const snapshot = this.previewListing(botId, authorUserId);
+    const snapshot = this.buildSnapshotForBot(bot, authorUserId);
     const nowIso = new Date().toISOString();
     const detail: BotListingDetailDto = {
       id: randomUUID(),

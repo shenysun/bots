@@ -84,11 +84,17 @@ describe('createDesktopPermissionRequestHandler', () => {
     ).toBe(false);
   });
 
-  it('denies subframe requests', () => {
+  it('denies subframe and missing isMainFrame requests', () => {
     expect(
       invokeHandler(handler, {
         url: TRUSTED_FILE_URL,
         isMainFrame: false,
+        mediaTypes: ['audio'],
+      }),
+    ).toBe(false);
+    expect(
+      invokeHandler(handler, {
+        url: TRUSTED_FILE_URL,
         mediaTypes: ['audio'],
       }),
     ).toBe(false);

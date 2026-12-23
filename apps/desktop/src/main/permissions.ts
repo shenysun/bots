@@ -24,7 +24,7 @@ export function createDesktopPermissionRequestHandler(
     callback: (granted: boolean) => void,
     details?: PermissionRequestDetailsLike,
   ): void => {
-    if (permission !== 'media' || details?.isMainFrame === false) {
+    if (permission !== 'media' || details?.isMainFrame !== true) {
       callback(false);
       return;
     }

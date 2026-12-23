@@ -5,9 +5,9 @@ import type {
   BotListingConnectorDeclaration,
   BotListingDetailDto,
   BotListingSummaryDto,
-  TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import { formatTargetPreference } from '../utils/formatTargetPreference.js';
 
 const props = defineProps<{
   open: boolean;
@@ -176,17 +176,6 @@ async function handleConfirmUnpublish(): Promise<void> {
       err instanceof Error && err.message ? err.message : '下架模板失败，请重试';
   } finally {
     unpublishing.value = false;
-  }
-}
-
-function formatTargetPreference(pref: TargetPreference): string {
-  switch (pref) {
-    case 'auto':
-      return '自动选择';
-    case 'cloud_only':
-      return '仅云端';
-    case 'prefer_desktop':
-      return '优先桌面';
   }
 }
 </script>
