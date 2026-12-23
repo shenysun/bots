@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SELF_PATH = 'scripts/check-guardrails.mjs';
@@ -44,7 +44,11 @@ function listCandidateFiles(repoRoot) {
   return raw
     .split('\n')
     .map((line) => line.trim())
-    .filter((rel) => rel.length > 0 && existsSync(join(repoRoot, rel)));
+    .filter((rel) => {
+      if (rel.length === 0) return false;
+      const abs = join(repoRoot, rel);
+      return existsSync(abs) && lstatSync(abs).isFile();
+    });
 }
 
 function countLines(content) {

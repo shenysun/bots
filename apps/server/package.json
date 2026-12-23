@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/app.d.ts",
       "import": "./dist/app.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "scripts": {
@@ -42,6 +46,7 @@
     "@types/node": "^22.14.0",
     "@types/ws": "^8.18.0",
     "drizzle-kit": "^0.30.6",
+    "fast-check": "^5.0.1",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vitest": "^3.1.1"

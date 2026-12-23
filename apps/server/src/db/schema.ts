@@ -424,6 +424,33 @@ export const botsBotSkills = botsTable(
   ],
 );
 
+export const botsBotListings = botsTable(
+  'bot_listings',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    authorUserId: varchar('author_user_id', { length: 36 }).notNull(),
+    authorDisplayName: varchar('author_display_name', { length: 100 }).notNull(),
+    sourceBotId: varchar('source_bot_id', { length: 36 }),
+    name: varchar('name', { length: 100 }).notNull(),
+    description: varchar('description', { length: 500 }).notNull().default(''),
+    avatar: varchar('avatar', { length: 64 }).notNull(),
+    systemPrompt: text('system_prompt').notNull(),
+    executionEnabled: boolean('execution_enabled').notNull().default(true),
+    webSearchEnabled: boolean('web_search_enabled').notNull().default(true),
+    targetPreference: varchar('target_preference', { length: 32 })
+      .notNull()
+      .default('auto'),
+    bundledSkillsJson: longtext('bundled_skills_json').notNull(),
+    connectorDeclarationsJson: text('connector_declarations_json').notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_bot_listings_author_id').on(table.authorUserId),
+    index('idx_bots_bot_listings_created_at').on(table.createdAt),
+  ],
+);
+
 export const botsChannels = botsTable(
   'channels',
   {

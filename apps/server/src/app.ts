@@ -1,4 +1,8 @@
-import type { ExecutionTargetStatus } from '@bots/protocol';
+import type {
+  ExecutionTargetStatus,
+  HealthResponse,
+  HealthStorageMode,
+} from '@bots/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
@@ -30,11 +34,17 @@ import {
 } from './orchestrator/group-router.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
+import { InMemoryBotsRepository } from './repositories/memory-repository.js';
 import type { BotsRepository } from './repositories/types.js';
 import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
 import { registerRoutineWebhookRoutes } from './routes/routine-webhooks.js';
+import { registerVoiceRoutes } from './routes/voice.js';
+import {
+  createSttProviderFromEnv,
+  type SttProvider,
+} from './voice/stt-provider.js';
 import {
   buildWebhookUrl,
   RoutineDispatcher,
@@ -51,6 +61,8 @@ import { MachineRegistry } from './ws/machine-registry.js';
 export interface BuildServerOptions {
   env: ServerEnv;
   repository: BotsRepository;
+  storageMode?: HealthStorageMode;
+  buildCommit?: string;
   wsTicketStore?: WsTicketStore;
   registry?: WsConnectionRegistry;
   machineRegistry?: MachineRegistry;
@@ -67,6 +79,8 @@ export interface BuildServerOptions {
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
   attachmentNowMs?: () => number;
+  sttProvider?: SttProvider;
+  voiceNowMs?: () => number;
   routineNowMs?: () => number;
   routinePollIntervalMs?: number;
   routineRetryIntervalMs?: number;
@@ -94,6 +108,7 @@ export interface BotsServerContext {
   memoryProvider: MemoryProvider;
   attachmentStorage: AttachmentStorage;
   attachmentCleanupSweeper: AttachmentCleanupSweeper;
+  sttProvider?: SttProvider;
   routineDispatcher: RoutineDispatcher;
   routineScheduler: RoutineScheduler;
   telegramClient: TelegramClient;
@@ -168,10 +183,17 @@ async function registerPluginsAndRoutes(
       }),
     credentials: true,
   });
-  app.get('/healthz', async () => ({
-    ok: true as const,
+  const storageMode: HealthStorageMode =
+    options.storageMode ??
+    (repository instanceof InMemoryBotsRepository ? 'memory' : 'mysql');
+  const buildCommit = options.buildCommit?.trim() || env.BOTS_BUILD_COMMIT;
+
+  app.get('/healthz', async (): Promise<HealthResponse> => ({
+    ok: true,
     service: 'bots-server',
     devLoginEnabled: env.ENABLE_DEV_LOGIN && env.NODE_ENV !== 'production',
+    storageMode,
+    ...(buildCommit ? { buildCommit } : {}),
   }));
   registerAuthRoutes(app, {
     env,
@@ -184,6 +206,12 @@ async function registerPluginsAndRoutes(
     repository,
     attachmentStorage: ctx.attachmentStorage,
     nowMs: options.attachmentNowMs,
+  });
+  registerVoiceRoutes(app, {
+    env,
+    repository,
+    sttProvider: ctx.sttProvider,
+    nowMs: options.voiceNowMs,
   });
   registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
   await registerRoutineWebhookRoutes(app, {
@@ -211,6 +239,7 @@ async function registerPluginsAndRoutes(
     telegramClient: ctx.telegramClient,
     channelBridge: ctx.channelBridge,
     channelManager: ctx.channelManager,
+    voiceSttEnabled: Boolean(ctx.sttProvider),
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -336,6 +365,8 @@ export async function buildServer(
     nowMs: options.attachmentNowMs,
     logger: core.app.log,
   });
+  const sttProvider =
+    options.sttProvider ?? createSttProviderFromEnv(options.env);
   const routineRuntime: RoutineRuntimeConfig = {
     buildWebhookUrlForId: (routineId: string) =>
       buildWebhookUrl(routineId, {
@@ -428,6 +459,7 @@ export async function buildServer(
     memoryProvider,
     attachmentStorage,
     attachmentCleanupSweeper,
+    sttProvider,
     routineDispatcher,
     routineScheduler,
     telegramClient,

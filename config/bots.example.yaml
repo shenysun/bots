@@ -76,3 +76,13 @@ memory:
 # 外部 IM 渠道配置（可选；单活轮询实例默认启用，多副本部署可在从节点设为 false）
 # channels:
 #   enabled: true
+
+# 语音转文字（STT）配置（可选；auto 仅在填写 apiKey 或自定义 baseUrl 时启用）
+# voice:
+#   stt:
+#     provider: auto # auto | openai_compatible | disabled
+#     # baseUrl: http://127.0.0.1:8080/v1 # 可选；自建 Whisper 无需 apiKey，填写 apiKey 时默认 OpenAI
+#     # apiKey: ""
+#     model: whisper-1
+#     maxAudioBytes: 10485760
+#     timeoutMs: 30000

@@ -134,12 +134,17 @@ const {
   isSettingsDrawerOpen,
   isRoutinesDrawerOpen,
   isConnectorModalOpen,
+  isMarketplaceModalOpen,
+  publishingBotId,
   isGroupModalOpen,
   editingGroup,
   toggleMobileDrawer,
   toggleProfileDrawer,
   toggleSettingsDrawer,
   openConnectorsModal,
+  openMarketplaceModal,
+  openPublishListingDialog,
+  closePublishListingDialog,
   openRoutinesDrawer,
   toggleRoutinesDrawer,
   openCreateGroupModal,
@@ -320,6 +325,7 @@ function handleGroupDelete(groupId: string): void {
       @select-space="handleSelectSpace"
       @create-group="openCreateGroupModal"
       @edit-group="openEditGroupModal"
+      @open-marketplace="openMarketplaceModal"
       @open-connectors="openConnectorsModal"
       @open-routines="toggleRoutinesDrawer"
       @open-settings="toggleSettingsDrawer"
@@ -375,6 +381,8 @@ function handleGroupDelete(groupId: string): void {
         :approval-errors="props.approvalErrors"
         :upload-attachment="props.uploadAttachment"
         :fetch-attachment-blob="props.fetchAttachmentBlob"
+        :voice-stt-enabled="props.state.voiceSttEnabled"
+        :transcribe-audio="props.transcribeAudio"
         :active-artifact-id="artifactPreview.isOpen.value ? artifactPreview.activeArtifactId.value : null"
         :active-artifact-version="artifactPreview.isOpen.value ? artifactPreview.activeVersion.value : null"
         @send-message="handleSendMessage"
@@ -435,6 +443,7 @@ function handleGroupDelete(groupId: string): void {
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
       @open-routines="openRoutinesDrawer"
+      @publish-bot="openPublishListingDialog"
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
     />
 
@@ -444,6 +453,8 @@ function handleGroupDelete(groupId: string): void {
       :is-settings-drawer-open="isSettingsDrawerOpen"
       :is-routines-drawer-open="isRoutinesDrawerOpen"
       :is-connector-modal-open="isConnectorModalOpen"
+      :is-marketplace-modal-open="isMarketplaceModalOpen"
+      :publishing-bot-id="publishingBotId"
       :is-group-modal-open="isGroupModalOpen"
       :editing-group="editingGroup"
       :machine-error="props.machineError"
@@ -463,9 +474,18 @@ function handleGroupDelete(groupId: string): void {
       :save-connector-update="props.saveConnectorUpdate"
       :start-connector-o-auth="props.startConnectorOAuth"
       :revoke-connector-o-auth="props.revokeConnectorOAuth"
+      :list-listings="props.listListings"
+      :get-listing="props.getListing"
+      :preview-listing="props.previewListing"
+      :publish-listing="props.publishListing"
+      :unpublish-listing="props.unpublishListing"
+      :install-listing="props.installListing"
       @close-settings="isSettingsDrawerOpen = false"
       @close-routines="isRoutinesDrawerOpen = false"
       @close-connectors="isConnectorModalOpen = false"
+      @close-marketplace="isMarketplaceModalOpen = false"
+      @open-connectors-from-marketplace="openConnectorsModal"
+      @close-publish-listing="closePublishListingDialog"
       @close-group="closeGroupModal"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
       @remove-machine="(id) => emit('removeMachine', id)"

@@ -21,6 +21,8 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
   const isSettingsDrawerOpen = ref(false);
   const isRoutinesDrawerOpen = ref(false);
   const isConnectorModalOpen = ref(false);
+  const isMarketplaceModalOpen = ref(false);
+  const publishingBotId = ref<string | null>(null);
   const isGroupModalOpen = ref(false);
   const editingGroup = ref<GroupDto | null>(null);
 
@@ -30,6 +32,8 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isSettingsDrawerOpen.value = false;
     isRoutinesDrawerOpen.value = false;
     isConnectorModalOpen.value = false;
+    isMarketplaceModalOpen.value = false;
+    publishingBotId.value = null;
     if (!callbacks.isSavingGroup()) {
       isGroupModalOpen.value = false;
       editingGroup.value = null;
@@ -68,6 +72,20 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
   function openConnectorsModal(): void {
     closeAllOverlays();
     isConnectorModalOpen.value = true;
+  }
+
+  function openMarketplaceModal(): void {
+    closeAllOverlays();
+    isMarketplaceModalOpen.value = true;
+  }
+
+  function openPublishListingDialog(botId: string): void {
+    closeAllOverlays();
+    publishingBotId.value = botId;
+  }
+
+  function closePublishListingDialog(): void {
+    publishingBotId.value = null;
   }
 
   function openRoutinesDrawer(): void {
@@ -115,12 +133,17 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isSettingsDrawerOpen,
     isRoutinesDrawerOpen,
     isConnectorModalOpen,
+    isMarketplaceModalOpen,
+    publishingBotId,
     isGroupModalOpen,
     editingGroup,
     toggleMobileDrawer,
     toggleProfileDrawer,
     toggleSettingsDrawer,
     openConnectorsModal,
+    openMarketplaceModal,
+    openPublishListingDialog,
+    closePublishListingDialog,
     openRoutinesDrawer,
     toggleRoutinesDrawer,
     openCreateGroupModal,

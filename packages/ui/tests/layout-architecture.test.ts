@@ -80,6 +80,7 @@ function createFixtureState(options?: {
     authError: null,
     devLoginEnabled: true,
     channels: [],
+    voiceSttEnabled: false,
     connectors: [],
     skills: [],
     routines: [],

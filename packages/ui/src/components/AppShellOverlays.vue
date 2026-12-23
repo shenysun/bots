@@ -3,10 +3,14 @@ import type {
   ClientState,
   CreateChannelInput,
   CreateChannelPairingInput,
+  InstallListingResult,
   TestChannelInput,
   TestChannelResult,
 } from '@bots/client-core';
 import type {
+  BotListingDetailDto,
+  BotListingSnapshot,
+  BotListingSummaryDto,
   ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
@@ -19,6 +23,8 @@ import type {
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
 import ConnectorModal from './ConnectorModal.vue';
 import GroupModal from './GroupModal.vue';
+import MarketplaceModal from './MarketplaceModal.vue';
+import PublishListingDialog from './PublishListingDialog.vue';
 import RoutinesDrawer, { type RoutineUiFeedback } from './RoutinesDrawer.vue';
 
 const props = defineProps<{
@@ -26,6 +32,8 @@ const props = defineProps<{
   isSettingsDrawerOpen: boolean;
   isRoutinesDrawerOpen: boolean;
   isConnectorModalOpen: boolean;
+  isMarketplaceModalOpen: boolean;
+  publishingBotId: string | null;
   isGroupModalOpen: boolean;
   editingGroup: GroupDto | null;
   machineError?: string | null;
@@ -65,12 +73,21 @@ const props = defineProps<{
     approvalMode?: McpConnectorApprovalMode;
     enabled?: boolean;
   }) => Promise<boolean>;
+  listListings?: () => Promise<BotListingSummaryDto[]>;
+  getListing?: (listingId: string) => Promise<BotListingDetailDto>;
+  previewListing?: (botId: string) => Promise<BotListingSnapshot>;
+  publishListing?: (botId: string) => Promise<BotListingDetailDto>;
+  unpublishListing?: (listingId: string) => Promise<void>;
+  installListing?: (listingId: string) => Promise<InstallListingResult>;
 }>();
 
 const emit = defineEmits<{
   closeSettings: [];
   closeRoutines: [];
   closeConnectors: [];
+  closeMarketplace: [];
+  openConnectorsFromMarketplace: [];
+  closePublishListing: [];
   closeGroup: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
@@ -196,5 +213,24 @@ const emit = defineEmits<{
     @close="emit('closeGroup')"
     @submit="(p) => emit('submitGroup', p)"
     @delete="(id) => emit('deleteGroup', id)"
+  />
+
+  <MarketplaceModal
+    :open="props.isMarketplaceModalOpen"
+    :current-user-id="props.state.user?.id ?? ''"
+    :list-listings="props.listListings"
+    :get-listing="props.getListing"
+    :install-listing="props.installListing"
+    :unpublish-listing="props.unpublishListing"
+    @close="emit('closeMarketplace')"
+    @open-connectors="emit('openConnectorsFromMarketplace')"
+  />
+
+  <PublishListingDialog
+    :open="props.publishingBotId !== null"
+    :bot-id="props.publishingBotId"
+    :preview-listing="props.previewListing"
+    :publish-listing="props.publishListing"
+    @close="emit('closePublishListing')"
   />
 </template>

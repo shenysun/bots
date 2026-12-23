@@ -3,20 +3,26 @@ import type {
   CreateChannelInput,
   CreateChannelPairingInput,
   FetchAttachmentBlobResult,
+  InstallListingResult,
   TestChannelInput,
   TestChannelResult,
+  TranscribeAudioOptions,
   UploadAttachmentOptions,
 } from '@bots/client-core';
 import type {
   ArtifactDetailDto,
   ArtifactSummaryDto,
   AttachmentDto,
+  BotListingDetailDto,
+  BotListingSnapshot,
+  BotListingSummaryDto,
   ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
   McpConnectorApprovalMode,
   McpConnectorTransport,
+  VoiceTranscribeResult,
 } from '@bots/protocol';
 import type { ChatActionError } from './ChatStage.vue';
 import type { InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
@@ -73,6 +79,10 @@ export interface AppShellProps {
     urlOrId: string,
     options?: { signal?: AbortSignal },
   ) => Promise<FetchAttachmentBlobResult>;
+  transcribeAudio?: (
+    audio: Blob,
+    options?: TranscribeAudioOptions,
+  ) => Promise<VoiceTranscribeResult>;
   getArtifact?: (
     artifactId: string,
     version?: number,
@@ -82,4 +92,10 @@ export interface AppShellProps {
     pinned: boolean,
   ) => Promise<ArtifactSummaryDto>;
   deleteArtifact?: (artifactId: string) => Promise<void>;
+  listListings?: () => Promise<BotListingSummaryDto[]>;
+  getListing?: (listingId: string) => Promise<BotListingDetailDto>;
+  previewListing?: (botId: string) => Promise<BotListingSnapshot>;
+  publishListing?: (botId: string) => Promise<BotListingDetailDto>;
+  unpublishListing?: (listingId: string) => Promise<void>;
+  installListing?: (listingId: string) => Promise<InstallListingResult>;
 }

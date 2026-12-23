@@ -128,6 +128,24 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    voice: z
+      .object({
+        stt: z
+          .object({
+            provider: z
+              .enum(['auto', 'openai_compatible', 'disabled'])
+              .optional(),
+            baseUrl: OptionalNonEmptyStringSchema,
+            apiKey: OptionalNonEmptyStringSchema,
+            model: OptionalNonEmptyStringSchema,
+            maxAudioBytes: z.number().int().positive().optional(),
+            timeoutMs: z.number().int().positive().optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -284,6 +302,18 @@ function yamlConfigToEnvMap(
     CHANNELS_ENABLED:
       config.channels?.enabled !== undefined
         ? String(config.channels.enabled)
+        : undefined,
+    VOICE_STT_PROVIDER: config.voice?.stt?.provider,
+    VOICE_STT_BASE_URL: config.voice?.stt?.baseUrl,
+    VOICE_STT_API_KEY: config.voice?.stt?.apiKey,
+    VOICE_STT_MODEL: config.voice?.stt?.model,
+    VOICE_STT_MAX_AUDIO_BYTES:
+      config.voice?.stt?.maxAudioBytes !== undefined
+        ? String(config.voice.stt.maxAudioBytes)
+        : undefined,
+    VOICE_STT_TIMEOUT_MS:
+      config.voice?.stt?.timeoutMs !== undefined
+        ? String(config.voice.stt.timeoutMs)
         : undefined,
   };
 }

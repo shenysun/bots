@@ -142,6 +142,7 @@ function createState(options?: {
     isLoadingWorkspace: false,
     authError: null,
     devLoginEnabled: true,
+    voiceSttEnabled: false,
     cloudSandboxStatus: {
       kind: 'cloud_sandbox',
       status: 'ready',

@@ -1,54 +1,43 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import mysql from 'mysql2/promise';
 import type {
   ArtifactDetailDto,
   ArtifactSummaryDto,
   BotDto,
+  BotListingDetailDto,
+  BotListingSnapshot,
+  BotListingSummaryDto,
   GroupDto,
   McpConnectorDto,
   RoutineTargetType,
   SkillDto,
 } from '@bots/protocol';
+import { botsAuthSessions, botsBots, botsUsers } from '../db/schema.js';
+import { DEFAULT_PRIME_BOT_CONFIG } from './bot-defaults.js';
 import {
-  botsAuthSessions,
-  botsBotSkills,
-  botsBots,
-  botsUsers,
-} from '../db/schema.js';
-import { MySqlChatRunStore } from './chat-runs-store.js';
-import type {
-  ChatRunRecord,
-  ClaimChatRunInput,
-  ClaimChatRunResult,
-  FailStaleChatRunsInput,
-  FinishChatRunInput,
+  MySqlChatRunStore,
+  type ChatRunRecord,
+  type ClaimChatRunInput,
+  type ClaimChatRunResult,
+  type FailStaleChatRunsInput,
+  type FinishChatRunInput,
 } from './chat-runs-store.js';
 import { MySqlGroupsStore } from './groups-store.js';
-import {
-  buildResetBotValues,
-  DEFAULT_BOT_CAPABILITIES,
-  DEFAULT_PRIME_BOT_CONFIG,
-} from './bot-defaults.js';
-import { toBotDto, toBotRecord, toUserRecord } from './mappers.js';
+import { toBotDto, toUserRecord } from './mappers.js';
 import { MysqlArtifactStore } from './mysql-artifacts.js';
 import { MysqlAttachmentStore } from './mysql-attachments.js';
-import {
-  cascadeDeleteChannelBindingsByTargetTx,
-  MysqlChannelStore,
-} from './mysql-channels.js';
+import { MySqlBotHelpers } from './mysql-bots.js';
+import { MysqlChannelStore } from './mysql-channels.js';
 import { MysqlConnectorStore } from './mysql-connectors.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
-import {
-  cascadeDeleteRoutinesByTargetTx,
-  MysqlRoutineStore,
-} from './mysql-routines.js';
+import { MysqlListingStore } from './mysql-listings.js';
+import { MysqlRoutineStore } from './mysql-routines.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
 import { MysqlSkillStore } from './mysql-skills.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
-  DefaultBotProtectedError,
   EmailAlreadyExistsError,
   type AttachmentRecord,
   type AttachmentScopeType,
@@ -75,6 +64,7 @@ import {
   type DesktopHostRecord,
   type GetArtifactResult,
   type GroupUpdatePatch,
+  type InstallListingResult,
   type ListArtifactsOptions,
   type McpConnectorRecord,
   type RecordRoutineOutcomeInput,
@@ -94,6 +84,7 @@ import {
 export class MySqlBotsRepository implements BotsRepository {
   private readonly pool: mysql.Pool;
   private readonly db: MySql2Database;
+  private readonly bots: MySqlBotHelpers;
   private readonly transcript: MySqlTranscriptHelpers;
   private readonly sandboxes: MySqlSandboxHelpers;
   private readonly desktopHosts: MySqlDesktopHostHelpers;
@@ -103,6 +94,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly artifacts: MysqlArtifactStore;
   private readonly routines: MysqlRoutineStore;
   readonly channels: MysqlChannelStore;
+  private readonly listings: MysqlListingStore;
   private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
 
@@ -114,10 +106,12 @@ export class MySqlBotsRepository implements BotsRepository {
     this.desktopHosts = new MySqlDesktopHostHelpers(this.db);
     this.connectors = new MysqlConnectorStore(this.db);
     this.skills = new MysqlSkillStore(this.db);
+    this.bots = new MySqlBotHelpers(this.db, this.connectors, this.skills);
     this.attachments = new MysqlAttachmentStore(this.db);
     this.artifacts = new MysqlArtifactStore(this.db);
     this.routines = new MysqlRoutineStore(this.db);
     this.channels = new MysqlChannelStore(this.db);
+    this.listings = new MysqlListingStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
@@ -222,282 +216,31 @@ export class MySqlBotsRepository implements BotsRepository {
       revokedAt: null,
       createdAt,
     });
-    return {
-      id,
-      userId: input.userId,
-      tokenHash: input.tokenHash,
-      expiresAt: input.expiresAt,
-      revokedAt: null,
-      createdAt,
-    };
+    return { id, userId: input.userId, tokenHash: input.tokenHash, expiresAt: input.expiresAt, revokedAt: null, createdAt };
   }
 
-  async findActiveSessionByTokenHash(
-    tokenHash: string,
-  ): Promise<AuthSessionRecord | null> {
+  async findActiveSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null> {
     const now = new Date();
     const rows = await this.db
       .select()
       .from(botsAuthSessions)
-      .where(
-        and(
-          eq(botsAuthSessions.tokenHash, tokenHash),
-          isNull(botsAuthSessions.revokedAt),
-          gt(botsAuthSessions.expiresAt, now),
-        ),
-      )
+      .where(and(eq(botsAuthSessions.tokenHash, tokenHash), isNull(botsAuthSessions.revokedAt), gt(botsAuthSessions.expiresAt, now)))
       .limit(1);
     return rows[0] ?? null;
   }
 
   async revokeSession(sessionId: string): Promise<void> {
-    await this.db
-      .update(botsAuthSessions)
-      .set({ revokedAt: new Date() })
-      .where(eq(botsAuthSessions.id, sessionId));
+    await this.db.update(botsAuthSessions).set({ revokedAt: new Date() }).where(eq(botsAuthSessions.id, sessionId));
   }
 
-  async listBotsByUserId(userId: string): Promise<BotDto[]> {
-    const rows = await this.db
-      .select()
-      .from(botsBots)
-      .where(and(eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
-      .orderBy(desc(botsBots.isDefault), asc(botsBots.createdAt));
-    const botIds = rows.map((r) => r.id);
-    const [connectorMap, skillMap] = await Promise.all([
-      this.connectors.loadBotConnectorIdsMap(botIds),
-      this.skills.loadBotSkillIdsMap(botIds),
-    ]);
-    return rows.map((r) =>
-      toBotDto(r, connectorMap.get(r.id) ?? [], skillMap.get(r.id) ?? []),
-    );
-  }
-
-  private async hydrateBotDto(
-    row: typeof botsBots.$inferSelect,
-  ): Promise<BotDto> {
-    const [connectorMap, skillMap] = await Promise.all([
-      this.connectors.loadBotConnectorIdsMap([row.id]),
-      this.skills.loadBotSkillIdsMap([row.id]),
-    ]);
-    return toBotDto(
-      row,
-      connectorMap.get(row.id) ?? [],
-      skillMap.get(row.id) ?? [],
-    );
-  }
-
-  private async hydrateBotRecord(
-    row: typeof botsBots.$inferSelect,
-  ): Promise<BotRecord> {
-    const [connectorMap, skillMap] = await Promise.all([
-      this.connectors.loadBotConnectorIdsMap([row.id]),
-      this.skills.loadBotSkillIdsMap([row.id]),
-    ]);
-    return toBotRecord(
-      row,
-      connectorMap.get(row.id) ?? [],
-      skillMap.get(row.id) ?? [],
-    );
-  }
-
-  async findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null> {
-    const rows = await this.db
-      .select()
-      .from(botsBots)
-      .where(and(eq(botsBots.id, botId), eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
-      .limit(1);
-    return rows[0] ? this.hydrateBotDto(rows[0]) : null;
-  }
-
-  async findBotRecordByIdForUser(botId: string, userId: string): Promise<BotRecord | null> {
-    const rows = await this.db
-      .select()
-      .from(botsBots)
-      .where(and(eq(botsBots.id, botId), eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
-      .limit(1);
-    return rows[0] ? this.hydrateBotRecord(rows[0]) : null;
-  }
-
-  async updateBotSdkSessionId(
-    botId: string,
-    userId: string,
-    sdkSessionId: string,
-  ): Promise<BotRecord | null> {
-    const updatedRow = await this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(botsBots)
-        .where(
-          and(
-            eq(botsBots.id, botId),
-            eq(botsBots.userId, userId),
-            isNull(botsBots.deletedAt),
-          ),
-        )
-        .limit(1);
-      const existing = rows[0];
-      if (!existing) {
-        return null;
-      }
-      const now = new Date();
-      await tx
-        .update(botsBots)
-        .set({ sdkSessionId, updatedAt: now })
-        .where(eq(botsBots.id, botId));
-      return { ...existing, sdkSessionId, updatedAt: now };
-    });
-    return updatedRow ? this.hydrateBotRecord(updatedRow) : null;
-  }
-
-  async createDerivedBot(
-    input: CreateDerivedBotInput,
-  ): Promise<CreateDerivedBotResult> {
-    const now = new Date();
-    const botId = randomUUID();
-    const botRow = {
-      id: botId,
-      userId: input.userId,
-      name: input.name,
-      description: input.description ?? '',
-      avatar: input.avatar ?? 'bot',
-      systemPrompt: input.systemPrompt,
-      memoryNotes: input.memoryNotes ?? DEFAULT_BOT_CAPABILITIES.memoryNotes,
-      executionEnabled:
-        input.executionEnabled ?? DEFAULT_BOT_CAPABILITIES.executionEnabled,
-      webSearchEnabled:
-        input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
-      targetPreference:
-        input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
-      preferredMachineId: input.preferredMachineId ?? null,
-      isDefault: false,
-      sdkSessionId: null,
-      deletedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.db.insert(botsBots).values(botRow);
-    return { bot: toBotDto(botRow) };
-  }
-
-  async updateBot(
-    botId: string,
-    userId: string,
-    patch: BotUpdatePatch,
-  ): Promise<BotDto | null> {
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(botsBots)
-        .where(
-          and(
-            eq(botsBots.id, botId),
-            eq(botsBots.userId, userId),
-            isNull(botsBots.deletedAt),
-          ),
-        )
-        .limit(1);
-      const existing = rows[0];
-      if (!existing) {
-        return null;
-      }
-      const now = new Date();
-      const nextValues = {
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.description !== undefined
-          ? { description: patch.description }
-          : {}),
-        ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
-        ...(patch.systemPrompt !== undefined
-          ? { systemPrompt: patch.systemPrompt }
-          : {}),
-        ...(patch.memoryNotes !== undefined
-          ? { memoryNotes: patch.memoryNotes }
-          : {}),
-        ...(patch.executionEnabled !== undefined
-          ? { executionEnabled: patch.executionEnabled }
-          : {}),
-        ...(patch.webSearchEnabled !== undefined
-          ? { webSearchEnabled: patch.webSearchEnabled }
-          : {}),
-        ...(patch.targetPreference !== undefined
-          ? { targetPreference: patch.targetPreference }
-          : {}),
-        ...(patch.preferredMachineId !== undefined
-          ? { preferredMachineId: patch.preferredMachineId }
-          : {}),
-        updatedAt: now,
-      };
-      await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
-      return this.hydrateBotDto({ ...existing, ...nextValues });
-    });
-  }
-
-  async resetBotToDefaults(
-    botId: string,
-    userId: string,
-  ): Promise<BotDto | null> {
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(botsBots)
-        .where(
-          and(
-            eq(botsBots.id, botId),
-            eq(botsBots.userId, userId),
-            isNull(botsBots.deletedAt),
-          ),
-        )
-        .limit(1);
-      const existing = rows[0];
-      if (!existing) {
-        return null;
-      }
-      const now = new Date();
-      const defaults = buildResetBotValues(existing.isDefault);
-      const nextValues = {
-        ...defaults,
-        updatedAt: now,
-      };
-      await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
-      await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
-      const map = await this.connectors.loadBotConnectorIdsMap([botId]);
-      return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? [], []);
-    });
-  }
-
-  async deleteBot(botId: string, userId: string): Promise<boolean> {
-    return this.db.transaction(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(botsBots)
-        .where(
-          and(
-            eq(botsBots.id, botId),
-            eq(botsBots.userId, userId),
-            isNull(botsBots.deletedAt),
-          ),
-        )
-        .limit(1);
-
-      const bot = rows[0];
-      if (!bot) {
-        return false;
-      }
-      if (bot.isDefault) {
-        throw new DefaultBotProtectedError();
-      }
-      const now = new Date();
-      await tx
-        .update(botsBots)
-        .set({ deletedAt: now, updatedAt: now })
-        .where(eq(botsBots.id, botId));
-      await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
-      await cascadeDeleteRoutinesByTargetTx(tx, 'bot', botId, userId, now);
-      await cascadeDeleteChannelBindingsByTargetTx(tx, 'bot', botId, userId);
-      return true;
-    });
-  }
+  listBotsByUserId(userId: string): Promise<BotDto[]> { return this.bots.listByUserId(userId); }
+  findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null> { return this.bots.findByIdForUser(botId, userId); }
+  findBotRecordByIdForUser(botId: string, userId: string): Promise<BotRecord | null> { return this.bots.findRecordByIdForUser(botId, userId); }
+  updateBotSdkSessionId(botId: string, userId: string, sdkSessionId: string): Promise<BotRecord | null> { return this.bots.updateSdkSessionId(botId, userId, sdkSessionId); }
+  createDerivedBot(input: CreateDerivedBotInput): Promise<CreateDerivedBotResult> { return this.bots.createDerived(input); }
+  updateBot(botId: string, userId: string, patch: BotUpdatePatch): Promise<BotDto | null> { return this.bots.update(botId, userId, patch); }
+  resetBotToDefaults(botId: string, userId: string): Promise<BotDto | null> { return this.bots.resetToDefaults(botId, userId); }
+  deleteBot(botId: string, userId: string): Promise<boolean> { return this.bots.delete(botId, userId); }
 
   listGroupsByUserId(userId: string): Promise<GroupDto[]> { return this.groups.listByUserId(userId); }
   findGroupByIdForUser(groupId: string, userId: string): Promise<GroupDto | null> { return this.groups.findByIdForUser(groupId, userId); }
@@ -533,7 +276,7 @@ export class MySqlBotsRepository implements BotsRepository {
   deleteConnector(id: string, userId: string): Promise<boolean> { return this.connectors.delete(id, userId); }
   async setBotConnectors(botId: string, userId: string, connectorIds: readonly string[]): Promise<BotDto | null> {
     const row = await this.connectors.setBotConnectors(botId, userId, connectorIds);
-    return row ? this.hydrateBotDto(row) : null;
+    return row ? this.bots.hydrateDto(row) : null;
   }
 
   listSkillsByUserId(userId: string): Promise<SkillDto[]> { return this.skills.listByUserId(userId); }
@@ -545,7 +288,7 @@ export class MySqlBotsRepository implements BotsRepository {
   deleteSkill(id: string, userId: string): Promise<DeleteSkillResult> { return this.skills.delete(id, userId); }
   async setBotSkills(botId: string, userId: string, skillIds: readonly string[]): Promise<BotDto | null> {
     const row = await this.skills.setBotSkills(botId, userId, skillIds);
-    return row ? this.hydrateBotDto(row) : null;
+    return row ? this.bots.hydrateDto(row) : null;
   }
 
   async close(): Promise<void> { await this.pool.end(); }
@@ -586,4 +329,11 @@ export class MySqlBotsRepository implements BotsRepository {
   claimScheduledRoutine(input: ClaimScheduledRoutineInput): Promise<RoutineRecord | null> { return this.routines.claimScheduledRoutine(input); }
   recordRoutineRunOutcome(routineId: string, input: RecordRoutineOutcomeInput): Promise<RoutineRecord | null> { return this.routines.recordRoutineRunOutcome(routineId, input); }
   tryConsumeAutomaticRunQuota(input: ConsumeAutomaticRunQuotaInput): Promise<boolean> { return this.routines.tryConsumeAutomaticRunQuota(input); }
+
+  listListings(): Promise<BotListingSummaryDto[]> { return this.listings.listListings(); }
+  getListingById(listingId: string): Promise<BotListingDetailDto | null> { return this.listings.getListingById(listingId); }
+  previewListing(botId: string, authorUserId: string): Promise<BotListingSnapshot> { return this.listings.previewListing(botId, authorUserId); }
+  publishListing(botId: string, authorUserId: string): Promise<BotListingDetailDto> { return this.listings.publishListing(botId, authorUserId); }
+  unpublishListing(listingId: string, userId: string): Promise<void> { return this.listings.unpublishListing(listingId, userId); }
+  installListing(listingId: string, installerUserId: string): Promise<InstallListingResult> { return this.listings.installListing(listingId, installerUserId); }
 }
