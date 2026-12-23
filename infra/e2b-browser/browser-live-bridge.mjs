@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -12,6 +13,7 @@ const DAEMON_PATH =
   process.env.BOTS_BROWSER_DAEMON_PATH?.trim() ||
   path.join(SCRIPT_DIR, 'browser-daemon.mjs');
 const START_TIMEOUT_MS = 10_000;
+const MAX_LINE_BYTES = 4 * 1024 * 1024;
 
 function emitEvent(event) {
   process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -95,10 +97,22 @@ async function main() {
     },
     (res) => {
       let buf = '';
+      const decoder = new StringDecoder('utf8');
       res.on('data', (chunk) => {
-        buf += chunk.toString('utf8');
+        buf += decoder.write(chunk);
         const lines = buf.split('\n');
         buf = lines.pop() ?? '';
+        if (Buffer.byteLength(buf, 'utf8') > MAX_LINE_BYTES) {
+          buf = '';
+          emitEvent({
+            type: 'error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'Daemon event line exceeds limit.',
+            fatal: true,
+          });
+          req.destroy();
+          process.exit(1);
+        }
         for (const line of lines) {
           if (line.trim()) {
             process.stdout.write(`${line}\n`);
@@ -106,6 +120,7 @@ async function main() {
         }
       });
       res.on('end', () => {
+        buf += decoder.end();
         if (buf.trim()) {
           process.stdout.write(`${buf}\n`);
         }

@@ -366,6 +366,21 @@ export async function buildServer(
       handoffLookup: options.handoffLookup ?? core.handoffRegistry,
       clock: options.sandboxClock,
     });
+  const handoffTeardownUnsub = core.handoffRegistry.onSettled((event) => {
+    const reason =
+      event.outcome === 'allow_once'
+        ? 'Handoff completed'
+        : event.outcome === 'deny'
+          ? 'Handoff denied'
+          : event.outcome === 'timed_out'
+            ? 'Handoff timed out'
+            : 'Handoff cancelled';
+    void browserLiveSessionManager.closeByApprovalId(
+      event.entry.approvalId,
+      reason,
+      4000,
+    );
+  });
   const memoryProvider =
     options.memoryProvider ?? createMemoryProviderFromEnv(options.env);
   const attachmentStorage =
@@ -449,6 +464,7 @@ export async function buildServer(
     // Phase 1: stop scheduling new ticks and abort retry sleeps before
     // aborting active turns so routineScheduler.stop() never stalls.
     routineScheduler.beginStop();
+    handoffTeardownUnsub();
     core.approvalCoordinator.dispose();
     core.handoffRegistry.dispose();
     await browserLiveSessionManager.dispose();

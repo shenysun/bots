@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { StringDecoder } from 'node:string_decoder';
 import {
   assertHttpUrl,
   assertScreenshotPayloadBudget,
@@ -877,6 +878,8 @@ function sendJson(res, statusCode, payload) {
   res.end(body);
 }
 
+const MAX_LIVE_JSONL_LINE_BYTES = 256 * 1024;
+
 export function createBrowserDaemonServer(handler) {
   return http.createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/health') {
@@ -888,6 +891,7 @@ export function createBrowserDaemonServer(handler) {
       let session = null;
       let closed = false;
       let buffer = '';
+      const decoder = new StringDecoder('utf8');
       let chain = Promise.resolve();
 
       const writeEvent = (event) => {
@@ -914,58 +918,91 @@ export function createBrowserDaemonServer(handler) {
         if (!res.writableEnded) res.end();
       };
 
-      req.on('data', (chunk) => {
-        buffer += chunk.toString('utf8');
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          chain = chain.then(async () => {
-            if (closed) return;
-            let parsed;
-            try {
-              parsed = JSON.parse(line);
-            } catch {
+      const processLine = (line) => {
+        if (!line.trim()) return;
+        if (Buffer.byteLength(line, 'utf8') > MAX_LIVE_JSONL_LINE_BYTES) {
+          writeEvent({
+            type: 'error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'Live JSONL command exceeds limit.',
+            fatal: true,
+          });
+          cleanup('line_too_large');
+          return;
+        }
+        chain = chain.then(async () => {
+          if (closed) return;
+          let parsed;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            writeEvent({
+              type: 'error',
+              code: 'VALIDATION_ERROR',
+              message: 'Invalid JSONL command.',
+            });
+            return;
+          }
+          if (!session) {
+            if (parsed?.type !== 'start') {
               writeEvent({
                 type: 'error',
                 code: 'VALIDATION_ERROR',
-                message: 'Invalid JSONL command.',
+                message: 'First live command must be type "start".',
+                fatal: true,
               });
+              cleanup('invalid_start');
               return;
             }
-            if (!session) {
-              if (parsed?.type !== 'start') {
-                writeEvent({
-                  type: 'error',
-                  code: 'VALIDATION_ERROR',
-                  message: 'First live command must be type "start".',
-                  fatal: true,
-                });
-                cleanup('invalid_start');
-                return;
-              }
-              try {
-                session = await handler.startLiveSession(parsed, writeEvent);
-              } catch (err) {
-                const code =
-                  err instanceof BrowserDaemonError ? err.code : 'EXECUTION_ERROR';
-                const message = err instanceof Error ? err.message : String(err);
-                writeEvent({ type: 'error', code, message, fatal: true });
-                cleanup('start_failed');
-              }
-              return;
+            try {
+              session = await handler.startLiveSession(parsed, writeEvent);
+            } catch (err) {
+              const code =
+                err instanceof BrowserDaemonError ? err.code : 'EXECUTION_ERROR';
+              const message = err instanceof Error ? err.message : String(err);
+              writeEvent({ type: 'error', code, message, fatal: true });
+              cleanup('start_failed');
             }
-            await session.sendCommand(parsed);
-            if (parsed?.type === 'stop') {
-              cleanup(
-                typeof parsed.reason === 'string' ? parsed.reason : 'requested',
-              );
-            }
+            return;
+          }
+          await session.sendCommand(parsed);
+          if (parsed?.type === 'stop') {
+            cleanup(
+              typeof parsed.reason === 'string' ? parsed.reason : 'requested',
+            );
+          }
+        });
+      };
+
+      req.on('data', (chunk) => {
+        if (closed) return;
+        buffer += decoder.write(chunk);
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        if (Buffer.byteLength(buffer, 'utf8') > MAX_LIVE_JSONL_LINE_BYTES) {
+          buffer = '';
+          writeEvent({
+            type: 'error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'Live JSONL command exceeds limit.',
+            fatal: true,
           });
+          cleanup('line_too_large');
+          return;
+        }
+        for (const line of lines) {
+          processLine(line);
         }
       });
 
       req.on('end', () => {
+        if (!closed) {
+          buffer += decoder.end();
+          if (buffer.trim()) {
+            processLine(buffer);
+            buffer = '';
+          }
+        }
         void chain.then(() => cleanup('stdin_closed'));
       });
       req.on('close', () => {

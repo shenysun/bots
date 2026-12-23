@@ -72,6 +72,10 @@ class FakeStreamingSandboxInstance implements SandboxInstance {
     }
     this.onStdout = options.onStdout;
     const self = this;
+    let resolveExit!: (result: { exitCode: number }) => void;
+    const exitPromise = new Promise<{ exitCode: number }>((resolve) => {
+      resolveExit = resolve;
+    });
     return {
       pid: 99,
       async sendInput(data: string) {
@@ -114,9 +118,10 @@ class FakeStreamingSandboxInstance implements SandboxInstance {
       async closeInput() {},
       async kill() {
         self.killed = true;
+        resolveExit({ exitCode: 0 });
       },
       async wait() {
-        return { exitCode: 0 };
+        return exitPromise;
       },
     };
   }
@@ -633,4 +638,98 @@ describe('browser-live session seam', () => {
       await server.app.close();
     }
   });
+
+  it.each(['allow_once', 'deny', 'timed_out', 'cancelled'] as const)(
+    'closes active live socket and kills bridge via app.ts handoffRegistry.onSettled on %s',
+    async (outcome) => {
+      const repository = new InMemoryBotsRepository();
+      const clock = new FakeSandboxClock();
+      const instance = new FakeStreamingSandboxInstance();
+
+      const server = await buildServer({
+        env: makeTestEnv(),
+        repository,
+        sandboxDriver: createFakeDriver(instance),
+        sandboxClock: clock,
+      });
+      const baseUrl = await server.app.listen({ host: '127.0.0.1', port: 0 });
+      const sockets: WebSocket[] = [];
+
+      try {
+        const loginRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/auth/dev-login',
+        });
+        const { user, sessionToken } = loginRes.json() as {
+          user: { id: string };
+          sessionToken: string;
+        };
+        const bots = await repository.listBotsByUserId(user.id);
+        const botId = bots[0]!.id;
+
+        const approvalId = `approval-settle-${outcome}`;
+        const liveSessionId = `live-settle-${outcome}`;
+        server.handoffRegistry.register({
+          userId: user.id,
+          threadId: botId,
+          runId: `run-${outcome}`,
+          botId,
+          approvalId,
+          liveSessionId,
+          tabId: 'tab-1',
+          expiresAt: new Date(clock.now() + 10 * 60 * 1000).toISOString(),
+        });
+
+        const wsTicketRes = await server.app.inject({
+          method: 'POST',
+          url: '/api/auth/ws-ticket',
+          headers: { authorization: `Bearer ${sessionToken}` },
+          payload: { purpose: 'client' },
+        });
+        const clientWs = await openClientWs(
+          baseUrl,
+          (wsTicketRes.json() as { ticket: string }).ticket,
+        );
+        sockets.push(clientWs);
+
+        const openRes = await sendRpc(clientWs, `open-${outcome}`, 'browserLive.open', {
+          threadId: botId,
+          approvalId,
+          mode: 'takeover',
+        });
+        expect(openRes.ok).toBe(true);
+        const liveWs = new WebSocket(
+          `${baseUrl.replace(/^http/, 'ws')}${BROWSER_LIVE_WS_PATH}?ticket=${encodeURIComponent(openRes.data!.ticket as string)}`,
+        );
+        sockets.push(liveWs);
+
+        await new Promise<void>((resolve, reject) => {
+          liveWs.on('message', (data, isBinary) => {
+            if (isBinary) return;
+            const parsed = JSON.parse(data.toString('utf8')) as { type: string };
+            if (parsed.type === 'ready') resolve();
+          });
+          liveWs.once('error', reject);
+        });
+
+        const closedPromise = new Promise<number>((resolve) => {
+          liveWs.once('close', (code) => resolve(code));
+        });
+
+        if (outcome === 'cancelled') {
+          server.handoffRegistry.settleByRun(user.id, botId, `run-${outcome}`, 'cancelled');
+        } else {
+          server.handoffRegistry.settle(approvalId, outcome);
+        }
+
+        const closeCode = await closedPromise;
+        expect(closeCode).toBe(4000);
+        expect(instance.killed).toBe(true);
+        expect(server.browserLiveSessionManager.getActiveSessionCount()).toBe(0);
+      } finally {
+        for (const s of sockets) s.terminate();
+        await server.app.close();
+      }
+    },
+  );
 });

@@ -592,4 +592,78 @@ describe('browser-core CDP live screencast', () => {
       await handler.dispose();
     }
   });
+
+  it('decodes multi-byte UTF-8 JSONL commands split across raw byte boundaries over POST /live', async () => {
+    const { createBrowserDaemonHandler, createBrowserDaemonServer } =
+      await loadBrowserCore();
+    const cdp = createFakeCdpSession();
+    const ctx = createFakeContext(cdp);
+    const handler = createBrowserDaemonHandler({
+      idleTimeoutMs: 60_000,
+      launchPersistentContext: async () => ctx,
+    });
+    const server = createBrowserDaemonServer(handler);
+    const sockPath = path.join(
+      os.tmpdir(),
+      `bots-live-utf8-${process.pid}-${Date.now()}.sock`,
+    );
+
+    await new Promise<void>((resolve) => server.listen(sockPath, resolve));
+    try {
+      const navRes = await handler.handleRpc({
+        method: 'browser_navigate',
+        args: { threadId: 'thread-utf8', action: 'list_tabs' },
+      });
+      const tabId = navRes.result!.activeTabId as string;
+
+      const textValue = '你好🚀';
+      const cmdBuf = Buffer.from(
+        `${JSON.stringify({ type: 'input_text', text: textValue })}\n${JSON.stringify({ type: 'stop', reason: 'done' })}\n`,
+        'utf8',
+      );
+      // Split squarely inside the 3-byte UTF-8 encoding of '你'
+      const splitIdx = cmdBuf.indexOf(Buffer.from('你', 'utf8')) + 1;
+
+      await new Promise<void>((resolve, reject) => {
+        const req = http.request(
+          {
+            socketPath: sockPath,
+            path: '/live',
+            method: 'POST',
+            headers: { 'content-type': 'application/x-ndjson' },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', resolve);
+            res.on('error', reject);
+          },
+        );
+        req.on('error', reject);
+        req.write(
+          `${JSON.stringify({
+            type: 'start',
+            liveSessionId: 'live-utf8',
+            threadId: 'thread-utf8',
+            tabId,
+            mode: 'takeover',
+          })}\n`,
+        );
+        req.write(cmdBuf.subarray(0, splitIdx));
+        setTimeout(() => {
+          req.write(cmdBuf.subarray(splitIdx));
+          req.end();
+        }, 10);
+      });
+
+      expect(cdp.sent).toContainEqual({
+        method: 'Input.insertText',
+        params: { text: textValue },
+      });
+      expect(handler.getHealth().liveViewActive).toBe(0);
+    } finally {
+      await handler.dispose();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(sockPath, { force: true });
+    }
+  });
 });

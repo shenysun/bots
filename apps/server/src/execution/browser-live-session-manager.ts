@@ -26,6 +26,9 @@ import { WORKSPACE_ROOT } from './workspace-paths.js';
 
 export const DEFAULT_BROWSER_LIVE_BRIDGE_PATH =
   '/opt/bots-browser/browser-live-bridge.mjs';
+export const DEFAULT_MAX_BUFFERED_AMOUNT_BYTES = 1024 * 1024;
+export const DEFAULT_MAX_JSONL_LINE_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_MAX_INPUT_COMMANDS_PER_SECOND = 120;
 
 /**
  * Narrow lookup interface matching HandoffRegistryEntry from @bots/protocol
@@ -53,10 +56,14 @@ export interface BrowserLiveSessionManagerOptions {
   clock?: SandboxClock;
   idleTimeoutMs?: number;
   maxLeaseMs?: number;
+  maxBufferedAmountBytes?: number;
+  maxLineBytes?: number;
+  maxInputCommandsPerSecond?: number;
 }
 
 interface ActiveLiveSession {
   readonly liveSessionId: string;
+  readonly approvalId: string;
   readonly authSessionId: string;
   readonly generation: number;
   readonly socket: WebSocket;
@@ -65,26 +72,23 @@ interface ActiveLiveSession {
 
 function sendJson(socket: WebSocket, payload: Record<string, unknown>): void {
   if (socket.readyState !== socket.OPEN) return;
-  try {
-    socket.send(JSON.stringify(payload));
-  } catch {
-    // Socket may have closed concurrently.
-  }
+  try { socket.send(JSON.stringify(payload)); } catch { /* closed concurrently */ }
 }
 
 function closeSocket(socket: WebSocket, code: number, reason: string): void {
-  if (socket.readyState === socket.CLOSED || socket.readyState === socket.CLOSING) {
-    return;
-  }
-  try {
-    socket.close(code, reason.slice(0, 120));
-  } catch {
-    // Ignore close errors.
-  }
+  if (socket.readyState === socket.CLOSED || socket.readyState === socket.CLOSING) return;
+  try { socket.close(code, reason.slice(0, 120)); } catch { /* ignore close errors */ }
 }
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function rawDataToUtf8(data: unknown): string {
+  if (typeof data === 'string') return data;
+  if (Buffer.isBuffer(data)) return data.toString('utf8');
+  if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
+  return Buffer.from(data as ArrayBuffer).toString('utf8');
 }
 
 export class BrowserLiveSessionManager {
@@ -95,7 +99,11 @@ export class BrowserLiveSessionManager {
   private readonly clock: SandboxClock;
   private readonly idleTimeoutMs: number;
   private readonly maxLeaseMs: number;
+  private readonly maxBufferedAmountBytes: number;
+  private readonly maxLineBytes: number;
+  private readonly maxInputCommandsPerSecond: number;
   private readonly activeSessions = new Map<string, ActiveLiveSession>();
+  private readonly latestGenerationBySession = new Map<string, number>();
   private generationCounter = 0;
 
   constructor(options: BrowserLiveSessionManagerOptions) {
@@ -107,6 +115,12 @@ export class BrowserLiveSessionManager {
     this.clock = options.clock ?? new SystemSandboxClock();
     this.idleTimeoutMs = options.idleTimeoutMs ?? BROWSER_LIVE_IDLE_TIMEOUT_MS;
     this.maxLeaseMs = options.maxLeaseMs ?? BROWSER_LIVE_MAX_LEASE_MS;
+    this.maxBufferedAmountBytes =
+      options.maxBufferedAmountBytes ?? DEFAULT_MAX_BUFFERED_AMOUNT_BYTES;
+    this.maxLineBytes = options.maxLineBytes ?? DEFAULT_MAX_JSONL_LINE_BYTES;
+    this.maxInputCommandsPerSecond =
+      options.maxInputCommandsPerSecond ??
+      DEFAULT_MAX_INPUT_COMMANDS_PER_SECOND;
   }
 
   setHandoffLookup(lookup: HandoffLookup): void {
@@ -182,6 +196,7 @@ export class BrowserLiveSessionManager {
 
     const leaseMs = Math.min(this.maxLeaseMs, remainingHandoffMs);
     const generation = ++this.generationCounter;
+    this.latestGenerationBySession.set(payload.liveSessionId, generation);
 
     // Replace previous viewer for the same liveSessionId before attaching new one.
     const previous = this.activeSessions.get(payload.liveSessionId);
@@ -189,7 +204,14 @@ export class BrowserLiveSessionManager {
       await previous.close('Replaced by another viewer', 4009);
     }
 
+    // A newer viewer superseded this attachment while awaiting previous teardown.
+    if (this.latestGenerationBySession.get(payload.liveSessionId) !== generation) {
+      closeSocket(socket, 4009, 'Replaced by another viewer');
+      return;
+    }
+
     let closed = false;
+    let closePromise: Promise<void> | null = null;
     let bridgeHandle: SandboxStreamingCommandHandle | null = null;
     let releaseSandbox: (() => void) | null = null;
     let idleTimer: SandboxTimerHandle | null = null;
@@ -198,23 +220,17 @@ export class BrowserLiveSessionManager {
     let stdoutBuffer = '';
     let currentMode: BrowserLiveMode = payload.mode;
     let inputChain: Promise<void> = Promise.resolve();
+    let inputWindowStartMs = this.clock.now();
+    let inputWindowCount = 0;
 
     const clearTimers = () => {
-      if (idleTimer !== null) {
-        this.clock.clearTimeout(idleTimer);
-        idleTimer = null;
-      }
-      if (leaseTimer !== null) {
-        this.clock.clearTimeout(leaseTimer);
-        leaseTimer = null;
-      }
+      if (idleTimer !== null) { this.clock.clearTimeout(idleTimer); idleTimer = null; }
+      if (leaseTimer !== null) { this.clock.clearTimeout(leaseTimer); leaseTimer = null; }
     };
 
     const resetIdleTimer = () => {
       if (closed || this.idleTimeoutMs <= 0) return;
-      if (idleTimer !== null) {
-        this.clock.clearTimeout(idleTimer);
-      }
+      if (idleTimer !== null) this.clock.clearTimeout(idleTimer);
       idleTimer = this.clock.setTimeout(() => {
         idleTimer = null;
         void session.close('Live view idle timeout', 4008);
@@ -256,13 +272,16 @@ export class BrowserLiveSessionManager {
       }
     };
 
+    const activeMap = this.activeSessions;
+    const latestGenMap = this.latestGenerationBySession;
     const session: ActiveLiveSession = {
       liveSessionId: payload.liveSessionId,
+      approvalId: payload.approvalId,
       authSessionId: payload.authSessionId,
       generation,
       socket,
-      async close(reason: string, wsCode = 1000) {
-        if (closed) return;
+      close(reason: string, wsCode = 1000) {
+        if (closePromise) return closePromise;
         closed = true;
         clearTimers();
 
@@ -274,52 +293,47 @@ export class BrowserLiveSessionManager {
         ) {
           activeMap.delete(payload.liveSessionId);
         }
-
-        const handle = bridgeHandle;
-        bridgeHandle = null;
-        if (handle) {
-          await handle
-            .sendInput(`${JSON.stringify({ type: 'stop', reason })}\n`)
-            .catch(() => undefined);
-          await handle.closeInput().catch(() => undefined);
-          await handle.kill().catch(() => undefined);
+        if (latestGenMap.get(payload.liveSessionId) === generation) {
+          latestGenMap.delete(payload.liveSessionId);
         }
 
-        const release = releaseSandbox;
-        releaseSandbox = null;
-        release?.();
+        closePromise = (async () => {
+          const handle = bridgeHandle;
+          bridgeHandle = null;
+          if (handle) {
+            await handle
+              .sendInput(`${JSON.stringify({ type: 'stop', reason })}\n`)
+              .catch(() => undefined);
+            await handle.closeInput().catch(() => undefined);
+            await handle.kill().catch(() => undefined);
+          }
 
-        closeSocket(socket, wsCode, reason);
+          const release = releaseSandbox;
+          releaseSandbox = null;
+          release?.();
+
+          closeSocket(socket, wsCode, reason);
+        })();
+        return closePromise;
       },
     };
 
-    const activeMap = this.activeSessions;
     activeMap.set(payload.liveSessionId, session);
 
     socket.once('close', () => {
       void session.close('Viewer disconnected', 1000);
     });
+    socket.once('error', () => {
+      void session.close('Viewer socket error', 1011);
+    });
     socket.on('message', (data, isBinary) => {
-      // Any client activity resets the idle timer.
       resetIdleTimer();
       if (isBinary || closed) return;
       let raw: unknown;
       try {
-        const text =
-          typeof data === 'string'
-            ? data
-            : Buffer.isBuffer(data)
-              ? data.toString('utf8')
-              : Array.isArray(data)
-                ? Buffer.concat(data).toString('utf8')
-                : Buffer.from(data).toString('utf8');
-        raw = JSON.parse(text);
+        raw = JSON.parse(rawDataToUtf8(data));
       } catch {
-        sendJson(socket, {
-          type: 'input_rejected',
-          code: 'VALIDATION_ERROR',
-          message: 'Invalid live view command JSON.',
-        });
+        sendJson(socket, { type: 'input_rejected', code: 'VALIDATION_ERROR', message: 'Invalid live view command JSON.' });
         return;
       }
       const parsed = BrowserLiveClientCommandSchema.safeParse(raw);
@@ -360,6 +374,20 @@ export class BrowserLiveSessionManager {
         });
         return;
       }
+      const now = this.clock.now();
+      if (now - inputWindowStartMs >= 1000) {
+        inputWindowStartMs = now;
+        inputWindowCount = 0;
+      }
+      if (inputWindowCount >= this.maxInputCommandsPerSecond) {
+        sendJson(socket, {
+          type: 'input_rejected',
+          code: 'RATE_LIMITED',
+          message: 'Input rate limit exceeded.',
+        });
+        return;
+      }
+      inputWindowCount += 1;
       inputChain = inputChain.then(async () => {
         if (closed || !bridgeHandle) return;
         await bridgeHandle
@@ -396,8 +424,17 @@ export class BrowserLiveSessionManager {
         stdoutBuffer += chunk;
         const lines = stdoutBuffer.split('\n');
         stdoutBuffer = lines.pop() ?? '';
+        if (Buffer.byteLength(stdoutBuffer, 'utf8') > this.maxLineBytes) {
+          stdoutBuffer = '';
+          void session.close('Bridge JSONL line exceeded limit', 1009);
+          return;
+        }
         for (const line of lines) {
           if (!line.trim()) continue;
+          if (Buffer.byteLength(line, 'utf8') > this.maxLineBytes) {
+            void session.close('Bridge JSONL line exceeded limit', 1009);
+            return;
+          }
           let raw: unknown;
           try {
             raw = JSON.parse(line);
@@ -419,22 +456,36 @@ export class BrowserLiveSessionManager {
             continue;
           }
           if (ev.type === 'frame') {
+            if (socket.readyState !== socket.OPEN) continue;
+            if (socket.bufferedAmount > this.maxBufferedAmountBytes) {
+              void session.close('Viewer backpressure exceeded', 1013);
+              return;
+            }
             const jpeg = Buffer.from(ev.dataBase64, 'base64');
             const encoded = encodeBrowserLiveFrameEnvelope(ev.meta, jpeg);
             if (!encoded.ok) continue;
-            if (socket.readyState === socket.OPEN) {
-              try {
-                socket.send(encoded.bytes);
-              } catch {
-                // Socket close handler will tear down.
-              }
+            const frameSeq = ev.meta.seq;
+            try {
+              socket.send(encoded.bytes, (err) => {
+                if (closed) return;
+                if (err) {
+                  void session.close('WebSocket send failed', 1011);
+                  return;
+                }
+                if (socket.bufferedAmount > this.maxBufferedAmountBytes) {
+                  void session.close('Viewer backpressure exceeded', 1013);
+                  return;
+                }
+                // Ack only after WS send callback completes and backpressure stays bounded.
+                void bridgeHandle
+                  ?.sendInput(
+                    `${JSON.stringify({ type: 'ack', seq: frameSeq })}\n`,
+                  )
+                  .catch(() => undefined);
+              });
+            } catch {
+              void session.close('WebSocket send failed', 1011);
             }
-            // Ack after WS send so Chromium continues emitting screencast frames.
-            void bridgeHandle
-              ?.sendInput(
-                `${JSON.stringify({ type: 'ack', seq: ev.meta.seq })}\n`,
-              )
-              .catch(() => undefined);
             continue;
           }
           if (ev.type === 'error' && ev.fatal) {
@@ -460,6 +511,19 @@ export class BrowserLiveSessionManager {
         return;
       }
 
+      void bridgeHandle.wait().then(
+        () => {
+          if (!closed && !fallbackSent) {
+            void session.close('Bridge process exited', 1011);
+          }
+        },
+        () => {
+          if (!closed && !fallbackSent) {
+            void session.close('Bridge process failed', 1011);
+          }
+        },
+      );
+
       await bridgeHandle.sendInput(
         `${JSON.stringify({
           type: 'start',
@@ -479,6 +543,30 @@ export class BrowserLiveSessionManager {
     }
   }
 
+  async closeByLiveSessionId(
+    liveSessionId: string,
+    reason = 'Live session closed',
+    wsCode = 1000,
+  ): Promise<void> {
+    const session = this.activeSessions.get(liveSessionId);
+    if (!session) return;
+    await session.close(reason, wsCode);
+  }
+
+  async closeByApprovalId(
+    approvalId: string,
+    reason = 'Handoff settled',
+    wsCode = 1000,
+  ): Promise<void> {
+    const targets: ActiveLiveSession[] = [];
+    for (const session of this.activeSessions.values()) {
+      if (session.approvalId === approvalId) {
+        targets.push(session);
+      }
+    }
+    await Promise.all(targets.map((s) => s.close(reason, wsCode)));
+  }
+
   async revokeByAuthSessionId(
     authSessionId: string,
     reason = 'Session revoked',
@@ -496,6 +584,7 @@ export class BrowserLiveSessionManager {
     const targets = [...this.activeSessions.values()];
     await Promise.all(targets.map((s) => s.close('Server shutting down', 1001)));
     this.activeSessions.clear();
+    this.latestGenerationBySession.clear();
   }
 
   getActiveSessionCount(): number {
