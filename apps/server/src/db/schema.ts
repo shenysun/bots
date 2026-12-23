@@ -381,7 +381,16 @@ export const botsRoutineRuns = botsTable(
     routineId: varchar('routine_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     triggerKind: varchar('trigger_kind', { length: 16 }).notNull(),
+    countedTowardQuota: boolean('counted_toward_quota').notNull().default(true),
+    status: varchar('status', { length: 32 }),
+    chatRunId: varchar('chat_run_id', { length: 36 }),
+    targetType: varchar('target_type', { length: 16 }),
+    targetId: varchar('target_id', { length: 36 }),
+    summary: varchar('summary', { length: 500 }),
+    errorMessage: varchar('error_message', { length: 500 }),
     triggeredAt: timestamp('triggered_at', { fsp: 3 }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { fsp: 3 }),
+    durationMs: int('duration_ms'),
   },
   (table) => [
     index('idx_bots_routine_runs_user_triggered').on(
@@ -389,6 +398,27 @@ export const botsRoutineRuns = botsTable(
       table.triggeredAt,
     ),
     index('idx_bots_routine_runs_routine_id').on(table.routineId),
+  ],
+);
+
+export const botsPushSubscriptions = botsTable(
+  'push_subscriptions',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    endpoint: varchar('endpoint', { length: 2048 }).notNull(),
+    endpointHash: varchar('endpoint_hash', { length: 64 }).notNull(),
+    p256dh: varchar('p256dh', { length: 512 }).notNull(),
+    auth: varchar('auth', { length: 512 }).notNull(),
+    deviceLabel: varchar('device_label', { length: 120 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_push_subscriptions_endpoint_hash').on(
+      table.endpointHash,
+    ),
+    index('idx_bots_push_subscriptions_user_id').on(table.userId),
   ],
 );
 

@@ -12,3 +12,4 @@ export * from './target-routing.js';
 export * from './artifacts.js';
 export * from './listings.js';
 export * from './voice.js';
+export * from './activity.js';

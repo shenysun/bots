@@ -401,6 +401,29 @@ export type MachineApprovalRequestedFrame = z.infer<
   typeof MachineApprovalRequestedFrameSchema
 >;
 
+export const MachineActivityNotifiedKindSchema = z.enum([
+  'routine_failed',
+  'routine_auto_paused',
+]);
+export type MachineActivityNotifiedKind = z.infer<
+  typeof MachineActivityNotifiedKindSchema
+>;
+
+export const MachineActivityNotifiedFrameSchema = z.object({
+  type: z.literal('machine.activity.notified'),
+  eventId: z.string().min(1).max(128),
+  kind: MachineActivityNotifiedKindSchema,
+  routineId: z.string().min(1).max(128),
+  routineName: z.string().min(1).max(120),
+  sessionId: z.string().min(1).max(128).optional(),
+  summary: z.string().max(256),
+  occurredAt: z.string().max(64),
+});
+
+export type MachineActivityNotifiedFrame = z.infer<
+  typeof MachineActivityNotifiedFrameSchema
+>;
+
 export const ServerToMachineFrameSchema = z.discriminatedUnion('type', [
   MachineHelloAckFrameSchema,
   MachinePingFrameSchema,
@@ -408,6 +431,7 @@ export const ServerToMachineFrameSchema = z.discriminatedUnion('type', [
   MachineCallFrameSchema,
   MachineCancelFrameSchema,
   MachineApprovalRequestedFrameSchema,
+  MachineActivityNotifiedFrameSchema,
 ]);
 
 export type ServerToMachineFrame = z.infer<typeof ServerToMachineFrameSchema>;
