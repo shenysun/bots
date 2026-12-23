@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import {
   BROWSER_LIVE_IDLE_TIMEOUT_MS,
   BROWSER_LIVE_MAX_LEASE_MS,
@@ -7,6 +8,7 @@ import {
   encodeBrowserLiveFrameEnvelope,
   type BrowserLiveMode,
   type BrowserLiveOpenResult,
+  type BrowserLiveServerMessage,
   type ErrorCode,
   type HandoffRegistryEntry,
 } from '@bots/protocol';
@@ -70,7 +72,7 @@ interface ActiveLiveSession {
   close(reason: string, wsCode?: number): Promise<void>;
 }
 
-function sendJson(socket: WebSocket, payload: Record<string, unknown>): void {
+function sendJson(socket: WebSocket, payload: BrowserLiveServerMessage): void {
   if (socket.readyState !== socket.OPEN) return;
   try { socket.send(JSON.stringify(payload)); } catch { /* closed concurrently */ }
 }
@@ -217,6 +219,7 @@ export class BrowserLiveSessionManager {
     let idleTimer: SandboxTimerHandle | null = null;
     let leaseTimer: SandboxTimerHandle | null = null;
     let fallbackSent = false;
+    const stdoutDecoder = new StringDecoder('utf8');
     let stdoutBuffer = '';
     let currentMode: BrowserLiveMode = payload.mode;
     let inputChain: Promise<void> = Promise.resolve();
@@ -285,34 +288,31 @@ export class BrowserLiveSessionManager {
         closed = true;
         clearTimers();
 
-        const current = activeMap.get(payload.liveSessionId);
-        if (
-          current &&
-          current.generation === generation &&
-          current.socket === socket
-        ) {
-          activeMap.delete(payload.liveSessionId);
-        }
-        if (latestGenMap.get(payload.liveSessionId) === generation) {
-          latestGenMap.delete(payload.liveSessionId);
-        }
-
         closePromise = (async () => {
-          const handle = bridgeHandle;
-          bridgeHandle = null;
-          if (handle) {
-            await handle
-              .sendInput(`${JSON.stringify({ type: 'stop', reason })}\n`)
-              .catch(() => undefined);
-            await handle.closeInput().catch(() => undefined);
-            await handle.kill().catch(() => undefined);
+          try {
+            const handle = bridgeHandle;
+            bridgeHandle = null;
+            if (handle) {
+              await handle
+                .sendInput(`${JSON.stringify({ type: 'stop', reason })}\n`)
+                .catch(() => undefined);
+              await handle.closeInput().catch(() => undefined);
+              await handle.kill().catch(() => undefined);
+            }
+
+            const release = releaseSandbox;
+            releaseSandbox = null;
+            release?.();
+
+            closeSocket(socket, wsCode, reason);
+          } finally {
+            if (activeMap.get(payload.liveSessionId) === session) {
+              activeMap.delete(payload.liveSessionId);
+            }
+            if (latestGenMap.get(payload.liveSessionId) === generation) {
+              latestGenMap.delete(payload.liveSessionId);
+            }
           }
-
-          const release = releaseSandbox;
-          releaseSandbox = null;
-          release?.();
-
-          closeSocket(socket, wsCode, reason);
         })();
         return closePromise;
       },
@@ -351,19 +351,12 @@ export class BrowserLiveSessionManager {
         return;
       }
       if (cmd.type === 'set_mode') {
-        currentMode = cmd.mode;
-        inputChain = inputChain
-          .then(async () => {
-            if (closed || !bridgeHandle) return;
-            await bridgeHandle
-              .sendInput(`${JSON.stringify(cmd)}\n`)
-              .catch(() => undefined);
-          })
-          .then(() => {
-            if (!closed) {
-              sendJson(socket, { type: 'mode', mode: currentMode });
-            }
-          });
+        inputChain = inputChain.then(async () => {
+          if (closed || !bridgeHandle) return;
+          await bridgeHandle
+            .sendInput(`${JSON.stringify(cmd)}\n`)
+            .catch(() => undefined);
+        });
         return;
       }
       if (currentMode !== 'takeover') {
@@ -419,11 +412,11 @@ export class BrowserLiveSessionManager {
         return;
       }
 
-      const handleStdoutChunk = (chunk: string) => {
+      const processStdoutText = (text: string, flush = false) => {
         if (closed) return;
-        stdoutBuffer += chunk;
+        stdoutBuffer += text;
         const lines = stdoutBuffer.split('\n');
-        stdoutBuffer = lines.pop() ?? '';
+        stdoutBuffer = flush ? '' : (lines.pop() ?? '');
         if (Buffer.byteLength(stdoutBuffer, 'utf8') > this.maxLineBytes) {
           stdoutBuffer = '';
           void session.close('Bridge JSONL line exceeded limit', 1009);
@@ -445,14 +438,12 @@ export class BrowserLiveSessionManager {
           if (!parsed.success) continue;
           const ev = parsed.data;
           if (ev.type === 'ready') {
-            sendJson(socket, {
-              type: 'ready',
-              liveSessionId: ev.liveSessionId,
-              tabId: ev.tabId,
-              url: ev.url,
-              title: ev.title,
-              mode: ev.mode,
-            });
+            sendJson(socket, { type: 'ready', liveSessionId: ev.liveSessionId, tabId: ev.tabId, url: ev.url, title: ev.title, mode: ev.mode });
+            continue;
+          }
+          if (ev.type === 'mode') {
+            currentMode = ev.mode;
+            sendJson(socket, { type: 'mode', mode: ev.mode });
             continue;
           }
           if (ev.type === 'frame') {
@@ -488,14 +479,23 @@ export class BrowserLiveSessionManager {
             }
             continue;
           }
-          if (ev.type === 'error' && ev.fatal) {
-            void sendFallback(ev.message);
+          if (ev.type === 'error') {
+            if (ev.fatal) void sendFallback(ev.message);
+            else sendJson(socket, { type: 'input_rejected', code: ev.code, message: ev.message });
             continue;
           }
           if (ev.type === 'stopped') {
             void session.close(ev.reason ?? 'Bridge stopped', 1000);
           }
         }
+      };
+
+      const handleStdoutChunk = (chunk: string | Uint8Array) => {
+        const text =
+          typeof chunk === 'string'
+            ? chunk
+            : stdoutDecoder.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        processStdoutText(text);
       };
 
       const command = `node ${shellQuote(this.bridgeScriptPath)}`;
@@ -514,11 +514,13 @@ export class BrowserLiveSessionManager {
       void bridgeHandle.wait().then(
         () => {
           if (!closed && !fallbackSent) {
+            processStdoutText(stdoutDecoder.end(), true);
             void session.close('Bridge process exited', 1011);
           }
         },
         () => {
           if (!closed && !fallbackSent) {
+            processStdoutText(stdoutDecoder.end(), true);
             void session.close('Bridge process failed', 1011);
           }
         },
@@ -583,8 +585,6 @@ export class BrowserLiveSessionManager {
   async dispose(): Promise<void> {
     const targets = [...this.activeSessions.values()];
     await Promise.all(targets.map((s) => s.close('Server shutting down', 1001)));
-    this.activeSessions.clear();
-    this.latestGenerationBySession.clear();
   }
 
   getActiveSessionCount(): number {

@@ -619,6 +619,7 @@ export function createBrowserDaemonHandler(options) {
             } catch (err) {
               safeEmit({
                 type: 'error',
+                fatal: false,
                 code: err instanceof BrowserDaemonError ? err.code : 'BROWSER_TAKEOVER_ACTIVE',
                 message: err instanceof Error ? err.message : String(err),
               });
@@ -628,6 +629,7 @@ export function createBrowserDaemonHandler(options) {
             releaseTakeoverLock(entry.tabId, liveSessionId);
           }
           currentMode = cmd.mode;
+          safeEmit({ type: 'mode', mode: currentMode });
           return;
         }
         if (

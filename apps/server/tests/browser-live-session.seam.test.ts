@@ -113,7 +113,14 @@ class FakeStreamingSandboxInstance implements SandboxInstance {
               dataBase64: TINY_JPEG.toString('base64'),
             })}\n`,
           );
+          return;
         }
+        try {
+          const parsed = JSON.parse(data) as { type?: string; mode?: string };
+          if (parsed.type === 'set_mode' && (parsed.mode === 'view' || parsed.mode === 'takeover')) {
+            await self.onStdout?.(`${JSON.stringify({ type: 'mode', mode: parsed.mode })}\n`);
+          }
+        } catch { /* ignore non-JSON test input */ }
       },
       async closeInput() {},
       async kill() {

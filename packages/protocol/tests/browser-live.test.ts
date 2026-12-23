@@ -8,6 +8,7 @@ import {
   BrowserLiveClientCommandSchema,
   BrowserLiveOpenParamsSchema,
   BrowserLiveOpenResultSchema,
+  BrowserLiveServerMessageSchema,
   BrowserRequestHandoffInputSchema,
   BrowserRequestHandoffResultSchema,
   ExecutionApprovalCategorySchema,
@@ -173,10 +174,42 @@ describe('browser-live protocol contracts', () => {
 
     expect(
       BrowserLiveBridgeEventSchema.parse({
+        type: 'mode',
+        mode: 'takeover',
+      }).type,
+    ).toBe('mode');
+
+    expect(
+      BrowserLiveBridgeEventSchema.parse({
         type: 'stopped',
         reason: 'idle_timeout',
       }).type,
     ).toBe('stopped');
+
+    expect(
+      BrowserLiveServerMessageSchema.parse({
+        type: 'mode',
+        mode: 'view',
+      }),
+    ).toEqual({ type: 'mode', mode: 'view' });
+
+    expect(
+      BrowserLiveServerMessageSchema.parse({
+        type: 'input_rejected',
+        code: 'BROWSER_TAKEOVER_ACTIVE',
+        message: 'Tab is locked.',
+      }),
+    ).toEqual({
+      type: 'input_rejected',
+      code: 'BROWSER_TAKEOVER_ACTIVE',
+      message: 'Tab is locked.',
+    });
+
+    expect(
+      BrowserLiveServerMessageSchema.safeParse({
+        type: 'unknown_event',
+      }).success,
+    ).toBe(false);
   });
 
   it('round-trips the /ws/browser-live binary envelope', () => {

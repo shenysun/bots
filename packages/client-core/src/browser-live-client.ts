@@ -1,52 +1,26 @@
 import {
+  BrowserLiveServerMessageSchema,
   decodeBrowserLiveFrameEnvelope,
   type BrowserLiveClientCommand,
+  type BrowserLiveFallbackScreenshotMessage,
   type BrowserLiveFrameMeta,
+  type BrowserLiveInputRejectedMessage,
   type BrowserLiveMode,
+  type BrowserLiveModeMessage,
+  type BrowserLiveReadyMessage,
+  type BrowserLiveServerMessage,
+  type BrowserLiveUnavailableMessage,
 } from '@bots/protocol';
 
-export interface BrowserLiveReadyMessage {
-  readonly type: 'ready';
-  readonly liveSessionId: string;
-  readonly tabId: string;
-  readonly url: string;
-  readonly title: string;
-  readonly mode: BrowserLiveMode;
-}
-
-export interface BrowserLiveFallbackScreenshotMessage {
-  readonly type: 'fallback_screenshot';
-  readonly url: string;
-  readonly title: string;
-  readonly mimeType: string;
-  readonly base64: string;
-  readonly width: number;
-  readonly height: number;
-  readonly reason: string;
-}
-
-export interface BrowserLiveUnavailableMessage {
-  readonly type: 'unavailable';
-  readonly reason: string;
-}
-
-export interface BrowserLiveModeMessage {
-  readonly type: 'mode';
-  readonly mode: BrowserLiveMode;
-}
-
-export interface BrowserLiveInputRejectedMessage {
-  readonly type: 'input_rejected';
-  readonly code: string;
-  readonly message: string;
-}
-
-export type BrowserLiveControlMessage =
-  | BrowserLiveReadyMessage
-  | BrowserLiveFallbackScreenshotMessage
-  | BrowserLiveUnavailableMessage
-  | BrowserLiveModeMessage
-  | BrowserLiveInputRejectedMessage;
+export type {
+  BrowserLiveFallbackScreenshotMessage,
+  BrowserLiveInputRejectedMessage,
+  BrowserLiveModeMessage,
+  BrowserLiveReadyMessage,
+  BrowserLiveServerMessage,
+  BrowserLiveUnavailableMessage,
+};
+export type BrowserLiveControlMessage = BrowserLiveServerMessage;
 
 export interface BrowserLiveClientCallbacks {
   onReady?: (msg: BrowserLiveReadyMessage) => void;
@@ -92,28 +66,27 @@ export function createBrowserLiveClient(
     if (typeof event.data !== 'string') {
       return;
     }
-    let parsed: Record<string, unknown>;
+    let raw: unknown;
     try {
-      parsed = JSON.parse(event.data) as Record<string, unknown>;
+      raw = JSON.parse(event.data);
     } catch {
       return;
     }
-    if (parsed.type === 'ready') {
-      callbacks.onReady?.(parsed as unknown as BrowserLiveReadyMessage);
-    } else if (parsed.type === 'fallback_screenshot') {
-      callbacks.onFallback?.(
-        parsed as unknown as BrowserLiveFallbackScreenshotMessage,
-      );
-    } else if (parsed.type === 'unavailable') {
-      callbacks.onUnavailable?.(
-        parsed as unknown as BrowserLiveUnavailableMessage,
-      );
-    } else if (parsed.type === 'mode') {
-      callbacks.onMode?.(parsed as unknown as BrowserLiveModeMessage);
-    } else if (parsed.type === 'input_rejected') {
-      callbacks.onInputRejected?.(
-        parsed as unknown as BrowserLiveInputRejectedMessage,
-      );
+    const parsed = BrowserLiveServerMessageSchema.safeParse(raw);
+    if (!parsed.success) {
+      return;
+    }
+    const msg = parsed.data;
+    if (msg.type === 'ready') {
+      callbacks.onReady?.(msg);
+    } else if (msg.type === 'fallback_screenshot') {
+      callbacks.onFallback?.(msg);
+    } else if (msg.type === 'unavailable') {
+      callbacks.onUnavailable?.(msg);
+    } else if (msg.type === 'mode') {
+      callbacks.onMode?.(msg);
+    } else if (msg.type === 'input_rejected') {
+      callbacks.onInputRejected?.(msg);
     }
   });
 

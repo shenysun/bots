@@ -22,7 +22,7 @@ describe('BrowserLiveViewPanel', () => {
       'Example Login',
     );
     expect(wrapper.find('[data-testid="browser-live-status"]').text()).toContain(
-      '实时画面',
+      '实时画面（接管中）',
     );
 
     await wrapper.find('[data-testid="browser-live-close-btn"]').trigger('click');

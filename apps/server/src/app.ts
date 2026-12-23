@@ -65,7 +65,7 @@ export interface BuildServerOptions {
   storageMode?: HealthStorageMode;
   buildCommit?: string;
   wsTicketStore?: WsTicketStore;
-  onSessionRevoked?: (sessionId: string, reason: string) => void;
+  onSessionRevoked?: (sessionId: string, reason: string) => void | Promise<void>;
   registry?: WsConnectionRegistry;
   machineRegistry?: MachineRegistry;
   machineGatewayConfig?: MachineGatewayConfig;
@@ -200,9 +200,9 @@ async function registerPluginsAndRoutes(
     repository,
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
-    onSessionRevoked: (sessionId, reason) => {
-      void ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
-      options.onSessionRevoked?.(sessionId, reason);
+    onSessionRevoked: async (sessionId, reason) => {
+      await ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
+      await options.onSessionRevoked?.(sessionId, reason);
     },
   });
   registerAttachmentRoutes(app, {

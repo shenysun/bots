@@ -25,7 +25,7 @@ const props = withDefaults(
     reason?: string | null;
   }>(),
   {
-    mode: 'view',
+    mode: 'takeover',
     frameUrl: null,
     frameMeta: null,
     pageUrl: '',

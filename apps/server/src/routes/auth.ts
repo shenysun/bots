@@ -102,7 +102,7 @@ export function registerAuthRoutes(
     repository: BotsRepository;
     wsTicketStore: WsTicketStore;
     registry: WsConnectionRegistry;
-    onSessionRevoked?: (sessionId: string, reason: string) => void;
+    onSessionRevoked?: (sessionId: string, reason: string) => void | Promise<void>;
   },
 ): void {
   const { env, repository, wsTicketStore, registry, onSessionRevoked } = deps;
@@ -270,7 +270,7 @@ export function registerAuthRoutes(
       await repository.revokeSession(resolved.session.id);
       wsTicketStore.revokeBySessionId(resolved.session.id);
       registry.revokeSessionConnections(resolved.session.id, reason);
-      onSessionRevoked?.(resolved.session.id, reason);
+      await onSessionRevoked?.(resolved.session.id, reason);
     }
 
     reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });

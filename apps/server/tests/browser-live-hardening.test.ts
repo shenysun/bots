@@ -439,6 +439,75 @@ describe('BrowserLiveSessionManager hardening (#100)', () => {
     await h.manager.dispose();
   });
 
+  it('keeps currentMode as view and forwards BROWSER_TAKEOVER_ACTIVE when daemon rejects set_mode', async () => {
+    const h = createTestHarness();
+    h.registerHandoff({ approvalId: 'app-lock', liveSessionId: 'live-lock' });
+    const ws = new FakeWebSocket();
+    await h.manager.attachSocket(
+      ws as unknown as WebSocket,
+      makeTicketPayload({ approvalId: 'app-lock', liveSessionId: 'live-lock', mode: 'view' }),
+    );
+    const bridge = h.bridges[0]!;
+
+    ws.emitMessage({ type: 'set_mode', mode: 'takeover' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(bridge.sentInputs.some((s) => s.includes('"type":"set_mode","mode":"takeover"'))).toBe(true);
+    expect(ws.sent.map((s) => JSON.parse(String(s))).filter((m) => m.type === 'mode')).toHaveLength(0);
+
+    await bridge.onStdout?.(
+      `${JSON.stringify({ type: 'error', fatal: false, code: 'BROWSER_TAKEOVER_ACTIVE', message: 'Tab is locked.' })}\n`,
+    );
+    ws.emitMessage({ type: 'input_text', text: 'must-be-blocked' });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const rejected = ws.sent
+      .map((s) => JSON.parse(String(s)) as { type: string; code?: string })
+      .filter((m) => m.type === 'input_rejected');
+    expect(rejected).toEqual([
+      { type: 'input_rejected', code: 'BROWSER_TAKEOVER_ACTIVE', message: 'Tab is locked.' },
+      { type: 'input_rejected', code: 'VIEW_MODE_READ_ONLY', message: 'Input rejected while live view is in view mode.' },
+    ]);
+    expect(bridge.sentInputs.some((s) => s.includes('must-be-blocked'))).toBe(false);
+    await h.manager.dispose();
+  });
+
+  it('keeps session entry registered until async teardown finishes so concurrent closers await it', async () => {
+    const h = createTestHarness();
+    h.registerHandoff({ approvalId: 'app-gate', liveSessionId: 'live-gate' });
+    const ws = new FakeWebSocket();
+    await h.manager.attachSocket(
+      ws as unknown as WebSocket,
+      makeTicketPayload({ approvalId: 'app-gate', liveSessionId: 'live-gate' }),
+    );
+    const bridge = h.bridges[0]!;
+
+    let releaseKill!: () => void;
+    bridge.killGate = new Promise<void>((resolve) => {
+      releaseKill = resolve;
+    });
+
+    let firstDone = false;
+    let secondDone = false;
+    const first = h.manager.closeByLiveSessionId('live-gate', 'first').then(() => {
+      firstDone = true;
+    });
+    const second = h.manager.revokeByAuthSessionId('auth-1', 'second').then(() => {
+      secondDone = true;
+    });
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(h.manager.getActiveSessionCount()).toBe(1);
+    expect(firstDone).toBe(false);
+    expect(secondDone).toBe(false);
+
+    releaseKill();
+    await Promise.all([first, second]);
+    expect(firstDone).toBe(true);
+    expect(secondDone).toBe(true);
+    expect(h.manager.getActiveSessionCount()).toBe(0);
+    expect(bridge.killCount).toBe(1);
+  });
+
   it('tears down cleanly and idempotently on closeByApprovalId, closeByLiveSessionId, and bridge exit', async () => {
     const h = createTestHarness();
     h.registerHandoff({ approvalId: 'app-a', liveSessionId: 'live-a' });

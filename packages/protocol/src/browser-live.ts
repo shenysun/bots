@@ -281,15 +281,69 @@ export const BrowserLiveBridgeStoppedSchema = z.object({
   reason: z.string().max(200).optional(),
 });
 
+export const BrowserLiveBridgeModeSchema = z.object({
+  type: z.literal('mode'),
+  mode: BrowserLiveModeSchema,
+});
+
 export const BrowserLiveBridgeEventSchema = z.discriminatedUnion('type', [
   BrowserLiveBridgeReadySchema,
   BrowserLiveBridgeFrameSchema,
   BrowserLiveBridgeAckEventSchema,
+  BrowserLiveBridgeModeSchema,
   BrowserLiveBridgeErrorSchema,
   BrowserLiveBridgeStoppedSchema,
 ]);
 export type BrowserLiveBridgeEvent = z.infer<
   typeof BrowserLiveBridgeEventSchema
+>;
+
+/** Server-to-client JSON control messages sent over `/ws/browser-live`. */
+export const BrowserLiveServerReadyMessageSchema = BrowserLiveBridgeReadySchema;
+export const BrowserLiveServerFallbackScreenshotMessageSchema = z.object({
+  type: z.literal('fallback_screenshot'),
+  url: z.string(),
+  title: z.string(),
+  mimeType: z.string(),
+  base64: z.string(),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative(),
+  reason: z.string(),
+});
+export const BrowserLiveServerUnavailableMessageSchema = z.object({
+  type: z.literal('unavailable'),
+  reason: z.string(),
+});
+export const BrowserLiveServerModeMessageSchema = BrowserLiveBridgeModeSchema;
+export const BrowserLiveServerInputRejectedMessageSchema = z.object({
+  type: z.literal('input_rejected'),
+  code: z.string(),
+  message: z.string(),
+});
+export const BrowserLiveServerMessageSchema = z.discriminatedUnion('type', [
+  BrowserLiveServerReadyMessageSchema,
+  BrowserLiveServerFallbackScreenshotMessageSchema,
+  BrowserLiveServerUnavailableMessageSchema,
+  BrowserLiveServerModeMessageSchema,
+  BrowserLiveServerInputRejectedMessageSchema,
+]);
+export type BrowserLiveReadyMessage = z.infer<
+  typeof BrowserLiveServerReadyMessageSchema
+>;
+export type BrowserLiveFallbackScreenshotMessage = z.infer<
+  typeof BrowserLiveServerFallbackScreenshotMessageSchema
+>;
+export type BrowserLiveUnavailableMessage = z.infer<
+  typeof BrowserLiveServerUnavailableMessageSchema
+>;
+export type BrowserLiveModeMessage = z.infer<
+  typeof BrowserLiveServerModeMessageSchema
+>;
+export type BrowserLiveInputRejectedMessage = z.infer<
+  typeof BrowserLiveServerInputRejectedMessageSchema
+>;
+export type BrowserLiveServerMessage = z.infer<
+  typeof BrowserLiveServerMessageSchema
 >;
 
 export type BrowserLiveEnvelopeErrorCode =
