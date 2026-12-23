@@ -48,6 +48,10 @@ const emit = defineEmits<{
   clearGroupError: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
+  toggleChannel: [channelId: string, enabled: boolean];
+  deleteChannel: [channelId: string];
+  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  unbindChannel: [bindingId: string];
   createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
   updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
   deleteConnector: [connectorId: string];
@@ -443,6 +447,10 @@ function handleGroupDelete(groupId: string): void {
       :is-group-modal-open="isGroupModalOpen"
       :editing-group="editingGroup"
       :machine-error="props.machineError"
+      :channel-error="props.channelError"
+      :test-channel="props.testChannel"
+      :create-channel="props.createChannel"
+      :create-pairing-code="props.createPairingCode"
       :connector-error="props.connectorError"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
@@ -461,6 +469,10 @@ function handleGroupDelete(groupId: string): void {
       @close-group="closeGroupModal"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
       @remove-machine="(id) => emit('removeMachine', id)"
+      @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
+      @delete-channel="(id) => emit('deleteChannel', id)"
+      @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+      @unbind-channel="(id) => emit('unbindChannel', id)"
       @create-connector="(p) => emit('createConnector', p)"
       @update-connector="(p) => emit('updateConnector', p)"
       @delete-connector="(id) => emit('deleteConnector', id)"
