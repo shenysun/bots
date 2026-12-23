@@ -16,6 +16,10 @@ import type { ServerEnv } from './config/env.js';
 import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
 import { ConnectorOAuthService } from './connectors/oauth-service.js';
 import { ApprovalCoordinator } from './execution/approval-coordinator.js';
+import {
+  BrowserLiveSessionManager,
+  type HandoffLookup,
+} from './execution/browser-live-session-manager.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
 import { ExecutionTargetRouter } from './execution/execution-target-router.js';
@@ -70,6 +74,8 @@ export interface BuildServerOptions {
   sandboxClock?: SandboxClock;
   sandboxIdleTimeoutMs?: number;
   approvalCoordinator?: ApprovalCoordinator;
+  handoffLookup?: HandoffLookup;
+  browserLiveSessionManager?: BrowserLiveSessionManager;
   groupResponderRouter?: GroupResponderRouter;
   groupRouterFetchFn?: typeof globalThis.fetch;
   connectorOAuthFetchFn?: FetchLike;
@@ -90,6 +96,7 @@ export interface BotsServerContext {
   machineRegistry: MachineRegistry;
   machineCallCoordinator: MachineCallCoordinator;
   approvalCoordinator: ApprovalCoordinator;
+  browserLiveSessionManager: BrowserLiveSessionManager;
   wsTicketStore: WsTicketStore;
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
@@ -190,7 +197,10 @@ async function registerPluginsAndRoutes(
     repository,
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
-    onSessionRevoked: options.onSessionRevoked,
+    onSessionRevoked: (sessionId, reason) => {
+      void ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
+      options.onSessionRevoked?.(sessionId, reason);
+    },
   });
   registerAttachmentRoutes(app, {
     env,
@@ -217,6 +227,7 @@ async function registerPluginsAndRoutes(
     machineRegistry: ctx.machineRegistry,
     machineCallCoordinator: ctx.machineCallCoordinator,
     approvalCoordinator: ctx.approvalCoordinator,
+    browserLiveSessionManager: ctx.browserLiveSessionManager,
     machineGatewayConfig: options.machineGatewayConfig,
     orchestrator: ctx.orchestrator,
     cloudSandboxManager: ctx.cloudSandboxManager,
@@ -339,6 +350,14 @@ export async function buildServer(
     core.machineRegistry,
     core.machineCallCoordinator,
   );
+  const browserLiveSessionManager =
+    options.browserLiveSessionManager ??
+    new BrowserLiveSessionManager({
+      wsTicketStore: core.wsTicketStore,
+      cloudSandboxManager,
+      handoffLookup: options.handoffLookup,
+      clock: options.sandboxClock,
+    });
   const memoryProvider =
     options.memoryProvider ?? createMemoryProviderFromEnv(options.env);
   const attachmentStorage =
@@ -406,6 +425,7 @@ export async function buildServer(
     orchestrator,
     cloudSandboxManager,
     executionTargetRouter,
+    browserLiveSessionManager,
     connectorEncryptionKey,
     connectorOAuthService,
     memoryProvider,
@@ -422,6 +442,7 @@ export async function buildServer(
     // aborting active turns so routineScheduler.stop() never stalls.
     routineScheduler.beginStop();
     core.approvalCoordinator.dispose();
+    await browserLiveSessionManager.dispose();
     core.machineCallCoordinator.dispose();
     await orchestrator.dispose();
     await routineScheduler.stop();

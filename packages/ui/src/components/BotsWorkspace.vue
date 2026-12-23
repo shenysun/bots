@@ -518,6 +518,8 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :publish-listing="(botId) => props.client.publishListing(botId)"
     :unpublish-listing="(id) => props.client.unpublishListing(id)"
     :install-listing="(id) => props.client.installListing(id)"
+    :open-browser-live="(params) => props.client.openBrowserLive(params)"
+    :resolve-browser-live-ws-url="(wsPath, ticket) => props.client.resolveBrowserLiveWsUrl(wsPath, ticket)"
     @select-session="(id) => void props.client.selectSession(id)"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"

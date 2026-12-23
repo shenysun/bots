@@ -37,6 +37,12 @@ interface EnsureSandboxResult {
   recreated: boolean;
 }
 
+export interface AcquiredStreamingSandbox {
+  readonly instance: SandboxInstance;
+  readonly recreated: boolean;
+  readonly release: () => void;
+}
+
 const SANDBOX_LABEL = 'Personal Cloud Sandbox';
 
 function mapStatusToDto(
@@ -90,6 +96,29 @@ export class CloudSandboxManager {
     await this.idleScheduler.dispose();
     this.activeInstances.clear();
     this.initializedDirs.clear();
+  }
+
+  async acquireStreamingInstance(
+    userId: string,
+  ): Promise<AcquiredStreamingSandbox> {
+    this.idleScheduler.beginOperation(userId);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.idleScheduler.endOperation(userId);
+    };
+    try {
+      const ensured = await this.ensureSandboxReady(userId);
+      return {
+        instance: ensured.instance,
+        recreated: ensured.recreated,
+        release,
+      };
+    } catch (err) {
+      release();
+      throw err;
+    }
   }
 
   getTargetForBot(userId: string, botId: string): ExecutionTarget {

@@ -97,6 +97,7 @@ const emit = defineEmits<{
       decision: ExecutionApprovalDecision;
     },
   ];
+  openLiveView: [payload: { approvalId: string }];
   retryActionError: [];
   dismissActionError: [];
   openArtifact: [
@@ -503,6 +504,7 @@ watch(
                     ...payload,
                   })
               "
+              @open-live-view="(payload) => emit('openLiveView', payload)"
             />
 
             <MarkdownContent

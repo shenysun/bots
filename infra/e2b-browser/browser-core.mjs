@@ -52,6 +52,7 @@ export function createBrowserDaemonHandler(options) {
   let closeGeneration = 0;
   let idleTimer = null;
   let inFlight = 0;
+  let liveViewActive = 0;
   let tabSeq = 0;
   let queue = Promise.resolve();
 
@@ -59,6 +60,8 @@ export function createBrowserDaemonHandler(options) {
   const tabs = new Map();
   /** @type {Map<string, string>} */
   const threadActiveTab = new Map();
+  /** @type {Set<{ stop: (reason?: string) => Promise<void> }>} */
+  const activeLiveSessions = new Set();
 
   function clearIdleTimer() {
     if (idleTimer !== null) {
@@ -69,10 +72,12 @@ export function createBrowserDaemonHandler(options) {
 
   function scheduleIdleClose() {
     clearIdleTimer();
-    if (!context || idleTimeoutMs <= 0 || inFlight > 0) return;
+    if (!context || idleTimeoutMs <= 0 || inFlight > 0 || liveViewActive > 0) {
+      return;
+    }
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (inFlight === 0 && context && !releasing) {
+      if (inFlight === 0 && liveViewActive === 0 && context && !releasing) {
         void closeBrowserContext();
       }
     }, idleTimeoutMs);
@@ -105,13 +110,17 @@ export function createBrowserDaemonHandler(options) {
     closeGeneration += 1;
     const target = context;
     const inFlightLaunch = launching;
-    if (!target && !inFlightLaunch) {
+    const sessionsToStop = [...activeLiveSessions];
+    if (!target && !inFlightLaunch && sessionsToStop.length === 0) {
       resetContextState();
       return;
     }
     resetContextState();
     const releasePromise = (async () => {
       try {
+        for (const session of sessionsToStop) {
+          await session.stop('browser_closed').catch(() => undefined);
+        }
         if (target) {
           await target.close();
         }
@@ -496,8 +505,207 @@ export function createBrowserDaemonHandler(options) {
     });
   }
 
+  async function startLiveSession(startCmd, onEvent) {
+    const liveSessionId = String(startCmd?.liveSessionId ?? '').trim();
+    if (!liveSessionId) {
+      throw new BrowserDaemonError(
+        'VALIDATION_ERROR',
+        'start command requires liveSessionId.',
+      );
+    }
+    const mode = startCmd?.mode === 'takeover' ? 'takeover' : 'view';
+    const quality =
+      typeof startCmd?.quality === 'number' &&
+      startCmd.quality >= 1 &&
+      startCmd.quality <= 100
+        ? Math.round(startCmd.quality)
+        : 60;
+    const maxWidth =
+      typeof startCmd?.maxWidth === 'number' && startCmd.maxWidth > 0
+        ? Math.round(startCmd.maxWidth)
+        : SCREENSHOT_MAX_DIMENSION;
+    const maxHeight =
+      typeof startCmd?.maxHeight === 'number' && startCmd.maxHeight > 0
+        ? Math.round(startCmd.maxHeight)
+        : SCREENSHOT_MAX_DIMENSION;
+
+    liveViewActive += 1;
+    clearIdleTimer();
+
+    let cdp = null;
+    let seq = 0;
+    let currentMode = mode;
+    let stopPromise = null;
+    let stopped = false;
+    /** @type {Map<number, number>} */
+    const pendingAckSessionIds = new Map();
+
+    const safeEmit = (event) => {
+      try {
+        onEvent(event);
+      } catch {
+        // Ignore downstream emit errors; socket close triggers stop().
+      }
+    };
+
+    const onPageClose = () => {
+      void sessionHandle.stop('tab_closed');
+    };
+
+    let entry;
+    let onScreencastFrame;
+
+    const sessionHandle = {
+      async sendCommand(cmd) {
+        if (stopped || !cmd || typeof cmd !== 'object') return;
+        if (cmd.type === 'ack' && typeof cmd.seq === 'number') {
+          const cdpSessionId = pendingAckSessionIds.get(cmd.seq);
+          if (cdpSessionId !== undefined && cdp) {
+            pendingAckSessionIds.delete(cmd.seq);
+            await cdp
+              .send('Page.screencastFrameAck', { sessionId: cdpSessionId })
+              .catch(() => undefined);
+            safeEmit({ type: 'ack', seq: cmd.seq });
+          }
+          return;
+        }
+        if (cmd.type === 'set_mode' && (cmd.mode === 'view' || cmd.mode === 'takeover')) {
+          currentMode = cmd.mode;
+          return;
+        }
+        if (cmd.type === 'stop') {
+          await sessionHandle.stop(
+            typeof cmd.reason === 'string' ? cmd.reason : 'requested',
+          );
+        }
+      },
+      async stop(reason = 'stopped') {
+        if (stopPromise) {
+          await stopPromise;
+          return;
+        }
+        stopped = true;
+        stopPromise = (async () => {
+          // Phase 1: detach CDP screencast and listeners before decrementing liveViewActive.
+          pendingAckSessionIds.clear();
+          if (entry?.page && typeof entry.page.off === 'function') {
+            entry.page.off('close', onPageClose);
+          }
+          if (cdp) {
+            if (onScreencastFrame && typeof cdp.off === 'function') {
+              cdp.off('Page.screencastFrame', onScreencastFrame);
+            }
+            await cdp.send('Page.stopScreencast').catch(() => undefined);
+            await cdp.detach?.().catch(() => undefined);
+            cdp = null;
+          }
+          // Phase 2: release live-view hold and allow idle close if nothing else is active.
+          activeLiveSessions.delete(sessionHandle);
+          liveViewActive = Math.max(0, liveViewActive - 1);
+          safeEmit({ type: 'stopped', reason });
+          scheduleIdleClose();
+        })();
+        await stopPromise;
+      },
+    };
+
+    try {
+      const resolved = await resolveTab({
+        threadId: startCmd.threadId,
+        tabId: startCmd.tabId,
+      });
+      entry = resolved.entry;
+      const ctx = context;
+      if (!ctx || typeof ctx.newCDPSession !== 'function') {
+        throw new BrowserDaemonError(
+          'BROWSER_UNAVAILABLE',
+          'Browser context does not support CDP sessions.',
+        );
+      }
+      cdp = await ctx.newCDPSession(entry.page);
+
+      onScreencastFrame = (params) => {
+        if (stopped || !params || typeof params.data !== 'string') return;
+        const frameSeq = seq++;
+        const rawBuf = Buffer.from(params.data, 'base64');
+        const dims = readJpegDimensions(rawBuf);
+        const meta = params.metadata ?? {};
+        if (typeof params.sessionId === 'number') {
+          pendingAckSessionIds.set(frameSeq, params.sessionId);
+        }
+        void entry.page
+          .title()
+          .catch(() => '')
+          .then((title) => {
+            if (stopped) return;
+            safeEmit({
+              type: 'frame',
+              meta: {
+                seq: frameSeq,
+                timestampMs:
+                  typeof meta.timestamp === 'number'
+                    ? meta.timestamp * 1000
+                    : Date.now(),
+                width: Math.max(1, dims.width || Math.round(meta.deviceWidth || 1)),
+                height: Math.max(1, dims.height || Math.round(meta.deviceHeight || 1)),
+                offsetTop: typeof meta.offsetTop === 'number' ? meta.offsetTop : 0,
+                pageScaleFactor:
+                  typeof meta.pageScaleFactor === 'number' && meta.pageScaleFactor > 0
+                    ? meta.pageScaleFactor
+                    : 1,
+                deviceWidth:
+                  typeof meta.deviceWidth === 'number' && meta.deviceWidth > 0
+                    ? meta.deviceWidth
+                    : DEFAULT_VIEWPORT.width,
+                deviceHeight:
+                  typeof meta.deviceHeight === 'number' && meta.deviceHeight > 0
+                    ? meta.deviceHeight
+                    : DEFAULT_VIEWPORT.height,
+                url: entry.page.url() || 'about:blank',
+                title: title || '',
+                tabId: entry.tabId,
+                mode: currentMode,
+                jpegByteLength: rawBuf.byteLength,
+              },
+              dataBase64: params.data,
+            });
+          });
+      };
+
+      cdp.on('Page.screencastFrame', onScreencastFrame);
+      if (typeof entry.page.on === 'function') {
+        entry.page.on('close', onPageClose);
+      }
+
+      await cdp.send('Page.startScreencast', {
+        format: 'jpeg',
+        quality,
+        maxWidth,
+        maxHeight,
+        everyNthFrame: 1,
+      });
+
+      activeLiveSessions.add(sessionHandle);
+      const title = (await entry.page.title().catch(() => '')) || '';
+      safeEmit({
+        type: 'ready',
+        liveSessionId,
+        tabId: entry.tabId,
+        url: entry.page.url() || 'about:blank',
+        title,
+        mode: currentMode,
+      });
+
+      return sessionHandle;
+    } catch (err) {
+      await sessionHandle.stop('start_failed');
+      throw err;
+    }
+  }
+
   return {
     handleRpc,
+    startLiveSession,
     getHealth() {
       pruneClosedTabs();
       return {
@@ -505,6 +713,7 @@ export function createBrowserDaemonHandler(options) {
         profileDir,
         openTabs: tabs.size,
         running: context !== null && releasing === null,
+        liveViewActive,
       };
     },
     async dispose() {
@@ -526,6 +735,101 @@ export function createBrowserDaemonServer(handler) {
   return http.createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/health') {
       sendJson(res, 200, handler.getHealth());
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/live') {
+      let headersSent = false;
+      let session = null;
+      let closed = false;
+      let buffer = '';
+      let chain = Promise.resolve();
+
+      const writeEvent = (event) => {
+        if (closed || res.writableEnded) return;
+        if (!headersSent) {
+          headersSent = true;
+          res.writeHead(200, {
+            'content-type': 'application/x-ndjson; charset=utf-8',
+            'cache-control': 'no-cache',
+          });
+        }
+        res.write(`${JSON.stringify(event)}\n`);
+      };
+
+      const cleanup = (reason) => {
+        if (closed) return;
+        closed = true;
+        if (session) {
+          void session.stop(reason).finally(() => {
+            if (!res.writableEnded) res.end();
+          });
+          return;
+        }
+        if (!res.writableEnded) res.end();
+      };
+
+      req.on('data', (chunk) => {
+        buffer += chunk.toString('utf8');
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          chain = chain.then(async () => {
+            if (closed) return;
+            let parsed;
+            try {
+              parsed = JSON.parse(line);
+            } catch {
+              writeEvent({
+                type: 'error',
+                code: 'VALIDATION_ERROR',
+                message: 'Invalid JSONL command.',
+              });
+              return;
+            }
+            if (!session) {
+              if (parsed?.type !== 'start') {
+                writeEvent({
+                  type: 'error',
+                  code: 'VALIDATION_ERROR',
+                  message: 'First live command must be type "start".',
+                  fatal: true,
+                });
+                cleanup('invalid_start');
+                return;
+              }
+              try {
+                session = await handler.startLiveSession(parsed, writeEvent);
+              } catch (err) {
+                const code =
+                  err instanceof BrowserDaemonError ? err.code : 'EXECUTION_ERROR';
+                const message = err instanceof Error ? err.message : String(err);
+                writeEvent({ type: 'error', code, message, fatal: true });
+                cleanup('start_failed');
+              }
+              return;
+            }
+            await session.sendCommand(parsed);
+            if (parsed?.type === 'stop') {
+              cleanup(
+                typeof parsed.reason === 'string' ? parsed.reason : 'requested',
+              );
+            }
+          });
+        }
+      });
+
+      req.on('end', () => {
+        void chain.then(() => cleanup('stdin_closed'));
+      });
+      req.on('close', () => {
+        if (!req.complete) {
+          cleanup('client_disconnected');
+        }
+      });
+      res.on('close', () => {
+        cleanup('response_closed');
+      });
       return;
     }
     if (req.method !== 'POST' || req.url !== '/rpc') {

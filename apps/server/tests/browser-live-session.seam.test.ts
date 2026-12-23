@@ -1,0 +1,415 @@
+import {
+  BROWSER_LIVE_WS_PATH,
+  decodeBrowserLiveFrameEnvelope,
+  type BrowserLiveFrameMeta,
+  type HandoffRegistryEntry,
+} from '@bots/protocol';
+import { describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { buildServer } from '../src/app.js';
+import { parseServerEnv } from '../src/config/env.js';
+import type { HandoffLookup } from '../src/execution/browser-live-session-manager.js';
+import { FakeSandboxClock } from '../src/execution/sandbox-idle-scheduler.js';
+import type {
+  SandboxCommandOptions,
+  SandboxCommandResult,
+  SandboxDriver,
+  SandboxFileEntry,
+  SandboxInstance,
+  SandboxStreamingCommandHandle,
+  SandboxStreamingCommandOptions,
+} from '../src/execution/types.js';
+import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
+
+const TINY_JPEG = Buffer.from([
+  0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01,
+  0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
+]);
+
+function makeTestEnv() {
+  return parseServerEnv({
+    NODE_ENV: 'test',
+    PORT: '0',
+    SESSION_SECRET: 'test-session-secret-that-is-long-enough-1234',
+    ENABLE_DEV_LOGIN: 'true',
+    BOTS_SANDBOX_IDLE_TIMEOUT_MS: '1000',
+  });
+}
+
+class FakeStreamingSandboxInstance implements SandboxInstance {
+  readonly sandboxId = 'sbx-live-test';
+  readonly sentInputs: string[] = [];
+  killed = false;
+  paused = false;
+  failStreaming = false;
+  screenshotPayload: Record<string, unknown> = {
+    url: 'https://example.com/fallback',
+    title: 'Fallback Page',
+    mimeType: 'image/jpeg',
+    base64: TINY_JPEG.toString('base64'),
+    width: 1,
+    height: 1,
+  };
+  private onStdout?: (chunk: string) => void | Promise<void>;
+
+  async runCommand(
+    _command: string,
+    _options: SandboxCommandOptions,
+  ): Promise<SandboxCommandResult> {
+    return {
+      exitCode: 0,
+      stdout: JSON.stringify({ ok: true, result: this.screenshotPayload }),
+      stderr: '',
+    };
+  }
+
+  async startStreamingCommand(
+    _command: string,
+    options: SandboxStreamingCommandOptions,
+  ): Promise<SandboxStreamingCommandHandle> {
+    if (this.failStreaming) {
+      throw new Error('Bridge spawn failed');
+    }
+    this.onStdout = options.onStdout;
+    const self = this;
+    return {
+      pid: 99,
+      async sendInput(data: string) {
+        self.sentInputs.push(data);
+        if (data.includes('"type":"start"')) {
+          await self.onStdout?.(
+            `${JSON.stringify({
+              type: 'ready',
+              liveSessionId: 'live-1',
+              tabId: 'tab-1',
+              url: 'https://example.com/login',
+              title: 'Login',
+              mode: 'view',
+            })}\n`,
+          );
+          const meta: BrowserLiveFrameMeta = {
+            seq: 0,
+            timestampMs: 1700000000000,
+            width: 1,
+            height: 1,
+            offsetTop: 0,
+            pageScaleFactor: 1,
+            deviceWidth: 1280,
+            deviceHeight: 720,
+            url: 'https://example.com/login',
+            title: 'Login',
+            tabId: 'tab-1',
+            mode: 'view',
+            jpegByteLength: TINY_JPEG.byteLength,
+          };
+          await self.onStdout?.(
+            `${JSON.stringify({
+              type: 'frame',
+              meta,
+              dataBase64: TINY_JPEG.toString('base64'),
+            })}\n`,
+          );
+        }
+      },
+      async closeInput() {},
+      async kill() {
+        self.killed = true;
+      },
+      async wait() {
+        return { exitCode: 0 };
+      },
+    };
+  }
+
+  async readFileText(): Promise<string> {
+    return '';
+  }
+  async writeFileText(): Promise<void> {}
+  async makeDir(): Promise<void> {}
+  async listEntries(): Promise<SandboxFileEntry[]> {
+    return [];
+  }
+  async exists(targetPath: string): Promise<boolean> {
+    return targetPath.includes('browser-client.mjs');
+  }
+  async pause(): Promise<void> {
+    this.paused = true;
+  }
+  async kill(): Promise<void> {
+    this.killed = true;
+  }
+}
+
+function createFakeDriver(instance: FakeStreamingSandboxInstance): SandboxDriver {
+  return {
+    async createSandbox() {
+      return instance;
+    },
+    async connectSandbox() {
+      return instance;
+    },
+  };
+}
+
+async function openClientWs(
+  baseUrl: string,
+  ticket: string,
+): Promise<WebSocket> {
+  const wsUrl = `${baseUrl.replace(/^http/, 'ws')}/ws?ticket=${encodeURIComponent(ticket)}`;
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    ws.once('open', () => resolve(ws));
+    ws.once('error', reject);
+  });
+}
+
+function sendRpc(
+  ws: WebSocket,
+  id: string,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<{ ok: boolean; data?: Record<string, unknown>; error?: { code: string; message: string } }> {
+  return new Promise((resolve, reject) => {
+    const onMessage = (raw: WebSocket.RawData) => {
+      const msg = JSON.parse(raw.toString('utf8')) as Record<string, unknown>;
+      if (msg.type === 'res' && msg.id === id) {
+        ws.off('message', onMessage);
+        resolve(msg as never);
+      }
+    };
+    ws.on('message', onMessage);
+    ws.once('error', reject);
+    ws.send(JSON.stringify({ type: 'req', id, method, params }));
+  });
+}
+
+describe('browser-live session seam', () => {
+  it('enforces ownership, burns tickets single-use, streams binary JPEG frames, blocks sandbox idle pause, and revokes on logout', async () => {
+    const repository = new InMemoryBotsRepository();
+    const clock = new FakeSandboxClock();
+    const instance = new FakeStreamingSandboxInstance();
+    const handoffs = new Map<string, HandoffRegistryEntry>();
+    const handoffLookup: HandoffLookup = {
+      getByApprovalId: (id) => handoffs.get(id),
+    };
+
+    const server = await buildServer({
+      env: makeTestEnv(),
+      repository,
+      sandboxDriver: createFakeDriver(instance),
+      sandboxClock: clock,
+      handoffLookup,
+    });
+    const baseUrl = await server.app.listen({ host: '127.0.0.1', port: 0 });
+
+    try {
+      const loginRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/dev-login',
+      });
+      const { user, sessionToken } = loginRes.json() as {
+        user: { id: string };
+        sessionToken: string;
+      };
+      const bots = await repository.listBotsByUserId(user.id);
+      const botId = bots[0]!.id;
+
+      handoffs.set('approval-1', {
+        userId: user.id,
+        threadId: botId,
+        runId: 'run-1',
+        botId,
+        approvalId: 'approval-1',
+        liveSessionId: 'live-1',
+        tabId: 'tab-1',
+        expiresAt: new Date(clock.now() + 10 * 60 * 1000).toISOString(),
+      });
+
+      const wsTicketRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/ws-ticket',
+        headers: { authorization: `Bearer ${sessionToken}` },
+        payload: { purpose: 'client' },
+      });
+      const { ticket: clientTicket } = wsTicketRes.json() as { ticket: string };
+      const clientWs = await openClientWs(baseUrl, clientTicket);
+
+      // Missing approval -> NOT_FOUND
+      const missingRes = await sendRpc(clientWs, 'r1', 'browserLive.open', {
+        threadId: botId,
+        approvalId: 'unknown',
+        mode: 'view',
+      });
+      expect(missingRes.ok).toBe(false);
+      expect(missingRes.error?.code).toBe('NOT_FOUND');
+
+      // Wrong thread -> FORBIDDEN
+      const forbiddenRes = await sendRpc(clientWs, 'r2', 'browserLive.open', {
+        threadId: 'other-thread',
+        approvalId: 'approval-1',
+        mode: 'view',
+      });
+      expect(forbiddenRes.ok).toBe(false);
+      expect(forbiddenRes.error?.code).toBe('FORBIDDEN');
+
+      // Valid open -> mints browser_live ticket
+      const openRes = await sendRpc(clientWs, 'r3', 'browserLive.open', {
+        threadId: botId,
+        approvalId: 'approval-1',
+        mode: 'view',
+      });
+      expect(openRes.ok).toBe(true);
+      const liveTicket = openRes.data!.ticket as string;
+      expect(openRes.data!.wsPath).toBe(BROWSER_LIVE_WS_PATH);
+
+      // Connect to /ws/browser-live and receive ready + binary frame
+      const liveUrl = `${baseUrl.replace(/^http/, 'ws')}${BROWSER_LIVE_WS_PATH}?ticket=${encodeURIComponent(liveTicket)}`;
+      const liveWs = new WebSocket(liveUrl);
+
+      const receivedJson: Array<Record<string, unknown>> = [];
+      const receivedFrames: Uint8Array[] = [];
+      await new Promise<void>((resolve, reject) => {
+        liveWs.on('message', (data, isBinary) => {
+          if (isBinary) {
+            receivedFrames.push(new Uint8Array(data as Buffer));
+            resolve();
+            return;
+          }
+          receivedJson.push(JSON.parse(data.toString('utf8')));
+        });
+        liveWs.once('error', reject);
+      });
+
+      expect(receivedJson[0]).toMatchObject({
+        type: 'ready',
+        liveSessionId: 'live-1',
+        tabId: 'tab-1',
+      });
+      expect(receivedFrames).toHaveLength(1);
+      const decoded = decodeBrowserLiveFrameEnvelope(receivedFrames[0]!);
+      expect(decoded.ok).toBe(true);
+      if (decoded.ok) {
+        expect(decoded.meta.seq).toBe(0);
+        expect(Buffer.from(decoded.jpeg).equals(TINY_JPEG)).toBe(true);
+      }
+
+      // Bridge received start + ack commands
+      expect(instance.sentInputs.some((s) => s.includes('"type":"start"'))).toBe(true);
+      expect(instance.sentInputs.some((s) => s.includes('"type":"ack","seq":0'))).toBe(true);
+
+      // Reusing same ticket fails with 4001
+      const reuseCloseCode = await new Promise<number>((resolve) => {
+        const ws2 = new WebSocket(liveUrl);
+        ws2.once('close', (code) => resolve(code));
+      });
+      expect(reuseCloseCode).toBe(4001);
+
+      // Sandbox MUST NOT pause for idle while live view is active
+      await clock.advanceBy(5000);
+      expect(instance.paused).toBe(false);
+
+      // Logout revokes live socket and kills bridge
+      const closedPromise = new Promise<number>((resolve) => {
+        liveWs.once('close', (code) => resolve(code));
+      });
+      await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/logout',
+        headers: { authorization: `Bearer ${sessionToken}` },
+      });
+      const logoutCloseCode = await closedPromise;
+      expect(logoutCloseCode).toBe(4001);
+      expect(instance.killed).toBe(true);
+
+      clientWs.close();
+    } finally {
+      await server.app.close();
+    }
+  });
+
+  it('delivers on-demand browser_screenshot fallback JPEG when streaming fails', async () => {
+    const repository = new InMemoryBotsRepository();
+    const clock = new FakeSandboxClock();
+    const instance = new FakeStreamingSandboxInstance();
+    instance.failStreaming = true;
+    const handoffs = new Map<string, HandoffRegistryEntry>();
+    const handoffLookup: HandoffLookup = {
+      getByApprovalId: (id) => handoffs.get(id),
+    };
+
+    const server = await buildServer({
+      env: makeTestEnv(),
+      repository,
+      sandboxDriver: createFakeDriver(instance),
+      sandboxClock: clock,
+      handoffLookup,
+    });
+    const baseUrl = await server.app.listen({ host: '127.0.0.1', port: 0 });
+
+    try {
+      const loginRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/dev-login',
+      });
+      const { user, sessionToken } = loginRes.json() as {
+        user: { id: string };
+        sessionToken: string;
+      };
+      const bots = await repository.listBotsByUserId(user.id);
+      const botId = bots[0]!.id;
+
+      handoffs.set('approval-fb', {
+        userId: user.id,
+        threadId: botId,
+        runId: 'run-fb',
+        botId,
+        approvalId: 'approval-fb',
+        liveSessionId: 'live-fb',
+        tabId: 'tab-1',
+        expiresAt: new Date(clock.now() + 10 * 60 * 1000).toISOString(),
+      });
+
+      const wsTicketRes = await server.app.inject({
+        method: 'POST',
+        url: '/api/auth/ws-ticket',
+        headers: { authorization: `Bearer ${sessionToken}` },
+        payload: { purpose: 'client' },
+      });
+      const clientWs = await openClientWs(
+        baseUrl,
+        (wsTicketRes.json() as { ticket: string }).ticket,
+      );
+
+      const openRes = await sendRpc(clientWs, 'fb1', 'browserLive.open', {
+        threadId: botId,
+        approvalId: 'approval-fb',
+        mode: 'view',
+      });
+      const liveTicket = openRes.data!.ticket as string;
+      const liveUrl = `${baseUrl.replace(/^http/, 'ws')}${BROWSER_LIVE_WS_PATH}?ticket=${encodeURIComponent(liveTicket)}`;
+      const liveWs = new WebSocket(liveUrl);
+
+      const fallbackMsg = await new Promise<Record<string, unknown>>((resolve, reject) => {
+        liveWs.once('message', (data) =>
+          resolve(JSON.parse(data.toString('utf8'))),
+        );
+        liveWs.once('close', (code, reason) =>
+          reject(new Error(`WS closed before fallback: ${code} ${reason.toString()}`)),
+        );
+        liveWs.once('error', reject);
+      });
+
+      expect(fallbackMsg).toMatchObject({
+        type: 'fallback_screenshot',
+        url: 'https://example.com/fallback',
+        mimeType: 'image/jpeg',
+        base64: TINY_JPEG.toString('base64'),
+      });
+
+      liveWs.close();
+      clientWs.close();
+    } finally {
+      await server.app.close();
+    }
+  });
+});

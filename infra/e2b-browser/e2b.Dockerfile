@@ -29,13 +29,15 @@ COPY infra/e2b-browser/browser-helpers.mjs /opt/bots-browser/browser-helpers.mjs
 COPY infra/e2b-browser/browser-core.mjs /opt/bots-browser/browser-core.mjs
 COPY infra/e2b-browser/browser-daemon.mjs /opt/bots-browser/browser-daemon.mjs
 COPY infra/e2b-browser/browser-client.mjs /opt/bots-browser/browser-client.mjs
+COPY infra/e2b-browser/browser-live-bridge.mjs /opt/bots-browser/browser-live-bridge.mjs
 
-RUN chmod +x /opt/bots-browser/browser-daemon.mjs /opt/bots-browser/browser-client.mjs \
+RUN chmod +x /opt/bots-browser/browser-daemon.mjs /opt/bots-browser/browser-client.mjs /opt/bots-browser/browser-live-bridge.mjs \
   && mkdir -p /home/user/.bots-browser \
   && chown -R user:user /home/user/.bots-browser /opt/bots-browser
 
 ENV BOTS_BROWSER_DAEMON_PATH=/opt/bots-browser/browser-daemon.mjs \
     BOTS_BROWSER_CLIENT_PATH=/opt/bots-browser/browser-client.mjs \
+    BOTS_BROWSER_LIVE_BRIDGE_PATH=/opt/bots-browser/browser-live-bridge.mjs \
     BOTS_BROWSER_PROFILE_DIR=/home/user/.bots-browser \
     BOTS_BROWSER_SOCKET=/tmp/bots-browser-daemon.sock \
     BOTS_BROWSER_IDLE_TIMEOUT_MS=900000

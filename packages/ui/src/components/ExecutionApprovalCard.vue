@@ -23,6 +23,7 @@ const emit = defineEmits<{
   resolveApproval: [
     payload: { approvalId: string; decision: ExecutionApprovalDecision },
   ];
+  openLiveView: [payload: { approvalId: string }];
 }>();
 
 function formatPayload(value: unknown): string {
@@ -100,6 +101,15 @@ function submitDecision(
       </div>
 
       <div class="flex flex-wrap items-center gap-2 pt-0.5">
+        <button
+          v-if="tool.approval!.category === 'human_handoff'"
+          type="button"
+          data-testid="approval-open-live-view"
+          class="min-h-[44px] md:min-h-0 rounded-pill border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-[11.5px] font-medium text-accent hover:bg-accent/20 transition-all duration-200 ease-liquid active:scale-[0.97]"
+          @click="emit('openLiveView', { approvalId: tool.approval!.approvalId })"
+        >
+          打开实时画面
+        </button>
         <button
           type="button"
           data-testid="approval-allow-once"
