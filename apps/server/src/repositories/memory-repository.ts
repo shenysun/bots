@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  ActivityItem,
+  ActivityItemStatus,
   ArtifactDetailDto,
   ArtifactSummaryDto,
   BotDto,
@@ -48,6 +50,7 @@ import {
   type CloudSandboxRecord,
   type CloudSandboxStatus,
   type ConsumeAutomaticRunQuotaInput,
+  type ConsumeAutomaticRunQuotaResult,
   type CreateArtifactInput,
   type CreateAttachmentInput,
   type CreateDerivedBotInput,
@@ -60,12 +63,14 @@ import {
   type CreateUserWithDefaultBotResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
+  type FinishRoutineRunInput,
   type GetArtifactResult,
   type GroupUpdatePatch,
   type InstallListingResult,
   type ListArtifactsOptions,
   type McpConnectorRecord,
   type RecordRoutineOutcomeInput,
+  type RecordRoutineRunInput,
   type RemoveBotFromGroupsResult,
   type RotateRoutineWebhookTokenInput,
   type RoutineRecord,
@@ -510,7 +515,10 @@ export class InMemoryBotsRepository implements BotsRepository {
   listDueScheduledRoutines(now: Date, limit?: number): Promise<RoutineRecord[]> { return this.routines.listDueScheduledRoutines(now, limit); }
   claimScheduledRoutine(input: ClaimScheduledRoutineInput): Promise<RoutineRecord | null> { return this.routines.claimScheduledRoutine(input); }
   recordRoutineRunOutcome(routineId: string, input: RecordRoutineOutcomeInput): Promise<RoutineRecord | null> { return this.routines.recordRoutineRunOutcome(routineId, input); }
-  tryConsumeAutomaticRunQuota(input: ConsumeAutomaticRunQuotaInput): Promise<boolean> { return this.routines.tryConsumeAutomaticRunQuota(input); }
+  tryConsumeAutomaticRunQuota(input: ConsumeAutomaticRunQuotaInput): Promise<ConsumeAutomaticRunQuotaResult> { return this.routines.tryConsumeAutomaticRunQuota(input); }
+  recordRoutineRun(input: RecordRoutineRunInput): Promise<ActivityItem> { return this.routines.recordRoutineRun(input); }
+  finishRoutineRun(routineRunId: string, input: FinishRoutineRunInput): Promise<ActivityItem | null> { return this.routines.finishRoutineRun(routineRunId, input); }
+  listRecentRoutineRunsByUser(userId: string, limit?: number, status?: ActivityItemStatus): Promise<ActivityItem[]> { return this.routines.listRecentRoutineRunsByUser(userId, limit, status); }
 
   async listListings(): Promise<BotListingSummaryDto[]> { return this.listings.listListings(); }
   async getListingById(listingId: string): Promise<BotListingDetailDto | null> { return this.listings.getListingById(listingId); }

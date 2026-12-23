@@ -1,4 +1,9 @@
-import type { RoutineTriggerKind, RoutineTriggerMeta } from '@bots/protocol';
+import type {
+  ActivityItem,
+  ActivityItemStatus,
+  RoutineTriggerKind,
+  RoutineTriggerMeta,
+} from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   SessionBusyError,
@@ -9,6 +14,7 @@ import {
   AUTO_PAUSE_FAILURE_THRESHOLD,
   AUTO_RUN_QUOTA_WINDOW_MS,
   MAX_AUTO_RUNS_PER_HOUR_PER_USER,
+  type ConsumeAutomaticRunQuotaResult,
   type RoutineRecord,
 } from '../repositories/routine-types.js';
 import type { BotsRepository } from '../repositories/types.js';
@@ -23,12 +29,20 @@ import { postRoutineAutoPauseNotice } from './routine-notice.js';
 export const DEFAULT_BUSY_RETRY_INTERVAL_MS = 15_000;
 export const DEFAULT_BUSY_MAX_WINDOW_MS = 120_000;
 
+export interface RoutineTerminalAlert {
+  readonly userId: string;
+  readonly routine: RoutineRecord;
+  readonly activity: ActivityItem;
+  readonly autoPaused: boolean;
+}
+
 export interface RoutineDispatcherOptions {
   readonly repository: BotsRepository;
   readonly sessionStore: BotsSessionStore;
   readonly orchestrator: SessionOrchestrator;
   readonly registry: WsConnectionRegistry;
   readonly buildWebhookUrlForId?: WebhookUrlBuilder;
+  readonly onTerminalAlert?: (alert: RoutineTerminalAlert) => void | Promise<void>;
   readonly logger?: FastifyBaseLogger;
   readonly nowMs?: () => number;
   readonly retryIntervalMs?: number;
@@ -39,7 +53,7 @@ export interface DispatchRoutineOptions {
   readonly triggerKind: RoutineTriggerKind;
   readonly promptOverride?: string;
   readonly manual?: boolean;
-  readonly quotaAlreadyConsumed?: boolean;
+  readonly routineRunId?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -119,55 +133,91 @@ export class RoutineDispatcher {
 
   /**
    * Atomically consumes one slot of the user's 60/hour automatic Routine run
-   * quota. When rejected, records `rate_limited` and broadcasts `routines.updated`.
+   * quota. When rejected, records a non-quota `rate_limited` history row and
+   * broadcasts `routines.updated` and `activity.updated`.
    */
   async consumeAutomaticQuotaOrRecordLimited(
     routine: RoutineRecord,
     triggerKind: RoutineTriggerKind,
-  ): Promise<boolean> {
+  ): Promise<ConsumeAutomaticRunQuotaResult> {
     const now = new Date(this.nowMs());
-    const allowed = await this.options.repository.tryConsumeAutomaticRunQuota({
+    const quota = await this.options.repository.tryConsumeAutomaticRunQuota({
       userId: routine.userId,
       routineId: routine.id,
       triggerKind,
+      targetType: routine.target.type,
+      targetId: routine.target.id,
       now,
       windowMs: AUTO_RUN_QUOTA_WINDOW_MS,
       maxRuns: MAX_AUTO_RUNS_PER_HOUR_PER_USER,
     });
-    if (!allowed) {
+    if (!quota.allowed) {
+      const errorMessage = `Hourly automatic routine run limit (${MAX_AUTO_RUNS_PER_HOUR_PER_USER}/hour) exceeded`;
       await this.options.repository.recordRoutineRunOutcome(routine.id, {
         lastRunStatus: 'rate_limited',
         lastRunAt: now,
-        lastError: `Hourly automatic routine run limit (${MAX_AUTO_RUNS_PER_HOUR_PER_USER}/hour) exceeded`,
+        lastError: errorMessage,
         ...(shouldDisableScheduledOnce(routine, false)
           ? { enabled: false, nextRunAt: null }
           : {}),
         now,
       });
+      const activity = await this.options.repository.recordRoutineRun({
+        userId: routine.userId,
+        routineId: routine.id,
+        triggerKind,
+        countedTowardQuota: false,
+        status: 'rate_limited',
+        targetType: routine.target.type,
+        targetId: routine.target.id,
+        errorMessage,
+        triggeredAt: now,
+        finishedAt: now,
+        durationMs: 0,
+      });
+      this.emitActivityUpdated(routine.userId, activity);
       await this.broadcast(routine.userId);
     }
-    return allowed;
+    return quota;
   }
 
   async dispatchRoutine(
     routine: RoutineRecord,
     dispatchOptions: DispatchRoutineOptions,
   ): Promise<RoutineDispatchResult> {
-    const { triggerKind, promptOverride, manual, quotaAlreadyConsumed, signal } =
-      dispatchOptions;
+    const { triggerKind, promptOverride, manual, signal } = dispatchOptions;
+    let activeRoutineRunId = dispatchOptions.routineRunId;
 
     if (signal?.aborted) {
+      await this.finalizeRun(routine.userId, activeRoutineRunId, {
+        status: 'aborted',
+        errorMessage: 'Routine dispatch aborted',
+      });
       return { outcome: 'aborted' };
     }
 
-    if (!manual && !quotaAlreadyConsumed) {
-      const allowed = await this.consumeAutomaticQuotaOrRecordLimited(
+    if (!manual && !activeRoutineRunId) {
+      const quota = await this.consumeAutomaticQuotaOrRecordLimited(
         routine,
         triggerKind,
       );
-      if (!allowed) {
+      if (!quota.allowed) {
         return { outcome: 'rate_limited' };
       }
+      activeRoutineRunId = quota.routineRunId;
+    } else if (manual && !activeRoutineRunId) {
+      const created = await this.options.repository.recordRoutineRun({
+        userId: routine.userId,
+        routineId: routine.id,
+        triggerKind: 'manual',
+        countedTowardQuota: false,
+        status: 'running',
+        targetType: routine.target.type,
+        targetId: routine.target.id,
+        triggeredAt: new Date(this.nowMs()),
+      });
+      activeRoutineRunId = created.id;
+      this.emitActivityUpdated(routine.userId, created);
     }
 
     const startedAtMs = this.nowMs();
@@ -175,10 +225,18 @@ export class RoutineDispatcher {
 
     for (;;) {
       if (signal?.aborted) {
+        await this.finalizeRun(routine.userId, activeRoutineRunId, {
+          status: 'aborted',
+          errorMessage: 'Routine dispatch aborted',
+        });
         return { outcome: 'aborted' };
       }
       const fresh = await this.options.repository.findRoutineById(routine.id);
       if (!isRoutineDispatchable(fresh, manual)) {
+        await this.finalizeRun(routine.userId, activeRoutineRunId, {
+          status: 'aborted',
+          errorMessage: 'Routine was paused or deleted before running',
+        });
         return { outcome: 'aborted' };
       }
 
@@ -205,9 +263,11 @@ export class RoutineDispatcher {
         });
         return await this.settleStartedRun(
           fresh.id,
+          fresh.userId,
           started.runId,
           started.done,
           manual,
+          activeRoutineRunId,
         );
       } catch (err) {
         if (err instanceof SessionBusyError) {
@@ -220,21 +280,32 @@ export class RoutineDispatcher {
             const latestBeforeSkip =
               await this.options.repository.findRoutineById(routine.id);
             if (!isRoutineDispatchable(latestBeforeSkip, manual)) {
+              await this.finalizeRun(routine.userId, activeRoutineRunId, {
+                status: 'aborted',
+                errorMessage: 'Routine was paused or deleted before running',
+              });
               return { outcome: 'aborted' };
             }
             const now = new Date(this.nowMs());
+            const errorMessage =
+              'Target conversation remained busy for 2 minutes';
             await this.options.repository.recordRoutineRunOutcome(
               latestBeforeSkip.id,
               {
                 lastRunStatus: 'skipped_busy',
                 lastRunAt: now,
-                lastError: 'Target conversation remained busy for 2 minutes',
+                lastError: errorMessage,
                 ...(shouldDisableScheduledOnce(latestBeforeSkip, manual)
                   ? { enabled: false, nextRunAt: null }
                   : {}),
                 now,
               },
             );
+            await this.finalizeRun(latestBeforeSkip.userId, activeRoutineRunId, {
+              status: 'skipped_busy',
+              errorMessage,
+              finishedAt: now,
+            });
             await this.broadcast(latestBeforeSkip.userId);
             return { outcome: 'skipped_busy' };
           }
@@ -244,6 +315,10 @@ export class RoutineDispatcher {
           );
           const resumed = await abortableSleep(sleepMs, signal);
           if (!resumed) {
+            await this.finalizeRun(routine.userId, activeRoutineRunId, {
+              status: 'aborted',
+              errorMessage: 'Routine dispatch aborted',
+            });
             return { outcome: 'aborted' };
           }
           waitedMs += sleepMs;
@@ -251,12 +326,18 @@ export class RoutineDispatcher {
         }
 
         if (err instanceof SessionNotFoundError) {
+          const now = new Date(this.nowMs());
           await this.options.repository.cascadeDeleteRoutinesByTarget(
             fresh.target.type,
             fresh.target.id,
             fresh.userId,
-            new Date(this.nowMs()),
+            now,
           );
+          await this.finalizeRun(fresh.userId, activeRoutineRunId, {
+            status: 'target_missing',
+            errorMessage: 'Target conversation was not found',
+            finishedAt: now,
+          });
           await this.broadcast(fresh.userId);
           return { outcome: 'target_missing' };
         }
@@ -267,9 +348,11 @@ export class RoutineDispatcher {
         );
         return await this.recordFailureOutcome(
           fresh.id,
+          fresh.userId,
           'unstarted',
           err instanceof Error ? err.message : 'Routine dispatch failed',
           manual,
+          activeRoutineRunId,
         );
       }
     }
@@ -277,14 +360,21 @@ export class RoutineDispatcher {
 
   private async settleStartedRun(
     routineId: string,
+    userId: string,
     runId: string,
     done: Promise<void>,
     manual?: boolean,
+    routineRunId?: string,
   ): Promise<RoutineDispatchResult> {
     await done;
     const runRecord = await this.options.repository.findChatRunById(runId);
     const latest = await this.options.repository.findRoutineById(routineId);
     if (!latest) {
+      await this.finalizeRun(userId, routineRunId, {
+        status: 'target_missing',
+        chatRunId: runId,
+        errorMessage: 'Routine was deleted while running',
+      });
       return { outcome: 'target_missing' };
     }
 
@@ -301,6 +391,12 @@ export class RoutineDispatcher {
         ...(isOnce ? { enabled: false, nextRunAt: null } : {}),
         now: finishedAt,
       });
+      await this.finalizeRun(latest.userId, routineRunId, {
+        status: 'succeeded',
+        chatRunId: runId,
+        errorMessage: null,
+        finishedAt,
+      });
       await this.broadcast(latest.userId);
       return { outcome: 'succeeded', runId };
     }
@@ -310,17 +406,32 @@ export class RoutineDispatcher {
       (runRecord?.status === 'cancelled'
         ? 'Routine run was cancelled'
         : 'Routine execution failed');
-    return this.recordFailureOutcome(routineId, runId, errorMessage, manual);
+    return this.recordFailureOutcome(
+      routineId,
+      latest.userId,
+      runId,
+      errorMessage,
+      manual,
+      routineRunId,
+    );
   }
 
   private async recordFailureOutcome(
     routineId: string,
+    userId: string,
     runId: string,
     rawError: string,
     manual?: boolean,
+    routineRunId?: string,
   ): Promise<RoutineDispatchResult> {
     const latest = await this.options.repository.findRoutineById(routineId);
+    const chatRunId = runId === 'unstarted' ? null : runId;
     if (!latest) {
+      await this.finalizeRun(userId, routineRunId, {
+        status: 'target_missing',
+        chatRunId,
+        errorMessage: rawError,
+      });
       return { outcome: 'target_missing' };
     }
     const finishedAt = new Date(this.nowMs());
@@ -337,6 +448,13 @@ export class RoutineDispatcher {
       consecutiveFailures: nextFailures,
       ...(shouldDisable ? { enabled: false, nextRunAt: null } : {}),
       now: finishedAt,
+    });
+
+    const activity = await this.finalizeRun(latest.userId, routineRunId, {
+      status: 'failed',
+      chatRunId,
+      errorMessage: lastError,
+      finishedAt,
     });
 
     let noticeMessage = null;
@@ -369,7 +487,62 @@ export class RoutineDispatcher {
       );
     }
     await this.broadcast(latest.userId);
+    if (activity && this.options.onTerminalAlert) {
+      try {
+        await this.options.onTerminalAlert({
+          userId: latest.userId,
+          routine: latest,
+          activity,
+          autoPaused,
+        });
+      } catch (err) {
+        this.options.logger?.warn(
+          { err, routineId },
+          'Failed to emit Routine terminal alert',
+        );
+      }
+    }
     return { outcome: 'failed', runId, autoPaused };
+  }
+
+  private async finalizeRun(
+    userId: string,
+    routineRunId: string | undefined,
+    input: {
+      status: ActivityItemStatus;
+      chatRunId?: string | null;
+      summary?: string | null;
+      errorMessage?: string | null;
+      finishedAt?: Date;
+    },
+  ): Promise<ActivityItem | null> {
+    if (!routineRunId) {
+      return null;
+    }
+    const activity = await this.options.repository.finishRoutineRun(
+      routineRunId,
+      {
+        status: input.status,
+        ...(input.chatRunId !== undefined
+          ? { chatRunId: input.chatRunId }
+          : {}),
+        ...(input.summary !== undefined ? { summary: input.summary } : {}),
+        ...(input.errorMessage !== undefined
+          ? { errorMessage: input.errorMessage }
+          : {}),
+        finishedAt: input.finishedAt ?? new Date(this.nowMs()),
+      },
+    );
+    if (activity) {
+      this.emitActivityUpdated(userId, activity);
+    }
+    return activity;
+  }
+
+  private emitActivityUpdated(userId: string, item: ActivityItem): void {
+    this.options.registry.broadcastToUser(userId, 'activity.updated', {
+      item,
+    });
   }
 
   private async broadcast(userId: string): Promise<void> {

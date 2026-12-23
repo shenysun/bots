@@ -181,12 +181,12 @@ export async function registerRoutineWebhookRoutes(
           );
         }
 
-        const allowed =
+        const quota =
           await deps.routineDispatcher.consumeAutomaticQuotaOrRecordLimited(
             record,
             'webhook',
           );
-        if (!allowed) {
+        if (!quota.allowed) {
           return sendHttpError(
             reply,
             429,
@@ -208,7 +208,7 @@ export async function registerRoutineWebhookRoutes(
         void deps.routineScheduler.enqueueDispatch(record, {
           triggerKind: 'webhook',
           promptOverride,
-          quotaAlreadyConsumed: true,
+          routineRunId: quota.routineRunId,
         });
 
         return reply.code(202).send({
