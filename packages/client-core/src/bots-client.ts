@@ -6,12 +6,15 @@ import type {
   BotListingDetailDto,
   BotListingSnapshot,
   BotListingSummaryDto,
+  ChannelBindingDto,
+  ChannelPairingCodeDto,
   ChatMessageDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
   DesktopHostDto,
   ExecutionApprovalDecision,
+  ExternalChannelDto,
   GroupDto,
   LoginRequest,
   McpConnectorDto,
@@ -34,17 +37,18 @@ import {
   type UploadAttachmentProgress,
 } from './bots-client-attachments.js';
 import {
-  createConnectorInClient,
-  deleteConnectorInClient,
-  refreshConnectorsInClient,
-  revokeConnectorOAuthInClient,
-  setBotConnectorsInClient,
-  startConnectorOAuthInClient,
-  testConnectorInClient,
-  updateConnectorInClient,
-  type CreateConnectorInput,
-  type TestConnectorInput,
-  type UpdateConnectorInput,
+  createChannelInClient, createChannelPairingCodeInClient,
+  deleteChannelBindingInClient, deleteChannelInClient, listChannelsInClient,
+  testChannelInClient, updateChannelBindingInClient, updateChannelInClient,
+  type CreateChannelInput, type CreateChannelPairingInput,
+  type TestChannelInput, type TestChannelResult,
+  type UpdateChannelBindingInput, type UpdateChannelInput,
+} from './bots-client-channels.js';
+import {
+  createConnectorInClient, deleteConnectorInClient, refreshConnectorsInClient,
+  revokeConnectorOAuthInClient, setBotConnectorsInClient, startConnectorOAuthInClient,
+  testConnectorInClient, updateConnectorInClient,
+  type CreateConnectorInput, type TestConnectorInput, type UpdateConnectorInput,
 } from './bots-client-connectors.js';
 import {
   deleteMemoryInClient,
@@ -265,6 +269,15 @@ export class BotsClient {
   unpublishListing(listingId: string): Promise<void> { return unpublishListingInClient(this.sessionContext(), listingId); }
   installListing(listingId: string): Promise<InstallListingResult> { return installListingInClient(this.sessionContext(), listingId); }
 
+  listChannels(): Promise<ExternalChannelDto[]> { return listChannelsInClient(this.sessionContext()); }
+  createChannel(input: CreateChannelInput): Promise<ExternalChannelDto> { return createChannelInClient(this.sessionContext(), input); }
+  updateChannel(input: UpdateChannelInput): Promise<ExternalChannelDto> { return updateChannelInClient(this.sessionContext(), input); }
+  deleteChannel(channelId: string): Promise<void> { return deleteChannelInClient(this.sessionContext(), channelId); }
+  testChannel(input: TestChannelInput): Promise<TestChannelResult> { return testChannelInClient(this.sessionContext(), input); }
+  createChannelPairingCode(input: CreateChannelPairingInput): Promise<ChannelPairingCodeDto> { return createChannelPairingCodeInClient(this.sessionContext(), input); }
+  updateChannelBinding(input: UpdateChannelBindingInput): Promise<ChannelBindingDto> { return updateChannelBindingInClient(this.sessionContext(), input); }
+  deleteChannelBinding(bindingId: string): Promise<void> { return deleteChannelBindingInClient(this.sessionContext(), bindingId); }
+
   refreshConnectors(): Promise<McpConnectorDto[]> { return refreshConnectorsInClient(this.sessionContext()); }
   createConnector(input: CreateConnectorInput): Promise<McpConnectorDto> { return createConnectorInClient(this.sessionContext(), input); }
   updateConnector(input: UpdateConnectorInput): Promise<McpConnectorDto> { return updateConnectorInClient(this.sessionContext(), input); }
@@ -469,6 +482,7 @@ export class BotsClient {
       await this.refreshBots();
       await this.refreshGroups().catch(() => []);
       await this.refreshMachines().catch(() => []);
+      void this.listChannels().catch(() => []);
       void this.refreshConnectors().catch(() => []);
       void this.refreshRoutines().catch(() => []);
       void this.refreshMemories({ scope: 'user' }).catch(() => []);
@@ -504,6 +518,7 @@ export class BotsClient {
     await this.refreshBots().catch(() => undefined);
     await this.refreshGroups().catch(() => undefined);
     await this.refreshMachines().catch(() => undefined);
+    void this.listChannels().catch(() => []);
     void this.refreshConnectors().catch(() => undefined);
     void this.refreshRoutines().catch(() => undefined);
     void this.refreshMemories({ scope: 'user' }).catch(() => undefined);

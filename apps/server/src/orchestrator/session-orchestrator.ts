@@ -16,7 +16,7 @@ import {
   launchGroupChatTurn,
   prepareGroupRelay,
 } from './group-relay.js';
-import { PendingMessageCoordinator } from './pending-messages.js';
+import { PendingMessageCoordinator, type ChatSendInput } from './pending-messages.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
   announceStaleChatRun,
@@ -65,11 +65,6 @@ import { ChatRunSweeper } from './zombie-sweeper.js';
 export { InvalidAttachmentError, SessionBusyError, SessionNotFoundError };
 export type { SessionOrchestratorOptions };
 
-type ChatSendParams = WsMethodMap['chat.send']['params'];
-type ChatSendInput = ChatSendParams & {
-  readonly userId: string;
-  readonly routineMeta?: RoutineTriggerMeta;
-};
 type ChatSendResult = WsMethodMap['chat.send']['result'];
 type ChatStopResult = WsMethodMap['chat.stop']['result'];
 type ChatPendingInterruptResult =
@@ -246,12 +241,16 @@ export class SessionOrchestrator {
     } else {
       this.continuation.recordUserMessage(sessionId);
       if (this.activeRuns.has(sessionId)) {
+        if (input.rejectIfPending && this.pending.has(sessionId)) {
+          throw new SessionBusyError(sessionId, 'pending');
+        }
         return this.pending.enqueue({
           sessionId, userId, content: input.content, attachmentIds: uniqueIds,
           attachments: pendingRecords.map(toAttachmentDto),
           mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
           clientMessageId: input.clientMessageId,
           clientTimezone: input.clientTimezone,
+          onRunClaimed: input.onRunClaimed,
         });
       }
     }
@@ -280,7 +279,7 @@ export class SessionOrchestrator {
       prompt: input.content, userMessageId, routineMeta: input.routineMeta,
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
       sdkSessionId: scope.botRecord.sdkSessionId,
-    });
+    }, input.onRunClaimed);
     return claimed;
   }
 
@@ -330,6 +329,7 @@ export class SessionOrchestrator {
       onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
     });
     this.activeRuns.set(sessionId, tracked);
+    input.onRunClaimed?.(claimed.runId);
     this.publishRunStarted(tracked.run);
     return claimed;
   }
@@ -422,7 +422,7 @@ export class SessionOrchestrator {
     await this.leases.dropAll();
   }
 
-  private launchRun(seed: RunSeed): void {
+  private launchRun(seed: RunSeed, onRunClaimed?: (runId: string) => void): void {
     const run = createActiveRun(seed, this.runLog.begin(seed.sessionId, seed.runId));
     let continuationRequested = false;
     const done = this.executeRun(run)
@@ -440,6 +440,7 @@ export class SessionOrchestrator {
       );
     // Tracked before anything is published, so a stop can reach it at once.
     this.activeRuns.set(run.sessionId, { run, done });
+    onRunClaimed?.(run.runId);
     this.publishRunStarted(run);
   }
 
