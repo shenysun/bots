@@ -116,11 +116,25 @@ async function persistTurn(
   };
 }
 
+function splitFirstPipe(raw: string): readonly [string, string] {
+  const idx = raw.indexOf('|');
+  if (idx === -1) {
+    return [raw.trim(), ''];
+  }
+  return [raw.slice(0, idx).trim(), raw.slice(idx + 1).trim()];
+}
+
+const ROUTINE_META_PREFIX_RE = /^<bots_routine\s+meta="[^"]+"\s*\/>\r?\n?/;
+
+function stripRoutineTagForReply(message: string): string {
+  return message.replace(ROUTINE_META_PREFIX_RE, '').trim();
+}
+
 function parseDirective(message: string): {
   readonly kind: 'shell' | 'artifact' | 'routine-webhook' | 'default';
   readonly arg: string;
 } {
-  const trimmed = message.trim();
+  const trimmed = stripRoutineTagForReply(message.trim());
   const shellMatch = /^\[e2e:shell\]\s+(.+)$/is.exec(trimmed);
   if (shellMatch?.[1]) {
     return { kind: 'shell', arg: shellMatch[1].trim() };
@@ -185,10 +199,10 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         ? `Shell executed: ${JSON.stringify(result.data ?? {})}`
         : `Shell failed (${result.code}): ${result.message}`;
     } else if (directive.kind === 'artifact' && request.artifactTools) {
-      const [rawTitle, rawContent] = directive.arg.split('|');
-      const title = rawTitle?.trim() || 'E2E Demo Artifact';
+      const [rawTitle, rawContent] = splitFirstPipe(directive.arg);
+      const title = rawTitle || 'E2E Demo Artifact';
       const content =
-        rawContent?.trim() ||
+        rawContent ||
         `<!doctype html><html><body><h1 data-e2e-artifact="true">${title}</h1></body></html>`;
       const toolCallId = `call-${randomUUID().slice(0, 8)}`;
       const input = { title, kind: 'html' as const, content, pin: false };
@@ -220,9 +234,9 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         ? `Created artifact "${title}".`
         : `Artifact creation failed: ${result.message}`;
     } else if (directive.kind === 'routine-webhook') {
-      const [rawName, rawPrompt] = directive.arg.split('|');
-      const name = rawName?.trim() || 'E2E Webhook Routine';
-      const prompt = rawPrompt?.trim() || 'Summarize incoming webhook payload.';
+      const [rawName, rawPrompt] = splitFirstPipe(directive.arg);
+      const name = rawName || 'E2E Webhook Routine';
+      const prompt = rawPrompt || 'Summarize incoming webhook payload.';
       const toolCallId = `call-${randomUUID().slice(0, 8)}`;
       const input = { name, prompt, triggerKind: 'webhook' as const };
       yield {
