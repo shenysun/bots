@@ -15,5 +15,9 @@ coverage/
 .playwright-mcp/
 tests/artifacts/
 tests/models/.tools/
-.claude
-.agents
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/verify
+.agents/*
+!.agents/skills/
