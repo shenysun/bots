@@ -53,6 +53,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   deleteBotMemory: [memoryId: string];
   openRoutines: [];
+  publishBot: [botId: string];
 }>();
 
 const drawerRef = ref<HTMLElement | null>(null);
@@ -531,6 +532,18 @@ const targetStatusLabel = computed(() => {
               : '暂无记忆笔记，可在对话中让 Bot 记住你的偏好。'
           }}
         </div>
+      </section>
+
+      <!-- Publish as Marketplace Listing Action -->
+      <section class="pt-2 border-t border-hairline">
+        <button
+          type="button"
+          data-testid="publish-listing-btn"
+          class="w-full min-h-[44px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.035] px-4 py-2 text-xs font-medium text-ink hover:bg-[var(--glass-item-hover)] transition-colors duration-200 ease-liquid"
+          @click="emit('publishBot', props.bot.id)"
+        >
+          发布为模板
+        </button>
       </section>
     </div>
     </aside>
