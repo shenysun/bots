@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/app.d.ts",
       "import": "./dist/app.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "scripts": {

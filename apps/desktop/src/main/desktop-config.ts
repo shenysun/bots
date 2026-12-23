@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+
 export const DEFAULT_DESKTOP_SERVER_URL = 'http://127.0.0.1:3000';
 
 export const BROWSER_WINDOW_SECURITY_PREFERENCES = Object.freeze({
@@ -67,4 +69,26 @@ export function resolveRendererDevUrl(
   }
 
   return parsed.toString();
+}
+
+export function resolveUserDataDirOverride(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const raw = env.BOTS_USER_DATA_DIR?.trim();
+  return raw ? resolve(raw) : null;
+}
+
+export interface UserDataPathSetter {
+  setPath(name: 'userData', path: string): void;
+}
+
+export function applyUserDataDirOverride(
+  appLike: UserDataPathSetter,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | null {
+  const override = resolveUserDataDirOverride(env);
+  if (override !== null) {
+    appLike.setPath('userData', override);
+  }
+  return override;
 }
