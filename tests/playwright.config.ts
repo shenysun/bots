@@ -1,9 +1,33 @@
 import { join } from 'node:path';
-import { defineConfig, devices } from '@playwright/test';
+import {
+  defineConfig,
+  devices,
+  type PlaywrightTestConfig,
+} from '@playwright/test';
 import { ensureRunId, resolveE2eConfig } from './kit/config.js';
 
 ensureRunId();
 const config = resolveE2eConfig();
+
+const exploreProjects: NonNullable<PlaywrightTestConfig['projects']> = config
+  .flags.explore
+  ? [
+      {
+        name: 'explore-web',
+        testDir: './explore',
+        testMatch: /.*\.(?:explore|spec)\.ts$/,
+        testIgnore: /(?:^|\/)desktop-.*\.(?:explore|spec)\.ts$/,
+        use: {
+          ...devices['Desktop Chrome'],
+        },
+      },
+      {
+        name: 'explore-desktop',
+        testDir: './explore',
+        testMatch: /(?:^|\/)desktop-.*\.(?:explore|spec)\.ts$/,
+      },
+    ]
+  : [];
 
 export default defineConfig({
   testDir: './specs',
@@ -41,5 +65,6 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
       },
     },
+    ...exploreProjects,
   ],
 });

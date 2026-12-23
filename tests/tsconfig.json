@@ -11,6 +11,7 @@
     "kit/**/*.ts",
     "fixtures/**/*.ts",
     "specs/**/*.ts",
+    "explore/**/*.ts",
     "selfcheck/**/*.ts"
   ]
 }
