@@ -14,5 +14,6 @@ coverage/
 .impeccable/
 .playwright-mcp/
 tests/artifacts/
+tests/models/.tools/
 .claude
 .agents
