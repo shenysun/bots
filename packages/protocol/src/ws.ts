@@ -357,6 +357,7 @@ export const ConnectionReadyPayloadSchema = z.object({
   connectionId: z.string().min(1),
   executionTargetStatus: ExecutionTargetStatusSchema.optional(),
   cloudSandboxStatus: ExecutionTargetStatusSchema.optional(),
+  voiceSttEnabled: z.boolean().optional(),
 });
 
 export const ExecutionTargetUpdatedPayloadSchema = z.object({
