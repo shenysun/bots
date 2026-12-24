@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -334,6 +335,41 @@ export const botsArtifactRevisions = botsTable(
       table.version,
     ),
     index('idx_bots_artifact_revisions_artifact_id').on(table.artifactId),
+  ],
+);
+
+export const botsArtifactStates = botsTable(
+  'artifact_states',
+  {
+    artifactId: varchar('artifact_id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    stateJson: longtext('state_json')
+      .notNull()
+      .default(sql`('{}')`),
+    version: int('version').notNull().default(0),
+    updatedBy: varchar('updated_by', { length: 36 }),
+    updatedAt: timestamp('updated_at', { fsp: 3 }),
+  },
+  (table) => [index('idx_bots_artifact_states_user_id').on(table.userId)],
+);
+
+export const botsArtifactShares = botsTable(
+  'artifact_shares',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    artifactId: varchar('artifact_id', { length: 36 }).notNull(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+    tokenPrefix: varchar('token_prefix', { length: 32 }).notNull(),
+    snapshotVersion: int('snapshot_version').notNull(),
+    snapshotContent: longtext('snapshot_content').notNull(),
+    snapshotStateJson: longtext('snapshot_state_json').notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_artifact_shares_artifact_id').on(table.artifactId),
+    uniqueIndex('uq_bots_artifact_shares_token_hash').on(table.tokenHash),
+    index('idx_bots_artifact_shares_user_id').on(table.userId),
   ],
 );
 

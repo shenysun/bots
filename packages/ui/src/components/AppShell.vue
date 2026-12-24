@@ -23,6 +23,7 @@ import AppShellOverlays from './AppShellOverlays.vue';
 import AppShellSidebar from './AppShellSidebar.vue';
 import AppTopBar from './AppTopBar.vue';
 import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
+import ArtifactShareDialog from './ArtifactShareDialog.vue';
 import ChatStage, {
   type ChatActionError,
   type SendMessagePayload,
@@ -167,6 +168,11 @@ const artifactPreview = useArtifactPreview({
   getArtifact: () => props.getArtifact,
   pinArtifact: () => props.pinArtifact,
   deleteArtifact: () => props.deleteArtifact,
+  getArtifactState: () => props.getArtifactState,
+  patchArtifactState: () => props.patchArtifactState,
+  getArtifactShare: () => props.getArtifactShare,
+  createArtifactShare: () => props.createArtifactShare,
+  revokeArtifactShare: () => props.revokeArtifactShare,
   onWillOpen: () => {
     isProfileDrawerOpen.value = false;
   },
@@ -424,6 +430,19 @@ function handleGroupDelete(groupId: string): void {
       :error="artifactPreview.deleteError.value"
       @cancel="artifactPreview.cancelDelete()"
       @confirm="artifactPreview.confirmDelete()"
+    />
+
+    <ArtifactShareDialog
+      :artifact="artifactPreview.shareCandidate.value"
+      :share="artifactPreview.shareInfo.value"
+      :share-url="artifactPreview.shareUrl.value"
+      :loading="artifactPreview.shareLoading.value"
+      :busy="artifactPreview.shareBusy.value"
+      :error="artifactPreview.shareError.value"
+      @close="artifactPreview.closeShare()"
+      @create="artifactPreview.createOrRotateShare()"
+      @rotate="artifactPreview.createOrRotateShare()"
+      @revoke="artifactPreview.revokeShare()"
     />
 
     <!-- Session Context Drawer (Single Bot Profile or Group Context) -->

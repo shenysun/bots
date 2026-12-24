@@ -78,6 +78,8 @@ import {
   ChatPendingUpdatedPayloadSchema,
   PendingChatMessageSchema,
 } from './chat-pending.js';
+import type { ArtifactStateWsEventMap, ArtifactStateWsMethodMap } from './artifact-state.js';
+import type { ArtifactSharesWsMethodMap } from './artifact-shares.js';
 import type { ChannelsWsEventMap, ChannelsWsMethodMap } from './channels.js';
 import type { RoutinesWsEventMap, RoutinesWsMethodMap } from './routines.js';
 import type { ListingsWsMethodMap } from './listings.js';
@@ -402,7 +404,9 @@ export const MachinesUpdatedPayloadSchema = z.object({
 export interface WsMethodMap
   extends RoutinesWsMethodMap,
     ChannelsWsMethodMap,
-    ListingsWsMethodMap {
+    ListingsWsMethodMap,
+    ArtifactStateWsMethodMap,
+    ArtifactSharesWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;
@@ -537,6 +541,7 @@ export type WsMethodName = keyof WsMethodMap;
 
 export interface WsEventMap
   extends RoutinesWsEventMap,
+    ArtifactStateWsEventMap,
     ChannelsWsEventMap {
   'connection.ready': z.infer<typeof ConnectionReadyPayloadSchema>;
   'execution.target.updated': z.infer<typeof ExecutionTargetUpdatedPayloadSchema>;

@@ -1,14 +1,25 @@
 import type {
-  ArtifactDetailDto, ArtifactSummaryDto, AttachmentDto, BotDto,
-  BotListingDetailDto, BotListingSnapshot, BotListingSummaryDto,
-  ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
-  ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
-  DesktopHostDto, ExecutionApprovalDecision, ExternalChannelDto, GroupDto,
-  LoginRequest, McpConnectorDto, MemoryDto, MemoryScope, RegisterRequest,
-  RoutineDto, SkillDto, UserDto, VoiceTranscribeResult, WsMethodMap,
+  ArtifactDetailDto, ArtifactShareDto, ArtifactStateDto, ArtifactSummaryDto,
+  AttachmentDto, BotDto, BotListingDetailDto, BotListingSnapshot,
+  BotListingSummaryDto, ChannelBindingDto, ChannelPairingCodeDto,
+  ChatMessageDto, ConnectorsOAuthStartParams, ConnectorsOAuthStartResult,
+  ConnectorsTestResult, DesktopHostDto, ExecutionApprovalDecision,
+  ExternalChannelDto, GroupDto, JsonObject, LoginRequest, McpConnectorDto,
+  MemoryDto, MemoryScope, RegisterRequest, RoutineDto, SkillDto, UserDto,
+  VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
-import { deleteArtifactInClient, getArtifactInClient, listArtifactsInClient, pinArtifactInClient } from './bots-client-artifacts.js';
+import {
+  createArtifactShareInClient,
+  deleteArtifactInClient,
+  getArtifactInClient,
+  getArtifactShareInClient,
+  getArtifactStateInClient,
+  listArtifactsInClient,
+  patchArtifactStateInClient,
+  pinArtifactInClient,
+  revokeArtifactShareInClient,
+} from './bots-client-artifacts.js';
 import {
   fetchAttachmentBlobViaBridge, uploadAttachmentViaBridge,
   type FetchAttachmentBlobResult, type UploadAttachmentOptions, type UploadAttachmentProgress,
@@ -376,6 +387,11 @@ export class BotsClient {
   getArtifact(artifactId: string, version?: number): Promise<ArtifactDetailDto> { return getArtifactInClient(this.sessionContext(), artifactId, version); }
   pinArtifact(artifactId: string, pinned: boolean): Promise<ArtifactSummaryDto> { return pinArtifactInClient(this.sessionContext(), artifactId, pinned); }
   deleteArtifact(artifactId: string): Promise<void> { return deleteArtifactInClient(this.sessionContext(), artifactId); }
+  getArtifactState(artifactId: string): Promise<ArtifactStateDto> { return getArtifactStateInClient(this.sessionContext(), artifactId); }
+  patchArtifactState(input: { artifactId: string; patch: JsonObject; expectedVersion?: number }): Promise<ArtifactStateDto> { return patchArtifactStateInClient(this.sessionContext(), input); }
+  getArtifactShare(artifactId: string): Promise<ArtifactShareDto | null> { return getArtifactShareInClient(this.sessionContext(), artifactId); }
+  createArtifactShare(artifactId: string): Promise<{ share: ArtifactShareDto; url: string }> { return createArtifactShareInClient(this.sessionContext(), artifactId); }
+  revokeArtifactShare(artifactId: string): Promise<{ revoked: true; artifactId: string }> { return revokeArtifactShareInClient(this.sessionContext(), artifactId); }
 
   clearAuthError(): void {
     if (this.state.authError !== null) {

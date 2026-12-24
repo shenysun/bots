@@ -1,33 +1,16 @@
 import DOMPurify from 'dompurify';
 
-export const ARTIFACT_HTML_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:";
+export {
+  ARTIFACT_HTML_CSP,
+  buildSandboxedHtmlSrcdoc,
+  type ArtifactBridgeSrcdocOptions,
+  type ArtifactBridgeSrcdocResult,
+} from '@bots/protocol';
 
 export const ARTIFACT_SVG_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; img-src data:;";
 
-const HTML_CSP_META = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_HTML_CSP}">`;
 const SVG_CSP_META = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_SVG_CSP}">`;
-
-/**
- * Wraps an HTML Artifact for `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">`
- * `srcdoc` rendering with a strict zero-network inline CSP meta tag.
- */
-export function buildSandboxedHtmlSrcdoc(html: string): string {
-  const headMatch = /<head(\s[^>]*)?>/i.exec(html);
-  if (headMatch) {
-    const insertAt = headMatch.index + headMatch[0].length;
-    return `${html.slice(0, insertAt)}${HTML_CSP_META}${html.slice(insertAt)}`;
-  }
-
-  const htmlTagMatch = /<html(\s[^>]*)?>/i.exec(html);
-  if (htmlTagMatch) {
-    const insertAt = htmlTagMatch.index + htmlTagMatch[0].length;
-    return `${html.slice(0, insertAt)}<head><meta charset="utf-8">${HTML_CSP_META}</head>${html.slice(insertAt)}`;
-  }
-
-  return `<!DOCTYPE html><html><head><meta charset="utf-8">${HTML_CSP_META}</head><body>${html}</body></html>`;
-}
 
 /**
  * Sanitizes an SVG Artifact by stripping scripts, inline event handlers,

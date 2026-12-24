@@ -8,9 +8,15 @@ import {
   artifactRevisionCacheKey,
   deleteArtifactInClient,
   getArtifactInClient,
+  getArtifactShareInClient,
+  getArtifactStateInClient,
   listArtifactsInClient,
+  patchArtifactStateInClient,
   pinArtifactInClient,
+  createArtifactShareInClient,
+  revokeArtifactShareInClient,
   reduceArtifactDeleted,
+  reduceArtifactStateUpdated,
   reduceArtifactUpdated,
 } from '../src/bots-client-artifacts.js';
 import {
@@ -254,5 +260,90 @@ describe('@bots/client-core artifacts store', () => {
     expect(cachedV10?.availableVersions.at(-1)).toBe(
       ARTIFACT_MAX_REVISIONS + 5,
     );
+  });
+
+  it('deduplicates artifact state updates monotonically (drops v1 arriving after v2) and cleans up on delete', async () => {
+    const v1State = {
+      artifactId: 'art-1',
+      version: 1,
+      state: { step: 1 },
+      updatedBy: 'user-1',
+      updatedAt: '2026-04-01T00:00:00.000Z',
+    };
+    const v2State = {
+      artifactId: 'art-1',
+      version: 2,
+      state: { step: 2 },
+      updatedBy: 'bot-1',
+      updatedAt: '2026-04-01T00:01:00.000Z',
+    };
+
+    const s0: ClientState = { ...INITIAL_CLIENT_STATE };
+    const s1: ClientState = { ...s0, ...reduceArtifactStateUpdated(s0, v2State) };
+    expect(s1.artifactStatesById['art-1']?.version).toBe(2);
+    expect(s0.artifactStatesById['art-1']).toBeUndefined();
+
+    // Stale v1 arriving after v2 is ignored
+    const stalePatch = reduceArtifactStateUpdated(s1, v1State);
+    expect(stalePatch).toEqual({});
+    expect(s1.artifactStatesById['art-1']?.version).toBe(2);
+
+    // Delete evicts artifact state
+    const afterDelete: ClientState = { ...s1, ...reduceArtifactDeleted(s1, 'art-1') };
+    expect(afterDelete.artifactStatesById['art-1']).toBeUndefined();
+
+    // RPC helpers update store
+    const harness = createStoreHarness(async (method) => {
+      if (method === 'artifacts.state.get') {
+        return { state: v1State };
+      }
+      if (method === 'artifacts.state.patch') {
+        return { state: v2State };
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+    const fetched = await getArtifactStateInClient(harness.ctx, 'art-1');
+    expect(fetched.version).toBe(1);
+    const patched = await patchArtifactStateInClient(harness.ctx, {
+      artifactId: 'art-1',
+      patch: { step: 2 },
+      expectedVersion: 1,
+    });
+    expect(patched.version).toBe(2);
+    expect(harness.getState().artifactStatesById['art-1']?.state).toEqual({ step: 2 });
+  });
+
+  it('supports getArtifactShare, createArtifactShare, and revokeArtifactShare RPC methods', async () => {
+    const shareDto = {
+      artifactId: 'art-1',
+      tokenPrefix: 'shr_abc12345',
+      snapshotVersion: 2,
+      createdAt: '2026-04-02T00:00:00.000Z',
+    };
+    const shareUrl = 'http://127.0.0.1:8787/api/shared/artifacts/shr_abc12345_full';
+    const harness = createStoreHarness(async (method, params) => {
+      if (method === 'artifacts.share.get') {
+        expect(params).toEqual({ artifactId: 'art-1' });
+        return { share: shareDto };
+      }
+      if (method === 'artifacts.share.create') {
+        expect(params).toEqual({ artifactId: 'art-1' });
+        return { share: shareDto, url: shareUrl };
+      }
+      if (method === 'artifacts.share.revoke') {
+        expect(params).toEqual({ artifactId: 'art-1' });
+        return { revoked: true as const, artifactId: 'art-1' };
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+
+    const existing = await getArtifactShareInClient(harness.ctx, 'art-1');
+    expect(existing).toEqual(shareDto);
+
+    const created = await createArtifactShareInClient(harness.ctx, 'art-1');
+    expect(created).toEqual({ share: shareDto, url: shareUrl });
+
+    const revoked = await revokeArtifactShareInClient(harness.ctx, 'art-1');
+    expect(revoked).toEqual({ revoked: true, artifactId: 'art-1' });
   });
 });

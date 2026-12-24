@@ -11,6 +11,8 @@ import type {
 } from '@bots/client-core';
 import type {
   ArtifactDetailDto,
+  ArtifactShareDto,
+  ArtifactStateDto,
   ArtifactSummaryDto,
   AttachmentDto,
   BotListingDetailDto,
@@ -20,6 +22,7 @@ import type {
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
+  JsonObject,
   McpConnectorApprovalMode,
   McpConnectorTransport,
   VoiceTranscribeResult,
@@ -92,6 +95,19 @@ export interface AppShellProps {
     pinned: boolean,
   ) => Promise<ArtifactSummaryDto>;
   deleteArtifact?: (artifactId: string) => Promise<void>;
+  getArtifactState?: (artifactId: string) => Promise<ArtifactStateDto>;
+  patchArtifactState?: (input: {
+    artifactId: string;
+    patch: JsonObject;
+    expectedVersion?: number;
+  }) => Promise<ArtifactStateDto>;
+  getArtifactShare?: (artifactId: string) => Promise<ArtifactShareDto | null>;
+  createArtifactShare?: (
+    artifactId: string,
+  ) => Promise<{ share: ArtifactShareDto; url: string }>;
+  revokeArtifactShare?: (
+    artifactId: string,
+  ) => Promise<{ revoked: true; artifactId: string }>;
   listListings?: () => Promise<BotListingSummaryDto[]>;
   getListing?: (listingId: string) => Promise<BotListingDetailDto>;
   previewListing?: (botId: string) => Promise<BotListingSnapshot>;

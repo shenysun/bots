@@ -89,6 +89,7 @@ function createFixtureState(options?: {
     botMemoriesByBotId: {},
     artifacts: [],
     artifactRevisionsByKey: {},
+    artifactStatesById: {},
     lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,

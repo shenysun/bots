@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { ArtifactDetailDto, ArtifactKind } from '@bots/protocol';
+import type {
+  ArtifactDetailDto,
+  ArtifactKind,
+  ArtifactStateDto,
+  JsonObject,
+} from '@bots/protocol';
 import {
   ARTIFACT_KIND_LABELS,
   formatArtifactUpdatedAt,
@@ -25,6 +30,13 @@ const props = withDefaults(
     showSidebarToggle?: boolean;
     fallbackTitle?: string;
     fallbackKind?: ArtifactKind;
+    stateSnapshot?: ArtifactStateDto | null;
+    onGetState?: (artifactId: string) => Promise<ArtifactStateDto>;
+    onPatchState?: (input: {
+      artifactId: string;
+      patch: JsonObject;
+      expectedVersion?: number;
+    }) => Promise<ArtifactStateDto>;
   }>(),
   {
     loading: false,
@@ -33,6 +45,9 @@ const props = withDefaults(
     showSidebarToggle: false,
     fallbackTitle: undefined,
     fallbackKind: undefined,
+    stateSnapshot: null,
+    onGetState: undefined,
+    onPatchState: undefined,
   },
 );
 
@@ -366,10 +381,14 @@ onBeforeUnmount(() => {
       <!-- Sandboxed Renderer -->
       <ArtifactPreviewContent
         v-else-if="props.detail"
+        :artifact-id="props.detail.artifact.id"
         :kind="props.detail.artifact.kind"
         :content="props.detail.revision.content"
         :title="props.detail.artifact.title"
         :view-mode="viewMode"
+        :state-snapshot="props.stateSnapshot"
+        :on-get-state="props.onGetState"
+        :on-patch-state="props.onPatchState"
       />
     </div>
   </section>

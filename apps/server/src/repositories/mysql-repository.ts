@@ -4,6 +4,7 @@ import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import mysql from 'mysql2/promise';
 import type {
   ArtifactDetailDto,
+  ArtifactStateDto,
   ArtifactSummaryDto,
   BotDto,
   BotListingDetailDto,
@@ -56,6 +57,8 @@ import {
   type CreateDerivedBotResult,
   type CreateGroupInput,
   type CreateMcpConnectorInput,
+  type CreateOrReplaceShareInput,
+  type CreateOrReplaceShareResult,
   type CreateRoutineInput,
   type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
@@ -63,12 +66,17 @@ import {
   type DeleteSkillResult,
   type DesktopHostRecord,
   type GetArtifactResult,
+  type GetShareResult,
   type GroupUpdatePatch,
   type InstallListingResult,
   type ListArtifactsOptions,
+  type PatchArtifactStateInput,
+  type PatchArtifactStateResult,
   type McpConnectorRecord,
   type RecordRoutineOutcomeInput,
   type RemoveBotFromGroupsResult,
+  type ResolvedArtifactShare,
+  type RevokeShareResult,
   type RotateRoutineWebhookTokenInput,
   type RoutineRecord,
   type TranscriptEntryInsert,
@@ -315,6 +323,12 @@ export class MySqlBotsRepository implements BotsRepository {
   getArtifactForUser(userId: string, artifactId: string, version?: number): Promise<GetArtifactResult> { return this.artifacts.getArtifactForUser(userId, artifactId, version); }
   setArtifactPinned(userId: string, artifactId: string, pinned: boolean): Promise<ArtifactSummaryDto | null> { return this.artifacts.setArtifactPinned(userId, artifactId, pinned); }
   deleteArtifactForUser(userId: string, artifactId: string): Promise<boolean> { return this.artifacts.deleteArtifactForUser(userId, artifactId); }
+  getArtifactState(userId: string, artifactId: string): Promise<ArtifactStateDto | null> { return this.artifacts.getArtifactState(userId, artifactId); }
+  patchArtifactState(input: PatchArtifactStateInput): Promise<PatchArtifactStateResult> { return this.artifacts.patchArtifactState(input); }
+  getShare(userId: string, artifactId: string): Promise<GetShareResult> { return this.artifacts.getShare(userId, artifactId); }
+  createOrReplaceShare(input: CreateOrReplaceShareInput): Promise<CreateOrReplaceShareResult> { return this.artifacts.createOrReplaceShare(input); }
+  revokeShare(userId: string, artifactId: string): Promise<RevokeShareResult> { return this.artifacts.revokeShare(userId, artifactId); }
+  resolveShareByTokenHash(tokenHash: string): Promise<ResolvedArtifactShare | null> { return this.artifacts.resolveShareByTokenHash(tokenHash); }
 
   listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> { return this.routines.listRoutinesByUserId(userId); }
   findRoutineById(routineId: string): Promise<RoutineRecord | null> { return this.routines.findRoutineById(routineId); }

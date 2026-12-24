@@ -1,6 +1,7 @@
 import type { ChatRunEventName } from '@bots/protocol';
 import {
   reduceArtifactDeleted,
+  reduceArtifactStateUpdated,
   reduceArtifactUpdated,
 } from './bots-client-artifacts.js';
 import { reduceChannelsUpdated } from './bots-client-channels.js';
@@ -110,6 +111,12 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('artifacts.deleted', (payload) => {
       updateState(reduceArtifactDeleted(getState(), payload.artifactId));
+    }),
+    ws.onEvent('artifacts.state.updated', (payload) => {
+      const patch = reduceArtifactStateUpdated(getState(), payload.state);
+      if (Object.keys(patch).length > 0) {
+        updateState(patch);
+      }
     }),
     ws.onEvent('skills.updated', (payload) => {
       updateState(reduceSkillsUpdated(payload.skills));
