@@ -122,6 +122,12 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    channels: z
+      .object({
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     voice: z
       .object({
         stt: z
@@ -292,6 +298,10 @@ function yamlConfigToEnvMap(
     ATTACHMENT_S3_FORCE_PATH_STYLE:
       config.attachments?.s3?.forcePathStyle !== undefined
         ? String(config.attachments.s3.forcePathStyle)
+        : undefined,
+    CHANNELS_ENABLED:
+      config.channels?.enabled !== undefined
+        ? String(config.channels.enabled)
         : undefined,
     VOICE_STT_PROVIDER: config.voice?.stt?.provider,
     VOICE_STT_BASE_URL: config.voice?.stt?.baseUrl,

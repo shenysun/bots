@@ -8,6 +8,7 @@ import {
   type ConnectorsSetupRequestedPayload,
   type DesktopHostDto,
   type ExecutionTargetStatus,
+  type ExternalChannelDto,
   type GroupDto,
   type McpConnectorDto,
   type MemoryDto,
@@ -37,6 +38,7 @@ export interface ClientState extends RunSyncState {
   cloudSandboxStatus: ExecutionTargetStatus;
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
+  channels: readonly ExternalChannelDto[];
   connectors: McpConnectorDto[];
   skills: SkillDto[];
   routines: RoutineDto[];
@@ -84,6 +86,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
+  channels: [],
   connectors: [],
   skills: [],
   routines: [],
@@ -387,6 +390,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],
+    channels: [],
     connectors: [],
     skills: [],
     routines: [],

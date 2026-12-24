@@ -58,6 +58,16 @@ _Avoid_: 定时任务, Cron, Job, Workflow
 唤醒 `Routine` 执行的触发条件，包含按时间触发的定时触发（一次性或周期）与按外部事件唤醒的 Webhook 触发。
 _Avoid_: 定时器, 调度规则, 回调地址
 
+### 外部渠道
+
+**External Channel（外部渠道）**:
+用户在账号下接入的第三方消息平台入口（首期支持 Telegram 机器人），作为薄传输适配器将外部对话与 `Execution Approval` 映射至既有的 `Bot` 或 `Group`，不承载推理或独立会话状态。
+_Avoid_: IM 插件, 第三方网关, 机器人账号
+
+**Channel Binding（渠道绑定）**:
+经一次性配对验证后建立的外部会话（私聊或群聊）与特定 `Bot`（1v1 `Thread`）或 `Group` 之间的双向映射关系，同时锁定有权触发对话与执行审批的外部拥有者身份。
+_Avoid_: 群映射, 会话桥接表, 外部会话
+
 ### 远端执行
 
 **Execution Target（执行目标）**:

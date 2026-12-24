@@ -3,6 +3,7 @@ import {
   reduceArtifactDeleted,
   reduceArtifactUpdated,
 } from './bots-client-artifacts.js';
+import { reduceChannelsUpdated } from './bots-client-channels.js';
 import { reduceMemoriesUpdated } from './bots-client-memories.js';
 import { reduceSkillsUpdated } from './bots-client-skills.js';
 import {
@@ -88,6 +89,9 @@ export function bindBotsClientWsEvents(
     ws.onEvent('machines.updated', (payload) => {
       setMachinesLoaded(true);
       updateState({ machines: payload.machines });
+    }),
+    ws.onEvent('channels.updated', (payload) => {
+      updateState(reduceChannelsUpdated(payload.channels));
     }),
     ws.onEvent('connectors.updated', (payload) => {
       updateState({ connectors: payload.connectors });
