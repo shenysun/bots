@@ -25,3 +25,7 @@ Define every cross-process payload and error code in `@bots/protocol` Zod schema
 Expose minimal tools and capabilities to the Bot so the Agent handles intent, natural-language routing, pasted structured payloads (e.g. `mcp.json`), configuration, and multi-step orchestration; keep server and UI layers as thin plumbing.
 
 Do not build deterministic rule engines, regex/keyword intent parsers, input sniffers, command-allowlist parsers, or manual CRUD forms/state machines for decisions the Agent can make directly. Reserve deterministic code gates strictly for security and trust boundaries (`Execution Approval`, authentication, secret handling, and destructive confirmations).
+
+## 6. Shared Test Fixtures for Cross-Feature State
+
+In `@bots/ui` tests, build `ClientState` fixtures via `createTestClientState(overrides)` (`packages/ui/tests/support/test-client-state.ts`, derived from `INITIAL_CLIENT_STATE`) instead of hand-writing full `ClientState` object literals, so parallel specs adding fields to `ClientState` do not break unrelated UI test suites on merge.

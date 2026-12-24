@@ -20,7 +20,7 @@ Product verification is orchestrated solely by `.agents/skills/verify/SKILL.md` 
 
 ### Spec workflow
 
-Before editing `GLOSSARY.md`, ADRs, or code for a new spec, create a dedicated git worktree and feature branch under `.claude/worktrees/` (e.g. `git worktree add -b feat/spec-<n>-<slug> .claude/worktrees/spec-<n>-<slug> main`) so `main` stays clean.
+Before editing `GLOSSARY.md`, ADRs, or code for a new spec, create a dedicated git worktree and feature branch under `.claude/worktrees/` (e.g. `git worktree add -b feat/spec-<n>-<slug> .claude/worktrees/spec-<n>-<slug> main`) so `main` stays clean. When merging parallel spec branches with colliding Drizzle migrations or ADRs, follow `docs/agents/merge-parallel-specs.md`.
 
 ## Codebase pointers
 
@@ -32,13 +32,6 @@ Before editing `GLOSSARY.md`, ADRs, or code for a new spec, create a dedicated g
 
 ## Verification policy
 
-- **Staged verification**:
-  - `dev` (inner loop): `pnpm check` (plus `pnpm test:e2e:doctor` and `pnpm test:e2e:smoke` when editing UI, auth, `Thread`, `Machine Bridge`, or server HTTP/WS paths).
-  - `ticket` (PR / ticket ready): `pnpm check`, `pnpm test:e2e:selfcheck`, `pnpm test:e2e:doctor` + affected fixed E2E (`pnpm test:e2e:smoke`, `--project=web`, `--project=desktop`, or `pnpm test:e2e`), `pnpm test:models` if model-mapped paths changed, and `pnpm review:checklist`.
-  - `spec-final` (spec / release sign-off): `pnpm check`, `pnpm test:e2e:selfcheck`, `pnpm test:e2e:doctor` + full `pnpm test:e2e`, `pnpm test:models`, and `pnpm review:checklist`.
-- **Model-mapped paths (`pnpm test:models`)**: Required whenever changes touch `tests/models/**` or any path matched by the `execution-approval`, `machine-bridge-ws`, or `orchestrator-reconnect-resync` rules in `docs/verification/reliability-checklist.json` (canonical machine-readable path list; source-code anchors live in `tests/models/manifest.mjs`).
-- **Tamper-resistant review & commit gate**: `pnpm review:checklist` reads `REVIEW.md` and `docs/verification/reliability-checklist.json` strictly from `origin/main` via git object storage. Commits pass through `.githooks/commit-msg` (`scripts/verification-gate.mjs`, `observe` by default); include accurate `Verified-By: check | e2e-smoke | e2e | models` trailers (or `Unverified-Reason: <explanation>`).
-- **Honesty, escalation & flaky-test discipline**:
-  - Report every check honestly as `PASS`, `FAIL`, `SKIPPED`, `BLOCKED`, or `UNVERIFIED` against a single commit SHA. Never stitch partial passes across commits, never count skipped `@live` cases as `PASS`, and mark external-target runs (`E2E_SERVER_URL`/`E2E_WEB_URL`) as `UNVERIFIED` for the current worktree.
-  - Cap autonomous fix-and-reverify attempts at **3 rounds** per failing item, then escalate to a human with evidence (`tests/artifacts/<run-id>/`).
-  - Zero tolerance for flaky-test masking: never add arbitrary sleeps, retries, or weakened assertions; root-cause the flake or remove/quarantine it with a `tests/scenarios/GAP_LEDGER.md` entry and issue.
+- **Staged gates (`dev` / `ticket` / `spec-final`)**: Follow `.agents/skills/verify/SKILL.md` for exact commands (`pnpm check`, `pnpm test:e2e`, `pnpm test:models` when touching paths in `docs/verification/reliability-checklist.json`, and `pnpm review:checklist` which reads `origin/main` baseline rules).
+- **Commit trailers**: Include `Verified-By: check | e2e-smoke | e2e | models` (or `Unverified-Reason: <reason>`) in every commit message for `.githooks/commit-msg`.
+- **Honesty & flake discipline**: Report `PASS`/`FAIL`/`SKIPPED`/`BLOCKED`/`UNVERIFIED` against one SHA (never stitch partial runs across commits); cap fix-and-reverify at 3 rounds before escalating; never mask flaky tests with sleeps or weakened assertions.

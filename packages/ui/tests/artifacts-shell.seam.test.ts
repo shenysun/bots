@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { createTestClientState } from './support/test-client-state.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   WsRpcError,
@@ -125,52 +126,17 @@ function createState(options?: {
     updatedAt: now,
   };
 
-  return {
-    authStatus: 'authenticated',
-    wsStatus: 'connected',
+  return createTestClientState({
     user,
     bots: [prime, other],
-    groups: [],
     selectedSessionId: prime.id,
     messagesBySessionId: {
       [prime.id]: options?.messages ?? [],
     },
     activeRunBySessionId: options?.activeRunBySessionId ?? {},
-    pendingMessageBySessionId: {},
-    chatErrorBySessionId: {},
-    isLoadingAuth: false,
-    isLoadingWorkspace: false,
-    authError: null,
-    devLoginEnabled: true,
-    voiceSttEnabled: false,
-    cloudSandboxStatus: {
-      kind: 'cloud_sandbox',
-      status: 'ready',
-      label: 'Personal Cloud Sandbox',
-    },
-    executionTargetStatus: {
-      kind: 'cloud_sandbox',
-      status: 'ready',
-      label: 'Personal Cloud Sandbox',
-    },
-    machines: [],
-    channels: [],
-    connectors: [],
-    skills: [],
-    routines: [],
-    rotatedRoutineWebhook: null,
-    attentionItems: [],
-    activityItems: [],
-    pushCapability: { configured: false, vapidPublicKey: null, subscribed: false, subscriptionCount: 0 },
-    userMemories: [],
-    botMemoriesByBotId: {},
     artifacts: options?.artifacts ?? [],
-    artifactRevisionsByKey: {},
-    artifactStatesById: {},
     lastArtifactUpdatedEvent: options?.lastArtifactUpdatedEvent ?? null,
-    pendingConnectorSetup: null,
-    lastConnectorOAuthResult: null,
-  };
+  });
 }
 
 describe('Inline Artifact Cards, Desktop split-screen & Mobile sheet (#50)', () => {

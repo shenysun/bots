@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActiveSessionRun, ClientState } from '@bots/client-core';
 import type { BotDto, UserDto } from '@bots/protocol';
 import AppShell from '../src/components/AppShell.vue';
+import { createTestClientState } from './support/test-client-state.js';
 import { DONE_FEEDBACK_DURATION_MS } from '../src/composables/useSessionDoneFeedback.js';
 import { resolveRunVisualState } from '../src/utils/botVisualState.js';
 
@@ -52,51 +53,12 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     updatedAt: now,
   };
 
-  return {
-    authStatus: 'authenticated',
-    wsStatus: 'connected',
+  return createTestClientState({
     user,
     bots: [prime],
-    groups: [],
     selectedSessionId: prime.id,
-    messagesBySessionId: {},
-    activeRunBySessionId: {},
-    pendingMessageBySessionId: {},
-    chatErrorBySessionId: {},
-    isLoadingAuth: false,
-    isLoadingWorkspace: false,
-    authError: null,
-    devLoginEnabled: true,
-    channels: [],
-    voiceSttEnabled: false,
-    connectors: [],
-    skills: [],
-    routines: [],
-    rotatedRoutineWebhook: null,
-    attentionItems: [],
-    activityItems: [],
-    pushCapability: { configured: false, vapidPublicKey: null, subscribed: false, subscriptionCount: 0 },
-    userMemories: [],
-    botMemoriesByBotId: {},
-    artifacts: [],
-    artifactRevisionsByKey: {},
-    artifactStatesById: {},
-    lastArtifactUpdatedEvent: null,
-    pendingConnectorSetup: null,
-    lastConnectorOAuthResult: null,
-    cloudSandboxStatus: {
-      kind: 'cloud_sandbox',
-      status: 'ready',
-      label: 'Personal Cloud Sandbox',
-    },
-    executionTargetStatus: {
-      kind: 'cloud_sandbox',
-      status: 'ready',
-      label: 'Personal Cloud Sandbox',
-    },
-    machines: [],
     ...overrides,
-  };
+  });
 }
 
 function mockMatchMedia(options: {

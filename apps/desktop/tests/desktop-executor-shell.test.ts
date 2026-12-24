@@ -72,7 +72,11 @@ describe('Desktop Host Local Shell Primitive & Process Tree Cleanup', () => {
 
   it('kills entire descendant process tree on timeout without leaving orphan grandchildren', async () => {
     const pidFile = path.join(rootDir, 'grandchild-timeout.pid');
-    const command = `node -e "const { spawn } = require('child_process'); const fs = require('fs'); const c = spawn('node', ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); fs.writeFileSync('${pidFile.replaceAll('\\', '\\\\')}', String(c.pid)); setInterval(() => {}, 1000);"`;
+    // Spawn lightweight POSIX sleep grandchild (~5ms startup) so CPU contention never races timeoutMs
+    const command =
+      process.platform === 'win32'
+        ? `node -e "const { spawn } = require('child_process'); const fs = require('fs'); const c = spawn('node', ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); fs.writeFileSync('${pidFile.replaceAll('\\', '\\\\')}', String(c.pid)); setInterval(() => {}, 1000);"`
+        : `sh -c 'sleep 30 & echo $! > "${pidFile}"; wait'`;
 
     await expect(
       handler(
@@ -82,7 +86,6 @@ describe('Desktop Host Local Shell Primitive & Process Tree Cleanup', () => {
       ),
     ).rejects.toMatchObject({ code: 'TIMEOUT' });
 
-    const { readFile } = await import('node:fs/promises');
     const grandchildPid = Number((await readFile(pidFile, 'utf8')).trim());
     expect(grandchildPid).toBeGreaterThan(0);
     await waitForProcessExit(grandchildPid);

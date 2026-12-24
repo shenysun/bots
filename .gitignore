@@ -15,6 +15,7 @@ coverage/
 .playwright-mcp/
 tests/artifacts/
 tests/models/.tools/
+tests/models/specs/*_TTrace_*
 .claude/*
 !.claude/skills/
 .claude/skills/*

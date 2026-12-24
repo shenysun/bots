@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ClientState } from '@bots/client-core';
 import type { BotDto, GroupDto, UserDto } from '@bots/protocol';
 import AppShell from '../src/components/AppShell.vue';
+import { createTestClientState } from './support/test-client-state.js';
 
 function createFixtureState(options?: {
   selectedSessionId?: string;
@@ -64,48 +65,11 @@ function createFixtureState(options?: {
     updatedAt: now,
   };
 
-  return {
-    authStatus: 'authenticated',
-    wsStatus: 'connected',
+  return createTestClientState({
     user,
     bots: [prime, coder],
     groups: [group],
     selectedSessionId: options?.selectedSessionId ?? prime.id,
-    messagesBySessionId: {},
-    activeRunBySessionId: {},
-    pendingMessageBySessionId: {},
-    chatErrorBySessionId: {},
-    isLoadingAuth: false,
-    isLoadingWorkspace: false,
-    authError: null,
-    devLoginEnabled: true,
-    channels: [],
-    voiceSttEnabled: false,
-    connectors: [],
-    skills: [],
-    routines: [],
-    rotatedRoutineWebhook: null,
-    attentionItems: [],
-    activityItems: [],
-    pushCapability: { configured: false, vapidPublicKey: null, subscribed: false, subscriptionCount: 0 },
-    userMemories: [],
-    botMemoriesByBotId: {},
-    artifacts: [],
-    artifactRevisionsByKey: {},
-    artifactStatesById: {},
-    lastArtifactUpdatedEvent: null,
-    pendingConnectorSetup: null,
-    lastConnectorOAuthResult: null,
-    cloudSandboxStatus: {
-      kind: 'cloud_sandbox',
-      status: 'ready',
-      label: 'Personal Cloud Sandbox',
-    },
-    executionTargetStatus: {
-      kind: 'cloud_sandbox',
-      status: 'ready',
-      label: 'Personal Cloud Sandbox',
-    },
     machines: [
       {
         id: 'host-1',
@@ -121,7 +85,7 @@ function createFixtureState(options?: {
         updatedAt: now,
       },
     ],
-  };
+  });
 }
 
 describe('Layout Architecture & Information Hierarchy (#16)', () => {

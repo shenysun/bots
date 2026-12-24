@@ -1,8 +1,28 @@
+import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { runModelSuite } from './lib.mjs';
+import { checkJavaRuntime, runModelSuite } from './lib.mjs';
 import { GAP_LEDGER_REL_PATH, MODELS, TLC_TOOL } from './manifest.mjs';
+
+const BREW_OPENJDK_CANDIDATES = [
+  '/opt/homebrew/opt/openjdk@17/bin/java',
+  '/usr/local/opt/openjdk@17/bin/java',
+];
+
+function checkJavaWithBrewFallback() {
+  const primary = checkJavaRuntime();
+  if (primary.ok || process.env.BOTS_JAVA_BIN) {
+    return primary;
+  }
+  for (const candidate of BREW_OPENJDK_CANDIDATES) {
+    if (existsSync(candidate)) {
+      const probed = checkJavaRuntime({ javaBin: candidate });
+      if (probed.ok) return probed;
+    }
+  }
+  return primary;
+}
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(THIS_DIR, '..', '..');
@@ -24,6 +44,7 @@ const result = runModelSuite({
   gapLedgerPath: resolve(REPO_ROOT, GAP_LEDGER_REL_PATH),
   artifactDir,
   runId,
+  checkJavaFn: checkJavaWithBrewFallback,
 });
 
 const { summary, setupInstructions } = result;

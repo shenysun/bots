@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SELF_PATH = 'scripts/check-guardrails.mjs';
 const MAX_PROD_LINES = 600;
+const WARN_PROD_LINES = 520;
 const MAX_OTHER_LINES = 800;
 
 const CODE_FILE_RE = /\.(ts|vue|js|mjs)$/;
@@ -41,14 +42,18 @@ function listCandidateFiles(repoRoot) {
     ['-C', repoRoot, 'ls-files', '--cached', '--others', '--exclude-standard'],
     { encoding: 'utf8' },
   );
-  return raw
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((rel) => {
-      if (rel.length === 0) return false;
-      const abs = join(repoRoot, rel);
-      return existsSync(abs) && lstatSync(abs).isFile();
-    });
+  return [
+    ...new Set(
+      raw
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((rel) => {
+          if (rel.length === 0) return false;
+          const abs = join(repoRoot, rel);
+          return existsSync(abs) && lstatSync(abs).isFile();
+        }),
+    ),
+  ];
 }
 
 function countLines(content) {
@@ -123,12 +128,48 @@ function checkDrizzleJournal(repoRoot) {
   });
 }
 
+function checkAdrNumbers(repoRoot) {
+  const adrDir = join(repoRoot, 'docs/adr');
+  if (!existsSync(adrDir)) return [];
+  const seen = new Map();
+  const issues = [];
+  for (const name of readdirSync(adrDir).sort()) {
+    const match = /^(\d{4})-.+\.md$/.exec(name);
+    if (!match) continue;
+    const num = match[1];
+    const prev = seen.get(num);
+    if (prev) {
+      issues.push(
+        `docs/adr/${name} — Duplicate ADR number ${num} (already used by docs/adr/${prev})`,
+      );
+    } else {
+      seen.set(num, name);
+    }
+  }
+  return issues;
+}
+
+function collectSoftSizeWarnings(repoRoot, files) {
+  const warnings = [];
+  for (const relPath of files) {
+    if (relPath === SELF_PATH || !PROD_SRC_RE.test(relPath) || !CODE_FILE_RE.test(relPath)) {
+      continue;
+    }
+    const lineTotal = countLines(readFileSync(join(repoRoot, relPath), 'utf8'));
+    if (lineTotal >= WARN_PROD_LINES && lineTotal < MAX_PROD_LINES) {
+      warnings.push(`${relPath} (${lineTotal}/${MAX_PROD_LINES} lines)`);
+    }
+  }
+  return warnings;
+}
+
 function main() {
   const repoRoot = resolveRepoRoot();
   const files = listCandidateFiles(repoRoot);
   const violations = [
     ...files.flatMap((rel) => checkSingleFile(repoRoot, rel)),
     ...checkDrizzleJournal(repoRoot),
+    ...checkAdrNumbers(repoRoot),
   ];
 
   if (violations.length > 0) {
@@ -138,6 +179,15 @@ function main() {
         '\n',
     );
     process.exit(1);
+  }
+
+  const warnings = collectSoftSizeWarnings(repoRoot, files);
+  if (warnings.length > 0) {
+    process.stderr.write(
+      `Guardrail size heads-up (>= ${WARN_PROD_LINES} lines, consider splitting before next merge):\n` +
+        warnings.map((w) => `  - ${w}`).join('\n') +
+        '\n',
+    );
   }
 
   process.stdout.write(`Guardrails passed (${files.length} files verified).\n`);

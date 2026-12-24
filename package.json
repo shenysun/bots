@@ -22,7 +22,7 @@
     "test:models": "node tests/models/run-models.mjs",
     "test:models:install": "node tests/models/install-tlc.mjs",
     "test:models:selfcheck": "node --test tests/models/selfcheck.test.mjs",
-    "check": "pnpm lint && turbo run build typecheck test && pnpm test:models:selfcheck && pnpm test:gates",
+    "check": "pnpm lint && turbo run build typecheck test --output-logs=errors-only && pnpm test:models:selfcheck && pnpm test:gates",
     "dev": "turbo run dev --parallel",
     "dev:memory": "turbo run dev:memory --parallel"
   },

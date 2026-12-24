@@ -2,6 +2,7 @@ export * from './platform-bridge.js';
 export * from './auth-client.js';
 export * from './ws-client.js';
 export * from './bots-client.js';
+export { INITIAL_CLIENT_STATE } from './bots-client-state.js';
 export * from './bots-client-activity.js';
 export * from './bots-client-artifacts.js';
 export * from './bots-client-channels.js';

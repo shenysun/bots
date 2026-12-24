@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils';
+import { createTestClientState } from './support/test-client-state.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nextTick } from 'vue';
 import type { ClientState } from '@bots/client-core';
@@ -125,56 +126,13 @@ const PENDING_CONNECTOR_SETUP: ConnectorsSetupRequestedPayload = {
 };
 
 function createClientState(overrides?: Partial<ClientState>): ClientState {
-  return {
-    authStatus: 'authenticated',
-    wsStatus: 'connected',
+  return createTestClientState({
     user: USER,
     bots: [PRIME_BOT, REVIEWER_BOT],
     groups: [ENG_GROUP],
     selectedSessionId: PRIME_BOT.id,
-    messagesBySessionId: {},
-    activeRunBySessionId: {},
-    pendingMessageBySessionId: {},
-    chatErrorBySessionId: {},
-    isLoadingAuth: false,
-    isLoadingWorkspace: false,
-    authError: null,
-    devLoginEnabled: true,
-    channels: [],
-    voiceSttEnabled: false,
-    connectors: [],
-    skills: [],
-    routines: [],
-    rotatedRoutineWebhook: null,
-    attentionItems: [],
-    activityItems: [],
-    pushCapability: {
-      configured: false,
-      vapidPublicKey: null,
-      subscribed: false,
-      subscriptionCount: 0,
-    },
-    userMemories: [],
-    botMemoriesByBotId: {},
-    artifacts: [],
-    artifactRevisionsByKey: {},
-    artifactStatesById: {},
-    lastArtifactUpdatedEvent: null,
-    pendingConnectorSetup: null,
-    lastConnectorOAuthResult: null,
-    cloudSandboxStatus: {
-      kind: 'cloud_sandbox',
-      status: 'ready',
-      label: 'Personal Cloud Sandbox',
-    },
-    executionTargetStatus: {
-      kind: 'cloud_sandbox',
-      status: 'ready',
-      label: 'Personal Cloud Sandbox',
-    },
-    machines: [],
     ...overrides,
-  };
+  });
 }
 
 describe('ActivityDrawer & Attention Inbox UI Seam', () => {
