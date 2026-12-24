@@ -1,7 +1,11 @@
 import type {
   ClientState,
+  CreateChannelInput,
+  CreateChannelPairingInput,
   FetchAttachmentBlobResult,
   InstallListingResult,
+  TestChannelInput,
+  TestChannelResult,
   TranscribeAudioOptions,
   UploadAttachmentOptions,
 } from '@bots/client-core';
@@ -14,6 +18,7 @@ import type {
   BotListingDetailDto,
   BotListingSnapshot,
   BotListingSummaryDto,
+  ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
@@ -29,6 +34,12 @@ import type { RoutineUiFeedback } from './RoutinesDrawer.vue';
 export interface AppShellProps {
   state: ClientState;
   machineError?: string | null;
+  channelError?: string | null;
+  testChannel?: (input: TestChannelInput) => Promise<TestChannelResult>;
+  createChannel?: (input: CreateChannelInput) => Promise<boolean>;
+  createPairingCode?: (
+    input: CreateChannelPairingInput,
+  ) => Promise<ChannelPairingCodeDto | null>;
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;

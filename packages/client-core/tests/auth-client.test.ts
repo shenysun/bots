@@ -287,4 +287,124 @@ describe('@bots/client-core Bearer session token bridge', () => {
     expect(harness.tokenStore.value).toBeNull();
     clientAfterRevoke.dispose();
   });
+
+  it('does not clear a newer stored token when an in-flight initialize() receives a stale 401', async () => {
+    const tokenStore = new MemoryTokenStore();
+    tokenStore.set('tok-old');
+
+    let resolveMe!: (response: Response) => void;
+    const mePromise = new Promise<Response>((resolve) => {
+      resolveMe = resolve;
+    });
+    let resolveMeCalled!: () => void;
+    const meCalled = new Promise<void>((resolve) => {
+      resolveMeCalled = resolve;
+    });
+
+    const bridge: PlatformBridge = {
+      sessionToken: tokenStore,
+      fetch: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/healthz') {
+          return new Response(
+            JSON.stringify({ ok: true, service: 'bots-server', devLoginEnabled: true }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (path === '/api/auth/me') {
+          resolveMeCalled();
+          return mePromise;
+        }
+        return new Response('{}', { status: 404 });
+      },
+      createWebSocket: () => new AutoReadySocket(),
+      storage: {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
+      randomUUID: () => 'uuid-stale',
+    };
+
+    const client = createBotsClient({
+      baseUrl: 'http://127.0.0.1:3000',
+      wsUrl: 'ws://127.0.0.1:3000/ws',
+      bridge,
+      heartbeatIntervalMs: 0,
+    });
+
+    const initPromise = client.initialize();
+    // Wait until /api/auth/me has actually read and sent 'tok-old'.
+    await meCalled;
+    // Simulate main window signing in and saving a newer token while /api/auth/me is in flight.
+    tokenStore.set('tok-new');
+
+    resolveMe(
+      new Response(
+        JSON.stringify({
+          error: { code: 'UNAUTHORIZED', message: 'Stale token' },
+        }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+
+    await initPromise;
+    expect(tokenStore.value).toBe('tok-new');
+    expect(tokenStore.clearCount).toBe(0);
+    expect(client.getState().authStatus).not.toBe('unauthenticated');
+    client.dispose();
+  });
+
+  it('preserves token and auth state when sessionToken.get() throws during 401 handling', async () => {
+    let shouldThrow = false;
+    let clearCount = 0;
+    const bridge: PlatformBridge = {
+      sessionToken: {
+        get: () => {
+          if (shouldThrow) throw new Error('keychain locked');
+          return 'tok-live';
+        },
+        set: () => undefined,
+        clear: () => {
+          clearCount += 1;
+        },
+      },
+      fetch: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === '/healthz') {
+          return new Response(
+            JSON.stringify({ ok: true, service: 'bots-server', devLoginEnabled: true }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (path === '/api/auth/me') {
+          shouldThrow = true;
+          return new Response(
+            JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Expired' } }),
+            { status: 401, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      },
+      createWebSocket: () => new AutoReadySocket(),
+      storage: {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
+      randomUUID: () => 'uuid-throw',
+    };
+
+    const client = createBotsClient({
+      baseUrl: 'http://127.0.0.1:3000',
+      wsUrl: 'ws://127.0.0.1:3000/ws',
+      bridge,
+      heartbeatIntervalMs: 0,
+    });
+
+    await client.initialize();
+    expect(clearCount).toBe(0);
+    expect(client.getState().authStatus).toBe('unknown');
+    client.dispose();
+  });
 });

@@ -55,6 +55,18 @@ export class WsConnectionRegistry {
     string,
     Set<ActiveConnection>
   >();
+  private readonly userEventListeners = new Set<
+    (userId: string, frame: WsEventFrame) => void
+  >();
+
+  subscribeUserEvents(
+    listener: (userId: string, frame: WsEventFrame) => void,
+  ): () => void {
+    this.userEventListeners.add(listener);
+    return () => {
+      this.userEventListeners.delete(listener);
+    };
+  }
 
   register(connection: ActiveConnection): void {
     let userSet = this.connectionsByUser.get(connection.userId);
@@ -96,6 +108,14 @@ export class WsConnectionRegistry {
    * run's `seq`, which is the only ordering the protocol promises.
    */
   broadcastFrame(userId: string, frame: WsEventFrame): number {
+    for (const listener of this.userEventListeners) {
+      try {
+        listener(userId, frame);
+      } catch {
+        // Channel observer failures must never disrupt WS delivery.
+      }
+    }
+
     const userSet = this.connectionsByUser.get(userId);
     if (!userSet || userSet.size === 0) {
       return 0;

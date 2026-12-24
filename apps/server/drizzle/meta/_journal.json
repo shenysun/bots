@@ -117,15 +117,22 @@
     {
       "idx": 16,
       "version": "5",
-      "when": 1798020000000,
-      "tag": "0016_artifact_state",
+      "when": 1798037963305,
+      "tag": "0016_external_channels",
       "breakpoints": true
     },
     {
       "idx": 17,
       "version": "5",
-      "when": 1798020060000,
-      "tag": "0017_artifact_shares",
+      "when": 1798079516755,
+      "tag": "0017_model_tiering",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "5",
+      "when": 1798079666823,
+      "tag": "0018_artifact_state_and_shares",
       "breakpoints": true
     }
   ]

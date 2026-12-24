@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   BotDto,
   ChatMessageDto,
+  ModelTier,
   RoutineTriggerMeta,
   SubagentTaskProjection,
   ToolCallProjection,
@@ -41,6 +42,8 @@ export interface ActiveRun {
   readonly prompt: string;
   /** Number of consecutive auto-continuation hops (0 = user turn, max 1). */
   readonly continuationDepth?: number;
+  /** Server-internal Routine model tier override (never exposed on public chat.send). */
+  readonly routineModelTier?: ModelTier | null;
   /** Bound attachments for this turn, if any. */
   readonly attachments?: readonly AttachmentRecord[];
   readonly userMessage: ChatMessageDto;

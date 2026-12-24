@@ -1,8 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { BotDto, DesktopHostDto, MemoryDto, SkillDto, UserDto } from '@bots/protocol';
-import type { WsConnectionStatus } from '@bots/client-core';
+import type {
+  BotDto,
+  ChannelPairingCodeDto,
+  DesktopHostDto,
+  ExternalChannelDto,
+  GroupDto,
+  MemoryDto,
+  SkillDto,
+  UserDto,
+} from '@bots/protocol';
+import type {
+  CreateChannelInput,
+  CreateChannelPairingInput,
+  TestChannelInput,
+  TestChannelResult,
+  WsConnectionStatus,
+} from '@bots/client-core';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import ChannelsSection from './ChannelsSection.vue';
 import MemoryListSection from './MemoryListSection.vue';
 import SkillListSection from './SkillListSection.vue';
 import SkillPreviewModal from './SkillPreviewModal.vue';
@@ -26,6 +42,14 @@ const props = withDefaults(
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
     skills?: readonly SkillDto[];
     bots?: readonly BotDto[];
+    groups?: readonly GroupDto[];
+    channels?: readonly ExternalChannelDto[];
+    channelError?: string | null;
+    testChannel?: (input: TestChannelInput) => Promise<TestChannelResult>;
+    createChannel?: (input: CreateChannelInput) => Promise<boolean>;
+    createPairingCode?: (
+      input: CreateChannelPairingInput,
+    ) => Promise<ChannelPairingCodeDto | null>;
     skillError?: string | null;
     deletingSkillIds?: Readonly<Record<string, boolean>>;
   }>(),
@@ -37,6 +61,9 @@ const props = withDefaults(
     deletingMemoryIds: () => ({}),
     skills: () => [],
     bots: () => [],
+    groups: () => [],
+    channels: () => [],
+    channelError: null,
     skillError: null,
     deletingSkillIds: () => ({}),
   },
@@ -48,6 +75,10 @@ const emit = defineEmits<{
   removeMachine: [machineId: string];
   deleteUserMemory: [memoryId: string];
   deleteSkill: [skillId: string];
+  toggleChannel: [channelId: string, enabled: boolean];
+  deleteChannel: [channelId: string];
+  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  unbindChannel: [bindingId: string];
   logout: [];
 }>();
 
@@ -319,6 +350,23 @@ const wsStatusDotClass = computed(() => {
           </div>
         </div>
       </section>
+
+      <!-- External IM Channels -->
+      <div class="pt-2 border-t border-hairline">
+        <ChannelsSection
+          :channels="props.channels"
+          :bots="props.bots"
+          :groups="props.groups"
+          :error="props.channelError"
+          :test-channel="props.testChannel"
+          :create-channel="props.createChannel"
+          :create-pairing-code="props.createPairingCode"
+          @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
+          @delete-channel="(id) => emit('deleteChannel', id)"
+          @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+          @unbind-channel="(id) => emit('unbindChannel', id)"
+        />
+      </div>
 
       <!-- User Memory (Shared across all Bots) -->
       <div class="pt-2 border-t border-hairline">

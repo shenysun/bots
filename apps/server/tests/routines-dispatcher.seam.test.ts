@@ -658,4 +658,62 @@ describe('Routine scheduler & main-stream dispatcher seam', () => {
     const res = await dispatchPromise;
     expect(res.outcome).toBe('succeeded');
   });
+
+  it('passes routine.modelTier to override bot.modelTier and inherits bot.modelTier when null', async () => {
+    const rig = await startChatRig({
+      routinePollIntervalMs: 60_000,
+      envOverrides: {
+        BOTS_LLM_MODEL: 'claude-sonnet-default',
+        BOTS_LLM_TIER_FAST: 'claude-haiku-fast',
+        BOTS_LLM_TIER_DEEP: 'claude-opus-deep',
+      },
+    });
+    closers.push(() => rig.close());
+
+    await rig.repository.updateBot(rig.botId, rig.userId, { modelTier: 'deep' });
+
+    const overrideRoutine = await rig.repository.createRoutine({
+      userId: rig.userId,
+      name: 'Fast Routine',
+      prompt: 'Quick summary.',
+      target: { type: 'bot', id: rig.botId },
+      modelTier: 'fast',
+      trigger: { kind: 'webhook', tokenPrefix: 'rtk_fast' },
+      webhookTokenHash: 'c'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+
+    const p1 = rig.server.routineDispatcher.dispatchRoutine(overrideRoutine, {
+      triggerKind: 'webhook',
+    });
+    const turn1 = await startedTurn(rig.runner, 0);
+    expect(turn1.request.model).toBe('claude-haiku-fast');
+    turn1.bindSession(`sdk-${randomUUID()}`);
+    turn1.text('Fast done.');
+    turn1.complete();
+    expect((await p1).outcome).toBe('succeeded');
+
+    const inheritRoutine = await rig.repository.createRoutine({
+      userId: rig.userId,
+      name: 'Inherit Routine',
+      prompt: 'Deep summary.',
+      target: { type: 'bot', id: rig.botId },
+      modelTier: null,
+      trigger: { kind: 'webhook', tokenPrefix: 'rtk_inh1' },
+      webhookTokenHash: 'd'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+
+    const p2 = rig.server.routineDispatcher.dispatchRoutine(inheritRoutine, {
+      triggerKind: 'webhook',
+    });
+    const turn2 = await startedTurn(rig.runner, 1);
+    expect(turn2.request.model).toBe('claude-opus-deep');
+    turn2.bindSession(`sdk-${randomUUID()}`);
+    turn2.text('Deep done.');
+    turn2.complete();
+    expect((await p2).outcome).toBe('succeeded');
+  });
 });

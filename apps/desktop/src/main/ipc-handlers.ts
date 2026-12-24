@@ -1,5 +1,13 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import {
+  DesktopClipboardImageResultSchema,
+  DesktopQuickCaptureInteractionStateSchema,
+  DesktopScreenCaptureResultSchema,
+  type DesktopClipboardImageResult,
+  type DesktopQuickCaptureInteractionState,
+  type DesktopScreenCaptureResult,
+} from '@bots/protocol';
+import {
   DESKTOP_IPC_CHANNELS,
   type DesktopRuntimeInfo,
 } from '../shared/ipc.js';
@@ -16,6 +24,19 @@ export interface DesktopIpcHandlerDeps {
   readonly arch?: string;
   readonly allowedDevOrigin?: string | null;
   readonly consumePendingNavigateSessionId?: () => string | null;
+  readonly getMainWindowWebContentsId?: () => number | null;
+  readonly getQuickCaptureWebContentsId?: () => number | null;
+  readonly hideQuickCapture?: () => void | Promise<void>;
+  readonly openMainWindow?: () => void | Promise<void>;
+  readonly readClipboardImage?: () =>
+    | DesktopClipboardImageResult
+    | Promise<DesktopClipboardImageResult>;
+  readonly captureScreen?: () =>
+    | DesktopScreenCaptureResult
+    | Promise<DesktopScreenCaptureResult>;
+  readonly setQuickCaptureInteractionState?: (
+    state: DesktopQuickCaptureInteractionState,
+  ) => void | Promise<void>;
 }
 
 export function isTrustedRendererUrl(
@@ -62,6 +83,25 @@ function assertTrustedSender(
   }
 }
 
+function assertQuickCaptureSender(
+  event: IpcMainInvokeEvent,
+  trustedRendererFileUrl: string,
+  allowedDevOrigin: string | null,
+  getQuickCaptureWebContentsId: (() => number | null) | undefined,
+): void {
+  assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
+  if (event.sender.isDestroyed?.()) {
+    throw new Error('Untrusted destroyed IPC sender');
+  }
+  const quickCaptureWebContentsId = getQuickCaptureWebContentsId?.() ?? null;
+  if (
+    typeof quickCaptureWebContentsId !== 'number' ||
+    event.sender.id !== quickCaptureWebContentsId
+  ) {
+    throw new Error('Untrusted Quick Capture IPC sender');
+  }
+}
+
 export function registerDesktopIpcHandlers(
   deps: DesktopIpcHandlerDeps,
 ): () => void {
@@ -75,6 +115,12 @@ export function registerDesktopIpcHandlers(
     async (event): Promise<DesktopRuntimeInfo> => {
       assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
       const machineId = await deps.credentialStore.getOrCreateMachineId();
+      const shouldConsumePendingNavigate = deps.getMainWindowWebContentsId
+        ? (() => {
+            const mainId = deps.getMainWindowWebContentsId();
+            return mainId !== null && event.sender.id === mainId;
+          })()
+        : true;
       return {
         machineId,
         platform,
@@ -84,8 +130,9 @@ export function registerDesktopIpcHandlers(
         serverWsUrl: deps.endpoints.serverWsUrl,
         credentialEncryptionAvailable:
           deps.credentialStore.isEncryptionAvailable(),
-        pendingNavigateSessionId:
-          deps.consumePendingNavigateSessionId?.() ?? null,
+        pendingNavigateSessionId: shouldConsumePendingNavigate
+          ? (deps.consumePendingNavigateSessionId?.() ?? null)
+          : null,
       };
     },
   );
@@ -117,10 +164,84 @@ export function registerDesktopIpcHandlers(
     },
   );
 
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.HIDE_QUICK_CAPTURE,
+    async (event): Promise<void> => {
+      assertQuickCaptureSender(
+        event,
+        trustedRendererFileUrl,
+        allowedDevOrigin,
+        deps.getQuickCaptureWebContentsId,
+      );
+      await deps.hideQuickCapture?.();
+    },
+  );
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.OPEN_MAIN_WINDOW,
+    async (event): Promise<void> => {
+      assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
+      await deps.openMainWindow?.();
+    },
+  );
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.READ_CLIPBOARD_IMAGE,
+    async (event): Promise<DesktopClipboardImageResult> => {
+      assertQuickCaptureSender(
+        event,
+        trustedRendererFileUrl,
+        allowedDevOrigin,
+        deps.getQuickCaptureWebContentsId,
+      );
+      const result = deps.readClipboardImage
+        ? await deps.readClipboardImage()
+        : ({ ok: false, reason: 'unavailable' } as const);
+      return DesktopClipboardImageResultSchema.parse(result);
+    },
+  );
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.CAPTURE_SCREEN,
+    async (event): Promise<DesktopScreenCaptureResult> => {
+      assertQuickCaptureSender(
+        event,
+        trustedRendererFileUrl,
+        allowedDevOrigin,
+        deps.getQuickCaptureWebContentsId,
+      );
+      const result = deps.captureScreen
+        ? await deps.captureScreen()
+        : ({ ok: false, reason: 'unavailable' } as const);
+      return DesktopScreenCaptureResultSchema.parse(result);
+    },
+  );
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.SET_QUICK_CAPTURE_INTERACTION_STATE,
+    async (event, rawState: unknown): Promise<void> => {
+      assertQuickCaptureSender(
+        event,
+        trustedRendererFileUrl,
+        allowedDevOrigin,
+        deps.getQuickCaptureWebContentsId,
+      );
+      const state = DesktopQuickCaptureInteractionStateSchema.parse(rawState);
+      await deps.setQuickCaptureInteractionState?.(state);
+    },
+  );
+
   return () => {
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.GET_RUNTIME_INFO);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.GET_SESSION_TOKEN);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.SET_SESSION_TOKEN);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.CLEAR_SESSION_TOKEN);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.HIDE_QUICK_CAPTURE);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.OPEN_MAIN_WINDOW);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.READ_CLIPBOARD_IMAGE);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.CAPTURE_SCREEN);
+    deps.ipcMain.removeHandler(
+      DESKTOP_IPC_CHANNELS.SET_QUICK_CAPTURE_INTERACTION_STATE,
+    );
   };
 }

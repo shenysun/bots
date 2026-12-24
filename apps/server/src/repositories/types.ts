@@ -38,6 +38,7 @@ import type {
   UpdateArtifactInput,
 } from './artifact-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
+import type { ChannelStore } from './channel-types.js';
 import type {
   ClaimScheduledRoutineInput,
   ConsumeAutomaticRunQuotaInput,
@@ -64,6 +65,7 @@ export type {
   AttachmentStore,
   BindAttachmentsInput,
   BotUpdatePatch,
+  ChannelStore,
   ClaimScheduledRoutineInput,
   ConsumeAutomaticRunQuotaInput,
   CreateArtifactInput,
@@ -276,6 +278,7 @@ export interface BotsRepository
     SkillStore,
     RoutineStore,
     ListingStore {
+  readonly channels: ChannelStore;
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

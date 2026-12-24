@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { RotatedRoutineWebhookSecret } from '@bots/client-core';
 import type { BotDto, GroupDto, RoutineDto } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import { MODEL_TIER_LABELS } from '../utils/formatModelTier.js';
 import {
   formatRoutineStatusMeta,
   formatRoutineTimestamp,
@@ -193,6 +194,13 @@ function confirmDelete(routineId: string): void {
                     :class="formatRoutineStatusMeta(routine.lastRunStatus).badgeClass"
                   >
                     {{ formatRoutineStatusMeta(routine.lastRunStatus).label }}
+                  </span>
+                  <span
+                    v-if="routine.modelTier"
+                    :data-testid="`routine-model-tier-${routine.id}`"
+                    class="rounded-pill border border-hairline bg-ink/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary shrink-0"
+                  >
+                    {{ MODEL_TIER_LABELS[routine.modelTier] }}
                   </span>
                 </div>
                 <button

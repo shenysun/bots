@@ -44,6 +44,10 @@ import {
   resolveExternalMcpSetup,
   type LiveApprovalSink,
 } from './run-turn-approvals.js';
+import {
+  resolveEffectiveModel,
+  type ModelTierMap,
+} from './model-tiers.js';
 import { materializeSkillsToConfigDir } from './skill-materializer.js';
 import {
   buildBotSystemPrompt,
@@ -57,6 +61,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly runner: InferenceRunner;
   readonly registry: WsConnectionRegistry;
   readonly model: string;
+  readonly modelTiers?: ModelTierMap;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
@@ -319,6 +324,7 @@ function buildTurnRunnerInput(
     memoryProvider: deps.memoryProvider,
     attachmentStorage: deps.attachmentStorage,
     routineRuntime: deps.routineRuntime,
+    modelTiers: deps.modelTiers,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.leases.dropByBotId(mutatedBotId);
@@ -351,7 +357,12 @@ function buildTurnRunnerInput(
     userMessage: multimodal ? multimodal.textPrompt : run.prompt,
     ...(multimodal ? { userContentBlocks: multimodal.contentBlocks } : {}),
     systemPrompt: run.systemPrompt,
-    model: deps.model,
+    model: resolveEffectiveModel(
+      deps.model,
+      deps.modelTiers ?? {},
+      run.bot.modelTier,
+      run.routineModelTier,
+    ),
     resumeSessionId: run.sdkSessionId,
     claudeConfigDir: run.claudeConfigDir,
     sessionStore: deps.sessionStore,
