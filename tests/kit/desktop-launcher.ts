@@ -84,6 +84,7 @@ function buildSanitizedLaunchEnv(
   }
   env.BOTS_SERVER_URL = serverUrl;
   env.BOTS_USER_DATA_DIR = userDataDir;
+  env.BOTS_TEST_EXPOSE_TRAY_MENU = '1';
   return env;
 }
 

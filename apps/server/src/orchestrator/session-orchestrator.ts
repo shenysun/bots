@@ -1,72 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessageDto, ModelTier, RoutineTriggerMeta, WsMethodMap } from '@bots/protocol';
-import {
-  toAttachmentDto,
-  type AttachmentRecord,
-} from '../repositories/attachment-types.js';
-import {
-  AutoContinuationCoordinator,
-  dispatchScopeContinuationTurn,
-} from './auto-continuation.js';
-import {
-  launchGroupChatTurn,
-  prepareGroupRelay,
-} from './group-relay.js';
-import { PendingMessageCoordinator } from './pending-messages.js';
+import { toAttachmentDto, type AttachmentRecord } from '../repositories/attachment-types.js';
+import { AutoContinuationCoordinator, dispatchScopeContinuationTurn } from './auto-continuation.js';
+import { launchGroupChatTurn, prepareGroupRelay } from './group-relay.js';
+import { PendingMessageCoordinator, type ChatSendInput } from './pending-messages.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
-  announceStaleChatRun,
-  executeAndSettleThreadRun,
-  type RunFailure,
-  type RunSettlementHost,
-  type TerminalRunStatus,
+  announceStaleChatRun, executeAndSettleThreadRun,
+  type RunFailure, type RunSettlementHost, type TerminalRunStatus,
 } from './run-settlement.js';
 import {
-  applyRunEvent,
-  createActiveRun,
-  toRunEnvelope,
-  type ActiveRun,
-  type OpenedRun,
+  applyRunEvent, createActiveRun, toRunEnvelope,
+  type ActiveRun, type OpenedRun,
 } from './run-state.js';
-import {
-  deliverRunSubscription,
-  type RunDelivery,
-  type RunSubscriptionSource,
-} from './run-subscription.js';
+import { deliverRunSubscription, type RunDelivery, type RunSubscriptionSource } from './run-subscription.js';
 import type { RunTurnDeps } from './run-turn.js';
-import {
-  InvalidAttachmentError,
-  SessionBusyError,
-  SessionNotFoundError,
-} from './session-errors.js';
+import { InvalidAttachmentError, SessionBusyError, SessionNotFoundError } from './session-errors.js';
 import { SessionLeaseManager } from './session-leases.js';
 import { deliverSettledSessionMessages } from './session-messages.js';
-import type {
-  RunSeed,
-  SessionOrchestratorOptions,
-  TrackedRun,
-} from './session-orchestrator-types.js';
+import type { RunSeed, SessionOrchestratorOptions, TrackedRun } from './session-orchestrator-types.js';
 import { resolveSessionScope, type SessionScope } from './session-scope.js';
-import {
-  buildBotSystemPrompt,
-  resolveEffectiveTimezone,
-} from './system-prompt.js';
-import {
-  bindTurnAttachments,
-  prepareTurnAttachments,
-} from './turn-attachments.js';
+import { buildBotSystemPrompt, resolveEffectiveTimezone } from './system-prompt.js';
+import { bindTurnAttachments, prepareTurnAttachments } from './turn-attachments.js';
 import type { InferenceStreamEvent } from './types.js';
 import { ChatRunSweeper } from './zombie-sweeper.js';
 
 export { InvalidAttachmentError, SessionBusyError, SessionNotFoundError };
 export type { SessionOrchestratorOptions };
 
-type ChatSendParams = WsMethodMap['chat.send']['params'];
-type ChatSendInput = ChatSendParams & {
-  readonly userId: string;
-  readonly routineMeta?: RoutineTriggerMeta;
-  readonly routineModelTier?: ModelTier | null;
-};
 type ChatSendResult = WsMethodMap['chat.send']['result'];
 type ChatStopResult = WsMethodMap['chat.stop']['result'];
 type ChatPendingInterruptResult =
@@ -243,12 +204,16 @@ export class SessionOrchestrator {
     } else {
       this.continuation.recordUserMessage(sessionId);
       if (this.activeRuns.has(sessionId)) {
+        if (input.rejectIfPending && this.pending.has(sessionId)) {
+          throw new SessionBusyError(sessionId, 'pending');
+        }
         return this.pending.enqueue({
           sessionId, userId, content: input.content, attachmentIds: uniqueIds,
           attachments: pendingRecords.map(toAttachmentDto),
           mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
           clientMessageId: input.clientMessageId,
           clientTimezone: input.clientTimezone,
+          onRunClaimed: input.onRunClaimed,
         });
       }
     }
@@ -278,7 +243,7 @@ export class SessionOrchestrator {
       ...(input.routineModelTier !== undefined ? { routineModelTier: input.routineModelTier } : {}),
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
       sdkSessionId: scope.botRecord.sdkSessionId,
-    });
+    }, input.onRunClaimed);
     return claimed;
   }
 
@@ -329,6 +294,7 @@ export class SessionOrchestrator {
       onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
     });
     this.activeRuns.set(sessionId, tracked);
+    input.onRunClaimed?.(claimed.runId);
     this.publishRunStarted(tracked.run);
     return claimed;
   }
@@ -421,7 +387,7 @@ export class SessionOrchestrator {
     await this.leases.dropAll();
   }
 
-  private launchRun(seed: RunSeed): void {
+  private launchRun(seed: RunSeed, onRunClaimed?: (runId: string) => void): void {
     const run = createActiveRun(seed, this.runLog.begin(seed.sessionId, seed.runId));
     let continuationRequested = false;
     const done = this.executeRun(run)
@@ -442,6 +408,7 @@ export class SessionOrchestrator {
       );
     // Tracked before anything is published, so a stop can reach it at once.
     this.activeRuns.set(run.sessionId, { run, done });
+    onRunClaimed?.(run.runId);
     this.publishRunStarted(run);
   }
 

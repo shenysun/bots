@@ -5,6 +5,7 @@ import {
 } from '@bots/protocol';
 import { z } from 'zod';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
+import { captureChannelBroadcastOnChange } from '../channels/channel-broadcast.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import type { ModelTierMap } from '../orchestrator/model-tiers.js';
 import { DefaultBotProtectedError } from '../repositories/types.js';
@@ -288,6 +289,11 @@ export async function handleDeleteBot(
     ctx.userId,
     ctx.routineRuntime?.buildWebhookUrlForId,
   );
+  const notifyChannelsIfChanged = await captureChannelBroadcastOnChange(
+    ctx.repository,
+    ctx.registry,
+    ctx.userId,
+  );
   try {
     const deleted = await ctx.repository.deleteBot(target.id, ctx.userId);
     if (!deleted) {
@@ -350,6 +356,7 @@ export async function handleDeleteBot(
     ctx.registry.broadcastToUser(ctx.userId, 'groups.deleted', { groupId });
   }
   await notifyRoutinesIfChanged();
+  await notifyChannelsIfChanged();
   return {
     ok: true,
     code: 'BOT_DELETED',

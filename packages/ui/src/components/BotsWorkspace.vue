@@ -16,6 +16,7 @@ import type {
   MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
+import { useChannelActions } from '../composables/useChannelActions.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useTheme } from '../composables/useTheme.js';
 import AppShell from './AppShell.vue';
@@ -38,6 +39,16 @@ const memoryError = ref<string | null>(null);
 const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
 const skillError = ref<string | null>(null);
 const deletingSkillIds = ref<Readonly<Record<string, boolean>>>({});
+const {
+  channelError,
+  handleCreateChannel,
+  handleTestChannel,
+  handleToggleChannel,
+  handleDeleteChannel,
+  handleCreatePairingCode,
+  handleToggleBindingNotify,
+  handleUnbindChannel,
+} = useChannelActions(() => props.client);
 const {
   routineUi,
   handleRefreshRoutines,
@@ -490,6 +501,10 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     v-else
     :state="state"
     :machine-error="machineError"
+    :channel-error="channelError"
+    :test-channel="handleTestChannel"
+    :create-channel="handleCreateChannel"
+    :create-pairing-code="handleCreatePairingCode"
     :connector-error="connectorError"
     :memory-error="memoryError"
     :deleting-memory-ids="deletingMemoryIds"
@@ -531,6 +546,10 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     @clear-group-error="handleClearGroupError"
     @toggle-machine-remote-use="handleToggleMachineRemoteUse"
     @remove-machine="handleRemoveMachine"
+    @toggle-channel="handleToggleChannel"
+    @delete-channel="handleDeleteChannel"
+    @toggle-binding-notify="handleToggleBindingNotify"
+    @unbind-channel="handleUnbindChannel"
     @create-connector="handleCreateConnector"
     @update-connector="handleUpdateConnector"
     @delete-connector="handleDeleteConnector"

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
+import { captureChannelBroadcastOnChange } from '../channels/channel-broadcast.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import { InvalidGroupMembersError } from '../repositories/types.js';
 import { captureRoutineBroadcastOnChange } from '../routines/routine-broadcast.js';
@@ -191,6 +192,11 @@ export async function handleDeleteGroup(
     ctx.userId,
     ctx.routineRuntime?.buildWebhookUrlForId,
   );
+  const notifyChannelsIfChanged = await captureChannelBroadcastOnChange(
+    ctx.repository,
+    ctx.registry,
+    ctx.userId,
+  );
   const deleted = await ctx.repository.deleteGroup(existing.id, ctx.userId);
   if (!deleted) {
     return {
@@ -211,6 +217,7 @@ export async function handleDeleteGroup(
     groupId: existing.id,
   });
   await notifyRoutinesIfChanged();
+  await notifyChannelsIfChanged();
   return {
     ok: true,
     code: 'GROUP_DELETED',

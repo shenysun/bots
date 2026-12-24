@@ -1,126 +1,68 @@
 import type {
-  ArtifactDetailDto,
-  ArtifactSummaryDto,
-  AttachmentDto,
-  BotDto,
-  BotListingDetailDto,
-  BotListingSnapshot,
-  BotListingSummaryDto,
-  ChatMessageDto,
-  ConnectorsOAuthStartParams,
-  ConnectorsOAuthStartResult,
-  ConnectorsTestResult,
-  DesktopHostDto,
-  ExecutionApprovalDecision,
-  GroupDto,
-  LoginRequest,
-  McpConnectorDto,
-  MemoryDto,
-  MemoryScope,
-  RegisterRequest,
-  RoutineDto,
-  SkillDto,
-  UserDto,
-  VoiceTranscribeResult,
-  WsMethodMap,
+  ArtifactDetailDto, ArtifactSummaryDto, AttachmentDto, BotDto,
+  BotListingDetailDto, BotListingSnapshot, BotListingSummaryDto,
+  ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
+  ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
+  DesktopHostDto, ExecutionApprovalDecision, ExternalChannelDto, GroupDto,
+  LoginRequest, McpConnectorDto, MemoryDto, MemoryScope, RegisterRequest,
+  RoutineDto, SkillDto, UserDto, VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import { deleteArtifactInClient, getArtifactInClient, listArtifactsInClient, pinArtifactInClient } from './bots-client-artifacts.js';
 import {
-  fetchAttachmentBlobViaBridge,
-  uploadAttachmentViaBridge,
-  type FetchAttachmentBlobResult,
-  type UploadAttachmentOptions,
-  type UploadAttachmentProgress,
+  fetchAttachmentBlobViaBridge, uploadAttachmentViaBridge,
+  type FetchAttachmentBlobResult, type UploadAttachmentOptions, type UploadAttachmentProgress,
 } from './bots-client-attachments.js';
 import {
-  createConnectorInClient,
-  deleteConnectorInClient,
-  refreshConnectorsInClient,
-  revokeConnectorOAuthInClient,
-  setBotConnectorsInClient,
-  startConnectorOAuthInClient,
-  testConnectorInClient,
-  updateConnectorInClient,
-  type CreateConnectorInput,
-  type TestConnectorInput,
-  type UpdateConnectorInput,
+  createChannelInClient, createChannelPairingCodeInClient,
+  deleteChannelBindingInClient, deleteChannelInClient, listChannelsInClient,
+  testChannelInClient, updateChannelBindingInClient, updateChannelInClient,
+  type CreateChannelInput, type CreateChannelPairingInput,
+  type TestChannelInput, type TestChannelResult,
+  type UpdateChannelBindingInput, type UpdateChannelInput,
+} from './bots-client-channels.js';
+import {
+  createConnectorInClient, deleteConnectorInClient, refreshConnectorsInClient,
+  revokeConnectorOAuthInClient, setBotConnectorsInClient, startConnectorOAuthInClient,
+  testConnectorInClient, updateConnectorInClient,
+  type CreateConnectorInput, type TestConnectorInput, type UpdateConnectorInput,
 } from './bots-client-connectors.js';
+import { deleteMemoryInClient, refreshMemoriesInClient } from './bots-client-memories.js';
 import {
-  deleteMemoryInClient,
-  refreshMemoriesInClient,
-} from './bots-client-memories.js';
-import {
-  createGroupInClient,
-  deleteGroupInClient,
-  refreshGroupsInClient,
-  refreshMachinesInClient,
-  removeMachineInClient,
-  toggleMachineRemoteUseInClient,
-  updateGroupInClient,
-  type BotsClientGroupMachineContext,
+  createGroupInClient, deleteGroupInClient, refreshGroupsInClient,
+  refreshMachinesInClient, removeMachineInClient, toggleMachineRemoteUseInClient,
+  updateGroupInClient, type BotsClientGroupMachineContext,
 } from './bots-client-groups-machines.js';
 import {
-  getListingInClient,
-  installListingInClient,
-  listListingsInClient,
-  previewListingInClient,
-  publishListingInClient,
-  unpublishListingInClient,
+  getListingInClient, installListingInClient, listListingsInClient,
+  previewListingInClient, publishListingInClient, unpublishListingInClient,
   type InstallListingResult,
 } from './bots-client-listings.js';
 import {
-  clearRotatedRoutineWebhookInClient,
-  deleteRoutineInClient,
-  refreshRoutinesInClient,
-  rotateRoutineWebhookTokenInClient,
-  runRoutineNowInClient,
-  toggleRoutineInClient,
+  clearRotatedRoutineWebhookInClient, deleteRoutineInClient, refreshRoutinesInClient,
+  rotateRoutineWebhookTokenInClient, runRoutineNowInClient, toggleRoutineInClient,
   type RotatedRoutineWebhookSecret,
 } from './bots-client-routines.js';
+import { deleteSkillInClient, refreshSkillsInClient } from './bots-client-skills.js';
+import { transcribeAudioViaBridge, type TranscribeAudioOptions } from './bots-client-voice.js';
 import {
-  deleteSkillInClient,
-  refreshSkillsInClient,
-} from './bots-client-skills.js';
-import {
-  transcribeAudioViaBridge,
-  type TranscribeAudioOptions,
-} from './bots-client-voice.js';
-import {
-  INITIAL_CLIENT_STATE,
-  applyClientStatePatch,
-  createUnauthenticatedStatePatch,
-  reduceBotDeleted,
-  reduceBotsList,
-  reduceGroupDeleted,
-  type AuthStatus,
-  type BotsClientOptions,
-  type ClientState,
+  INITIAL_CLIENT_STATE, applyClientStatePatch, createUnauthenticatedStatePatch,
+  reduceBotDeleted, reduceBotsList, reduceGroupDeleted,
+  type AuthStatus, type BotsClientOptions, type ClientState,
 } from './bots-client-state.js';
 import {
-  detectClientTimezone,
-  followSessionRun,
-  readSessionMessagesFromServer,
-  showSessionInClient,
-  type BotsClientSessionContext,
+  detectClientTimezone, followSessionRun, readSessionMessagesFromServer,
+  showSessionInClient, type BotsClientSessionContext,
 } from './bots-client-sessions.js';
 import { bindBotsClientWsEvents } from './bots-client-ws.js';
-import {
-  createBrowserPlatformBridge,
-  type PlatformBridge,
-} from './platform-bridge.js';
+import { createBrowserPlatformBridge, type PlatformBridge } from './platform-bridge.js';
 import { SessionResynchronizer } from './session-sync.js';
 import { WsClient, WsRpcError, type WsConnectionStatus } from './ws-client.js';
 
 export type {
-  AuthStatus,
-  BotsClientOptions,
-  ClientState,
-  FetchAttachmentBlobResult,
-  RotatedRoutineWebhookSecret,
-  TranscribeAudioOptions,
-  UploadAttachmentOptions,
-  UploadAttachmentProgress,
+  AuthStatus, BotsClientOptions, ClientState, FetchAttachmentBlobResult,
+  RotatedRoutineWebhookSecret, TranscribeAudioOptions,
+  UploadAttachmentOptions, UploadAttachmentProgress,
 };
 
 export class BotsClient {
@@ -194,15 +136,31 @@ export class BotsClient {
 
   async initialize(): Promise<void> {
     this.updateState({ isLoadingAuth: true, authError: null });
+    let meToken: string | null = null;
     try {
       const health = await this.auth.health().catch(() => null);
       if (health) {
         this.updateState({ devLoginEnabled: health.devLoginEnabled });
       }
-      const { user } = await this.auth.me();
+      const { user } = await this.auth.me((token) => {
+        meToken = token;
+      });
       await this.enterAuthenticatedWorkspace(user);
     } catch (err) {
       if (err instanceof ClientApiError && err.status === 401) {
+        // Only clear the stored token and transition to unauthenticated if the token
+        // still matches the one sent with /api/auth/me.
+        if (this.bridge.sessionToken) {
+          let currentToken: string | null;
+          try {
+            currentToken = await Promise.resolve(this.bridge.sessionToken.get());
+          } catch {
+            return;
+          }
+          if (currentToken !== meToken) {
+            return;
+          }
+        }
         await this.auth.clearLocalSession().catch(() => undefined);
       }
       this.updateState({
@@ -264,6 +222,15 @@ export class BotsClient {
   publishListing(botId: string): Promise<BotListingDetailDto> { return publishListingInClient(this.sessionContext(), botId); }
   unpublishListing(listingId: string): Promise<void> { return unpublishListingInClient(this.sessionContext(), listingId); }
   installListing(listingId: string): Promise<InstallListingResult> { return installListingInClient(this.sessionContext(), listingId); }
+
+  listChannels(): Promise<ExternalChannelDto[]> { return listChannelsInClient(this.sessionContext()); }
+  createChannel(input: CreateChannelInput): Promise<ExternalChannelDto> { return createChannelInClient(this.sessionContext(), input); }
+  updateChannel(input: UpdateChannelInput): Promise<ExternalChannelDto> { return updateChannelInClient(this.sessionContext(), input); }
+  deleteChannel(channelId: string): Promise<void> { return deleteChannelInClient(this.sessionContext(), channelId); }
+  testChannel(input: TestChannelInput): Promise<TestChannelResult> { return testChannelInClient(this.sessionContext(), input); }
+  createChannelPairingCode(input: CreateChannelPairingInput): Promise<ChannelPairingCodeDto> { return createChannelPairingCodeInClient(this.sessionContext(), input); }
+  updateChannelBinding(input: UpdateChannelBindingInput): Promise<ChannelBindingDto> { return updateChannelBindingInClient(this.sessionContext(), input); }
+  deleteChannelBinding(bindingId: string): Promise<void> { return deleteChannelBindingInClient(this.sessionContext(), bindingId); }
 
   refreshConnectors(): Promise<McpConnectorDto[]> { return refreshConnectorsInClient(this.sessionContext()); }
   createConnector(input: CreateConnectorInput): Promise<McpConnectorDto> { return createConnectorInClient(this.sessionContext(), input); }
@@ -467,13 +434,7 @@ export class BotsClient {
         return;
       }
       await this.refreshBots();
-      await this.refreshGroups().catch(() => []);
-      await this.refreshMachines().catch(() => []);
-      void this.refreshConnectors().catch(() => []);
-      void this.refreshRoutines().catch(() => []);
-      void this.refreshMemories({ scope: 'user' }).catch(() => []);
-      void this.listArtifacts().catch(() => []);
-      void this.refreshSkills().catch(() => []);
+      await this.refreshWorkspaceResources();
     } finally {
       if (!this.disposed) {
         this.updateState({ isLoadingWorkspace: false });
@@ -502,40 +463,37 @@ export class BotsClient {
     this.currentSessionIds.clear();
     await this.sync.reconnected();
     await this.refreshBots().catch(() => undefined);
-    await this.refreshGroups().catch(() => undefined);
-    await this.refreshMachines().catch(() => undefined);
-    void this.refreshConnectors().catch(() => undefined);
-    void this.refreshRoutines().catch(() => undefined);
-    void this.refreshMemories({ scope: 'user' }).catch(() => undefined);
-    void this.listArtifacts().catch(() => undefined);
-    void this.refreshSkills().catch(() => undefined);
+    await this.refreshWorkspaceResources();
+  }
+
+  private async refreshWorkspaceResources(): Promise<void> {
+    await this.refreshGroups().catch(() => []);
+    await this.refreshMachines().catch(() => []);
+    void this.listChannels().catch(() => []);
+    void this.refreshConnectors().catch(() => []);
+    void this.refreshRoutines().catch(() => []);
+    void this.refreshMemories({ scope: 'user' }).catch(() => []);
+    void this.listArtifacts().catch(() => []);
+    void this.refreshSkills().catch(() => []);
   }
 
   private applyBotDeleted(botId: string): void {
-    const { patch, sessionIdToLoad } = reduceBotDeleted(this.state, botId);
-    this.currentSessionIds.delete(botId);
-    this.sync.forget(botId);
-    this.updateState(patch);
-    if (sessionIdToLoad) {
-      void showSessionInClient(
-        this.sessionContext(),
-        sessionIdToLoad,
-        false,
-      ).catch(() => undefined);
-    }
+    this.applySessionDeleted(botId, reduceBotDeleted(this.state, botId));
   }
 
   private applyGroupDeleted(groupId: string): void {
-    const { patch, sessionIdToLoad } = reduceGroupDeleted(this.state, groupId);
-    this.currentSessionIds.delete(groupId);
-    this.sync.forget(groupId);
-    this.updateState(patch);
-    if (sessionIdToLoad) {
-      void showSessionInClient(
-        this.sessionContext(),
-        sessionIdToLoad,
-        false,
-      ).catch(() => undefined);
+    this.applySessionDeleted(groupId, reduceGroupDeleted(this.state, groupId));
+  }
+
+  private applySessionDeleted(
+    sessionId: string,
+    reduced: { patch: Partial<ClientState>; sessionIdToLoad: string | null },
+  ): void {
+    this.currentSessionIds.delete(sessionId);
+    this.sync.forget(sessionId);
+    this.updateState(reduced.patch);
+    if (reduced.sessionIdToLoad) {
+      void showSessionInClient(this.sessionContext(), reduced.sessionIdToLoad, false).catch(() => undefined);
     }
   }
 

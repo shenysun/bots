@@ -154,6 +154,7 @@ function createState(options?: {
       label: 'Personal Cloud Sandbox',
     },
     machines: [],
+    channels: [],
     connectors: [],
     skills: [],
     routines: [],
