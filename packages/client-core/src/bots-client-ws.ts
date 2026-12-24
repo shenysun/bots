@@ -7,8 +7,10 @@ import {
 } from './bots-client-activity.js';
 import {
   reduceArtifactDeleted,
+  reduceArtifactStateUpdated,
   reduceArtifactUpdated,
 } from './bots-client-artifacts.js';
+import { reduceChannelsUpdated } from './bots-client-channels.js';
 import { reduceMemoriesUpdated } from './bots-client-memories.js';
 import { reduceSkillsUpdated } from './bots-client-skills.js';
 import {
@@ -108,6 +110,9 @@ export function bindBotsClientWsEvents(
       setMachinesLoaded(true);
       updateState({ machines: payload.machines });
     }),
+    ws.onEvent('channels.updated', (payload) => {
+      updateState(reduceChannelsUpdated(payload.channels));
+    }),
     ws.onEvent('connectors.updated', (payload) => {
       updateState({ connectors: payload.connectors });
     }),
@@ -125,6 +130,12 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('artifacts.deleted', (payload) => {
       updateState(reduceArtifactDeleted(getState(), payload.artifactId));
+    }),
+    ws.onEvent('artifacts.state.updated', (payload) => {
+      const patch = reduceArtifactStateUpdated(getState(), payload.state);
+      if (Object.keys(patch).length > 0) {
+        updateState(patch);
+      }
     }),
     ws.onEvent('skills.updated', (payload) => {
       updateState(reduceSkillsUpdated(payload.skills));

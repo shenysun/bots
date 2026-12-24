@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import type { ArtifactKind } from '@bots/protocol';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  ARTIFACT_BRIDGE_CHANNEL,
+  ARTIFACT_STATE_MAX_WRITES_PER_SECOND,
+  ArtifactBridgeGuestMessageSchema,
+  createEmptyArtifactState,
+  type ArtifactBridgeHostMessage,
+  type ArtifactKind,
+  type ArtifactStateDto,
+  type JsonObject,
+} from '@bots/protocol';
 import {
   buildSandboxedHtmlSrcdoc,
   buildSandboxedSvgSrcdoc,
@@ -8,25 +17,277 @@ import {
 import { renderMermaidDiagram } from '../utils/renderMermaid.js';
 import MarkdownContent from './MarkdownContent.vue';
 
-const props = defineProps<{
-  kind: ArtifactKind;
-  content: string;
-  viewMode: 'preview' | 'source';
-  title?: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    artifactId?: string;
+    kind: ArtifactKind;
+    content: string;
+    viewMode: 'preview' | 'source';
+    title?: string;
+    readonly?: boolean;
+    stateSnapshot?: ArtifactStateDto | null;
+    onGetState?: (artifactId: string) => Promise<ArtifactStateDto>;
+    onPatchState?: (input: {
+      artifactId: string;
+      patch: JsonObject;
+      expectedVersion?: number;
+    }) => Promise<ArtifactStateDto>;
+  }>(),
+  {
+    artifactId: undefined,
+    title: undefined,
+    readonly: false,
+    stateSnapshot: null,
+    onGetState: undefined,
+    onPatchState: undefined,
+  },
+);
 
+const iframeEl = ref<HTMLIFrameElement | null>(null);
 const mermaidSvg = ref<string | null>(null);
 const mermaidError = ref<string | null>(null);
 const mermaidRendering = ref(false);
 let mermaidRequestId = 0;
 
-const htmlSrcdoc = computed(() =>
-  props.kind === 'html' ? buildSandboxedHtmlSrcdoc(props.content) : '',
+// Bridge session state (invalidated on document switch / content change / unmount)
+const activeSrcdoc = ref('');
+const activeNonce = ref<string | null>(null);
+let iframeReady = false;
+let lastSentVersion = -1;
+let writeTimestamps: number[] = [];
+
+function currentSnapshotFor(id: string): ArtifactStateDto {
+  if (props.stateSnapshot && props.stateSnapshot.artifactId === id) {
+    return props.stateSnapshot;
+  }
+  return createEmptyArtifactState(id);
+}
+
+function regenerateHtmlDocument(): void {
+  activeNonce.value = null;
+  iframeReady = false;
+  lastSentVersion = -1;
+  writeTimestamps = [];
+
+  if (props.kind !== 'html') {
+    activeSrcdoc.value = '';
+    return;
+  }
+
+  if (!props.artifactId) {
+    activeSrcdoc.value = buildSandboxedHtmlSrcdoc(props.content);
+    return;
+  }
+
+  const built = buildSandboxedHtmlSrcdoc(props.content, {
+    artifactId: props.artifactId,
+    mode: props.readonly ? 'readonly' : 'interactive',
+    initialSnapshot: currentSnapshotFor(props.artifactId),
+  });
+  activeSrcdoc.value = built.srcdoc;
+  activeNonce.value = built.nonce;
+}
+
+// Intentionally does NOT depend on `props.stateSnapshot` so state updates never regenerate srcdoc
+watch(
+  () => [props.kind, props.content, props.artifactId, props.readonly] as const,
+  () => regenerateHtmlDocument(),
+  { immediate: true },
 );
 
 const svgSrcdoc = computed(() =>
   props.kind === 'svg' ? buildSandboxedSvgSrcdoc(props.content) : '',
 );
+
+function postToGuest(message: ArtifactBridgeHostMessage): void {
+  const win = iframeEl.value?.contentWindow;
+  if (!win) return;
+  win.postMessage(message, '*');
+}
+
+function checkWriteRateLimit(): boolean {
+  const now = Date.now();
+  const cutoff = now - 1000;
+  writeTimestamps = writeTimestamps.filter((ts) => ts > cutoff);
+  if (writeTimestamps.length >= ARTIFACT_STATE_MAX_WRITES_PER_SECOND) {
+    return false;
+  }
+  writeTimestamps.push(now);
+  return true;
+}
+
+async function handleWindowMessage(event: MessageEvent): Promise<void> {
+  const win = iframeEl.value?.contentWindow;
+  const nonce = activeNonce.value;
+  const artifactId = props.artifactId;
+  if (!win || !nonce || !artifactId) return;
+  // Never trust event.origin (always "null" for opaque srcdoc); bind to source + nonce + artifactId
+  if (event.source !== win) return;
+
+  const parsed = ArtifactBridgeGuestMessageSchema.safeParse(event.data);
+  if (!parsed.success) return;
+  const msg = parsed.data;
+  if (msg.artifactId !== artifactId || msg.nonce !== nonce) return;
+
+  if (msg.type === 'ready') {
+    iframeReady = true;
+    const snap = currentSnapshotFor(artifactId);
+    lastSentVersion = snap.version;
+    postToGuest({
+      channel: ARTIFACT_BRIDGE_CHANNEL,
+      type: 'state.init',
+      artifactId,
+      nonce,
+      snapshot: snap,
+    });
+    return;
+  }
+
+  if (msg.type === 'state.get') {
+    try {
+      const snap = props.onGetState
+        ? await props.onGetState(artifactId)
+        : currentSnapshotFor(artifactId);
+      if (activeNonce.value !== nonce) return;
+      lastSentVersion = Math.max(lastSentVersion, snap.version);
+      postToGuest({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'state.result',
+        reqId: msg.reqId,
+        artifactId,
+        nonce,
+        ok: true,
+        snapshot: snap,
+      });
+    } catch (err) {
+      if (activeNonce.value !== nonce) return;
+      postToGuest({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'state.result',
+        reqId: msg.reqId,
+        artifactId,
+        nonce,
+        ok: false,
+        error: {
+          code: extractErrorCode(err) ?? 'INTERNAL_ERROR',
+          message: err instanceof Error ? err.message : 'Failed to load state',
+        },
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'state.patch') {
+    if (props.readonly || !props.onPatchState) {
+      postToGuest({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'state.result',
+        reqId: msg.reqId,
+        artifactId,
+        nonce,
+        ok: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Artifact state is read-only',
+        },
+      });
+      return;
+    }
+    if (!checkWriteRateLimit()) {
+      postToGuest({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'state.result',
+        reqId: msg.reqId,
+        artifactId,
+        nonce,
+        ok: false,
+        error: {
+          code: 'RATE_LIMITED',
+          message: `Too many state updates (max ${ARTIFACT_STATE_MAX_WRITES_PER_SECOND}/sec)`,
+        },
+      });
+      return;
+    }
+    try {
+      const snap = await props.onPatchState({
+        artifactId,
+        patch: msg.patch,
+        expectedVersion: msg.expectedVersion,
+      });
+      if (activeNonce.value !== nonce) return;
+      lastSentVersion = Math.max(lastSentVersion, snap.version);
+      postToGuest({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'state.result',
+        reqId: msg.reqId,
+        artifactId,
+        nonce,
+        ok: true,
+        snapshot: snap,
+      });
+    } catch (err) {
+      if (activeNonce.value !== nonce) return;
+      postToGuest({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'state.result',
+        reqId: msg.reqId,
+        artifactId,
+        nonce,
+        ok: false,
+        error: {
+          code: extractErrorCode(err) ?? 'INTERNAL_ERROR',
+          message: err instanceof Error ? err.message : 'Failed to save state',
+          details: extractErrorDetails(err),
+        },
+      });
+    }
+  }
+}
+
+function extractErrorCode(err: unknown): string | undefined {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  }
+  return undefined;
+}
+
+function extractErrorDetails(err: unknown): unknown {
+  if (typeof err === 'object' && err !== null && 'details' in err) {
+    return (err as { details?: unknown }).details;
+  }
+  return undefined;
+}
+
+// Push live server state updates into the iframe without regenerating srcdoc
+watch(
+  () => props.stateSnapshot,
+  (snapshot) => {
+    if (!snapshot || !iframeReady || !activeNonce.value || !props.artifactId) {
+      return;
+    }
+    if (snapshot.artifactId !== props.artifactId) return;
+    if (snapshot.version < lastSentVersion) return;
+    lastSentVersion = snapshot.version;
+    postToGuest({
+      channel: ARTIFACT_BRIDGE_CHANNEL,
+      type: 'state.updated',
+      artifactId: props.artifactId,
+      nonce: activeNonce.value,
+      snapshot,
+    });
+  },
+);
+
+onMounted(() => {
+  window.addEventListener('message', handleWindowMessage);
+});
+
+onBeforeUnmount(() => {
+  activeNonce.value = null;
+  iframeReady = false;
+  window.removeEventListener('message', handleWindowMessage);
+});
 
 watch(
   () => [props.kind, props.content, props.viewMode] as const,
@@ -67,11 +328,12 @@ watch(
   <!-- HTML: Opaque-origin zero-network sandboxed iframe -->
   <iframe
     v-else-if="props.kind === 'html'"
+    ref="iframeEl"
     data-testid="artifact-html-iframe"
     :title="props.title ? `预览：${props.title}` : 'HTML Artifact 预览'"
     sandbox="allow-scripts"
     referrerpolicy="no-referrer"
-    :srcdoc="htmlSrcdoc"
+    :srcdoc="activeSrcdoc"
     class="flex-1 min-h-0 w-full h-full border-0 bg-white"
   />
 

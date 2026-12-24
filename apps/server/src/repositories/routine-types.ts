@@ -2,6 +2,7 @@ import type {
   ActivityItem,
   ActivityItemStatus,
   ActivityTriggerKind,
+  ModelTier,
   RoutineDto,
   RoutineLastRunStatus,
   RoutineTarget,
@@ -44,6 +45,7 @@ export interface RoutineRecord {
   readonly name: string;
   readonly prompt: string;
   readonly target: RoutineTarget;
+  readonly modelTier: ModelTier | null;
   readonly trigger: RoutineTrigger;
   readonly webhookTokenHash: string | null;
   readonly enabled: boolean;
@@ -63,6 +65,7 @@ export interface CreateRoutineInput {
   readonly name: string;
   readonly prompt: string;
   readonly target: RoutineTarget;
+  readonly modelTier?: ModelTier | null;
   readonly trigger: RoutineTrigger;
   readonly webhookTokenHash?: string | null;
   readonly enabled?: boolean;
@@ -74,6 +77,7 @@ export interface UpdateRoutinePatch {
   readonly name?: string;
   readonly prompt?: string;
   readonly target?: RoutineTarget;
+  readonly modelTier?: ModelTier | null;
   readonly trigger?: RoutineTrigger;
   readonly webhookTokenHash?: string | null;
   readonly enabled?: boolean;
@@ -178,6 +182,7 @@ export function toRoutineDto(
         ? { mentionBotIds: [...record.target.mentionBotIds] }
         : {}),
     },
+    modelTier: record.modelTier,
     trigger,
     enabled: record.enabled,
     nextRunAt: record.nextRunAt,

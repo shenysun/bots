@@ -18,6 +18,7 @@ import type {
 } from '@bots/protocol';
 import { botsRoutines, botsUsers } from '../db/schema.js';
 import { parseOnceRunAt } from '../routines/schedule.js';
+import { parseModelTier } from './mappers.js';
 import {
   finishRoutineRunMysql,
   listRecentRoutineRunsByUserMysql,
@@ -92,6 +93,7 @@ function mapRow(row: typeof botsRoutines.$inferSelect): RoutineRecord {
       id: row.targetId,
       ...(mentionBotIds ? { mentionBotIds } : {}),
     },
+    modelTier: parseModelTier(row.modelTier),
     trigger,
     webhookTokenHash: row.webhookTokenHash ?? null,
     enabled: row.enabled,
@@ -273,6 +275,7 @@ export class MysqlRoutineStore implements RoutineStore {
           targetType: input.target.type,
           targetId: input.target.id,
           mentionBotIdsJson: serializeMentionBotIds(input.target.mentionBotIds),
+          modelTier: input.modelTier ?? null,
           ...trigCols,
           webhookTokenHash: input.webhookTokenHash ?? null,
           enabled,
@@ -342,6 +345,9 @@ export class MysqlRoutineStore implements RoutineStore {
                   patch.target.mentionBotIds,
                 ),
               }
+            : {}),
+          ...(patch.modelTier !== undefined
+            ? { modelTier: patch.modelTier }
             : {}),
           ...(patch.trigger !== undefined
             ? triggerToColumns(patch.trigger)

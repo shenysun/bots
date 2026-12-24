@@ -5,6 +5,11 @@ const BooleanFlagSchema = z
   .default('false')
   .transform((val) => val === 'true');
 
+const DefaultTrueBooleanFlagSchema = z
+  .enum(['true', 'false'])
+  .default('true')
+  .transform((val) => val === 'true');
+
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().min(1).default('0.0.0.0'),
@@ -24,12 +29,16 @@ const BaseEnvSchema = z.object({
     .min(16, 'CONNECTOR_ENCRYPTION_KEY must be at least 16 characters long')
     .optional(),
   ENABLE_DEV_LOGIN: BooleanFlagSchema,
+  CHANNELS_ENABLED: DefaultTrueBooleanFlagSchema,
   BOTS_BUILD_COMMIT: z.string().trim().min(1).optional(),
   CORS_ORIGIN: z.string().trim().min(1).optional(),
   PUBLIC_BASE_URL: z.string().trim().min(1).optional(),
   WS_TICKET_TTL_MS: z.coerce.number().int().positive().default(60_000),
   SESSION_TTL_MS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60 * 1000),
   BOTS_LLM_MODEL: z.string().trim().min(1).default('claude-sonnet-4-6'),
+  BOTS_LLM_TIER_FAST: z.string().trim().min(1).optional(),
+  BOTS_LLM_TIER_BALANCED: z.string().trim().min(1).optional(),
+  BOTS_LLM_TIER_DEEP: z.string().trim().min(1).optional(),
   BOTS_GROUP_ROUTER_MODEL: z.string().trim().min(1).optional(),
   BOTS_SESSION_LEASE_TTL_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
   BOTS_RUN_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().positive().default(5_000),

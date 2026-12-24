@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DesktopLifecycleController,
   type DesktopAppAdapter,
+  type DesktopGlobalShortcutAdapter,
   type DesktopTrayAdapter,
   type DesktopTrayMenuItem,
   type DesktopWindowAdapter,
@@ -17,72 +18,43 @@ class FakeWindow implements DesktopWindowAdapter {
   hideCount = 0;
   focusCount = 0;
   restoreCount = 0;
+  destroyCount = 0;
+  repositionCount = 0;
+  quickCaptureHiddenCount = 0;
+  sessionClearedCount = 0;
+  sessionUpdatedCount = 0;
   navigatedSessionIds: string[] = [];
 
   private closeHandler: ((event: { preventDefault: () => void }) => void) | null =
     null;
   private closedHandler: (() => void) | null = null;
+  private blurHandler: (() => void) | null = null;
 
-  isDestroyed(): boolean {
-    return this.destroyed;
+  isDestroyed(): boolean { return this.destroyed; }
+  isMinimized(): boolean { return this.minimized; }
+  isVisible(): boolean { return this.visible; }
+  isFocused(): boolean { return this.focused; }
+  show(): void { this.visible = true; this.showCount += 1; }
+  hide(): void { this.visible = false; this.hideCount += 1; }
+  restore(): void { this.minimized = false; this.restoreCount += 1; }
+  focus(): void { this.focused = true; this.focusCount += 1; }
+  destroy(): void {
+    this.destroyCount += 1; this.destroyed = true; this.visible = false; this.focused = false;
+    this.closedHandler?.();
   }
-
-  isMinimized(): boolean {
-    return this.minimized;
-  }
-
-  isVisible(): boolean {
-    return this.visible;
-  }
-
-  isFocused(): boolean {
-    return this.focused;
-  }
-
-  show(): void {
-    this.visible = true;
-    this.showCount += 1;
-  }
-
-  hide(): void {
-    this.visible = false;
-    this.hideCount += 1;
-  }
-
-  restore(): void {
-    this.minimized = false;
-    this.restoreCount += 1;
-  }
-
-  focus(): void {
-    this.focused = true;
-    this.focusCount += 1;
-  }
-
-  onClose(handler: (event: { preventDefault: () => void }) => void): void {
-    this.closeHandler = handler;
-  }
-
-  onClosed(handler: () => void): void {
-    this.closedHandler = handler;
-  }
-
-  sendNavigateSession(sessionId: string): void {
-    this.navigatedSessionIds.push(sessionId);
-  }
-
+  repositionToCursorDisplay(): void { this.repositionCount += 1; }
+  onClose(handler: (event: { preventDefault: () => void }) => void): void { this.closeHandler = handler; }
+  onClosed(handler: () => void): void { this.closedHandler = handler; }
+  onBlur(handler: () => void): void { this.blurHandler = handler; }
+  sendQuickCaptureHidden(): void { this.quickCaptureHiddenCount += 1; }
+  sendSessionCleared(): void { this.sessionClearedCount += 1; }
+  sendSessionUpdated(): void { this.sessionUpdatedCount += 1; }
+  sendNavigateSession(sessionId: string): void { this.navigatedSessionIds.push(sessionId); }
+  simulateBlur(): void { this.focused = false; this.blurHandler?.(); }
   simulateUserCloseClick(): { prevented: boolean } {
     let prevented = false;
-    this.closeHandler?.({
-      preventDefault: () => {
-        prevented = true;
-      },
-    });
-    if (!prevented) {
-      this.destroyed = true;
-      this.visible = false;
-      this.closedHandler?.();
-    }
+    this.closeHandler?.({ preventDefault: () => { prevented = true; } });
+    if (!prevented) { this.destroyed = true; this.visible = false; this.closedHandler?.(); }
     return { prevented };
   }
 }
@@ -92,32 +64,14 @@ class FakeTray implements DesktopTrayAdapter {
   menuItems: readonly DesktopTrayMenuItem[] = [];
   destroyed = false;
   private clickHandler: (() => void) | null = null;
-
-  setToolTip(text: string): void {
-    this.tooltip = text;
-  }
-
-  setContextMenu(items: readonly DesktopTrayMenuItem[]): void {
-    this.menuItems = items;
-  }
-
-  onClick(handler: () => void): void {
-    this.clickHandler = handler;
-  }
-
-  destroy(): void {
-    this.destroyed = true;
-  }
-
-  simulateClick(): void {
-    this.clickHandler?.();
-  }
-
+  setToolTip(text: string): void { this.tooltip = text; }
+  setContextMenu(items: readonly DesktopTrayMenuItem[]): void { this.menuItems = items; }
+  onClick(handler: () => void): void { this.clickHandler = handler; }
+  destroy(): void { this.destroyed = true; }
+  simulateClick(): void { this.clickHandler?.(); }
   clickMenuItem(id: string): void {
     const item = this.menuItems.find((m) => m.id === id);
-    if (!item || !item.onSelect) {
-      throw new Error(`Tray menu item "${id}" not found`);
-    }
+    if (!item || !item.onSelect) throw new Error(`Tray menu item "${id}" not found`);
     item.onSelect();
   }
 }
@@ -559,5 +513,244 @@ describe('DesktopLifecycleController', () => {
     await Promise.resolve();
     expect(env.windows).toHaveLength(2);
     expect(env.windows[1]!.navigatedSessionIds).toEqual([]);
+  });
+
+  describe('Quick Capture lifecycle', () => {
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    };
+
+    function createQuickCaptureEnv(options?: {
+      accelerator?: string;
+      registerResult?: boolean;
+      registerError?: Error;
+      createQuickCaptureWindow?: () => Promise<DesktopWindowAdapter>;
+    }) {
+      const events: string[] = [];
+      const mainWindows: FakeWindow[] = [];
+      const quickCaptureWindows: FakeWindow[] = [];
+      const trays: FakeTray[] = [];
+      const registeredShortcuts = new Map<string, () => void>();
+      const unregisteredShortcuts: string[] = [];
+      let readyHandler: (() => void | Promise<void>) | null = null;
+      let beforeQuitHandler: (() => void | Promise<void>) | null = null;
+
+      const app: DesktopAppAdapter = {
+        requestSingleInstanceLock: () => true,
+        quit: () => void beforeQuitHandler?.(),
+        onReady: (fn) => { readyHandler = fn; },
+        onSecondInstance: () => {},
+        onActivate: () => {},
+        onBeforeQuit: (fn) => { beforeQuitHandler = fn; },
+        onWindowAllClosed: () => {},
+      };
+
+      const globalShortcut: DesktopGlobalShortcutAdapter = {
+        register: (accelerator, callback) => {
+          if (options?.registerError) throw options.registerError;
+          if (options?.registerResult === false) return false;
+          registeredShortcuts.set(accelerator, callback);
+          return true;
+        },
+        unregister: (accelerator) => {
+          events.push(`shortcut:unregister:${accelerator}`);
+          unregisteredShortcuts.push(accelerator);
+          registeredShortcuts.delete(accelerator);
+        },
+      };
+
+      const controller = new DesktopLifecycleController({
+        app,
+        quickCaptureAccelerator: options?.accelerator,
+        globalShortcut,
+        createMainWindow: async () => {
+          const win = new FakeWindow();
+          mainWindows.push(win);
+          return win;
+        },
+        createQuickCaptureWindow:
+          options?.createQuickCaptureWindow ??
+          (async () => {
+            const win = new FakeWindow();
+            win.visible = false;
+            win.focused = false;
+            quickCaptureWindows.push(win);
+            return win;
+          }),
+        createTray: () => {
+          const tray = new FakeTray();
+          trays.push(tray);
+          return tray;
+        },
+        browserController: { close: async () => { events.push('browser:close'); } },
+      });
+
+      return {
+        controller, events, mainWindows, quickCaptureWindows, trays,
+        registeredShortcuts, unregisteredShortcuts,
+        triggerReady: async () => readyHandler?.(),
+        triggerBeforeQuit: async () => beforeQuitHandler?.(),
+        triggerShortcut: (acc = options?.accelerator ?? 'CommandOrControl+Shift+Space') => {
+          const cb = registeredShortcuts.get(acc);
+          if (!cb) throw new Error(`Shortcut "${acc}" is not registered`);
+          cb();
+        },
+      };
+    }
+
+    it('creates Quick Capture lazily on first summon only, keeping mainWindow as firstWindow()', async () => {
+      const env = createQuickCaptureEnv();
+      expect(env.controller.start()).toBe(true);
+      await env.triggerReady();
+      expect(env.mainWindows).toHaveLength(1);
+      expect(env.quickCaptureWindows).toHaveLength(0);
+      expect(env.controller.getQuickCaptureWindow()).toBeNull();
+      expect(env.registeredShortcuts.has('CommandOrControl+Shift+Space')).toBe(true);
+
+      const qcItem = env.trays[0]!.menuItems.find((i) => i.id === 'quick-capture');
+      expect(qcItem?.label).toContain('Quick Capture');
+      expect(qcItem?.label).toContain('CommandOrControl+Shift+Space');
+
+      const shown = await env.controller.toggleQuickCapture();
+      expect(env.quickCaptureWindows).toHaveLength(1);
+      expect(shown).toBe(env.quickCaptureWindows[0]);
+      expect(env.controller.getQuickCaptureWindow()).toBe(shown);
+      expect(env.quickCaptureWindows[0]!.visible).toBe(true);
+      expect(env.quickCaptureWindows[0]!.focused).toBe(true);
+      expect(env.quickCaptureWindows[0]!.repositionCount).toBe(1);
+    });
+
+    it('reuses in-flight creation promise and destroys late window if quitting mid-creation', async () => {
+      let createCalls = 0;
+      let resolveWindow: ((win: DesktopWindowAdapter) => void) | null = null;
+      const env = createQuickCaptureEnv({
+        createQuickCaptureWindow: () => {
+          createCalls += 1;
+          return new Promise<DesktopWindowAdapter>((resolve) => { resolveWindow = resolve; });
+        },
+      });
+      env.controller.start();
+      await env.triggerReady();
+
+      const first = env.controller.showOrCreateQuickCapture();
+      const second = env.controller.toggleQuickCapture();
+      expect(createCalls).toBe(1);
+
+      const quitPromise = env.triggerBeforeQuit();
+      const lateWin = new FakeWindow();
+      lateWin.visible = false;
+      resolveWindow!(lateWin);
+
+      const [res1, res2] = await Promise.all([first, second]);
+      await quitPromise;
+      expect(res1).toBeNull();
+      expect(res2).toBeNull();
+      expect(lateWin.showCount).toBe(0);
+      expect(lateWin.destroyCount).toBe(1);
+      expect(env.controller.getQuickCaptureWindow()).toBeNull();
+    });
+
+    it('hides on blur only when unsuppressed, emits QUICK_CAPTURE_HIDDEN on every hide path, and resets suppression', async () => {
+      const env = createQuickCaptureEnv();
+      env.controller.start();
+      await env.triggerReady();
+
+      const qc = (await env.controller.showOrCreateQuickCapture()) as FakeWindow;
+      env.controller.setQuickCaptureInteractionState({ suppressBlurHide: true });
+      qc.simulateBlur();
+      expect(qc.visible).toBe(true);
+      expect(qc.quickCaptureHiddenCount).toBe(0);
+
+      env.controller.setQuickCaptureInteractionState({ suppressBlurHide: false });
+      qc.simulateBlur();
+      expect(qc.visible).toBe(false);
+      expect(qc.quickCaptureHiddenCount).toBe(1);
+
+      await env.controller.showOrCreateQuickCapture();
+      expect(qc.repositionCount).toBe(2);
+      env.controller.setQuickCaptureInteractionState({ suppressBlurHide: true });
+      env.controller.hideQuickCapture();
+      expect(qc.visible).toBe(false);
+      expect(qc.quickCaptureHiddenCount).toBe(2);
+
+      await env.controller.showOrCreateQuickCapture();
+      qc.simulateBlur();
+      expect(qc.visible).toBe(false);
+      expect(qc.quickCaptureHiddenCount).toBe(3);
+
+      await env.controller.showOrCreateQuickCapture();
+      env.triggerShortcut();
+      await flushMicrotasks();
+      expect(qc.visible).toBe(false);
+      expect(qc.quickCaptureHiddenCount).toBe(4);
+
+      await env.controller.showOrCreateQuickCapture();
+      expect(qc.simulateUserCloseClick().prevented).toBe(true);
+      expect(qc.visible).toBe(false);
+      expect(qc.destroyed).toBe(false);
+      expect(qc.quickCaptureHiddenCount).toBe(5);
+    });
+
+    it('fans out SESSION_CLEARED and token-free SESSION_UPDATED to both alive windows', async () => {
+      const env = createQuickCaptureEnv();
+      env.controller.start();
+      await env.triggerReady();
+      const main = env.mainWindows[0]!;
+      const qc = (await env.controller.showOrCreateQuickCapture()) as FakeWindow;
+
+      env.controller.notifySessionUpdated();
+      env.controller.notifySessionCleared();
+      expect(main.sessionUpdatedCount).toBe(1);
+      expect(qc.sessionUpdatedCount).toBe(1);
+      expect(main.sessionClearedCount).toBe(1);
+      expect(qc.sessionClearedCount).toBe(1);
+
+      qc.destroy();
+      env.controller.notifySessionUpdated();
+      env.controller.notifySessionCleared();
+      expect(main.sessionUpdatedCount).toBe(2);
+      expect(qc.sessionUpdatedCount).toBe(1);
+      expect(main.sessionClearedCount).toBe(2);
+      expect(qc.sessionClearedCount).toBe(1);
+    });
+
+    it('degrades gracefully when globalShortcut.register() returns false or throws', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        for (const opts of [
+          { registerResult: false },
+          { registerError: new Error('OS rejected hotkey') },
+        ]) {
+          warnSpy.mockClear();
+          const env = createQuickCaptureEnv(opts);
+          expect(env.controller.start()).toBe(true);
+          await env.triggerReady();
+          expect(warnSpy).toHaveBeenCalled();
+          const item = env.trays[0]!.menuItems.find((i) => i.id === 'quick-capture');
+          expect(item?.label).toContain('unavailable');
+          item?.onSelect?.();
+          await flushMicrotasks();
+          expect(env.quickCaptureWindows).toHaveLength(1);
+          expect(env.quickCaptureWindows[0]!.visible).toBe(true);
+        }
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('unregisters shortcut and destroys quickCaptureWindow before existing teardown on before-quit', async () => {
+      const env = createQuickCaptureEnv({ accelerator: 'Alt+Space' });
+      env.controller.start();
+      await env.triggerReady();
+      const qc = (await env.controller.showOrCreateQuickCapture()) as FakeWindow;
+      const origDestroy = qc.destroy.bind(qc);
+      qc.destroy = () => { env.events.push('qc:destroy'); origDestroy(); };
+
+      await env.triggerBeforeQuit();
+      expect(env.unregisteredShortcuts).toEqual(['Alt+Space']);
+      expect(qc.destroyCount).toBe(1);
+      expect(env.controller.getQuickCaptureWindow()).toBeNull();
+      expect(env.events).toEqual(['shortcut:unregister:Alt+Space', 'qc:destroy', 'browser:close']);
+    });
   });
 });

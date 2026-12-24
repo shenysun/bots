@@ -1,20 +1,28 @@
 import type {
   ClientState,
+  CreateChannelInput,
+  CreateChannelPairingInput,
   FetchAttachmentBlobResult,
   InstallListingResult,
+  TestChannelInput,
+  TestChannelResult,
   TranscribeAudioOptions,
   UploadAttachmentOptions,
 } from '@bots/client-core';
 import type {
   ArtifactDetailDto,
+  ArtifactShareDto,
+  ArtifactStateDto,
   ArtifactSummaryDto,
   AttachmentDto,
   BotListingDetailDto,
   BotListingSnapshot,
   BotListingSummaryDto,
+  ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
+  JsonObject,
   McpConnectorApprovalMode,
   McpConnectorTransport,
   VoiceTranscribeResult,
@@ -26,6 +34,12 @@ import type { RoutineUiFeedback } from './RoutinesDrawer.vue';
 export interface AppShellProps {
   state: ClientState;
   machineError?: string | null;
+  channelError?: string | null;
+  testChannel?: (input: TestChannelInput) => Promise<TestChannelResult>;
+  createChannel?: (input: CreateChannelInput) => Promise<boolean>;
+  createPairingCode?: (
+    input: CreateChannelPairingInput,
+  ) => Promise<ChannelPairingCodeDto | null>;
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
@@ -83,6 +97,19 @@ export interface AppShellProps {
     pinned: boolean,
   ) => Promise<ArtifactSummaryDto>;
   deleteArtifact?: (artifactId: string) => Promise<void>;
+  getArtifactState?: (artifactId: string) => Promise<ArtifactStateDto>;
+  patchArtifactState?: (input: {
+    artifactId: string;
+    patch: JsonObject;
+    expectedVersion?: number;
+  }) => Promise<ArtifactStateDto>;
+  getArtifactShare?: (artifactId: string) => Promise<ArtifactShareDto | null>;
+  createArtifactShare?: (
+    artifactId: string,
+  ) => Promise<{ share: ArtifactShareDto; url: string }>;
+  revokeArtifactShare?: (
+    artifactId: string,
+  ) => Promise<{ revoked: true; artifactId: string }>;
   listListings?: () => Promise<BotListingSummaryDto[]>;
   getListing?: (listingId: string) => Promise<BotListingDetailDto>;
   previewListing?: (botId: string) => Promise<BotListingSnapshot>;

@@ -11,6 +11,7 @@ import type {
   TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import { formatModelTier } from '../utils/formatModelTier.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
@@ -397,6 +398,12 @@ const targetStatusLabel = computed(() => {
             class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-ink/[0.03] px-2.5 py-1 text-[11px] font-medium text-ink-secondary"
           >
             运行环境：{{ formatTargetPreference(props.bot.targetPreference) }}
+          </span>
+          <span
+            data-testid="capability-model-tier"
+            class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-ink/[0.03] px-2.5 py-1 text-[11px] font-medium text-ink-secondary"
+          >
+            模型档位：{{ formatModelTier(props.bot.modelTier) }}
           </span>
         </div>
       </section>

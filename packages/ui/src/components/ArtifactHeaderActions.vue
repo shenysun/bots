@@ -18,6 +18,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   togglePin: [];
   editInChat: [];
+  requestShare: [];
   requestDelete: [];
 }>();
 </script>
@@ -51,6 +52,17 @@ const emit = defineEmits<{
     @click="emit('togglePin')"
   >
     {{ props.pinned ? '取消固定' : '固定' }}
+  </button>
+
+  <button
+    type="button"
+    data-testid="artifact-share-btn"
+    aria-label="分享链接"
+    title="分享只读快照链接"
+    class="h-8 rounded-pill border border-hairline px-2.5 text-[11px] font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors"
+    @click="emit('requestShare')"
+  >
+    分享
   </button>
 
   <button

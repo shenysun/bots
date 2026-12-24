@@ -585,4 +585,53 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
     const remaining = await repo.listRoutinesByUserId(user.id);
     expect(remaining.map((r) => r.id)).toEqual([defaultBotRoutine.id]);
   });
+
+  it('persists modelTier with null vs undefined patch semantics on bots and routines, and clears bot modelTier on resetToDefaults', async () => {
+    const { repo, user, defaultBot } = await seedUserAndBot();
+    expect(defaultBot.modelTier).toBeNull();
+
+    const fastBot = await repo.updateBot(defaultBot.id, user.id, {
+      modelTier: 'fast',
+    });
+    expect(fastBot?.modelTier).toBe('fast');
+
+    const unchangedBot = await repo.updateBot(defaultBot.id, user.id, {
+      description: 'Updated description only',
+    });
+    expect(unchangedBot?.modelTier).toBe('fast');
+
+    const clearedBot = await repo.updateBot(defaultBot.id, user.id, {
+      modelTier: null,
+    });
+    expect(clearedBot?.modelTier).toBeNull();
+
+    await repo.updateBot(defaultBot.id, user.id, { modelTier: 'deep' });
+    const resetBot = await repo.resetBotToDefaults(defaultBot.id, user.id);
+    expect(resetBot?.modelTier).toBeNull();
+
+    const routine = await repo.createRoutine({
+      userId: user.id,
+      name: 'Tiered Routine',
+      prompt: 'Check status',
+      target: { type: 'bot', id: defaultBot.id },
+      modelTier: 'fast',
+      trigger: { kind: 'webhook', tokenPrefix: 'rtk_tier1' },
+      webhookTokenHash: '9'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+    expect(routine.modelTier).toBe('fast');
+    expect(toRoutineDto(routine).modelTier).toBe('fast');
+
+    const unchangedRoutine = await repo.updateRoutine(routine.id, user.id, {
+      name: 'Tiered Routine Renamed',
+    });
+    expect(unchangedRoutine?.modelTier).toBe('fast');
+
+    const clearedRoutine = await repo.updateRoutine(routine.id, user.id, {
+      modelTier: null,
+    });
+    expect(clearedRoutine?.modelTier).toBeNull();
+    expect(toRoutineDto(clearedRoutine!).modelTier).toBeNull();
+  });
 });

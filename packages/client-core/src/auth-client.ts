@@ -68,8 +68,10 @@ export class AuthClient {
     return parsed;
   }
 
-  async me(): Promise<AuthSessionResponse> {
-    const data = await this.requestJson('/api/auth/me', { method: 'GET' });
+  async me(
+    onBearerToken?: (token: string | null) => void,
+  ): Promise<AuthSessionResponse> {
+    const data = await this.requestJson('/api/auth/me', { method: 'GET' }, onBearerToken);
     return AuthSessionResponseSchema.parse(data);
   }
 
@@ -112,9 +114,14 @@ export class AuthClient {
     }
   }
 
-  private async requestJson(path: string, init: RequestInit): Promise<unknown> {
+  private async requestJson(
+    path: string,
+    init: RequestInit,
+    onBearerToken?: (token: string | null) => void,
+  ): Promise<unknown> {
     const tokenStore = this.bridge.sessionToken;
     const bearerToken = tokenStore ? await tokenStore.get() : null;
+    onBearerToken?.(bearerToken);
 
     const headers: Record<string, string> = {
       ...(init.body ? { 'content-type': 'application/json' } : {}),

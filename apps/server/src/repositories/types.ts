@@ -26,11 +26,19 @@ import type {
 import type {
   ArtifactStore,
   CreateArtifactInput,
+  CreateOrReplaceShareInput,
+  CreateOrReplaceShareResult,
   GetArtifactResult,
+  GetShareResult,
   ListArtifactsOptions,
+  PatchArtifactStateInput,
+  PatchArtifactStateResult,
+  ResolvedArtifactShare,
+  RevokeShareResult,
   UpdateArtifactInput,
 } from './artifact-types.js';
 import type { ChatRunStore } from './chat-runs-store.js';
+import type { ChannelStore } from './channel-types.js';
 import type {
   ClaimScheduledRoutineInput,
   ConsumeAutomaticRunQuotaInput,
@@ -60,6 +68,7 @@ export type {
   AttachmentStore,
   BindAttachmentsInput,
   BotUpdatePatch,
+  ChannelStore,
   ClaimScheduledRoutineInput,
   ConsumeAutomaticRunQuotaInput,
   ConsumeAutomaticRunQuotaResult,
@@ -67,16 +76,23 @@ export type {
   CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
+  CreateOrReplaceShareInput,
+  CreateOrReplaceShareResult,
   CreateRoutineInput,
   CreateSkillInput,
   DeleteSkillResult,
   FinishRoutineRunInput,
   GetArtifactResult,
+  GetShareResult,
   InstallListingResult,
   ListArtifactsOptions,
   ListingStore,
+  PatchArtifactStateInput,
+  PatchArtifactStateResult,
   RecordRoutineOutcomeInput,
   RecordRoutineRunInput,
+  ResolvedArtifactShare,
+  RevokeShareResult,
   RotateRoutineWebhookTokenInput,
   RoutineRecord,
   RoutineStore,
@@ -268,6 +284,7 @@ export interface BotsRepository
     SkillStore,
     RoutineStore,
     ListingStore {
+  readonly channels: ChannelStore;
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

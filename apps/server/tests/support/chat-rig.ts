@@ -32,6 +32,10 @@ export interface ChatRigOptions {
   readonly routineMaxRetryWindowMs?: number;
   /** Optional stubbed fetch for the default direct-HTTP group router. */
   readonly groupRouterFetchFn?: typeof globalThis.fetch;
+  readonly channelFetchFn?: typeof globalThis.fetch;
+  readonly disableChannelStartup?: boolean;
+  readonly telegramPollTimeoutSec?: number;
+  readonly telegramBackoffBaseMs?: number;
   /** Optional env overrides for server configuration. */
   readonly envOverrides?: Readonly<Record<string, string | undefined>>;
 }
@@ -90,6 +94,10 @@ export async function startChatRig(
     routineRetryIntervalMs: options.routineRetryIntervalMs,
     routineMaxRetryWindowMs: options.routineMaxRetryWindowMs,
     groupRouterFetchFn: options.groupRouterFetchFn,
+    channelFetchFn: options.channelFetchFn,
+    disableChannelStartup: options.disableChannelStartup,
+    telegramPollTimeoutSec: options.telegramPollTimeoutSec,
+    telegramBackoffBaseMs: options.telegramBackoffBaseMs,
   });
   await server.app.listen({ port: 0, host: '127.0.0.1' });
   const urls = urlsOf(server);

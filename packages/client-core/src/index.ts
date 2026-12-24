@@ -4,6 +4,7 @@ export * from './ws-client.js';
 export * from './bots-client.js';
 export * from './bots-client-activity.js';
 export * from './bots-client-artifacts.js';
+export * from './bots-client-channels.js';
 export * from './bots-client-listings.js';
 export * from './bots-client-skills.js';
 export * from './bots-client-routines.js';

@@ -2,6 +2,7 @@ import {
   resolveExecutionTargetStatus,
   type ActivityItem,
   type ArtifactDetailDto,
+  type ArtifactStateDto,
   type ArtifactSummaryDto,
   type ArtifactsUpdatedPayload,
   type AttentionItem,
@@ -10,6 +11,7 @@ import {
   type ConnectorsSetupRequestedPayload,
   type DesktopHostDto,
   type ExecutionTargetStatus,
+  type ExternalChannelDto,
   type GroupDto,
   type McpConnectorDto,
   type MemoryDto,
@@ -40,6 +42,7 @@ export interface ClientState extends RunSyncState {
   cloudSandboxStatus: ExecutionTargetStatus;
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
+  channels: readonly ExternalChannelDto[];
   connectors: McpConnectorDto[];
   skills: SkillDto[];
   routines: RoutineDto[];
@@ -51,6 +54,7 @@ export interface ClientState extends RunSyncState {
   botMemoriesByBotId: Record<string, MemoryDto[]>;
   artifacts: ArtifactSummaryDto[];
   artifactRevisionsByKey: Record<string, ArtifactDetailDto>;
+  artifactStatesById: Record<string, ArtifactStateDto>;
   lastArtifactUpdatedEvent: ArtifactsUpdatedPayload | null;
   pendingConnectorSetup: ConnectorsSetupRequestedPayload | null;
   lastConnectorOAuthResult: ConnectorsOAuthCompletedPayload | null;
@@ -97,6 +101,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
+  channels: [],
   connectors: [],
   skills: [],
   routines: [],
@@ -108,6 +113,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   botMemoriesByBotId: {},
   artifacts: [],
   artifactRevisionsByKey: {},
+  artifactStatesById: {},
   lastArtifactUpdatedEvent: null,
   pendingConnectorSetup: null,
   lastConnectorOAuthResult: null,
@@ -403,6 +409,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],
+    channels: [],
     connectors: [],
     skills: [],
     routines: [],
@@ -414,6 +421,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     botMemoriesByBotId: {},
     artifacts: [],
     artifactRevisionsByKey: {},
+    artifactStatesById: {},
     lastArtifactUpdatedEvent: null,
     pendingConnectorSetup: null,
   };

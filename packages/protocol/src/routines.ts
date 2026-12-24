@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   ChatMessageDtoSchema,
+  ModelTierSchema,
   RoutineTriggerKindSchema,
   RoutineTriggerMetaSchema,
   type RoutineTriggerKind,
@@ -83,6 +84,7 @@ export const RoutineDtoSchema = z.object({
   name: z.string().min(1).max(120),
   prompt: z.string().min(1).max(16_000),
   target: RoutineTargetSchema,
+  modelTier: ModelTierSchema.nullable().optional(),
   trigger: RoutineTriggerSchema,
   enabled: z.boolean(),
   nextRunAt: z.string().nullable(),

@@ -11,6 +11,10 @@ import { AttachmentCleanupSweeper } from './attachments/cleanup.js';
 import { createAttachmentStorageFromEnv } from './attachments/factory.js';
 import type { AttachmentStorage } from './attachments/types.js';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
+import { ChannelApprovals } from './channels/channel-approvals.js';
+import { ChannelBridge } from './channels/channel-bridge.js';
+import { ChannelManager } from './channels/channel-manager.js';
+import { TelegramClient } from './channels/telegram-client.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { ServerEnv } from './config/env.js';
 import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
@@ -28,6 +32,7 @@ import {
   AnthropicHttpGroupResponderRouter,
   type GroupResponderRouter,
 } from './orchestrator/group-router.js';
+import type { ModelTierMap } from './orchestrator/model-tiers.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import { InMemoryBotsRepository } from './repositories/memory-repository.js';
@@ -36,12 +41,11 @@ import { MysqlPushSubscriptionStore } from './repositories/mysql-push.js';
 import { MySqlBotsRepository } from './repositories/mysql-repository.js';
 import type { PushSubscriptionStore } from './repositories/push-types.js';
 import type { BotsRepository } from './repositories/types.js';
-import {
-  notifyApprovalRequested,
-  notifyRoutineTerminalAlert,
-} from './push/alerts.js';
+import { notifyApprovalRequested, notifyRoutineTerminalAlert } from './push/alerts.js';
 import { PushService, type PushSenderFn } from './push/index.js';
 import type { ApprovalAlertNotice } from './orchestrator/run-turn.js';
+import { buildArtifactShareUrl } from './artifacts/share-token.js';
+import { registerArtifactShareRoutes } from './routes/artifact-shares.js';
 import { registerAttachmentRoutes } from './routes/attachments.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
@@ -94,6 +98,10 @@ export interface BuildServerOptions {
   pushService?: PushService;
   pushSubscriptionStore?: PushSubscriptionStore;
   pushSender?: PushSenderFn;
+  channelFetchFn?: typeof globalThis.fetch;
+  disableChannelStartup?: boolean;
+  telegramPollTimeoutSec?: number;
+  telegramBackoffBaseMs?: number;
 }
 
 export interface BotsServerContext {
@@ -117,6 +125,9 @@ export interface BotsServerContext {
   routineDispatcher: RoutineDispatcher;
   routineScheduler: RoutineScheduler;
   pushService: PushService;
+  telegramClient: TelegramClient;
+  channelBridge: ChannelBridge;
+  channelManager: ChannelManager;
 }
 
 function createExecutionInfra(
@@ -223,6 +234,9 @@ async function registerPluginsAndRoutes(
     routineDispatcher: ctx.routineDispatcher,
     routineScheduler: ctx.routineScheduler,
   });
+  registerArtifactShareRoutes(app, {
+    repository,
+  });
   registerWsGateway(app, {
     repository,
     wsTicketStore: ctx.wsTicketStore,
@@ -241,6 +255,14 @@ async function registerPluginsAndRoutes(
     routineScheduler: ctx.routineScheduler,
     routineRuntime,
     pushService: ctx.pushService,
+    buildArtifactShareUrlForToken: (token: string) =>
+      buildArtifactShareUrl(token, {
+        publicBaseUrl: env.PUBLIC_BASE_URL,
+        fallbackPort: env.PORT,
+      }),
+    telegramClient: ctx.telegramClient,
+    channelBridge: ctx.channelBridge,
+    channelManager: ctx.channelManager,
     voiceSttEnabled: Boolean(ctx.sttProvider),
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
@@ -265,12 +287,20 @@ function createServerOrchestrator(
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
+  const modelTiers: ModelTierMap = {
+    ...(env.BOTS_LLM_TIER_FAST ? { fast: env.BOTS_LLM_TIER_FAST } : {}),
+    ...(env.BOTS_LLM_TIER_BALANCED
+      ? { balanced: env.BOTS_LLM_TIER_BALANCED }
+      : {}),
+    ...(env.BOTS_LLM_TIER_DEEP ? { deep: env.BOTS_LLM_TIER_DEEP } : {}),
+  };
   return new SessionOrchestrator({
     repository,
     sessionStore: infra.sessionStore,
     runner: inferenceRunnerOf(options),
     registry: infra.registry,
     model: env.BOTS_LLM_MODEL,
+    modelTiers,
     logger: infra.app.log,
     leaseTtlMs: env.BOTS_SESSION_LEASE_TTL_MS,
     heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,
@@ -434,11 +464,47 @@ export async function buildServer(
     nowMs: routineRuntime.nowMs,
     logger: core.app.log,
   });
+  const telegramClient = new TelegramClient({
+    fetchFn: options.channelFetchFn,
+  });
+  const channelBridge = new ChannelBridge({
+    repository: options.repository,
+    registry: core.registry,
+    orchestrator,
+    encryptionKey: connectorEncryptionKey,
+    telegramClient,
+    publicBaseUrl: options.env.PUBLIC_BASE_URL,
+    logger: core.app.log,
+  });
+  const channelApprovals = new ChannelApprovals({
+    repository: options.repository,
+    bridge: channelBridge,
+    approvalCoordinator: core.approvalCoordinator,
+    encryptionKey: connectorEncryptionKey,
+    telegramClient,
+    logger: core.app.log,
+  });
+  channelBridge.setApprovalHook(channelApprovals);
+  const channelManager = new ChannelManager({
+    enabled: options.env.CHANNELS_ENABLED && !options.disableChannelStartup,
+    repository: options.repository,
+    registry: core.registry,
+    encryptionKey: connectorEncryptionKey,
+    telegramClient,
+    bridge: channelBridge,
+    logger: core.app.log,
+    pollTimeoutSec: options.telegramPollTimeoutSec,
+    backoffBaseMs: options.telegramBackoffBaseMs,
+  });
+  // Subscribe outbound channel event tap before orchestrator.start() so zero
+  // events emitted during recovery or turns are missed.
+  const detachChannelBridge = channelBridge.attach();
   // Before serving traffic, so the runs left `running` by a previous process
   // cannot keep their Sessions locked.
   await orchestrator.start();
   attachmentCleanupSweeper.start();
   routineScheduler.start();
+  await channelManager.startEnabledChannels();
 
   const context: BotsServerContext = {
     ...core,
@@ -455,6 +521,9 @@ export async function buildServer(
     routineDispatcher,
     routineScheduler,
     pushService,
+    telegramClient,
+    channelBridge,
+    channelManager,
   };
   await registerPluginsAndRoutes(core.app, context, options, routineRuntime);
 
@@ -462,6 +531,8 @@ export async function buildServer(
     // Phase 1: stop scheduling new ticks and abort retry sleeps before
     // aborting active turns so routineScheduler.stop() never stalls.
     routineScheduler.beginStop();
+    detachChannelBridge();
+    await channelManager.dispose();
     core.approvalCoordinator.dispose();
     core.machineCallCoordinator.dispose();
     await orchestrator.dispose();

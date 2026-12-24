@@ -23,6 +23,7 @@ import AppShellOverlays from './AppShellOverlays.vue';
 import AppShellSidebar from './AppShellSidebar.vue';
 import AppTopBar from './AppTopBar.vue';
 import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
+import ArtifactShareDialog from './ArtifactShareDialog.vue';
 import ChatStage, {
   type ChatActionError,
   type SendMessagePayload,
@@ -48,6 +49,10 @@ const emit = defineEmits<{
   clearGroupError: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
+  toggleChannel: [channelId: string, enabled: boolean];
+  deleteChannel: [channelId: string];
+  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  unbindChannel: [bindingId: string];
   createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
   updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
   deleteConnector: [connectorId: string];
@@ -169,6 +174,11 @@ const artifactPreview = useArtifactPreview({
   getArtifact: () => props.getArtifact,
   pinArtifact: () => props.pinArtifact,
   deleteArtifact: () => props.deleteArtifact,
+  getArtifactState: () => props.getArtifactState,
+  patchArtifactState: () => props.patchArtifactState,
+  getArtifactShare: () => props.getArtifactShare,
+  createArtifactShare: () => props.createArtifactShare,
+  revokeArtifactShare: () => props.revokeArtifactShare,
   onWillOpen: () => {
     isProfileDrawerOpen.value = false;
   },
@@ -437,6 +447,19 @@ function handleGroupDelete(groupId: string): void {
       @confirm="artifactPreview.confirmDelete()"
     />
 
+    <ArtifactShareDialog
+      :artifact="artifactPreview.shareCandidate.value"
+      :share="artifactPreview.shareInfo.value"
+      :share-url="artifactPreview.shareUrl.value"
+      :loading="artifactPreview.shareLoading.value"
+      :busy="artifactPreview.shareBusy.value"
+      :error="artifactPreview.shareError.value"
+      @close="artifactPreview.closeShare()"
+      @create="artifactPreview.createOrRotateShare()"
+      @rotate="artifactPreview.createOrRotateShare()"
+      @revoke="artifactPreview.revokeShare()"
+    />
+
     <!-- Session Context Drawer (Single Bot Profile or Group Context) -->
     <ProfileDrawer
       :bot="activeBot"
@@ -470,6 +493,10 @@ function handleGroupDelete(groupId: string): void {
       :is-group-modal-open="isGroupModalOpen"
       :editing-group="editingGroup"
       :machine-error="props.machineError"
+      :channel-error="props.channelError"
+      :test-channel="props.testChannel"
+      :create-channel="props.createChannel"
+      :create-pairing-code="props.createPairingCode"
       :connector-error="props.connectorError"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
@@ -502,6 +529,10 @@ function handleGroupDelete(groupId: string): void {
       @close-group="closeGroupModal"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
       @remove-machine="(id) => emit('removeMachine', id)"
+      @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
+      @delete-channel="(id) => emit('deleteChannel', id)"
+      @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+      @unbind-channel="(id) => emit('unbindChannel', id)"
       @create-connector="(p) => emit('createConnector', p)"
       @update-connector="(p) => emit('updateConnector', p)"
       @delete-connector="(id) => emit('deleteConnector', id)"
