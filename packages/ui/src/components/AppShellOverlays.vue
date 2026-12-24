@@ -15,12 +15,14 @@ import type {
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
+  ExecutionApprovalDecision,
   GroupDto,
   McpConnectorApprovalMode,
   McpConnectorTransport,
   MemoryScope,
 } from '@bots/protocol';
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
+import ActivityDrawer from './ActivityDrawer.vue';
 import ConnectorModal from './ConnectorModal.vue';
 import GroupModal from './GroupModal.vue';
 import MarketplaceModal from './MarketplaceModal.vue';
@@ -31,6 +33,7 @@ const props = defineProps<{
   state: ClientState;
   isSettingsDrawerOpen: boolean;
   isRoutinesDrawerOpen: boolean;
+  isActivityDrawerOpen: boolean;
   isConnectorModalOpen: boolean;
   isMarketplaceModalOpen: boolean;
   publishingBotId: string | null;
@@ -49,6 +52,10 @@ const props = defineProps<{
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
   routineUi?: RoutineUiFeedback;
+  pendingApprovalIds?: Readonly<Record<string, boolean>>;
+  approvalErrors?: Readonly<Record<string, string | undefined>>;
+  pushBusy?: boolean;
+  pushError?: string | null;
   groupError?: string | null;
   isSavingGroup?: boolean;
   testConnector?: (
@@ -84,6 +91,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   closeSettings: [];
   closeRoutines: [];
+  closeActivity: [];
   closeConnectors: [];
   closeMarketplace: [];
   openConnectorsFromMarketplace: [];
@@ -127,6 +135,9 @@ const emit = defineEmits<{
   dismissRotatedWebhook: [];
   deleteRoutine: [routineId: string];
   jumpToRoutineTarget: [sessionId: string];
+  jumpToActivitySession: [sessionId: string];
+  resolveApproval: [payload: { sessionId: string; runId: string; approvalId: string; decision: ExecutionApprovalDecision }];
+  togglePush: [enabled: boolean];
   submitGroup: [
     payload: {
       groupId?: string;
@@ -141,6 +152,28 @@ const emit = defineEmits<{
 </script>
 
 <template>
+  <ActivityDrawer
+    :open="props.isActivityDrawerOpen"
+    :attention-items="props.state.attentionItems"
+    :activity-items="props.state.activityItems"
+    :pending-connector-setup="props.state.pendingConnectorSetup"
+    :push-capability="props.state.pushCapability"
+    :push-busy="props.pushBusy"
+    :push-error="props.pushError"
+    :bots="props.state.bots"
+    :groups="props.state.groups"
+    :pending-approval-ids="props.pendingApprovalIds"
+    :approval-errors="props.approvalErrors"
+    :routine-busy-ids="props.routineUi?.busyIds"
+    :routine-run-feedback-by-id="props.routineUi?.runFeedbackById"
+    :routine-error="props.routineUi?.error ?? null"
+    @close="emit('closeActivity')"
+    @resolve-approval="(payload) => emit('resolveApproval', payload)"
+    @jump-to-session="(sessionId) => emit('jumpToActivitySession', sessionId)"
+    @run-routine-now="(id) => emit('runRoutineNow', id)"
+    @toggle-push="(enabled) => emit('togglePush', enabled)"
+  />
+
   <RoutinesDrawer
     :open="props.isRoutinesDrawerOpen"
     :routines="props.state.routines"

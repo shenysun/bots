@@ -134,6 +134,13 @@
       "when": 1798079666823,
       "tag": "0018_artifact_state_and_shares",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "5",
+      "when": 1798079825815,
+      "tag": "0019_activity_inbox_and_push",
+      "breakpoints": true
     }
   ]
 }

@@ -405,6 +405,9 @@ function bootstrapDesktopMain(): void {
     onApprovalRequested: (frame) => {
       lifecycle?.notifyApprovalRequested(frame);
     },
+    onActivityNotified: (frame) => {
+      lifecycle?.notifyActivityNotified(frame);
+    },
   });
 
   lifecycle = new DesktopLifecycleController({

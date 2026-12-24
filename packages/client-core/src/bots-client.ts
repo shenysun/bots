@@ -1,14 +1,16 @@
 import type {
-  ArtifactDetailDto, ArtifactShareDto, ArtifactStateDto, ArtifactSummaryDto,
-  AttachmentDto, BotDto, BotListingDetailDto, BotListingSnapshot,
-  BotListingSummaryDto, ChannelBindingDto, ChannelPairingCodeDto,
-  ChatMessageDto, ConnectorsOAuthStartParams, ConnectorsOAuthStartResult,
-  ConnectorsTestResult, DesktopHostDto, ExecutionApprovalDecision,
-  ExternalChannelDto, GroupDto, JsonObject, LoginRequest, McpConnectorDto,
-  MemoryDto, MemoryScope, RegisterRequest, RoutineDto, SkillDto, UserDto,
+  ActivityItem, ActivityItemStatus, ArtifactDetailDto, ArtifactShareDto,
+  ArtifactStateDto, ArtifactSummaryDto, AttachmentDto, AttentionItem, BotDto,
+  BotListingDetailDto, BotListingSnapshot, BotListingSummaryDto,
+  ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
+  ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
+  DesktopHostDto, ExecutionApprovalDecision, ExternalChannelDto, GroupDto,
+  JsonObject, LoginRequest, McpConnectorDto, MemoryDto, MemoryScope,
+  PushCapability, RegisterRequest, RoutineDto, SkillDto, UserDto,
   VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
+import { refreshActivityInClient, refreshAttentionInClient, refreshPushStatusInClient, subscribeToWebPush, unsubscribeFromWebPush, type PushRegistrationLike, type PushSubscriptionOptions } from './bots-client-activity.js';
 import {
   createArtifactShareInClient,
   deleteArtifactInClient,
@@ -128,6 +130,11 @@ export class BotsClient {
         onSessionRevoked: () => {
           void this.auth.clearLocalSession().catch(() => undefined);
           this.clearSessionState();
+        },
+        onConnectionReady: () => {
+          void this.refreshAttention().catch(() => undefined);
+          void this.refreshActivity().catch(() => undefined);
+          void this.refreshPushStatus().catch(() => undefined);
         },
       }),
     );
@@ -260,6 +267,11 @@ export class BotsClient {
   rotateRoutineWebhookToken(routineId: string): Promise<WsMethodMap['routines.rotateWebhookToken']['result']> { return rotateRoutineWebhookTokenInClient(this.sessionContext(), routineId); }
   clearRotatedRoutineWebhook(): void { clearRotatedRoutineWebhookInClient(this.sessionContext()); }
   deleteRoutine(routineId: string): Promise<void> { return deleteRoutineInClient(this.sessionContext(), routineId); }
+  refreshAttention(): Promise<AttentionItem[]> { return refreshAttentionInClient(this.sessionContext()); }
+  refreshActivity(params?: { limit?: number; status?: ActivityItemStatus }): Promise<ActivityItem[]> { return refreshActivityInClient(this.sessionContext(), params); }
+  refreshPushStatus(): Promise<PushCapability> { return refreshPushStatusInClient(this.sessionContext()); }
+  subscribePush(options?: PushSubscriptionOptions) { return subscribeToWebPush(this.sessionContext(), options); }
+  unsubscribePush(options?: { registration?: PushRegistrationLike }) { return unsubscribeFromWebPush(this.sessionContext(), options); }
 
   refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
     return refreshMemoriesInClient(this.sessionContext(), params);

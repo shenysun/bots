@@ -90,3 +90,9 @@ memory:
 #     model: whisper-1
 #     maxAudioBytes: 10485760
 #     timeoutMs: 30000
+
+# Web Push（VAPID）配置（可选；未配置时优雅禁用）
+# push:
+#   # vapidPublicKey: ""
+#   # vapidPrivateKey: ""
+#   # subject: "mailto:admin@example.com"

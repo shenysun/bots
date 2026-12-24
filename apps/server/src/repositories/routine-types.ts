@@ -1,4 +1,7 @@
 import type {
+  ActivityItem,
+  ActivityItemStatus,
+  ActivityTriggerKind,
   ModelTier,
   RoutineDto,
   RoutineLastRunStatus,
@@ -12,6 +15,22 @@ export const MAX_ACTIVE_ROUTINES_PER_USER = 30;
 export const MAX_AUTO_RUNS_PER_HOUR_PER_USER = 60;
 export const AUTO_RUN_QUOTA_WINDOW_MS = 60 * 60 * 1000;
 export const AUTO_PAUSE_FAILURE_THRESHOLD = 5;
+export const MAX_ROUTINE_RUN_HISTORY_PER_USER = 200;
+export const ROUTINE_RUN_HISTORY_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const ROUTINE_RUN_TEXT_MAX_LENGTH = 500;
+
+export function truncateRoutineRunText(
+  value: string | null | undefined,
+): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  return trimmed.slice(0, ROUTINE_RUN_TEXT_MAX_LENGTH);
+}
 
 export class ActiveRoutineLimitExceededError extends Error {
   constructor(limit = MAX_ACTIVE_ROUTINES_PER_USER) {
@@ -99,9 +118,44 @@ export interface ConsumeAutomaticRunQuotaInput {
   readonly userId: string;
   readonly routineId: string;
   readonly triggerKind: RoutineTriggerKind;
+  readonly targetType?: RoutineTargetType | null;
+  readonly targetId?: string | null;
   readonly now: Date;
   readonly windowMs: number;
   readonly maxRuns: number;
+}
+
+export interface ConsumeAutomaticRunQuotaResult {
+  readonly allowed: boolean;
+  readonly routineRunId?: string;
+}
+
+export interface RecordRoutineRunInput {
+  readonly id?: string;
+  readonly userId: string;
+  readonly routineId: string;
+  readonly triggerKind: ActivityTriggerKind;
+  readonly countedTowardQuota: boolean;
+  readonly status: ActivityItemStatus;
+  readonly chatRunId?: string | null;
+  readonly targetType?: RoutineTargetType | null;
+  readonly targetId?: string | null;
+  readonly summary?: string | null;
+  readonly errorMessage?: string | null;
+  readonly triggeredAt: Date;
+  readonly finishedAt?: Date | null;
+  readonly durationMs?: number | null;
+}
+
+export interface FinishRoutineRunInput {
+  readonly status: ActivityItemStatus;
+  readonly chatRunId?: string | null;
+  readonly targetType?: RoutineTargetType | null;
+  readonly targetId?: string | null;
+  readonly summary?: string | null;
+  readonly errorMessage?: string | null;
+  readonly finishedAt: Date;
+  readonly durationMs?: number | null;
 }
 
 export function toRoutineDto(
@@ -181,5 +235,15 @@ export interface RoutineStore {
   ): Promise<RoutineRecord | null>;
   tryConsumeAutomaticRunQuota(
     input: ConsumeAutomaticRunQuotaInput,
-  ): Promise<boolean>;
+  ): Promise<ConsumeAutomaticRunQuotaResult>;
+  recordRoutineRun(input: RecordRoutineRunInput): Promise<ActivityItem>;
+  finishRoutineRun(
+    routineRunId: string,
+    input: FinishRoutineRunInput,
+  ): Promise<ActivityItem | null>;
+  listRecentRoutineRunsByUser(
+    userId: string,
+    limit?: number,
+    status?: ActivityItemStatus,
+  ): Promise<ActivityItem[]>;
 }

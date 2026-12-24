@@ -154,6 +154,14 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    push: z
+      .object({
+        vapidPublicKey: OptionalNonEmptyStringSchema,
+        vapidPrivateKey: OptionalNonEmptyStringSchema,
+        subject: OptionalNonEmptyStringSchema,
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -326,6 +334,9 @@ function yamlConfigToEnvMap(
       config.voice?.stt?.timeoutMs !== undefined
         ? String(config.voice.stt.timeoutMs)
         : undefined,
+    PUSH_VAPID_PUBLIC_KEY: config.push?.vapidPublicKey,
+    PUSH_VAPID_PRIVATE_KEY: config.push?.vapidPrivateKey,
+    PUSH_VAPID_SUBJECT: config.push?.subject,
   };
 }
 

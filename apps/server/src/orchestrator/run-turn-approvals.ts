@@ -7,8 +7,29 @@ import { createConnectorToolHintResolver } from '../connectors/probe.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
 import { COMPUTER_MCP_SERVER_NAME } from '../mcp/computer-mcp.js';
 import type { ActiveRun, OpenedRun } from './run-state.js';
-import type { RunTurnDeps } from './run-turn.js';
+import type { ApprovalAlertNotice, RunTurnDeps } from './run-turn.js';
 import type { InferenceStreamEvent } from './types.js';
+
+function broadcastAttention(deps: RunTurnDeps, userId: string): void {
+  const coordinator = deps.approvalCoordinator;
+  if (!coordinator) {
+    return;
+  }
+  deps.registry.broadcastToUser(userId, 'attention.updated', {
+    items: [...coordinator.listPendingByUser(userId)],
+  });
+}
+
+function notifyApprovalAlert(
+  deps: RunTurnDeps,
+  notice: ApprovalAlertNotice,
+): void {
+  try {
+    deps.onApprovalRequested?.(notice);
+  } catch {
+    // Alert delivery failures must never abort interactive approval requests.
+  }
+}
 
 export interface LiveApprovalSink {
   getToolCalls(): readonly ToolCallProjection[];
@@ -76,11 +97,24 @@ export function buildApprovalGate(
           input: notice.input,
           expiresAt: notice.expiresAt,
         });
-        deps.machineRegistry?.sendToMachine(notice.userId, notice.machineId, {
+        deps.machineRegistry?.broadcastToUser(notice.userId, {
           type: 'machine.approval.requested',
           approvalId: notice.approvalId,
           sessionId: notice.sessionId,
           runId: notice.runId,
+          toolName: notice.tool,
+          category: notice.category,
+          summary: notice.summary,
+          expiresAt: notice.expiresAt,
+        });
+        broadcastAttention(deps, notice.userId);
+        notifyApprovalAlert(deps, {
+          approvalId: notice.approvalId,
+          userId: notice.userId,
+          sessionId: notice.sessionId,
+          runId: notice.runId,
+          machineId: notice.machineId,
+          machineLabel: notice.machineLabel,
           toolName: notice.tool,
           category: notice.category,
           summary: notice.summary,
@@ -97,6 +131,7 @@ export function buildApprovalGate(
           approvalId: notice.approvalId,
           outcome: notice.outcome,
         });
+        broadcastAttention(deps, notice.userId);
       },
     });
   };
@@ -160,6 +195,19 @@ export async function resolveExternalMcpSetup(
         summary: notice.summary,
         expiresAt: notice.expiresAt,
       });
+      broadcastAttention(deps, run.userId);
+      notifyApprovalAlert(deps, {
+        approvalId: notice.approvalId,
+        userId: run.userId,
+        sessionId: run.sessionId,
+        runId: run.runId,
+        machineId: notice.machineId,
+        machineLabel: notice.machineLabel,
+        toolName: notice.toolName,
+        category: notice.category,
+        summary: notice.summary,
+        expiresAt: notice.expiresAt,
+      });
     },
     onResolved: (notice) => {
       const toolCallId =
@@ -171,6 +219,7 @@ export async function resolveExternalMcpSetup(
         approvalId: notice.approvalId,
         outcome: notice.outcome,
       });
+      broadcastAttention(deps, run.userId);
     },
   });
   return {

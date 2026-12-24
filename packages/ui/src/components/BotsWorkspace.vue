@@ -1,19 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import type { BotsClient, FetchAttachmentBlobResult, UploadAttachmentOptions } from '@bots/client-core';
 import type {
-  BotsClient,
-  FetchAttachmentBlobResult,
-  UploadAttachmentOptions,
-} from '@bots/client-core';
-import type {
-  AttachmentDto,
-  ConnectorsOAuthStartParams,
-  ConnectorsOAuthStartResult,
-  ConnectorsTestResult,
-  ExecutionApprovalDecision,
-  McpConnectorApprovalMode,
-  McpConnectorTransport,
-  MemoryScope,
+  AttachmentDto, ConnectorsOAuthStartParams, ConnectorsOAuthStartResult,
+  ConnectorsTestResult, ExecutionApprovalDecision, McpConnectorApprovalMode,
+  McpConnectorTransport, MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
 import { useChannelActions } from '../composables/useChannelActions.js';
@@ -23,13 +14,9 @@ import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
 import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
 
-interface StoredChatActionError extends ChatActionError {
-  readonly retry: () => Promise<void>;
-}
+interface StoredChatActionError extends ChatActionError { readonly retry: () => Promise<void>; }
 
-const props = defineProps<{
-  client: BotsClient;
-}>();
+const props = defineProps<{ client: BotsClient }>();
 
 useTheme();
 const state = useBotsClient(props.client);
@@ -40,30 +27,20 @@ const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
 const skillError = ref<string | null>(null);
 const deletingSkillIds = ref<Readonly<Record<string, boolean>>>({});
 const {
-  channelError,
-  handleCreateChannel,
-  handleTestChannel,
-  handleToggleChannel,
-  handleDeleteChannel,
-  handleCreatePairingCode,
-  handleToggleBindingNotify,
-  handleUnbindChannel,
+  channelError, handleCreateChannel, handleTestChannel, handleToggleChannel,
+  handleDeleteChannel, handleCreatePairingCode, handleToggleBindingNotify, handleUnbindChannel,
 } = useChannelActions(() => props.client);
 const {
-  routineUi,
-  handleRefreshRoutines,
-  handleToggleRoutine,
-  handleRunRoutineNow,
-  handleRotateRoutineWebhook,
-  handleDeleteRoutine,
+  routineUi, handleRefreshRoutines, handleToggleRoutine,
+  handleRunRoutineNow, handleRotateRoutineWebhook, handleDeleteRoutine,
 } = useRoutineActions(() => props.client);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
 const approvalErrorById = ref<Readonly<Record<string, string | undefined>>>({});
-const actionErrorBySessionId = ref<
-  Readonly<Record<string, StoredChatActionError | undefined>>
->({});
+const pushBusy = ref(false);
+const pushError = ref<string | null>(null);
+const actionErrorBySessionId = ref<Readonly<Record<string, StoredChatActionError | undefined>>>({});
 
 function clearSessionActionError(sessionId: string): void {
   if (!actionErrorBySessionId.value[sessionId]) return;
@@ -416,6 +393,32 @@ async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
   }
 }
 
+async function handleRefreshActivity(): Promise<void> {
+  await Promise.allSettled([
+    props.client.refreshAttention(),
+    props.client.refreshActivity(),
+    props.client.refreshPushStatus(),
+  ]);
+}
+
+async function handleTogglePush(enabled: boolean): Promise<void> {
+  if (pushBusy.value) return;
+  pushError.value = null;
+  pushBusy.value = true;
+  try {
+    if (enabled) {
+      await props.client.subscribePush();
+    } else {
+      await props.client.unsubscribePush();
+    }
+  } catch (err) {
+    pushError.value =
+      err instanceof Error && err.message ? err.message : '更新推送设置失败，请重试';
+  } finally {
+    pushBusy.value = false;
+  }
+}
+
 async function handleRefreshMemories(payload: {
   scope: MemoryScope;
   botId?: string;
@@ -520,6 +523,8 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :is-saving-group="isSavingGroup"
     :pending-approval-ids="pendingApprovalIds"
     :approval-errors="approvalErrorById"
+    :push-busy="pushBusy"
+    :push-error="pushError"
     :action-error-by-session-id="actionErrorBySessionId"
     :upload-attachment="handleUploadAttachment"
     :fetch-attachment-blob="handleFetchAttachmentBlob"
@@ -560,6 +565,8 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     @delete-connector="handleDeleteConnector"
     @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
     @refresh-routines="handleRefreshRoutines"
+    @refresh-activity="handleRefreshActivity"
+    @toggle-push="handleTogglePush"
     @toggle-routine="handleToggleRoutine"
     @run-routine-now="handleRunRoutineNow"
     @rotate-routine-webhook="handleRotateRoutineWebhook"

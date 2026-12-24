@@ -1,4 +1,7 @@
-import type { MachineApprovalRequestedFrame } from '@bots/protocol';
+import type {
+  MachineActivityNotifiedFrame,
+  MachineApprovalRequestedFrame,
+} from '@bots/protocol';
 import type {
   MachineBridgeSnapshot,
   MachineBridgeStatus,
@@ -91,7 +94,7 @@ export interface DesktopLifecycleControllerOptions {
 const DEFAULT_QUICK_CAPTURE_ACCELERATOR = 'CommandOrControl+Shift+Space';
 
 const MAX_NOTIFICATION_BODY_CHARS = 120;
-const MAX_SEEN_APPROVAL_IDS = 200;
+const MAX_SEEN_ALERT_IDS = 200;
 const NOTIFICATION_CONTROL_AND_BIDI_RE =
   // eslint-disable-next-line no-control-regex
   /[\u0000-\u001F\u007F‎‏‪-‮⁦-⁩]/g;
@@ -119,6 +122,17 @@ function formatApprovalNotificationTitle(
       return 'Approval required: External tool';
     case 'browser_action':
       return 'Approval required: Browser action';
+  }
+}
+
+function formatActivityNotificationTitle(
+  frame: Pick<MachineActivityNotifiedFrame, 'kind' | 'routineName'>,
+): string {
+  switch (frame.kind) {
+    case 'routine_failed':
+      return `Routine failed: ${frame.routineName}`;
+    case 'routine_auto_paused':
+      return `Routine paused: ${frame.routineName}`;
   }
 }
 
@@ -159,7 +173,7 @@ export class DesktopLifecycleController {
   private lastRemoteUseEnabled: boolean | null = null;
   private isQuitting = false;
   private pendingNavigateSessionId: string | null = null;
-  private readonly notifiedApprovalIds = new Set<string>();
+  private readonly notifiedAlertKeys = new Set<string>();
 
   constructor(options: DesktopLifecycleControllerOptions) {
     this.app = options.app;
@@ -297,34 +311,65 @@ export class DesktopLifecycleController {
       'approvalId' | 'sessionId' | 'toolName' | 'category' | 'summary'
     >,
   ): void {
+    this.notifyAlert({
+      dedupeKey: `approval:${frame.approvalId}`,
+      title: formatApprovalNotificationTitle(frame.category),
+      body: frame.summary,
+      sessionId: frame.sessionId,
+      errorLabel: 'approval notification',
+    });
+  }
+
+  notifyActivityNotified(
+    frame: Pick<
+      MachineActivityNotifiedFrame,
+      'eventId' | 'kind' | 'routineName' | 'sessionId' | 'summary'
+    >,
+  ): void {
+    this.notifyAlert({
+      dedupeKey: `activity:${frame.eventId}`,
+      title: formatActivityNotificationTitle(frame),
+      body: frame.summary,
+      sessionId: frame.sessionId,
+      errorLabel: 'activity notification',
+    });
+  }
+
+  private notifyAlert(alert: {
+    readonly dedupeKey: string;
+    readonly title: string;
+    readonly body: string;
+    readonly sessionId?: string;
+    readonly errorLabel: string;
+  }): void {
     if (!this.notification || this.isMainWindowForeground()) {
       return;
     }
-    if (this.notifiedApprovalIds.has(frame.approvalId)) {
+    if (this.notifiedAlertKeys.has(alert.dedupeKey)) {
       return;
     }
-    this.rememberNotifiedApprovalId(frame.approvalId);
+    this.rememberNotifiedAlertKey(alert.dedupeKey);
 
     this.notification.show({
-      title: formatApprovalNotificationTitle(frame.category),
-      body: sanitizeNotificationBody(frame.summary),
+      title: alert.title,
+      body: sanitizeNotificationBody(alert.body),
       onClick: () => {
         const isCold = !this.mainWindow || this.mainWindow.isDestroyed();
-        if (frame.sessionId && isCold) {
-          this.pendingNavigateSessionId = frame.sessionId;
+        if (alert.sessionId && isCold) {
+          this.pendingNavigateSessionId = alert.sessionId;
         }
         void this.showOrCreateMainWindow()
           .then((win) => {
-            if (!frame.sessionId || win.isDestroyed()) {
+            if (!alert.sessionId || win.isDestroyed()) {
               return;
             }
-            if (!isCold || this.pendingNavigateSessionId === frame.sessionId) {
-              win.sendNavigateSession?.(frame.sessionId);
+            if (!isCold || this.pendingNavigateSessionId === alert.sessionId) {
+              win.sendNavigateSession?.(alert.sessionId);
             }
           })
           .catch((error) => {
             console.error(
-              'Failed to open main window from approval notification:',
+              `Failed to open main window from ${alert.errorLabel}:`,
               error,
             );
           });
@@ -340,12 +385,12 @@ export class DesktopLifecycleController {
     return win.isFocused?.() ?? true;
   }
 
-  private rememberNotifiedApprovalId(approvalId: string): void {
-    this.notifiedApprovalIds.add(approvalId);
-    if (this.notifiedApprovalIds.size > MAX_SEEN_APPROVAL_IDS) {
-      const oldest = this.notifiedApprovalIds.values().next().value;
+  private rememberNotifiedAlertKey(key: string): void {
+    this.notifiedAlertKeys.add(key);
+    if (this.notifiedAlertKeys.size > MAX_SEEN_ALERT_IDS) {
+      const oldest = this.notifiedAlertKeys.values().next().value;
       if (oldest !== undefined) {
-        this.notifiedApprovalIds.delete(oldest);
+        this.notifiedAlertKeys.delete(oldest);
       }
     }
   }
@@ -396,43 +441,25 @@ export class DesktopLifecycleController {
   }
 
   private updateTrayMenu(): void {
-    if (!this.tray) {
-      return;
-    }
+    if (!this.tray) return;
     const snapshot = this.machineBridge?.getSnapshot();
-    const statusLabel = snapshot
-      ? formatBridgeStatusLabel(snapshot.status)
-      : 'Bots Desktop — Running';
-
+    const statusLabel = snapshot ? formatBridgeStatusLabel(snapshot.status) : 'Bots Desktop — Running';
     const items: DesktopTrayMenuItem[] = [
-      {
-        id: 'status',
-        label: statusLabel,
-        enabled: false,
-      },
+      { id: 'status', label: statusLabel, enabled: false },
       ...(this.machineBridge && snapshot
-        ? [
-            {
-              id: 'remote-use',
-              label: 'Allow Remote Use',
-              type: 'checkbox' as const,
-              checked: snapshot.remoteUseEnabled,
-              enabled: snapshot.status === 'connected',
-              onSelect: () => {
-                const latest = this.machineBridge?.getSnapshot();
-                if (latest) {
-                  this.machineBridge?.setRemoteUseEnabled(
-                    !latest.remoteUseEnabled,
-                  );
-                }
-              },
+        ? [{
+            id: 'remote-use',
+            label: 'Allow Remote Use',
+            type: 'checkbox' as const,
+            checked: snapshot.remoteUseEnabled,
+            enabled: snapshot.status === 'connected',
+            onSelect: () => {
+              const latest = this.machineBridge?.getSnapshot();
+              if (latest) this.machineBridge?.setRemoteUseEnabled(!latest.remoteUseEnabled);
             },
-          ]
+          }]
         : []),
-      {
-        id: 'separator-main',
-        type: 'separator',
-      },
+      { id: 'separator-main', type: 'separator' },
       {
         id: 'show-window',
         label: 'Open Bots',
@@ -443,69 +470,40 @@ export class DesktopLifecycleController {
         },
       },
       ...(this.createQuickCaptureWindow
-        ? [
-            {
-              id: 'quick-capture',
-              label: this.formatQuickCaptureMenuLabel(),
-              onSelect: () => {
-                void this.toggleQuickCapture().catch((error) => {
-                  console.error(
-                    'Failed to toggle Quick Capture from tray menu:',
-                    error,
-                  );
-                });
-              },
+        ? [{
+            id: 'quick-capture',
+            label: this.formatQuickCaptureMenuLabel(),
+            onSelect: () => {
+              void this.toggleQuickCapture().catch((error) => {
+                console.error('Failed to toggle Quick Capture from tray menu:', error);
+              });
             },
-          ]
+          }]
         : []),
-      {
-        id: 'quit-app',
-        label: 'Quit Bots',
-        onSelect: () => {
-          this.requestQuit();
-        },
-      },
+      { id: 'quit-app', label: 'Quit Bots', onSelect: () => this.requestQuit() },
     ];
     this.tray.setContextMenu(items);
   }
 
   private async ensureMainWindow(): Promise<DesktopWindowAdapter> {
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      return this.mainWindow;
-    }
-    if (this.windowCreationPromise) {
-      return this.windowCreationPromise;
-    }
-
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) return this.mainWindow;
+    if (this.windowCreationPromise) return this.windowCreationPromise;
     const pending = this.createMainWindow().then((win) => {
       this.attachWindowListeners(win);
       this.mainWindow = win;
       return win;
     });
     this.windowCreationPromise = pending;
-
-    try {
-      return await pending;
-    } finally {
-      if (this.windowCreationPromise === pending) {
-        this.windowCreationPromise = null;
-      }
+    try { return await pending; } finally {
+      if (this.windowCreationPromise === pending) this.windowCreationPromise = null;
     }
   }
 
   private attachWindowListeners(win: DesktopWindowAdapter): void {
     win.onClose((event) => {
-      if (!this.isQuitting) {
-        event.preventDefault();
-        win.hide();
-      }
+      if (!this.isQuitting) { event.preventDefault(); win.hide(); }
     });
-
-    win.onClosed(() => {
-      if (this.mainWindow === win) {
-        this.mainWindow = null;
-      }
-    });
+    win.onClosed(() => { if (this.mainWindow === win) this.mainWindow = null; });
   }
 
   private registerQuickCaptureShortcut(): void {

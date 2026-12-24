@@ -1,9 +1,11 @@
 import {
   resolveExecutionTargetStatus,
+  type ActivityItem,
   type ArtifactDetailDto,
   type ArtifactStateDto,
   type ArtifactSummaryDto,
   type ArtifactsUpdatedPayload,
+  type AttentionItem,
   type BotDto,
   type ConnectorsOAuthCompletedPayload,
   type ConnectorsSetupRequestedPayload,
@@ -13,6 +15,7 @@ import {
   type GroupDto,
   type McpConnectorDto,
   type MemoryDto,
+  type PushCapability,
   type RoutineDto,
   type SkillDto,
   type UserDto,
@@ -44,6 +47,9 @@ export interface ClientState extends RunSyncState {
   skills: SkillDto[];
   routines: RoutineDto[];
   rotatedRoutineWebhook: RotatedRoutineWebhookSecret | null;
+  attentionItems: AttentionItem[];
+  activityItems: ActivityItem[];
+  pushCapability: PushCapability;
   userMemories: MemoryDto[];
   botMemoriesByBotId: Record<string, MemoryDto[]>;
   artifacts: ArtifactSummaryDto[];
@@ -67,6 +73,13 @@ export const DEFAULT_EXECUTION_TARGET_STATUS: ExecutionTargetStatus = {
   kind: 'cloud_sandbox',
   status: 'uninitialized',
   label: 'Personal Cloud Sandbox',
+};
+
+export const DEFAULT_PUSH_CAPABILITY: PushCapability = {
+  configured: false,
+  vapidPublicKey: null,
+  subscribed: false,
+  subscriptionCount: 0,
 };
 
 export const INITIAL_CLIENT_STATE: ClientState = {
@@ -93,6 +106,9 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   skills: [],
   routines: [],
   rotatedRoutineWebhook: null,
+  attentionItems: [],
+  activityItems: [],
+  pushCapability: DEFAULT_PUSH_CAPABILITY,
   userMemories: [],
   botMemoriesByBotId: {},
   artifacts: [],
@@ -398,6 +414,9 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     skills: [],
     routines: [],
     rotatedRoutineWebhook: null,
+    attentionItems: [],
+    activityItems: [],
+    pushCapability: DEFAULT_PUSH_CAPABILITY,
     userMemories: [],
     botMemoriesByBotId: {},
     artifacts: [],

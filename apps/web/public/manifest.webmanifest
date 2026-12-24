@@ -1,0 +1,9 @@
+{
+  "name": "Bots",
+  "short_name": "Bots",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#efe9e0",
+  "theme_color": "#9e4625"
+}

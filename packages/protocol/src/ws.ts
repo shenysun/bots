@@ -83,6 +83,7 @@ import type { ArtifactSharesWsMethodMap } from './artifact-shares.js';
 import type { ChannelsWsEventMap, ChannelsWsMethodMap } from './channels.js';
 import type { RoutinesWsEventMap, RoutinesWsMethodMap } from './routines.js';
 import type { ListingsWsMethodMap } from './listings.js';
+import type { ActivityWsEventMap, ActivityWsMethodMap } from './activity.js';
 
 export * from './channels.js';
 export * from './chat-events.js';
@@ -90,6 +91,7 @@ export * from './chat-pending.js';
 export * from './connectors-ws.js';
 export * from './routines.js';
 export * from './listings.js';
+export * from './activity.js';
 
 export const WsReqFrameSchema = z.object({
   type: z.literal('req'),
@@ -406,7 +408,8 @@ export interface WsMethodMap
     ChannelsWsMethodMap,
     ListingsWsMethodMap,
     ArtifactStateWsMethodMap,
-    ArtifactSharesWsMethodMap {
+    ArtifactSharesWsMethodMap,
+    ActivityWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;
@@ -539,10 +542,7 @@ export interface WsMethodMap
 
 export type WsMethodName = keyof WsMethodMap;
 
-export interface WsEventMap
-  extends RoutinesWsEventMap,
-    ArtifactStateWsEventMap,
-    ChannelsWsEventMap {
+export interface WsEventMap extends RoutinesWsEventMap, ArtifactStateWsEventMap, ChannelsWsEventMap, ActivityWsEventMap {
   'connection.ready': z.infer<typeof ConnectionReadyPayloadSchema>;
   'execution.target.updated': z.infer<typeof ExecutionTargetUpdatedPayloadSchema>;
   'bots.created': z.infer<typeof BotsCreatedPayloadSchema>;

@@ -1,5 +1,11 @@
 import type { ChatRunEventName } from '@bots/protocol';
 import {
+  notifyFailedActivityItem,
+  notifyNewAttentionItems,
+  reduceActivityUpdated,
+  reduceAttentionUpdated,
+} from './bots-client-activity.js';
+import {
   reduceArtifactDeleted,
   reduceArtifactStateUpdated,
   reduceArtifactUpdated,
@@ -49,6 +55,7 @@ export interface BotsClientWsBindings {
   readonly onBotDeleted: (botId: string) => void;
   readonly onGroupDeleted: (groupId: string) => void;
   readonly onSessionRevoked: () => void;
+  readonly onConnectionReady?: () => void;
 }
 
 function listenRunEvent<E extends ChatRunEventName>(
@@ -83,6 +90,18 @@ export function bindBotsClientWsEvents(
         ...(execPatch ?? {}),
         voiceSttEnabled: Boolean(payload.voiceSttEnabled),
       });
+      bindings.onConnectionReady?.();
+    }),
+    ws.onEvent('attention.updated', (payload) => {
+      const prev = getState().attentionItems;
+      const patch = reduceAttentionUpdated(payload.items);
+      updateState(patch);
+      notifyNewAttentionItems(prev, patch.attentionItems ?? []);
+    }),
+    ws.onEvent('activity.updated', (payload) => {
+      const state = getState();
+      updateState(reduceActivityUpdated(state, payload.item));
+      notifyFailedActivityItem(state.activityItems, payload.item);
     }),
     ws.onEvent('execution.target.updated', (payload) => {
       updateState(reduceExecutionTargetUpdated(getState(), payload));

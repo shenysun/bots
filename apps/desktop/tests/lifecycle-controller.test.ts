@@ -30,99 +30,31 @@ class FakeWindow implements DesktopWindowAdapter {
   private closedHandler: (() => void) | null = null;
   private blurHandler: (() => void) | null = null;
 
-  isDestroyed(): boolean {
-    return this.destroyed;
-  }
-
-  isMinimized(): boolean {
-    return this.minimized;
-  }
-
-  isVisible(): boolean {
-    return this.visible;
-  }
-
-  isFocused(): boolean {
-    return this.focused;
-  }
-
-  show(): void {
-    this.visible = true;
-    this.showCount += 1;
-  }
-
-  hide(): void {
-    this.visible = false;
-    this.hideCount += 1;
-  }
-
-  restore(): void {
-    this.minimized = false;
-    this.restoreCount += 1;
-  }
-
-  focus(): void {
-    this.focused = true;
-    this.focusCount += 1;
-  }
-
+  isDestroyed(): boolean { return this.destroyed; }
+  isMinimized(): boolean { return this.minimized; }
+  isVisible(): boolean { return this.visible; }
+  isFocused(): boolean { return this.focused; }
+  show(): void { this.visible = true; this.showCount += 1; }
+  hide(): void { this.visible = false; this.hideCount += 1; }
+  restore(): void { this.minimized = false; this.restoreCount += 1; }
+  focus(): void { this.focused = true; this.focusCount += 1; }
   destroy(): void {
-    this.destroyCount += 1;
-    this.destroyed = true;
-    this.visible = false;
-    this.focused = false;
+    this.destroyCount += 1; this.destroyed = true; this.visible = false; this.focused = false;
     this.closedHandler?.();
   }
-
-  repositionToCursorDisplay(): void {
-    this.repositionCount += 1;
-  }
-
-  onClose(handler: (event: { preventDefault: () => void }) => void): void {
-    this.closeHandler = handler;
-  }
-
-  onClosed(handler: () => void): void {
-    this.closedHandler = handler;
-  }
-
-  onBlur(handler: () => void): void {
-    this.blurHandler = handler;
-  }
-
-  sendQuickCaptureHidden(): void {
-    this.quickCaptureHiddenCount += 1;
-  }
-
-  sendSessionCleared(): void {
-    this.sessionClearedCount += 1;
-  }
-
-  sendSessionUpdated(): void {
-    this.sessionUpdatedCount += 1;
-  }
-
-  sendNavigateSession(sessionId: string): void {
-    this.navigatedSessionIds.push(sessionId);
-  }
-
-  simulateBlur(): void {
-    this.focused = false;
-    this.blurHandler?.();
-  }
-
+  repositionToCursorDisplay(): void { this.repositionCount += 1; }
+  onClose(handler: (event: { preventDefault: () => void }) => void): void { this.closeHandler = handler; }
+  onClosed(handler: () => void): void { this.closedHandler = handler; }
+  onBlur(handler: () => void): void { this.blurHandler = handler; }
+  sendQuickCaptureHidden(): void { this.quickCaptureHiddenCount += 1; }
+  sendSessionCleared(): void { this.sessionClearedCount += 1; }
+  sendSessionUpdated(): void { this.sessionUpdatedCount += 1; }
+  sendNavigateSession(sessionId: string): void { this.navigatedSessionIds.push(sessionId); }
+  simulateBlur(): void { this.focused = false; this.blurHandler?.(); }
   simulateUserCloseClick(): { prevented: boolean } {
     let prevented = false;
-    this.closeHandler?.({
-      preventDefault: () => {
-        prevented = true;
-      },
-    });
-    if (!prevented) {
-      this.destroyed = true;
-      this.visible = false;
-      this.closedHandler?.();
-    }
+    this.closeHandler?.({ preventDefault: () => { prevented = true; } });
+    if (!prevented) { this.destroyed = true; this.visible = false; this.closedHandler?.(); }
     return { prevented };
   }
 }
@@ -132,32 +64,14 @@ class FakeTray implements DesktopTrayAdapter {
   menuItems: readonly DesktopTrayMenuItem[] = [];
   destroyed = false;
   private clickHandler: (() => void) | null = null;
-
-  setToolTip(text: string): void {
-    this.tooltip = text;
-  }
-
-  setContextMenu(items: readonly DesktopTrayMenuItem[]): void {
-    this.menuItems = items;
-  }
-
-  onClick(handler: () => void): void {
-    this.clickHandler = handler;
-  }
-
-  destroy(): void {
-    this.destroyed = true;
-  }
-
-  simulateClick(): void {
-    this.clickHandler?.();
-  }
-
+  setToolTip(text: string): void { this.tooltip = text; }
+  setContextMenu(items: readonly DesktopTrayMenuItem[]): void { this.menuItems = items; }
+  onClick(handler: () => void): void { this.clickHandler = handler; }
+  destroy(): void { this.destroyed = true; }
+  simulateClick(): void { this.clickHandler?.(); }
   clickMenuItem(id: string): void {
     const item = this.menuItems.find((m) => m.id === id);
-    if (!item || !item.onSelect) {
-      throw new Error(`Tray menu item "${id}" not found`);
-    }
+    if (!item || !item.onSelect) throw new Error(`Tray menu item "${id}" not found`);
     item.onSelect();
   }
 }
@@ -534,6 +448,71 @@ describe('DesktopLifecycleController', () => {
     resolveDeferredClose!();
     await beforeQuitPromise;
     expect(beforeQuitSettled).toBe(true);
+  });
+
+  it('shows sanitized, deduplicated routine alerts on notifyActivityNotified with foreground suppression and cold/warm deep-link', async () => {
+    const env = createFakeDesktopEnv(true);
+    expect(env.controller.start()).toBe(true);
+    await env.triggerReady();
+
+    const win = env.windows[0]!;
+    // Foreground suppresses routine alerts
+    env.controller.notifyActivityNotified({
+      eventId: 'evt-fg',
+      kind: 'routine_failed',
+      routineName: 'Daily Digest',
+      sessionId: 'bot-ops',
+      summary: 'timeout',
+    });
+    expect(env.notifications).toHaveLength(0);
+
+    win.simulateUserCloseClick();
+    const longSummary = `${'A'.repeat(130)}\n‮secret`;
+    env.controller.notifyActivityNotified({
+      eventId: 'evt-1',
+      kind: 'routine_failed',
+      routineName: 'Daily Digest',
+      sessionId: 'bot-ops',
+      summary: longSummary,
+    });
+    // Dedupe same eventId
+    env.controller.notifyActivityNotified({
+      eventId: 'evt-1',
+      kind: 'routine_failed',
+      routineName: 'Daily Digest',
+      sessionId: 'bot-ops',
+      summary: 'duplicate',
+    });
+    env.controller.notifyActivityNotified({
+      eventId: 'evt-2',
+      kind: 'routine_auto_paused',
+      routineName: 'Nightly Sync',
+      summary: 'Paused after 5 consecutive failures',
+    });
+
+    expect(env.notifications).toHaveLength(2);
+    expect(env.notifications[0]!.title).toBe('Routine failed: Daily Digest');
+    expect(env.notifications[0]!.body.length).toBe(120);
+    expect(env.notifications[0]!.body.endsWith('...')).toBe(true);
+    expect(env.notifications[1]!.title).toBe('Routine paused: Nightly Sync');
+    expect(env.notifications[1]!.body).toBe(
+      'Paused after 5 consecutive failures',
+    );
+
+    // Warm click navigates to sessionId
+    env.notifications[0]!.onClick?.();
+    await Promise.resolve();
+    expect(win.visible).toBe(true);
+    expect(win.navigatedSessionIds).toEqual(['bot-ops']);
+
+    // Cold click without sessionId recreates window without navigating
+    win.destroyed = true;
+    win.visible = false;
+    env.notifications[1]!.onClick?.();
+    expect(env.controller.consumePendingNavigateSessionId()).toBeNull();
+    await Promise.resolve();
+    expect(env.windows).toHaveLength(2);
+    expect(env.windows[1]!.navigatedSessionIds).toEqual([]);
   });
 
   describe('Quick Capture lifecycle', () => {

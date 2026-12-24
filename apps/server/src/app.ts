@@ -36,7 +36,14 @@ import type { ModelTierMap } from './orchestrator/model-tiers.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import { InMemoryBotsRepository } from './repositories/memory-repository.js';
+import { InMemoryPushSubscriptionStore } from './repositories/memory-push.js';
+import { MysqlPushSubscriptionStore } from './repositories/mysql-push.js';
+import { MySqlBotsRepository } from './repositories/mysql-repository.js';
+import type { PushSubscriptionStore } from './repositories/push-types.js';
 import type { BotsRepository } from './repositories/types.js';
+import { notifyApprovalRequested, notifyRoutineTerminalAlert } from './push/alerts.js';
+import { PushService, type PushSenderFn } from './push/index.js';
+import type { ApprovalAlertNotice } from './orchestrator/run-turn.js';
 import { buildArtifactShareUrl } from './artifacts/share-token.js';
 import { registerArtifactShareRoutes } from './routes/artifact-shares.js';
 import { registerAttachmentRoutes } from './routes/attachments.js';
@@ -88,6 +95,9 @@ export interface BuildServerOptions {
   routinePollIntervalMs?: number;
   routineRetryIntervalMs?: number;
   routineMaxRetryWindowMs?: number;
+  pushService?: PushService;
+  pushSubscriptionStore?: PushSubscriptionStore;
+  pushSender?: PushSenderFn;
   channelFetchFn?: typeof globalThis.fetch;
   disableChannelStartup?: boolean;
   telegramPollTimeoutSec?: number;
@@ -114,6 +124,7 @@ export interface BotsServerContext {
   sttProvider?: SttProvider;
   routineDispatcher: RoutineDispatcher;
   routineScheduler: RoutineScheduler;
+  pushService: PushService;
   telegramClient: TelegramClient;
   channelBridge: ChannelBridge;
   channelManager: ChannelManager;
@@ -203,6 +214,7 @@ async function registerPluginsAndRoutes(
     repository,
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
+    pushService: ctx.pushService,
   });
   registerAttachmentRoutes(app, {
     env,
@@ -242,6 +254,7 @@ async function registerPluginsAndRoutes(
     attachmentStorage: ctx.attachmentStorage,
     routineScheduler: ctx.routineScheduler,
     routineRuntime,
+    pushService: ctx.pushService,
     buildArtifactShareUrlForToken: (token: string) =>
       buildArtifactShareUrl(token, {
         publicBaseUrl: env.PUBLIC_BASE_URL,
@@ -270,6 +283,7 @@ function createServerOrchestrator(
     memoryProvider: MemoryProvider;
     attachmentStorage: AttachmentStorage;
     routineRuntime: RoutineRuntimeConfig;
+    onApprovalRequested: (notice: ApprovalAlertNotice) => void;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
@@ -313,6 +327,7 @@ function createServerOrchestrator(
         fetchFn: options.groupRouterFetchFn,
       }),
     routineRuntime: infra.routineRuntime,
+    onApprovalRequested: infra.onApprovalRequested,
   });
 }
 
@@ -386,6 +401,27 @@ export async function buildServer(
   });
   const sttProvider =
     options.sttProvider ?? createSttProviderFromEnv(options.env);
+  const pushStore =
+    options.pushSubscriptionStore ??
+    (options.repository instanceof MySqlBotsRepository
+      ? new MysqlPushSubscriptionStore(options.repository.getDb())
+      : new InMemoryPushSubscriptionStore());
+  const pushService =
+    options.pushService ??
+    new PushService({
+      store: pushStore,
+      config: {
+        vapidPublicKey: options.env.PUSH_VAPID_PUBLIC_KEY,
+        vapidPrivateKey: options.env.PUSH_VAPID_PRIVATE_KEY,
+        subject: options.env.PUSH_VAPID_SUBJECT,
+      },
+      sender: options.pushSender,
+    });
+  const alertDeps = {
+    pushService,
+    machineRegistry: core.machineRegistry,
+    logger: core.app.log,
+  };
   const routineRuntime: RoutineRuntimeConfig = {
     buildWebhookUrlForId: (routineId: string) =>
       buildWebhookUrl(routineId, {
@@ -403,6 +439,8 @@ export async function buildServer(
     memoryProvider,
     attachmentStorage,
     routineRuntime,
+    onApprovalRequested: (notice) =>
+      notifyApprovalRequested(alertDeps, notice),
   });
   orchestratorRef = orchestrator;
   const routineDispatcher = new RoutineDispatcher({
@@ -411,6 +449,7 @@ export async function buildServer(
     orchestrator,
     registry: core.registry,
     buildWebhookUrlForId: routineRuntime.buildWebhookUrlForId,
+    onTerminalAlert: (alert) => notifyRoutineTerminalAlert(alertDeps, alert),
     logger: core.app.log,
     nowMs: routineRuntime.nowMs,
     retryIntervalMs: options.routineRetryIntervalMs,
@@ -481,6 +520,7 @@ export async function buildServer(
     sttProvider,
     routineDispatcher,
     routineScheduler,
+    pushService,
     telegramClient,
     channelBridge,
     channelManager,

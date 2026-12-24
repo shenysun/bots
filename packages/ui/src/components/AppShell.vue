@@ -58,6 +58,8 @@ const emit = defineEmits<{
   deleteConnector: [connectorId: string];
   clearPendingConnectorSetup: [];
   refreshRoutines: [];
+  refreshActivity: [];
+  togglePush: [enabled: boolean];
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
   rotateRoutineWebhook: [routineId: string];
@@ -80,6 +82,7 @@ const enabledConnectorCount = computed(
 const enabledRoutineCount = computed(
   () => props.state.routines.filter((r) => r.enabled).length,
 );
+const attentionCount = computed(() => props.state.attentionItems.length);
 
 usePointerSheen(shellRootRef);
 
@@ -134,6 +137,7 @@ const {
   isProfileDrawerOpen,
   isSettingsDrawerOpen,
   isRoutinesDrawerOpen,
+  isActivityDrawerOpen,
   isConnectorModalOpen,
   isMarketplaceModalOpen,
   publishingBotId,
@@ -148,6 +152,7 @@ const {
   closePublishListingDialog,
   openRoutinesDrawer,
   toggleRoutinesDrawer,
+  toggleActivityDrawer,
   openCreateGroupModal,
   openEditGroupModal,
   forceCloseGroupModal,
@@ -159,6 +164,7 @@ const {
   onRefreshBotMemories: (botId) => emit('refreshMemories', { scope: 'bot', botId }),
   onRefreshUserMemories: () => emit('refreshMemories', { scope: 'user' }),
   onRefreshRoutines: () => emit('refreshRoutines'),
+  onRefreshActivity: () => emit('refreshActivity'),
   onRefreshSkills: () => emit('refreshSkills'),
   onProfileWillOpen: () => artifactPreview.closePreview(),
 });
@@ -254,6 +260,11 @@ function handleJumpToRoutineTarget(sessionId: string): void {
   handleSelectSession(sessionId);
 }
 
+function handleJumpToActivitySession(sessionId: string): void {
+  isActivityDrawerOpen.value = false;
+  handleSelectSession(sessionId);
+}
+
 const activeInlineConnectorSetup = computed(() => {
   const setup = props.state.pendingConnectorSetup;
   if (!setup) return null;
@@ -327,6 +338,7 @@ function handleGroupDelete(groupId: string): void {
       :active-bot-id-by-session-id="activeBotIdBySessionId"
       :connector-count="enabledConnectorCount"
       :routine-count="enabledRoutineCount"
+      :attention-count="attentionCount"
       @select-session="handleSelectSession"
       @select-space="handleSelectSpace"
       @create-group="openCreateGroupModal"
@@ -334,6 +346,7 @@ function handleGroupDelete(groupId: string): void {
       @open-marketplace="openMarketplaceModal"
       @open-connectors="openConnectorsModal"
       @open-routines="toggleRoutinesDrawer"
+      @open-activity="toggleActivityDrawer"
       @open-settings="toggleSettingsDrawer"
       @logout="emit('logout')"
       @close-mobile="isMobileDrawerOpen = false"
@@ -362,11 +375,13 @@ function handleGroupDelete(groupId: string): void {
         :active-session-visual-state="activeSessionVisualState"
         :is-desktop-sidebar-collapsed="isDesktopSidebarCollapsed"
         :is-context-drawer-open="isProfileDrawerOpen"
+        :attention-count="attentionCount"
         @toggle-mobile-drawer="toggleMobileDrawer"
         @toggle-desktop-sidebar="
           isDesktopSidebarCollapsed = !isDesktopSidebarCollapsed
         "
         @open-presence="toggleProfileDrawer"
+        @open-activity="toggleActivityDrawer"
       />
 
       <!-- Streaming Chat Stage -->
@@ -471,6 +486,7 @@ function handleGroupDelete(groupId: string): void {
       :state="props.state"
       :is-settings-drawer-open="isSettingsDrawerOpen"
       :is-routines-drawer-open="isRoutinesDrawerOpen"
+      :is-activity-drawer-open="isActivityDrawerOpen"
       :is-connector-modal-open="isConnectorModalOpen"
       :is-marketplace-modal-open="isMarketplaceModalOpen"
       :publishing-bot-id="publishingBotId"
@@ -487,6 +503,10 @@ function handleGroupDelete(groupId: string): void {
       :skill-error="props.skillError"
       :deleting-skill-ids="props.deletingSkillIds"
       :routine-ui="props.routineUi"
+      :pending-approval-ids="props.pendingApprovalIds"
+      :approval-errors="props.approvalErrors"
+      :push-busy="props.pushBusy"
+      :push-error="props.pushError"
       :group-error="props.groupError"
       :is-saving-group="props.isSavingGroup"
       :test-connector="props.testConnector"
@@ -501,6 +521,7 @@ function handleGroupDelete(groupId: string): void {
       :install-listing="props.installListing"
       @close-settings="isSettingsDrawerOpen = false"
       @close-routines="isRoutinesDrawerOpen = false"
+      @close-activity="isActivityDrawerOpen = false"
       @close-connectors="isConnectorModalOpen = false"
       @close-marketplace="isMarketplaceModalOpen = false"
       @open-connectors-from-marketplace="openConnectorsModal"
@@ -523,6 +544,9 @@ function handleGroupDelete(groupId: string): void {
       @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
       @delete-routine="(id) => emit('deleteRoutine', id)"
       @jump-to-routine-target="handleJumpToRoutineTarget"
+      @jump-to-activity-session="handleJumpToActivitySession"
+      @resolve-approval="(p) => emit('resolveApproval', p)"
+      @toggle-push="(enabled) => emit('togglePush', enabled)"
       @submit-group="handleGroupSubmit"
       @delete-group="handleGroupDelete"
       @logout="emit('logout')"

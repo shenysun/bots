@@ -73,6 +73,8 @@ export interface AppShellProps {
   isSavingGroup?: boolean;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
   approvalErrors?: Readonly<Record<string, string | undefined>>;
+  pushBusy?: boolean;
+  pushError?: string | null;
   actionErrorBySessionId?: Readonly<Record<string, ChatActionError | undefined>>;
   uploadAttachment?: (
     file: Blob,
