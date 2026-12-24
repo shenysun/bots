@@ -83,6 +83,7 @@ import type { ArtifactSharesWsMethodMap } from './artifact-shares.js';
 import type { ChannelsWsEventMap, ChannelsWsMethodMap } from './channels.js';
 import type { RoutinesWsEventMap, RoutinesWsMethodMap } from './routines.js';
 import type { ListingsWsMethodMap } from './listings.js';
+import type { BrowserLiveWsMethodMap } from './browser-live.js';
 import type { ActivityWsEventMap, ActivityWsMethodMap } from './activity.js';
 
 export * from './channels.js';
@@ -91,6 +92,7 @@ export * from './chat-pending.js';
 export * from './connectors-ws.js';
 export * from './routines.js';
 export * from './listings.js';
+export * from './browser-live.js';
 export * from './activity.js';
 
 export const WsReqFrameSchema = z.object({
@@ -403,13 +405,7 @@ export const MachinesUpdatedPayloadSchema = z.object({
   machines: z.array(DesktopHostDtoSchema),
 });
 
-export interface WsMethodMap
-  extends RoutinesWsMethodMap,
-    ChannelsWsMethodMap,
-    ListingsWsMethodMap,
-    ArtifactStateWsMethodMap,
-    ArtifactSharesWsMethodMap,
-    ActivityWsMethodMap {
+export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, ListingsWsMethodMap, ArtifactStateWsMethodMap, ArtifactSharesWsMethodMap, ActivityWsMethodMap, BrowserLiveWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;

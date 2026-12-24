@@ -18,6 +18,8 @@ import type {
   BotListingDetailDto,
   BotListingSnapshot,
   BotListingSummaryDto,
+  BrowserLiveOpenParams,
+  BrowserLiveOpenResult,
   ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
@@ -116,4 +118,8 @@ export interface AppShellProps {
   publishListing?: (botId: string) => Promise<BotListingDetailDto>;
   unpublishListing?: (listingId: string) => Promise<void>;
   installListing?: (listingId: string) => Promise<InstallListingResult>;
+  openBrowserLive?: (
+    params: BrowserLiveOpenParams,
+  ) => Promise<BrowserLiveOpenResult>;
+  resolveBrowserLiveWsUrl?: (wsPath: string, ticket: string) => string;
 }

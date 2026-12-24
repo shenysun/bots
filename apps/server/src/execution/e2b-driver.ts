@@ -15,6 +15,8 @@ import {
   type SandboxDriver,
   type SandboxFileEntry,
   type SandboxInstance,
+  type SandboxStreamingCommandHandle,
+  type SandboxStreamingCommandOptions,
 } from './types.js';
 
 export interface E2bSandboxDriverOptions {
@@ -94,6 +96,56 @@ class E2bSandboxInstance implements SandboxInstance {
       throw new ExecutionTargetError(
         'EXECUTION_ERROR',
         err instanceof Error ? err.message : 'E2B command execution failed',
+      );
+    }
+  }
+
+  async startStreamingCommand(
+    command: string,
+    options: SandboxStreamingCommandOptions,
+  ): Promise<SandboxStreamingCommandHandle> {
+    try {
+      const handle = await this.sandbox.commands.run(command, {
+        cwd: options.cwd,
+        background: true,
+        stdin: true,
+        retainOutput: false,
+        timeoutMs: options.timeoutMs,
+        onStdout: options.onStdout,
+        onStderr: options.onStderr,
+      });
+      const input = this.sandbox.commands.streamInput(handle.pid, {
+        timeoutMs: options.timeoutMs,
+      });
+      return {
+        pid: handle.pid,
+        sendInput: (data) => input.send(data),
+        closeInput: () => input.close(),
+        kill: async () => {
+          await handle.kill();
+        },
+        wait: async () => {
+          try {
+            const result = await handle.wait();
+            return { exitCode: result.exitCode, error: result.error };
+          } catch (err) {
+            if (err instanceof CommandExitError) {
+              return { exitCode: err.exitCode, error: err.error };
+            }
+            throw err;
+          }
+        },
+      };
+    } catch (err) {
+      if (isSandboxExpiredError(err)) {
+        throw new ExecutionTargetError(
+          'SANDBOX_EXPIRED',
+          err instanceof Error ? err.message : 'E2B sandbox expired or stopped',
+        );
+      }
+      throw new ExecutionTargetError(
+        'EXECUTION_ERROR',
+        err instanceof Error ? err.message : 'E2B streaming command failed',
       );
     }
   }

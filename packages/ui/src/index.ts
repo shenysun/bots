@@ -6,6 +6,8 @@ export { default as ArtifactPreviewPanel } from './components/ArtifactPreviewPan
 export type { ArtifactUnavailableState } from './components/ArtifactPreviewPanel.vue';
 export { default as AttachmentPreviewStrip } from './components/AttachmentPreviewStrip.vue';
 export type { PendingAttachmentItem } from './components/AttachmentPreviewStrip.vue';
+export { default as BrowserLiveViewPanel } from './components/BrowserLiveViewPanel.vue';
+export type { BrowserLiveViewStatus } from './components/BrowserLiveViewPanel.vue';
 export { default as BotAvatar } from './components/BotAvatar.vue';
 export { default as GroupAvatar } from './components/GroupAvatar.vue';
 export { default as GroupModal } from './components/GroupModal.vue';

@@ -22,6 +22,8 @@ function approvalNotificationTitle(
       return 'Approval required: External tool';
     case 'browser_action':
       return 'Approval required: Browser action';
+    case 'human_handoff':
+      return 'Handoff required: Browser takeover';
   }
 }
 

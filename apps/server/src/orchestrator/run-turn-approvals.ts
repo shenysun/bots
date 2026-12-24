@@ -1,11 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import type { ToolCallProjection } from '@bots/protocol';
 import {
   createExternalMcpCanUseTool,
   resolveExternalMcpRuntimeConfig,
 } from '../connectors/can-use-tool.js';
 import { createConnectorToolHintResolver } from '../connectors/probe.js';
+import { HANDOFF_TIMEOUT_MS } from '../execution/approval-coordinator.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
-import { COMPUTER_MCP_SERVER_NAME } from '../mcp/computer-mcp.js';
+import {
+  COMPUTER_MCP_SERVER_NAME,
+  type HumanHandoffRequest,
+} from '../mcp/computer-mcp.js';
 import type { ActiveRun, OpenedRun } from './run-state.js';
 import type { ApprovalAlertNotice, RunTurnDeps } from './run-turn.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -132,6 +137,80 @@ export function buildApprovalGate(
           outcome: notice.outcome,
         });
         broadcastAttention(deps, notice.userId);
+      },
+    });
+  };
+}
+
+export function buildHumanHandoffGate(
+  run: OpenedRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): ((req: HumanHandoffRequest) => Promise<void>) | undefined {
+  const coordinator = deps.approvalCoordinator;
+  if (!coordinator || run.resolvedExecutionTarget?.kind !== 'cloud_sandbox') {
+    return undefined;
+  }
+  return async (req) => {
+    const liveSessionId = randomUUID();
+    let toolCallId = '';
+    await coordinator.requestApproval({
+      userId: run.userId,
+      sessionId: run.sessionId,
+      runId: run.runId,
+      machineId: 'cloud_sandbox',
+      machineLabel: 'Cloud Sandbox',
+      tool: 'browser_request_handoff',
+      category: 'human_handoff',
+      timeoutMs: HANDOFF_TIMEOUT_MS,
+      args: {
+        reason: req.reason,
+        prompt: req.prompt,
+        url: req.url,
+        title: req.title,
+      },
+      signal: run.controller.signal,
+      onRequested: (notice) => {
+        deps.handoffRegistry?.register({
+          userId: run.userId,
+          threadId: run.sessionId,
+          runId: run.runId,
+          botId: run.bot.id,
+          approvalId: notice.approvalId,
+          liveSessionId,
+          tabId: req.tabId,
+          expiresAt: notice.expiresAt,
+        });
+        toolCallId = findMatchingToolCallId(
+          sink.getToolCalls(),
+          notice.tool,
+          notice.approvalId,
+        );
+        // Intentionally never send Desktop `machine.approval.requested` notices.
+        sink.emit({
+          type: 'tool_approval_requested',
+          toolCallId,
+          approvalId: notice.approvalId,
+          category: notice.category,
+          machineId: notice.machineId,
+          machineLabel: notice.machineLabel,
+          toolName: notice.tool,
+          summary: notice.summary,
+          input: notice.input,
+          expiresAt: notice.expiresAt,
+        });
+      },
+      onResolved: (notice) => {
+        deps.handoffRegistry?.settle(
+          notice.approvalId,
+          notice.outcome === 'allow_for_session' ? 'allow_once' : notice.outcome,
+        );
+        sink.emit({
+          type: 'tool_approval_resolved',
+          toolCallId: toolCallId || notice.approvalId,
+          approvalId: notice.approvalId,
+          outcome: notice.outcome,
+        });
       },
     });
   };

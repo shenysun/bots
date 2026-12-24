@@ -57,6 +57,7 @@ import {
   type RotatedRoutineWebhookSecret,
 } from './bots-client-routines.js';
 import { deleteSkillInClient, refreshSkillsInClient } from './bots-client-skills.js';
+import { buildBrowserLiveWsUrl } from './browser-live-client.js';
 import { transcribeAudioViaBridge, type TranscribeAudioOptions } from './bots-client-voice.js';
 import {
   INITIAL_CLIENT_STATE, applyClientStatePatch, createUnauthenticatedStatePatch,
@@ -393,6 +394,16 @@ export class BotsClient {
     decision: ExecutionApprovalDecision;
   }): Promise<WsMethodMap['chat.approval.resolve']['result']> {
     return this.ws.call('chat.approval.resolve', input);
+  }
+
+  openBrowserLive(
+    input: WsMethodMap['browserLive.open']['params'],
+  ): Promise<WsMethodMap['browserLive.open']['result']> {
+    return this.ws.call('browserLive.open', input);
+  }
+
+  resolveBrowserLiveWsUrl(wsPath: string, ticket: string): string {
+    return buildBrowserLiveWsUrl(this.baseUrl, wsPath, ticket);
   }
 
   listArtifacts(params?: { pinnedOnly?: boolean }): Promise<ArtifactSummaryDto[]> { return listArtifactsInClient(this.sessionContext(), params); }

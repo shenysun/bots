@@ -1,12 +1,35 @@
 import { randomBytes } from 'node:crypto';
-import type { TicketPurpose } from '@bots/protocol';
+import type { BrowserLiveMode, TicketPurpose } from '@bots/protocol';
 
-export interface WsTicketPayload {
+export interface ClientWsTicketPayload {
+  readonly purpose: 'client';
   readonly userId: string;
   readonly sessionId: string;
-  readonly purpose: TicketPurpose;
   readonly expiresAt: Date;
 }
+
+export interface MachineWsTicketPayload {
+  readonly purpose: 'machine';
+  readonly userId: string;
+  readonly sessionId: string;
+  readonly expiresAt: Date;
+}
+
+export interface BrowserLiveWsTicketPayload {
+  readonly purpose: 'browser_live';
+  readonly userId: string;
+  readonly authSessionId: string;
+  readonly threadId: string;
+  readonly approvalId: string;
+  readonly liveSessionId: string;
+  readonly mode: BrowserLiveMode;
+  readonly expiresAt: Date;
+}
+
+export type WsTicketPayload =
+  | ClientWsTicketPayload
+  | MachineWsTicketPayload
+  | BrowserLiveWsTicketPayload;
 
 export type ConsumeTicketFailureReason =
   | 'invalid'
@@ -26,20 +49,39 @@ export class WsTicketStore {
   issue(
     userId: string,
     sessionId: string,
-    purpose: TicketPurpose = 'client',
-  ): { ticket: string; expiresAt: Date; purpose: TicketPurpose } {
+    purpose: 'client' | 'machine' = 'client',
+  ): { ticket: string; expiresAt: Date; purpose: 'client' | 'machine' } {
     this.pruneExpired();
     const ticket = randomBytes(32).toString('base64url');
     const expiresAt = new Date(this.now() + this.ttlMs);
-    this.tickets.set(ticket, { userId, sessionId, purpose, expiresAt });
+    this.tickets.set(ticket, { purpose, userId, sessionId, expiresAt });
     return { ticket, expiresAt, purpose };
   }
 
-  consume(
+  issueBrowserLive(
+    params: Omit<BrowserLiveWsTicketPayload, 'purpose' | 'expiresAt'>,
+  ): { ticket: string; expiresAt: Date; purpose: 'browser_live' } {
+    this.pruneExpired();
+    const ticket = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(this.now() + this.ttlMs);
+    this.tickets.set(ticket, {
+      purpose: 'browser_live',
+      userId: params.userId,
+      authSessionId: params.authSessionId,
+      threadId: params.threadId,
+      approvalId: params.approvalId,
+      liveSessionId: params.liveSessionId,
+      mode: params.mode,
+      expiresAt,
+    });
+    return { ticket, expiresAt, purpose: 'browser_live' };
+  }
+
+  consume<P extends TicketPurpose = 'client'>(
     ticket: string,
-    expectedPurpose: TicketPurpose = 'client',
+    expectedPurpose: P = 'client' as P,
   ):
-    | { ok: true; payload: WsTicketPayload }
+    | { ok: true; payload: Extract<WsTicketPayload, { purpose: P }> }
     | { ok: false; reason: ConsumeTicketFailureReason } {
     const entry = this.tickets.get(ticket);
     if (!entry) {
@@ -54,12 +96,19 @@ export class WsTicketStore {
     if (entry.purpose !== expectedPurpose) {
       return { ok: false, reason: 'purpose_mismatch' };
     }
-    return { ok: true, payload: entry };
+    return {
+      ok: true,
+      payload: entry as Extract<WsTicketPayload, { purpose: P }>,
+    };
   }
 
   revokeBySessionId(sessionId: string): void {
     for (const [key, entry] of this.tickets) {
-      if (entry.sessionId === sessionId) {
+      const matches =
+        entry.purpose === 'browser_live'
+          ? entry.authSessionId === sessionId
+          : entry.sessionId === sessionId;
+      if (matches) {
         this.tickets.delete(key);
       }
     }

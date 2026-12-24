@@ -69,6 +69,7 @@ export class SessionOrchestrator {
       cloudSandboxManager: options.cloudSandboxManager,
       executionTargetRouter: options.executionTargetRouter,
       approvalCoordinator: options.approvalCoordinator,
+      handoffRegistry: options.handoffRegistry,
       machineRegistry: options.machineRegistry,
       connectorEncryptionKey: options.connectorEncryptionKey,
       connectorOAuthService: options.connectorOAuthService,

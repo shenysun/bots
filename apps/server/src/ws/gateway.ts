@@ -3,11 +3,12 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import {
+  BROWSER_LIVE_WS_MAX_PAYLOAD_BYTES,
+  BROWSER_LIVE_WS_PATH,
   CLIENT_WS_MAX_PAYLOAD_BYTES,
   MACHINE_WS_MAX_PAYLOAD_BYTES,
   WsFrameSchema,
   type ExecutionTargetStatus,
-  type TicketPurpose,
   type UserDto,
   type WsEventFrame,
   type WsFrame,
@@ -153,6 +154,37 @@ async function handleMachineSocket(
   );
 }
 
+async function handleBrowserLiveSocket(
+  socket: WebSocket,
+  query: Record<string, string>,
+  deps: WsGatewayDeps,
+): Promise<void> {
+  const ticket = query.ticket ?? '';
+  if (!ticket) {
+    socket.close(4001, 'Missing WebSocket ticket');
+    return;
+  }
+
+  const consumed = deps.wsTicketStore.consume(ticket, 'browser_live');
+  if (!consumed.ok) {
+    socket.close(4001, 'Invalid or expired WebSocket ticket');
+    return;
+  }
+
+  if (!deps.browserLiveSessionManager) {
+    socket.close(4004, 'Browser live view is not enabled');
+    return;
+  }
+
+  const user = await deps.repository.findUserById(consumed.payload.userId);
+  if (!user) {
+    socket.close(4001, 'User not found');
+    return;
+  }
+
+  await deps.browserLiveSessionManager.attachSocket(socket, consumed.payload);
+}
+
 export function registerWsGateway(
   app: FastifyInstance,
   deps: WsGatewayDeps,
@@ -167,6 +199,11 @@ export function registerWsGateway(
   const machineWss = new WebSocketServer({
     noServer: true,
     maxPayload: MACHINE_WS_MAX_PAYLOAD_BYTES,
+  });
+  // Explicit binary-stream exception to ADR-0002 per ADR-0011.
+  const browserLiveWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: BROWSER_LIVE_WS_MAX_PAYLOAD_BYTES,
   });
 
   const onUpgrade = (
@@ -189,13 +226,24 @@ export function registerWsGateway(
       });
       return;
     }
+    if (pathname === BROWSER_LIVE_WS_PATH) {
+      browserLiveWss.handleUpgrade(req, socket, head, (ws) => {
+        ws.on('error', () => undefined);
+        void handleBrowserLiveSocket(ws, query, deps);
+      });
+      return;
+    }
     socket.destroy();
   };
 
   app.server.on('upgrade', onUpgrade);
   app.addHook('onClose', async () => {
     app.server.off('upgrade', onUpgrade);
-    await Promise.all([closeWss(clientWss), closeWss(machineWss)]);
+    await Promise.all([
+      closeWss(clientWss),
+      closeWss(machineWss),
+      closeWss(browserLiveWss),
+    ]);
   });
 }
 
@@ -214,7 +262,7 @@ async function verifyScopedTicket(
   socket: WebSocket,
   query: Record<string, string>,
   deps: Pick<WsGatewayDeps, 'wsTicketStore' | 'repository'>,
-  expectedPurpose: TicketPurpose,
+  expectedPurpose: 'client' | 'machine',
 ): Promise<VerifiedTicketIdentity | null> {
   const ticket = query.ticket ?? '';
   if (!ticket) {

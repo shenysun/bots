@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { StringDecoder } from 'node:string_decoder';
 import {
   assertHttpUrl,
   assertScreenshotPayloadBudget,
@@ -52,6 +53,7 @@ export function createBrowserDaemonHandler(options) {
   let closeGeneration = 0;
   let idleTimer = null;
   let inFlight = 0;
+  let liveViewActive = 0;
   let tabSeq = 0;
   let queue = Promise.resolve();
 
@@ -59,6 +61,36 @@ export function createBrowserDaemonHandler(options) {
   const tabs = new Map();
   /** @type {Map<string, string>} */
   const threadActiveTab = new Map();
+  /** @type {Map<string, string>} tabId -> liveSessionId */
+  const takeoverLocks = new Map();
+  /** @type {Set<{ stop: (reason?: string) => Promise<void> }>} */
+  const activeLiveSessions = new Set();
+
+  function acquireTakeoverLock(tabId, liveSessionId) {
+    const owner = takeoverLocks.get(tabId);
+    if (owner && owner !== liveSessionId) {
+      throw new BrowserDaemonError(
+        'BROWSER_TAKEOVER_ACTIVE',
+        `Tab "${tabId}" is currently locked by another active takeover session.`,
+      );
+    }
+    takeoverLocks.set(tabId, liveSessionId);
+  }
+
+  function releaseTakeoverLock(tabId, liveSessionId) {
+    if (takeoverLocks.get(tabId) === liveSessionId) {
+      takeoverLocks.delete(tabId);
+    }
+  }
+
+  function assertTabNotTakenOver(tabId) {
+    if (takeoverLocks.has(tabId)) {
+      throw new BrowserDaemonError(
+        'BROWSER_TAKEOVER_ACTIVE',
+        `Tab "${tabId}" is currently under manual human takeover. Retry after takeover ends.`,
+      );
+    }
+  }
 
   function clearIdleTimer() {
     if (idleTimer !== null) {
@@ -69,10 +101,12 @@ export function createBrowserDaemonHandler(options) {
 
   function scheduleIdleClose() {
     clearIdleTimer();
-    if (!context || idleTimeoutMs <= 0 || inFlight > 0) return;
+    if (!context || idleTimeoutMs <= 0 || inFlight > 0 || liveViewActive > 0) {
+      return;
+    }
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (inFlight === 0 && context && !releasing) {
+      if (inFlight === 0 && liveViewActive === 0 && context && !releasing) {
         void closeBrowserContext();
       }
     }, idleTimeoutMs);
@@ -85,10 +119,12 @@ export function createBrowserDaemonHandler(options) {
     context = null;
     tabs.clear();
     threadActiveTab.clear();
+    takeoverLocks.clear();
   }
 
   function removeTab(tabId) {
     tabs.delete(tabId);
+    takeoverLocks.delete(tabId);
     for (const [tid, active] of threadActiveTab.entries()) {
       if (active === tabId) {
         threadActiveTab.delete(tid);
@@ -105,13 +141,17 @@ export function createBrowserDaemonHandler(options) {
     closeGeneration += 1;
     const target = context;
     const inFlightLaunch = launching;
-    if (!target && !inFlightLaunch) {
+    const sessionsToStop = [...activeLiveSessions];
+    if (!target && !inFlightLaunch && sessionsToStop.length === 0) {
       resetContextState();
       return;
     }
     resetContextState();
     const releasePromise = (async () => {
       try {
+        for (const session of sessionsToStop) {
+          await session.stop('browser_closed').catch(() => undefined);
+        }
         if (target) {
           await target.close();
         }
@@ -243,6 +283,13 @@ export function createBrowserDaemonHandler(options) {
           `Browser tab "${args.tabId}" was not found.`,
         );
       }
+      if (explicit.claimedByThread !== null && explicit.claimedByThread !== threadId) {
+        throw new BrowserDaemonError(
+          'NOT_FOUND',
+          `Browser tab "${args.tabId}" is not accessible from this thread.`,
+        );
+      }
+      explicit.claimedByThread = threadId;
       return { entry: explicit, threadId };
     }
 
@@ -335,6 +382,7 @@ export function createBrowserDaemonHandler(options) {
 
     if (action === 'close_tab') {
       const { entry } = await resolveTab(args);
+      assertTabNotTakenOver(entry.tabId);
       await entry.page.close();
       removeTab(entry.tabId);
       const fallback = tabs.values().next().value ?? null;
@@ -352,6 +400,9 @@ export function createBrowserDaemonHandler(options) {
     }
 
     const { entry } = await resolveTab(args);
+    if (action !== 'list_tabs') {
+      assertTabNotTakenOver(entry.tabId);
+    }
     if (action === 'goto') {
       await entry.page.goto(args.url, {
         waitUntil: 'domcontentloaded',
@@ -406,6 +457,7 @@ export function createBrowserDaemonHandler(options) {
 
   async function handleAct(args = {}) {
     const { entry } = await resolveTab(args);
+    assertTabNotTakenOver(entry.tabId);
     const timeout = Math.min(
       typeof args.timeoutMs === 'number' && args.timeoutMs > 0
         ? args.timeoutMs
@@ -496,8 +548,313 @@ export function createBrowserDaemonHandler(options) {
     });
   }
 
+  async function startLiveSession(startCmd, onEvent) {
+    const liveSessionId = String(startCmd?.liveSessionId ?? '').trim();
+    if (!liveSessionId) {
+      throw new BrowserDaemonError(
+        'VALIDATION_ERROR',
+        'start command requires liveSessionId.',
+      );
+    }
+    const mode = startCmd?.mode === 'takeover' ? 'takeover' : 'view';
+    const quality =
+      typeof startCmd?.quality === 'number' &&
+      startCmd.quality >= 1 &&
+      startCmd.quality <= 100
+        ? Math.round(startCmd.quality)
+        : 60;
+    const maxWidth =
+      typeof startCmd?.maxWidth === 'number' && startCmd.maxWidth > 0
+        ? Math.round(startCmd.maxWidth)
+        : SCREENSHOT_MAX_DIMENSION;
+    const maxHeight =
+      typeof startCmd?.maxHeight === 'number' && startCmd.maxHeight > 0
+        ? Math.round(startCmd.maxHeight)
+        : SCREENSHOT_MAX_DIMENSION;
+
+    liveViewActive += 1;
+    clearIdleTimer();
+
+    let cdp = null;
+    let seq = 0;
+    let currentMode = mode;
+    let stopPromise = null;
+    let stopped = false;
+    /** @type {Map<number, number>} */
+    const pendingAckSessionIds = new Map();
+
+    const safeEmit = (event) => {
+      try {
+        onEvent(event);
+      } catch {
+        // Ignore downstream emit errors; socket close triggers stop().
+      }
+    };
+
+    const onPageClose = () => {
+      void sessionHandle.stop('tab_closed');
+    };
+
+    let entry;
+    let onScreencastFrame;
+
+    const sessionHandle = {
+      async sendCommand(cmd) {
+        if (stopped || !cmd || typeof cmd !== 'object') return;
+        if (cmd.type === 'ack' && typeof cmd.seq === 'number') {
+          const cdpSessionId = pendingAckSessionIds.get(cmd.seq);
+          if (cdpSessionId !== undefined && cdp) {
+            pendingAckSessionIds.delete(cmd.seq);
+            await cdp
+              .send('Page.screencastFrameAck', { sessionId: cdpSessionId })
+              .catch(() => undefined);
+            safeEmit({ type: 'ack', seq: cmd.seq });
+          }
+          return;
+        }
+        if (cmd.type === 'set_mode' && (cmd.mode === 'view' || cmd.mode === 'takeover')) {
+          if (cmd.mode === 'takeover' && entry) {
+            try {
+              acquireTakeoverLock(entry.tabId, liveSessionId);
+            } catch (err) {
+              safeEmit({
+                type: 'error',
+                fatal: false,
+                code: err instanceof BrowserDaemonError ? err.code : 'BROWSER_TAKEOVER_ACTIVE',
+                message: err instanceof Error ? err.message : String(err),
+              });
+              return;
+            }
+          } else if (cmd.mode === 'view' && entry) {
+            releaseTakeoverLock(entry.tabId, liveSessionId);
+          }
+          currentMode = cmd.mode;
+          safeEmit({ type: 'mode', mode: currentMode });
+          return;
+        }
+        if (
+          cmd.type === 'input_mouse' ||
+          cmd.type === 'input_wheel' ||
+          cmd.type === 'input_key' ||
+          cmd.type === 'input_text'
+        ) {
+          if (currentMode !== 'takeover' || !cdp) {
+            safeEmit({
+              type: 'error',
+              code: 'VALIDATION_ERROR',
+              message: 'Input rejected: live session is in view mode.',
+            });
+            return;
+          }
+          const modifiers =
+            typeof cmd.modifiers === 'number' && cmd.modifiers > 0
+              ? { modifiers: cmd.modifiers }
+              : {};
+          if (cmd.type === 'input_mouse') {
+            if (cmd.event === 'move') {
+              await cdp.send('Input.dispatchMouseEvent', {
+                type: 'mouseMoved',
+                x: cmd.x,
+                y: cmd.y,
+                button: 'none',
+                ...modifiers,
+              });
+            } else if (cmd.event === 'down') {
+              await cdp.send('Input.dispatchMouseEvent', {
+                type: 'mousePressed',
+                x: cmd.x,
+                y: cmd.y,
+                button: cmd.button ?? 'left',
+                clickCount: cmd.clickCount ?? 1,
+                ...modifiers,
+              });
+            } else if (cmd.event === 'up') {
+              await cdp.send('Input.dispatchMouseEvent', {
+                type: 'mouseReleased',
+                x: cmd.x,
+                y: cmd.y,
+                button: cmd.button ?? 'left',
+                clickCount: cmd.clickCount ?? 1,
+                ...modifiers,
+              });
+            } else if (cmd.event === 'click') {
+              const base = {
+                x: cmd.x,
+                y: cmd.y,
+                button: cmd.button ?? 'left',
+                clickCount: cmd.clickCount ?? 1,
+                ...modifiers,
+              };
+              await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...base });
+              await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base });
+            }
+            return;
+          }
+          if (cmd.type === 'input_wheel') {
+            await cdp.send('Input.dispatchMouseEvent', {
+              type: 'mouseWheel',
+              x: cmd.x,
+              y: cmd.y,
+              deltaX: cmd.deltaX,
+              deltaY: cmd.deltaY,
+              ...modifiers,
+            });
+            return;
+          }
+          if (cmd.type === 'input_key') {
+            await cdp.send('Input.dispatchKeyEvent', {
+              type: cmd.event,
+              key: cmd.key,
+              ...(cmd.code ? { code: cmd.code } : {}),
+              ...(cmd.text ? { text: cmd.text } : {}),
+              ...modifiers,
+            });
+            return;
+          }
+          if (cmd.type === 'input_text') {
+            await cdp.send('Input.insertText', { text: cmd.text });
+          }
+          return;
+        }
+        if (cmd.type === 'stop') {
+          await sessionHandle.stop(
+            typeof cmd.reason === 'string' ? cmd.reason : 'requested',
+          );
+        }
+      },
+      async stop(reason = 'stopped') {
+        if (stopPromise) {
+          await stopPromise;
+          return;
+        }
+        stopped = true;
+        stopPromise = (async () => {
+          // Phase 1: detach CDP screencast, release takeover lock, and clear listeners before decrementing liveViewActive.
+          pendingAckSessionIds.clear();
+          if (entry) {
+            releaseTakeoverLock(entry.tabId, liveSessionId);
+          }
+          if (entry?.page && typeof entry.page.off === 'function') {
+            entry.page.off('close', onPageClose);
+          }
+          if (cdp) {
+            if (onScreencastFrame && typeof cdp.off === 'function') {
+              cdp.off('Page.screencastFrame', onScreencastFrame);
+            }
+            await cdp.send('Page.stopScreencast').catch(() => undefined);
+            await cdp.detach?.().catch(() => undefined);
+            cdp = null;
+          }
+          // Phase 2: release live-view hold and allow idle close if nothing else is active.
+          activeLiveSessions.delete(sessionHandle);
+          liveViewActive = Math.max(0, liveViewActive - 1);
+          safeEmit({ type: 'stopped', reason });
+          scheduleIdleClose();
+        })();
+        await stopPromise;
+      },
+    };
+
+    try {
+      const resolved = await resolveTab({
+        threadId: startCmd.threadId,
+        tabId: startCmd.tabId,
+      });
+      entry = resolved.entry;
+      if (mode === 'takeover') {
+        acquireTakeoverLock(entry.tabId, liveSessionId);
+      }
+      const ctx = context;
+      if (!ctx || typeof ctx.newCDPSession !== 'function') {
+        throw new BrowserDaemonError(
+          'BROWSER_UNAVAILABLE',
+          'Browser context does not support CDP sessions.',
+        );
+      }
+      cdp = await ctx.newCDPSession(entry.page);
+
+      onScreencastFrame = (params) => {
+        if (stopped || !params || typeof params.data !== 'string') return;
+        const frameSeq = seq++;
+        const rawBuf = Buffer.from(params.data, 'base64');
+        const dims = readJpegDimensions(rawBuf);
+        const meta = params.metadata ?? {};
+        if (typeof params.sessionId === 'number') {
+          pendingAckSessionIds.set(frameSeq, params.sessionId);
+        }
+        void entry.page
+          .title()
+          .catch(() => '')
+          .then((title) => {
+            if (stopped) return;
+            safeEmit({
+              type: 'frame',
+              meta: {
+                seq: frameSeq,
+                timestampMs:
+                  typeof meta.timestamp === 'number'
+                    ? meta.timestamp * 1000
+                    : Date.now(),
+                width: Math.max(1, dims.width || Math.round(meta.deviceWidth || 1)),
+                height: Math.max(1, dims.height || Math.round(meta.deviceHeight || 1)),
+                offsetTop: typeof meta.offsetTop === 'number' ? meta.offsetTop : 0,
+                pageScaleFactor:
+                  typeof meta.pageScaleFactor === 'number' && meta.pageScaleFactor > 0
+                    ? meta.pageScaleFactor
+                    : 1,
+                deviceWidth:
+                  typeof meta.deviceWidth === 'number' && meta.deviceWidth > 0
+                    ? meta.deviceWidth
+                    : DEFAULT_VIEWPORT.width,
+                deviceHeight:
+                  typeof meta.deviceHeight === 'number' && meta.deviceHeight > 0
+                    ? meta.deviceHeight
+                    : DEFAULT_VIEWPORT.height,
+                url: entry.page.url() || 'about:blank',
+                title: title || '',
+                tabId: entry.tabId,
+                mode: currentMode,
+                jpegByteLength: rawBuf.byteLength,
+              },
+              dataBase64: params.data,
+            });
+          });
+      };
+
+      cdp.on('Page.screencastFrame', onScreencastFrame);
+      if (typeof entry.page.on === 'function') {
+        entry.page.on('close', onPageClose);
+      }
+
+      await cdp.send('Page.startScreencast', {
+        format: 'jpeg',
+        quality,
+        maxWidth,
+        maxHeight,
+        everyNthFrame: 1,
+      });
+
+      activeLiveSessions.add(sessionHandle);
+      const title = (await entry.page.title().catch(() => '')) || '';
+      safeEmit({
+        type: 'ready',
+        liveSessionId,
+        tabId: entry.tabId,
+        url: entry.page.url() || 'about:blank',
+        title,
+        mode: currentMode,
+      });
+
+      return sessionHandle;
+    } catch (err) {
+      await sessionHandle.stop('start_failed');
+      throw err;
+    }
+  }
+
   return {
     handleRpc,
+    startLiveSession,
     getHealth() {
       pruneClosedTabs();
       return {
@@ -505,6 +862,7 @@ export function createBrowserDaemonHandler(options) {
         profileDir,
         openTabs: tabs.size,
         running: context !== null && releasing === null,
+        liveViewActive,
       };
     },
     async dispose() {
@@ -522,10 +880,141 @@ function sendJson(res, statusCode, payload) {
   res.end(body);
 }
 
+const MAX_LIVE_JSONL_LINE_BYTES = 256 * 1024;
+
 export function createBrowserDaemonServer(handler) {
   return http.createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/health') {
       sendJson(res, 200, handler.getHealth());
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/live') {
+      let headersSent = false;
+      let session = null;
+      let closed = false;
+      let buffer = '';
+      const decoder = new StringDecoder('utf8');
+      let chain = Promise.resolve();
+
+      const writeEvent = (event) => {
+        if (closed || res.writableEnded) return;
+        if (!headersSent) {
+          headersSent = true;
+          res.writeHead(200, {
+            'content-type': 'application/x-ndjson; charset=utf-8',
+            'cache-control': 'no-cache',
+          });
+        }
+        res.write(`${JSON.stringify(event)}\n`);
+      };
+
+      const cleanup = (reason) => {
+        if (closed) return;
+        closed = true;
+        if (session) {
+          void session.stop(reason).finally(() => {
+            if (!res.writableEnded) res.end();
+          });
+          return;
+        }
+        if (!res.writableEnded) res.end();
+      };
+
+      const processLine = (line) => {
+        if (!line.trim()) return;
+        if (Buffer.byteLength(line, 'utf8') > MAX_LIVE_JSONL_LINE_BYTES) {
+          writeEvent({
+            type: 'error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'Live JSONL command exceeds limit.',
+            fatal: true,
+          });
+          cleanup('line_too_large');
+          return;
+        }
+        chain = chain.then(async () => {
+          if (closed) return;
+          let parsed;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            writeEvent({
+              type: 'error',
+              code: 'VALIDATION_ERROR',
+              message: 'Invalid JSONL command.',
+            });
+            return;
+          }
+          if (!session) {
+            if (parsed?.type !== 'start') {
+              writeEvent({
+                type: 'error',
+                code: 'VALIDATION_ERROR',
+                message: 'First live command must be type "start".',
+                fatal: true,
+              });
+              cleanup('invalid_start');
+              return;
+            }
+            try {
+              session = await handler.startLiveSession(parsed, writeEvent);
+            } catch (err) {
+              const code =
+                err instanceof BrowserDaemonError ? err.code : 'EXECUTION_ERROR';
+              const message = err instanceof Error ? err.message : String(err);
+              writeEvent({ type: 'error', code, message, fatal: true });
+              cleanup('start_failed');
+            }
+            return;
+          }
+          await session.sendCommand(parsed);
+          if (parsed?.type === 'stop') {
+            cleanup(
+              typeof parsed.reason === 'string' ? parsed.reason : 'requested',
+            );
+          }
+        });
+      };
+
+      req.on('data', (chunk) => {
+        if (closed) return;
+        buffer += decoder.write(chunk);
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        if (Buffer.byteLength(buffer, 'utf8') > MAX_LIVE_JSONL_LINE_BYTES) {
+          buffer = '';
+          writeEvent({
+            type: 'error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'Live JSONL command exceeds limit.',
+            fatal: true,
+          });
+          cleanup('line_too_large');
+          return;
+        }
+        for (const line of lines) {
+          processLine(line);
+        }
+      });
+
+      req.on('end', () => {
+        if (!closed) {
+          buffer += decoder.end();
+          if (buffer.trim()) {
+            processLine(buffer);
+            buffer = '';
+          }
+        }
+        void chain.then(() => cleanup('stdin_closed'));
+      });
+      req.on('close', () => {
+        if (!req.complete) {
+          cleanup('client_disconnected');
+        }
+      });
+      res.on('close', () => {
+        cleanup('response_closed');
+      });
       return;
     }
     if (req.method !== 'POST' || req.url !== '/rpc') {

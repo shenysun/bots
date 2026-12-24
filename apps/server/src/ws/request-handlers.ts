@@ -1,5 +1,6 @@
 import type { ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
+  BrowserLiveOpenParamsSchema,
   ChatApprovalResolveParamsSchema,
   ChatMessagesListParamsSchema,
   ChatPendingInterruptParamsSchema,
@@ -17,6 +18,10 @@ import type { WebSocket } from 'ws';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
+import {
+  BrowserLiveError,
+  type BrowserLiveSessionManager,
+} from '../execution/browser-live-session-manager.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
@@ -126,6 +131,7 @@ export interface RequestDeps {
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
+  readonly browserLiveSessionManager?: BrowserLiveSessionManager;
   readonly machineRegistry?: MachineRegistry;
   readonly machineCallCoordinator?: MachineCallCoordinator;
   readonly connectorEncryptionKey?: Buffer;
@@ -439,6 +445,39 @@ const handlers: Record<string, RequestHandler> = {
           label: 'Personal Cloud Sandbox',
         };
     reply.ok({ status, cloudSandboxStatus: status });
+  },
+
+  async 'browserLive.open'(
+    _,
+    { conn, browserLiveSessionManager, reply },
+  ) {
+    const params = reply.params(
+      BrowserLiveOpenParamsSchema,
+      'Invalid browserLive.open params',
+    );
+    if (!params) {
+      return;
+    }
+    if (!browserLiveSessionManager) {
+      reply.error('NOT_FOUND', 'Browser live view is not enabled.');
+      return;
+    }
+    try {
+      const result = browserLiveSessionManager.openSession({
+        userId: conn.userId,
+        authSessionId: conn.sessionId,
+        threadId: params.threadId,
+        approvalId: params.approvalId,
+        mode: params.mode,
+      });
+      reply.ok(result);
+    } catch (err) {
+      if (err instanceof BrowserLiveError) {
+        reply.error(err.code, err.message);
+        return;
+      }
+      throw err;
+    }
   },
 
   'machines.list': (_req, ctx) => handleMachinesList(ctx),

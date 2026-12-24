@@ -1,8 +1,4 @@
-import type {
-  ExecutionTargetStatus,
-  HealthResponse,
-  HealthStorageMode,
-} from '@bots/protocol';
+import type { ExecutionTargetStatus, HealthResponse, HealthStorageMode } from '@bots/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
 import fastifyCors from '@fastify/cors';
@@ -20,18 +16,17 @@ import type { ServerEnv } from './config/env.js';
 import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
 import { ConnectorOAuthService } from './connectors/oauth-service.js';
 import { ApprovalCoordinator } from './execution/approval-coordinator.js';
+import { BrowserLiveSessionManager, type HandoffLookup } from './execution/browser-live-session-manager.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
 import { ExecutionTargetRouter } from './execution/execution-target-router.js';
+import { HandoffRegistry } from './execution/handoff-registry.js';
 import type { SandboxClock } from './execution/sandbox-idle-scheduler.js';
 import type { SandboxDriver } from './execution/types.js';
 import { createMemoryProviderFromEnv } from './memory/memory-prompt.js';
 import type { MemoryProvider } from './memory/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
-import {
-  AnthropicHttpGroupResponderRouter,
-  type GroupResponderRouter,
-} from './orchestrator/group-router.js';
+import { AnthropicHttpGroupResponderRouter, type GroupResponderRouter } from './orchestrator/group-router.js';
 import type { ModelTierMap } from './orchestrator/model-tiers.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
@@ -51,16 +46,8 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
 import { registerRoutineWebhookRoutes } from './routes/routine-webhooks.js';
 import { registerVoiceRoutes } from './routes/voice.js';
-import {
-  createSttProviderFromEnv,
-  type SttProvider,
-} from './voice/stt-provider.js';
-import {
-  buildWebhookUrl,
-  RoutineDispatcher,
-  RoutineScheduler,
-  type RoutineRuntimeConfig,
-} from './routines/index.js';
+import { createSttProviderFromEnv, type SttProvider } from './voice/stt-provider.js';
+import { buildWebhookUrl, RoutineDispatcher, RoutineScheduler, type RoutineRuntimeConfig } from './routines/index.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
 import { registerWsGateway } from './ws/gateway.js';
@@ -74,6 +61,7 @@ export interface BuildServerOptions {
   storageMode?: HealthStorageMode;
   buildCommit?: string;
   wsTicketStore?: WsTicketStore;
+  onSessionRevoked?: (sessionId: string, reason: string) => void | Promise<void>;
   registry?: WsConnectionRegistry;
   machineRegistry?: MachineRegistry;
   machineGatewayConfig?: MachineGatewayConfig;
@@ -83,6 +71,9 @@ export interface BuildServerOptions {
   sandboxClock?: SandboxClock;
   sandboxIdleTimeoutMs?: number;
   approvalCoordinator?: ApprovalCoordinator;
+  handoffRegistry?: HandoffRegistry;
+  handoffLookup?: HandoffLookup;
+  browserLiveSessionManager?: BrowserLiveSessionManager;
   groupResponderRouter?: GroupResponderRouter;
   groupRouterFetchFn?: typeof globalThis.fetch;
   connectorOAuthFetchFn?: FetchLike;
@@ -110,6 +101,8 @@ export interface BotsServerContext {
   machineRegistry: MachineRegistry;
   machineCallCoordinator: MachineCallCoordinator;
   approvalCoordinator: ApprovalCoordinator;
+  handoffRegistry: HandoffRegistry;
+  browserLiveSessionManager: BrowserLiveSessionManager;
   wsTicketStore: WsTicketStore;
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
@@ -214,6 +207,10 @@ async function registerPluginsAndRoutes(
     repository,
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
+    onSessionRevoked: async (sessionId, reason) => {
+      await ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
+      await options.onSessionRevoked?.(sessionId, reason);
+    },
     pushService: ctx.pushService,
   });
   registerAttachmentRoutes(app, {
@@ -244,6 +241,7 @@ async function registerPluginsAndRoutes(
     machineRegistry: ctx.machineRegistry,
     machineCallCoordinator: ctx.machineCallCoordinator,
     approvalCoordinator: ctx.approvalCoordinator,
+    browserLiveSessionManager: ctx.browserLiveSessionManager,
     machineGatewayConfig: options.machineGatewayConfig,
     orchestrator: ctx.orchestrator,
     cloudSandboxManager: ctx.cloudSandboxManager,
@@ -277,6 +275,7 @@ function createServerOrchestrator(
     cloudSandboxManager: CloudSandboxManager;
     executionTargetRouter: ExecutionTargetRouter;
     approvalCoordinator: ApprovalCoordinator;
+    handoffRegistry: HandoffRegistry;
     machineRegistry: MachineRegistry;
     connectorEncryptionKey: Buffer;
     connectorOAuthService: ConnectorOAuthService;
@@ -310,6 +309,7 @@ function createServerOrchestrator(
     cloudSandboxManager: infra.cloudSandboxManager,
     executionTargetRouter: infra.executionTargetRouter,
     approvalCoordinator: infra.approvalCoordinator,
+    handoffRegistry: infra.handoffRegistry,
     machineRegistry: infra.machineRegistry,
     connectorEncryptionKey: infra.connectorEncryptionKey,
     connectorOAuthService: infra.connectorOAuthService,
@@ -343,6 +343,8 @@ function createServerCoreInfra(options: BuildServerOptions) {
   });
   const approvalCoordinator =
     options.approvalCoordinator ?? new ApprovalCoordinator();
+  const handoffRegistry =
+    options.handoffRegistry ?? new HandoffRegistry();
   const sessionStore =
     options.sessionStore ?? new BotsSessionStore(repository);
   const app = Fastify({ logger: env.NODE_ENV === 'development' });
@@ -353,6 +355,7 @@ function createServerCoreInfra(options: BuildServerOptions) {
     machineRegistry,
     machineCallCoordinator,
     approvalCoordinator,
+    handoffRegistry,
     sessionStore,
   };
 }
@@ -385,6 +388,29 @@ export async function buildServer(
     core.machineRegistry,
     core.machineCallCoordinator,
   );
+  const browserLiveSessionManager =
+    options.browserLiveSessionManager ??
+    new BrowserLiveSessionManager({
+      wsTicketStore: core.wsTicketStore,
+      cloudSandboxManager,
+      handoffLookup: options.handoffLookup ?? core.handoffRegistry,
+      clock: options.sandboxClock,
+    });
+  const handoffTeardownUnsub = core.handoffRegistry.onSettled((event) => {
+    const reason =
+      event.outcome === 'allow_once'
+        ? 'Handoff completed'
+        : event.outcome === 'deny'
+          ? 'Handoff denied'
+          : event.outcome === 'timed_out'
+            ? 'Handoff timed out'
+            : 'Handoff cancelled';
+    void browserLiveSessionManager.closeByApprovalId(
+      event.entry.approvalId,
+      reason,
+      4000,
+    );
+  });
   const memoryProvider =
     options.memoryProvider ?? createMemoryProviderFromEnv(options.env);
   const attachmentStorage =
@@ -512,6 +538,7 @@ export async function buildServer(
     orchestrator,
     cloudSandboxManager,
     executionTargetRouter,
+    browserLiveSessionManager,
     connectorEncryptionKey,
     connectorOAuthService,
     memoryProvider,
@@ -531,9 +558,12 @@ export async function buildServer(
     // Phase 1: stop scheduling new ticks and abort retry sleeps before
     // aborting active turns so routineScheduler.stop() never stalls.
     routineScheduler.beginStop();
+    handoffTeardownUnsub();
     detachChannelBridge();
     await channelManager.dispose();
     core.approvalCoordinator.dispose();
+    core.handoffRegistry.dispose();
+    await browserLiveSessionManager.dispose();
     core.machineCallCoordinator.dispose();
     await orchestrator.dispose();
     await routineScheduler.stop();

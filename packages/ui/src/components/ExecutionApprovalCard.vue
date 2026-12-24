@@ -10,6 +10,7 @@ const CATEGORY_LABELS: Record<ExecutionApprovalCategory, string> = {
   file_write: '写入文件',
   external_mcp: '外部 MCP',
   browser_action: '浏览器操作',
+  human_handoff: '人工接管',
 };
 
 const props = defineProps<{
@@ -22,6 +23,7 @@ const emit = defineEmits<{
   resolveApproval: [
     payload: { approvalId: string; decision: ExecutionApprovalDecision },
   ];
+  openLiveView: [payload: { approvalId: string }];
 }>();
 
 function formatPayload(value: unknown): string {
@@ -100,15 +102,29 @@ function submitDecision(
 
       <div class="flex flex-wrap items-center gap-2 pt-0.5">
         <button
+          v-if="tool.approval!.category === 'human_handoff'"
+          type="button"
+          data-testid="approval-open-live-view"
+          class="min-h-[44px] md:min-h-0 rounded-pill border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-[11.5px] font-medium text-accent hover:bg-accent/20 transition-all duration-200 ease-liquid active:scale-[0.97]"
+          @click="emit('openLiveView', { approvalId: tool.approval!.approvalId })"
+        >
+          打开实时画面
+        </button>
+        <button
           type="button"
           data-testid="approval-allow-once"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"
           class="min-h-[44px] md:min-h-0 rounded-pill bg-accent px-3.5 py-1.5 text-[11.5px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'allow_once')"
         >
-          仅本次允许
+          {{
+            tool.approval!.category === 'human_handoff'
+              ? '已完成，继续执行'
+              : '仅本次允许'
+          }}
         </button>
         <button
+          v-if="tool.approval!.category !== 'human_handoff'"
           type="button"
           data-testid="approval-allow-session"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"
@@ -126,7 +142,11 @@ function submitDecision(
           class="min-h-[44px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.04] px-3.5 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'deny')"
         >
-          拒绝
+          {{
+            tool.approval!.category === 'human_handoff'
+              ? '拒绝接管并交还 Bot'
+              : '拒绝'
+          }}
         </button>
       </div>
     </div>
