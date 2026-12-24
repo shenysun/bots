@@ -2,13 +2,12 @@
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
 import {
   createBotsClient,
-  createBrowserPlatformBridge,
   type BotsClient,
-  type PlatformBridge,
   type WebSocketLike,
 } from '@bots/client-core';
 import { BotsWorkspace, useTheme } from '@bots/ui';
 import type { DesktopHostBridge } from '../shared/ipc.js';
+import { buildDesktopPlatformBridge } from './desktop-bridge.js';
 
 useTheme();
 
@@ -23,23 +22,6 @@ const bootError = ref<string | null>(null);
 let unmounted = false;
 let unsubscribeSessionCleared: (() => void) | null = null;
 let unsubscribeNavigateSession: (() => void) | null = null;
-
-function buildDesktopPlatformBridge(
-  hostBridge: DesktopHostBridge,
-): PlatformBridge {
-  const baseBridge = createBrowserPlatformBridge();
-
-  return {
-    ...baseBridge,
-    fetch: props.customFetch ?? baseBridge.fetch,
-    createWebSocket: props.customCreateWebSocket ?? baseBridge.createWebSocket,
-    sessionToken: {
-      get: () => hostBridge.getSessionToken(),
-      set: (token: string) => hostBridge.setSessionToken(token),
-      clear: () => hostBridge.clearSessionToken(),
-    },
-  };
-}
 
 async function initializeDesktopWorkspace(): Promise<void> {
   const hostBridge = props.hostBridge ?? window.botsDesktop;
@@ -75,7 +57,10 @@ async function initializeDesktopWorkspace(): Promise<void> {
     const createdClient = createBotsClient({
       baseUrl: runtimeInfo.serverBaseUrl,
       wsUrl: runtimeInfo.serverWsUrl,
-      bridge: buildDesktopPlatformBridge(hostBridge),
+      bridge: buildDesktopPlatformBridge(hostBridge, {
+        customFetch: props.customFetch,
+        customCreateWebSocket: props.customCreateWebSocket,
+      }),
     });
 
     client.value = createdClient;

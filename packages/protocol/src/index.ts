@@ -13,3 +13,4 @@ export * from './artifacts.js';
 export * from './channels.js';
 export * from './listings.js';
 export * from './voice.js';
+export * from './desktop-capture.js';
