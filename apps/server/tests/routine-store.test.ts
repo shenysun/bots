@@ -284,7 +284,7 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
     const windowMs = 60 * 60 * 1000;
 
     for (let i = 0; i < MAX_AUTO_RUNS_PER_HOUR_PER_USER; i += 1) {
-      const allowed = await repo.tryConsumeAutomaticRunQuota({
+      const res = await repo.tryConsumeAutomaticRunQuota({
         userId: user.id,
         routineId: routine.id,
         triggerKind: 'webhook',
@@ -292,7 +292,8 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
         windowMs,
         maxRuns: MAX_AUTO_RUNS_PER_HOUR_PER_USER,
       });
-      expect(allowed).toBe(true);
+      expect(res.allowed).toBe(true);
+      expect(typeof res.routineRunId).toBe('string');
     }
 
     // 61st within the same hour is rejected
@@ -304,7 +305,7 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
       windowMs,
       maxRuns: MAX_AUTO_RUNS_PER_HOUR_PER_USER,
     });
-    expect(blocked).toBe(false);
+    expect(blocked).toEqual({ allowed: false });
 
     // Other user is unaffected
     const otherAllowed = await repo.tryConsumeAutomaticRunQuota({
@@ -315,7 +316,7 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
       windowMs,
       maxRuns: MAX_AUTO_RUNS_PER_HOUR_PER_USER,
     });
-    expect(otherAllowed).toBe(true);
+    expect(otherAllowed.allowed).toBe(true);
 
     // Once the earliest run slides outside the 1-hour window, quota opens again
     const reopened = await repo.tryConsumeAutomaticRunQuota({
@@ -326,7 +327,177 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
       windowMs,
       maxRuns: MAX_AUTO_RUNS_PER_HOUR_PER_USER,
     });
-    expect(reopened).toBe(true);
+    expect(reopened.allowed).toBe(true);
+
+    // Overnight rows (>1 hour old) must survive instead of being purged by quota checks
+    const recent = await repo.listRecentRoutineRunsByUser(user.id, 200);
+    expect(recent).toHaveLength(MAX_AUTO_RUNS_PER_HOUR_PER_USER + 1);
+  });
+
+  it('isolates non-quota rows (manual, rate_limited, missed), updates single running row, and enforces bounded retention', async () => {
+    const { repo, user, defaultBot } = await seedUserAndBot();
+    const routine = await repo.createRoutine({
+      userId: user.id,
+      name: 'Overnight Monitor',
+      prompt: 'Check status',
+      target: { type: 'bot', id: defaultBot.id },
+      trigger: {
+        kind: 'schedule',
+        scheduleKind: 'cron',
+        cron: '0 * * * *',
+        timezone: 'UTC',
+      },
+      enabled: true,
+      nextRunAt: new Date('2026-12-22T10:00:00.000Z'),
+    });
+
+    const t0 = new Date('2026-12-22T10:00:00.000Z');
+    const windowMs = 60 * 60 * 1000;
+
+    // 1. Non-quota records (manual, rate_limited, missed) do not consume quota
+    for (let i = 0; i < MAX_AUTO_RUNS_PER_HOUR_PER_USER; i += 1) {
+      const kind = i % 3 === 0 ? 'manual' : i % 3 === 1 ? 'rate_limited' : 'missed';
+      await repo.recordRoutineRun({
+        userId: user.id,
+        routineId: routine.id,
+        triggerKind: kind === 'manual' ? 'manual' : 'schedule',
+        countedTowardQuota: false,
+        status: kind === 'manual' ? 'succeeded' : kind,
+        targetType: 'bot',
+        targetId: defaultBot.id,
+        triggeredAt: new Date(t0.getTime() + i * 1000),
+        finishedAt: new Date(t0.getTime() + i * 1000 + 250),
+        durationMs: 250,
+      });
+    }
+
+    const quotaRes = await repo.tryConsumeAutomaticRunQuota({
+      userId: user.id,
+      routineId: routine.id,
+      triggerKind: 'schedule',
+      targetType: 'bot',
+      targetId: defaultBot.id,
+      now: new Date(t0.getTime() + 120_000),
+      windowMs,
+      maxRuns: MAX_AUTO_RUNS_PER_HOUR_PER_USER,
+    });
+    expect(quotaRes.allowed).toBe(true);
+    expect(quotaRes.routineRunId).toBeDefined();
+
+    // 2. Finishing updates the single row in place
+    const finished = await repo.finishRoutineRun(quotaRes.routineRunId!, {
+      status: 'succeeded',
+      chatRunId: 'chat-run-1',
+      summary: 'All healthy.',
+      errorMessage: null,
+      finishedAt: new Date(t0.getTime() + 122_500),
+    });
+    expect(finished).toMatchObject({
+      id: quotaRes.routineRunId,
+      routineId: routine.id,
+      routineName: 'Overnight Monitor',
+      triggerKind: 'schedule',
+      status: 'succeeded',
+      chatRunId: 'chat-run-1',
+      targetType: 'bot',
+      targetId: defaultBot.id,
+      summary: 'All healthy.',
+      errorMessage: null,
+      durationMs: 2500,
+    });
+
+    // Status filter works
+    const missedOnly = await repo.listRecentRoutineRunsByUser(user.id, 10, 'missed');
+    expect(missedOnly.length).toBeGreaterThan(0);
+    expect(missedOnly.every((item) => item.status === 'missed')).toBe(true);
+
+    // 3. 30-day retention excludes expired rows on read even without a subsequent write
+    const { user: expiredUser, defaultBot: expiredBot } = await repo.createUserWithDefaultBot({
+      email: `expired-user-${randomUUID()}@bots.local`,
+      passwordHash: await hashPassword('password123'),
+      displayName: 'Expired Tester',
+    });
+    const expiredRoutine = await repo.createRoutine({
+      userId: expiredUser.id,
+      name: 'Expired Routine',
+      prompt: 'Ping',
+      target: { type: 'bot', id: expiredBot.id },
+      trigger: { kind: 'webhook', tokenPrefix: 'rtk_exp1' },
+      webhookTokenHash: '6'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+    const oldDate = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+    await repo.recordRoutineRun({
+      userId: expiredUser.id,
+      routineId: expiredRoutine.id,
+      triggerKind: 'manual',
+      countedTowardQuota: false,
+      status: 'succeeded',
+      triggeredAt: oldDate,
+      finishedAt: oldDate,
+      durationMs: 0,
+    });
+    expect(await repo.listRecentRoutineRunsByUser(expiredUser.id, 10)).toEqual([]);
+
+    // 4. 30-day retention prunes expired rows on subsequent write
+    await repo.recordRoutineRun({
+      userId: user.id,
+      routineId: routine.id,
+      triggerKind: 'manual',
+      countedTowardQuota: false,
+      status: 'succeeded',
+      triggeredAt: oldDate,
+      finishedAt: oldDate,
+      durationMs: 0,
+    });
+    // Trigger prune via a fresh insert at t0 + 200_000
+    await repo.recordRoutineRun({
+      userId: user.id,
+      routineId: routine.id,
+      triggerKind: 'manual',
+      countedTowardQuota: false,
+      status: 'succeeded',
+      triggeredAt: new Date(t0.getTime() + 200_000),
+      finishedAt: new Date(t0.getTime() + 200_000),
+      durationMs: 0,
+    });
+    const afterPruneOld = await repo.listRecentRoutineRunsByUser(user.id, 200);
+    expect(afterPruneOld.some((item) => item.triggeredAt === oldDate.toISOString())).toBe(false);
+
+    // 5. 200-row cap per user keeps only the 200 newest rows
+    const { user: capUser, defaultBot: capBot } = await repo.createUserWithDefaultBot({
+      email: `cap-user-${randomUUID()}@bots.local`,
+      passwordHash: await hashPassword('password123'),
+      displayName: 'Cap Tester',
+    });
+    const capRoutine = await repo.createRoutine({
+      userId: capUser.id,
+      name: 'Cap Routine',
+      prompt: 'Ping',
+      target: { type: 'bot', id: capBot.id },
+      trigger: { kind: 'webhook', tokenPrefix: 'rtk_cap1' },
+      webhookTokenHash: '7'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+    for (let i = 0; i < 205; i += 1) {
+      await repo.recordRoutineRun({
+        userId: capUser.id,
+        routineId: capRoutine.id,
+        triggerKind: 'manual',
+        countedTowardQuota: false,
+        status: 'succeeded',
+        summary: `run-${i}`,
+        triggeredAt: new Date(t0.getTime() + i * 1000),
+        finishedAt: new Date(t0.getTime() + i * 1000),
+        durationMs: 0,
+      });
+    }
+    const capped = await repo.listRecentRoutineRunsByUser(capUser.id, 200);
+    expect(capped).toHaveLength(200);
+    expect(capped[0]?.summary).toBe('run-204');
+    expect(capped[199]?.summary).toBe('run-5');
   });
 
   it('cascades soft-delete/disable when target Bot, Group, or auto-deleted Group is removed', async () => {
@@ -413,5 +584,54 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
     // Default bot routine remains intact
     const remaining = await repo.listRoutinesByUserId(user.id);
     expect(remaining.map((r) => r.id)).toEqual([defaultBotRoutine.id]);
+  });
+
+  it('persists modelTier with null vs undefined patch semantics on bots and routines, and clears bot modelTier on resetToDefaults', async () => {
+    const { repo, user, defaultBot } = await seedUserAndBot();
+    expect(defaultBot.modelTier).toBeNull();
+
+    const fastBot = await repo.updateBot(defaultBot.id, user.id, {
+      modelTier: 'fast',
+    });
+    expect(fastBot?.modelTier).toBe('fast');
+
+    const unchangedBot = await repo.updateBot(defaultBot.id, user.id, {
+      description: 'Updated description only',
+    });
+    expect(unchangedBot?.modelTier).toBe('fast');
+
+    const clearedBot = await repo.updateBot(defaultBot.id, user.id, {
+      modelTier: null,
+    });
+    expect(clearedBot?.modelTier).toBeNull();
+
+    await repo.updateBot(defaultBot.id, user.id, { modelTier: 'deep' });
+    const resetBot = await repo.resetBotToDefaults(defaultBot.id, user.id);
+    expect(resetBot?.modelTier).toBeNull();
+
+    const routine = await repo.createRoutine({
+      userId: user.id,
+      name: 'Tiered Routine',
+      prompt: 'Check status',
+      target: { type: 'bot', id: defaultBot.id },
+      modelTier: 'fast',
+      trigger: { kind: 'webhook', tokenPrefix: 'rtk_tier1' },
+      webhookTokenHash: '9'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+    expect(routine.modelTier).toBe('fast');
+    expect(toRoutineDto(routine).modelTier).toBe('fast');
+
+    const unchangedRoutine = await repo.updateRoutine(routine.id, user.id, {
+      name: 'Tiered Routine Renamed',
+    });
+    expect(unchangedRoutine?.modelTier).toBe('fast');
+
+    const clearedRoutine = await repo.updateRoutine(routine.id, user.id, {
+      modelTier: null,
+    });
+    expect(clearedRoutine?.modelTier).toBeNull();
+    expect(toRoutineDto(clearedRoutine!).modelTier).toBeNull();
   });
 });

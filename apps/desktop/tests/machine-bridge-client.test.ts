@@ -326,4 +326,50 @@ describe('MachineBridgeClient', () => {
     expect(toggled).toEqual([false]);
     expect(menuItems.find((i) => i.id === 'remote-use')?.checked).toBe(false);
   });
+
+  it('forwards machine.activity.notified frames to onActivityNotified', async () => {
+    const creds = createMemoryCredentialSource('session-tok-2');
+    const sockets: FakeMachineWs[] = [];
+    const received: unknown[] = [];
+
+    const client = new MachineBridgeClient({
+      serverBaseUrl: 'http://127.0.0.1:3000',
+      serverMachineWsUrl: 'ws://127.0.0.1:3000/ws/machine',
+      credentialStore: creds.source,
+      appVersion: '0.1.0',
+      onActivityNotified: (frame) => {
+        received.push(frame);
+      },
+      fetchFn: (async () =>
+        new Response(JSON.stringify({ ticket: 'ticket-act' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })) as typeof fetch,
+      createWebSocket: (url) => {
+        const ws = new FakeMachineWs(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    client.start();
+    await flushMicrotasks();
+    const ws = sockets[0]!;
+    ws.open();
+
+    const frame = {
+      type: 'machine.activity.notified',
+      eventId: 'evt-42',
+      kind: 'routine_failed',
+      routineId: 'rt-1',
+      routineName: 'Daily Digest',
+      sessionId: 'bot-ops',
+      summary: 'Process exited with code 1',
+      occurredAt: '2026-12-23T15:00:00.000Z',
+    };
+    ws.receive(frame);
+
+    expect(received).toEqual([frame]);
+    client.dispose();
+  });
 });

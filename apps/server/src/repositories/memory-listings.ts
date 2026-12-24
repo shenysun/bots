@@ -178,6 +178,7 @@ export class InMemoryListingStore {
       webSearchEnabled: listing.webSearchEnabled,
       targetPreference: listing.targetPreference,
       preferredMachineId: null,
+      modelTier: null,
     });
 
     const clonedSkills = listing.bundledSkills.map((tpl, idx) =>

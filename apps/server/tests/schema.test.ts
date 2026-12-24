@@ -17,6 +17,7 @@ import {
   botsGroupMembers,
   botsGroups,
   botsMcpConnectors,
+  botsPushSubscriptions,
   botsRoutineRuns,
   botsRoutines,
   botsSkills,
@@ -37,6 +38,7 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsAttachments,
       botsRoutines,
       botsRoutineRuns,
+      botsPushSubscriptions,
       botsTranscriptEntries,
       botsCloudSandboxes,
       botsChatRuns,
@@ -81,6 +83,9 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(getTableConfig(botsBotSkills).name).toBe('bots_bot_skills');
     expect(getTableConfig(botsRoutines).name).toBe('bots_routines');
     expect(getTableConfig(botsRoutineRuns).name).toBe('bots_routine_runs');
+    expect(getTableConfig(botsPushSubscriptions).name).toBe(
+      'bots_push_subscriptions',
+    );
   });
 
   it('validates generated SQL migration files only touch bots_* tables', () => {

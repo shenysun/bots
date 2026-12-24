@@ -1,8 +1,16 @@
 import type { ChatRunEventName } from '@bots/protocol';
 import {
+  notifyFailedActivityItem,
+  notifyNewAttentionItems,
+  reduceActivityUpdated,
+  reduceAttentionUpdated,
+} from './bots-client-activity.js';
+import {
   reduceArtifactDeleted,
+  reduceArtifactStateUpdated,
   reduceArtifactUpdated,
 } from './bots-client-artifacts.js';
+import { reduceChannelsUpdated } from './bots-client-channels.js';
 import { reduceMemoriesUpdated } from './bots-client-memories.js';
 import { reduceSkillsUpdated } from './bots-client-skills.js';
 import {
@@ -47,6 +55,7 @@ export interface BotsClientWsBindings {
   readonly onBotDeleted: (botId: string) => void;
   readonly onGroupDeleted: (groupId: string) => void;
   readonly onSessionRevoked: () => void;
+  readonly onConnectionReady?: () => void;
 }
 
 function listenRunEvent<E extends ChatRunEventName>(
@@ -81,6 +90,18 @@ export function bindBotsClientWsEvents(
         ...(execPatch ?? {}),
         voiceSttEnabled: Boolean(payload.voiceSttEnabled),
       });
+      bindings.onConnectionReady?.();
+    }),
+    ws.onEvent('attention.updated', (payload) => {
+      const prev = getState().attentionItems;
+      const patch = reduceAttentionUpdated(payload.items);
+      updateState(patch);
+      notifyNewAttentionItems(prev, patch.attentionItems ?? []);
+    }),
+    ws.onEvent('activity.updated', (payload) => {
+      const state = getState();
+      updateState(reduceActivityUpdated(state, payload.item));
+      notifyFailedActivityItem(state.activityItems, payload.item);
     }),
     ws.onEvent('execution.target.updated', (payload) => {
       updateState(reduceExecutionTargetUpdated(getState(), payload));
@@ -88,6 +109,9 @@ export function bindBotsClientWsEvents(
     ws.onEvent('machines.updated', (payload) => {
       setMachinesLoaded(true);
       updateState({ machines: payload.machines });
+    }),
+    ws.onEvent('channels.updated', (payload) => {
+      updateState(reduceChannelsUpdated(payload.channels));
     }),
     ws.onEvent('connectors.updated', (payload) => {
       updateState({ connectors: payload.connectors });
@@ -106,6 +130,12 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('artifacts.deleted', (payload) => {
       updateState(reduceArtifactDeleted(getState(), payload.artifactId));
+    }),
+    ws.onEvent('artifacts.state.updated', (payload) => {
+      const patch = reduceArtifactStateUpdated(getState(), payload.state);
+      if (Object.keys(patch).length > 0) {
+        updateState(patch);
+      }
     }),
     ws.onEvent('skills.updated', (payload) => {
       updateState(reduceSkillsUpdated(payload.skills));

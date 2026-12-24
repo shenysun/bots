@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  ActivityItem,
+  ActivityItemStatus,
   ArtifactDetailDto,
+  ArtifactStateDto,
   ArtifactSummaryDto,
   BotDto,
   BotListingDetailDto,
@@ -27,6 +30,7 @@ import {
 import { InMemoryGroupsStore } from './groups-store.js';
 import { InMemoryArtifactStore } from './memory-artifacts.js';
 import { InMemoryAttachmentStore } from './memory-attachments.js';
+import { InMemoryChannelStore } from './memory-channels.js';
 import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
 import { InMemoryListingStore } from './memory-listings.js';
@@ -48,25 +52,35 @@ import {
   type CloudSandboxRecord,
   type CloudSandboxStatus,
   type ConsumeAutomaticRunQuotaInput,
+  type ConsumeAutomaticRunQuotaResult,
   type CreateArtifactInput,
   type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
   type CreateGroupInput,
   type CreateMcpConnectorInput,
+  type CreateOrReplaceShareInput,
+  type CreateOrReplaceShareResult,
   type CreateRoutineInput,
   type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
+  type FinishRoutineRunInput,
   type GetArtifactResult,
+  type GetShareResult,
   type GroupUpdatePatch,
   type InstallListingResult,
   type ListArtifactsOptions,
+  type PatchArtifactStateInput,
+  type PatchArtifactStateResult,
   type McpConnectorRecord,
   type RecordRoutineOutcomeInput,
+  type RecordRoutineRunInput,
   type RemoveBotFromGroupsResult,
+  type ResolvedArtifactShare,
+  type RevokeShareResult,
   type RotateRoutineWebhookTokenInput,
   type RoutineRecord,
   type TranscriptEntryInsert,
@@ -104,6 +118,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly attachments = new InMemoryAttachmentStore();
   private readonly artifacts = new InMemoryArtifactStore();
   private readonly routines = new InMemoryRoutineStore();
+  readonly channels: InMemoryChannelStore;
   private readonly listings: InMemoryListingStore;
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
@@ -118,6 +133,11 @@ export class InMemoryBotsRepository implements BotsRepository {
     };
     this.skills = new InMemorySkillStore(isActiveBot);
     this.groups = new InMemoryGroupsStore(isActiveBot);
+    this.channels = new InMemoryChannelStore((targetType, targetId, userId) =>
+      targetType === 'bot'
+        ? isActiveBot(targetId, userId)
+        : this.groups.hasActiveGroup(targetId, userId),
+    );
     this.chatRuns = new InMemoryChatRunStore(async (sessionId, userId) => {
       if (isActiveBot(sessionId, userId)) {
         return true;
@@ -328,6 +348,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       targetPreference:
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
       preferredMachineId: input.preferredMachineId ?? null,
+      modelTier: input.modelTier ?? null,
       skillIds: [],
       isDefault: false,
       sdkSessionId: null,
@@ -366,6 +387,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       ...(patch.webSearchEnabled !== undefined ? { webSearchEnabled: patch.webSearchEnabled } : {}),
       ...(patch.targetPreference !== undefined ? { targetPreference: patch.targetPreference } : {}),
       ...(patch.preferredMachineId !== undefined ? { preferredMachineId: patch.preferredMachineId } : {}),
+      ...(patch.modelTier !== undefined ? { modelTier: patch.modelTier } : {}),
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);
@@ -407,6 +429,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     });
     this.skills.clearBotSkills(botId);
     await this.routines.cascadeDeleteRoutinesByTarget('bot', botId, userId, now);
+    await this.channels.cascadeDeleteBindingsByTarget('bot', botId, userId);
     return true;
   }
 
@@ -416,13 +439,17 @@ export class InMemoryBotsRepository implements BotsRepository {
   async updateGroup(groupId: string, userId: string, patch: GroupUpdatePatch): Promise<GroupDto | null> { return this.groups.update(groupId, userId, patch); }
   async deleteGroup(groupId: string, userId: string): Promise<boolean> {
     const deleted = this.groups.delete(groupId, userId);
-    if (deleted) await this.routines.cascadeDeleteRoutinesByTarget('group', groupId, userId);
+    if (deleted) {
+      await this.routines.cascadeDeleteRoutinesByTarget('group', groupId, userId);
+      await this.channels.cascadeDeleteBindingsByTarget('group', groupId, userId);
+    }
     return deleted;
   }
   async removeBotFromGroups(botId: string, userId: string): Promise<RemoveBotFromGroupsResult> {
     const result = this.groups.removeBotFromGroups(botId, userId);
     for (const groupId of result.deletedGroupIds) {
       await this.routines.cascadeDeleteRoutinesByTarget('group', groupId, userId);
+      await this.channels.cascadeDeleteBindingsByTarget('group', groupId, userId);
     }
     return result;
   }
@@ -497,6 +524,12 @@ export class InMemoryBotsRepository implements BotsRepository {
   getArtifactForUser(userId: string, artifactId: string, version?: number): Promise<GetArtifactResult> { return this.artifacts.getArtifactForUser(userId, artifactId, version); }
   setArtifactPinned(userId: string, artifactId: string, pinned: boolean): Promise<ArtifactSummaryDto | null> { return this.artifacts.setArtifactPinned(userId, artifactId, pinned); }
   deleteArtifactForUser(userId: string, artifactId: string): Promise<boolean> { return this.artifacts.deleteArtifactForUser(userId, artifactId); }
+  getArtifactState(userId: string, artifactId: string): Promise<ArtifactStateDto | null> { return this.artifacts.getArtifactState(userId, artifactId); }
+  patchArtifactState(input: PatchArtifactStateInput): Promise<PatchArtifactStateResult> { return this.artifacts.patchArtifactState(input); }
+  getShare(userId: string, artifactId: string): Promise<GetShareResult> { return this.artifacts.getShare(userId, artifactId); }
+  createOrReplaceShare(input: CreateOrReplaceShareInput): Promise<CreateOrReplaceShareResult> { return this.artifacts.createOrReplaceShare(input); }
+  revokeShare(userId: string, artifactId: string): Promise<RevokeShareResult> { return this.artifacts.revokeShare(userId, artifactId); }
+  resolveShareByTokenHash(tokenHash: string): Promise<ResolvedArtifactShare | null> { return this.artifacts.resolveShareByTokenHash(tokenHash); }
 
   listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> { return this.routines.listRoutinesByUserId(userId); }
   findRoutineById(routineId: string): Promise<RoutineRecord | null> { return this.routines.findRoutineById(routineId); }
@@ -510,7 +543,10 @@ export class InMemoryBotsRepository implements BotsRepository {
   listDueScheduledRoutines(now: Date, limit?: number): Promise<RoutineRecord[]> { return this.routines.listDueScheduledRoutines(now, limit); }
   claimScheduledRoutine(input: ClaimScheduledRoutineInput): Promise<RoutineRecord | null> { return this.routines.claimScheduledRoutine(input); }
   recordRoutineRunOutcome(routineId: string, input: RecordRoutineOutcomeInput): Promise<RoutineRecord | null> { return this.routines.recordRoutineRunOutcome(routineId, input); }
-  tryConsumeAutomaticRunQuota(input: ConsumeAutomaticRunQuotaInput): Promise<boolean> { return this.routines.tryConsumeAutomaticRunQuota(input); }
+  tryConsumeAutomaticRunQuota(input: ConsumeAutomaticRunQuotaInput): Promise<ConsumeAutomaticRunQuotaResult> { return this.routines.tryConsumeAutomaticRunQuota(input); }
+  recordRoutineRun(input: RecordRoutineRunInput): Promise<ActivityItem> { return this.routines.recordRoutineRun(input); }
+  finishRoutineRun(routineRunId: string, input: FinishRoutineRunInput): Promise<ActivityItem | null> { return this.routines.finishRoutineRun(routineRunId, input); }
+  listRecentRoutineRunsByUser(userId: string, limit?: number, status?: ActivityItemStatus): Promise<ActivityItem[]> { return this.routines.listRecentRoutineRunsByUser(userId, limit, status); }
 
   async listListings(): Promise<BotListingSummaryDto[]> { return this.listings.listListings(); }
   async getListingById(listingId: string): Promise<BotListingDetailDto | null> { return this.listings.getListingById(listingId); }

@@ -11,6 +11,7 @@ import {
   type CreateDerivedBotResult,
 } from './bot-defaults.js';
 import { toBotDto, toBotRecord } from './mappers.js';
+import { cascadeDeleteChannelBindingsByTargetTx } from './mysql-channels.js';
 import type { MysqlConnectorStore } from './mysql-connectors.js';
 import { cascadeDeleteRoutinesByTargetTx } from './mysql-routines.js';
 import type { MysqlSkillStore } from './mysql-skills.js';
@@ -147,6 +148,7 @@ export class MySqlBotHelpers {
       targetPreference:
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
       preferredMachineId: input.preferredMachineId ?? null,
+      modelTier: input.modelTier ?? null,
       isDefault: false,
       sdkSessionId: null,
       deletedAt: null,
@@ -202,6 +204,9 @@ export class MySqlBotHelpers {
           : {}),
         ...(patch.preferredMachineId !== undefined
           ? { preferredMachineId: patch.preferredMachineId }
+          : {}),
+        ...(patch.modelTier !== undefined
+          ? { modelTier: patch.modelTier }
           : {}),
         updatedAt: now,
       };
@@ -268,6 +273,7 @@ export class MySqlBotHelpers {
         .where(eq(botsBots.id, botId));
       await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
       await cascadeDeleteRoutinesByTargetTx(tx, 'bot', botId, userId, now);
+      await cascadeDeleteChannelBindingsByTargetTx(tx, 'bot', botId, userId);
       return true;
     });
   }

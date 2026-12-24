@@ -1,4 +1,5 @@
 import {
+  ModelTierSchema,
   RoutineScheduleKindSchema,
   RoutineTargetTypeSchema,
   RoutineTriggerKindSchema,
@@ -33,6 +34,7 @@ export const CreateRoutineShape = {
   cron: z.string().trim().min(1).max(128).optional(),
   runAt: z.string().trim().min(1).max(64).optional(),
   timezone: z.string().trim().min(1).max(100).optional(),
+  modelTier: ModelTierSchema.nullable().optional(),
   enabled: z.boolean().optional(),
 };
 
@@ -48,6 +50,7 @@ export const UpdateRoutineShape = {
   cron: z.string().trim().min(1).max(128).optional(),
   runAt: z.string().trim().min(1).max(64).optional(),
   timezone: z.string().trim().min(1).max(100).optional(),
+  modelTier: ModelTierSchema.nullable().optional(),
   enabled: z.boolean().optional(),
 };
 
@@ -81,6 +84,7 @@ export const UpdateRoutineSchema = z
       v.cron !== undefined ||
       v.runAt !== undefined ||
       v.timezone !== undefined ||
+      v.modelTier !== undefined ||
       v.enabled !== undefined,
     { message: 'At least one field must be provided to update_routine' },
   );

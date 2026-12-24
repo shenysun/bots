@@ -1,4 +1,7 @@
-import type { MachineApprovalRequestedFrame } from '@bots/protocol';
+import type {
+  MachineActivityNotifiedFrame,
+  MachineApprovalRequestedFrame,
+} from '@bots/protocol';
 import type {
   MachineBridgeSnapshot,
   MachineBridgeStatus,
@@ -13,10 +16,20 @@ export interface DesktopWindowAdapter {
   hide(): void;
   restore(): void;
   focus(): void;
+  destroy?(): void;
   onClose(handler: (event: { preventDefault: () => void }) => void): void;
   onClosed(handler: () => void): void;
+  onBlur?(handler: () => void): void;
+  sendQuickCaptureHidden?(): void;
   sendSessionCleared?(): void;
+  sendSessionUpdated?(): void;
   sendNavigateSession?(sessionId: string): void;
+  repositionToCursorDisplay?(): void;
+}
+
+export interface DesktopGlobalShortcutAdapter {
+  register(accelerator: string, callback: () => void): boolean;
+  unregister(accelerator: string): void;
 }
 
 export interface DesktopTrayMenuItem {
@@ -69,14 +82,19 @@ export interface DesktopLifecycleControllerOptions {
   readonly app: DesktopAppAdapter;
   readonly onReadySetup?: () => void | Promise<void>;
   readonly createMainWindow: () => Promise<DesktopWindowAdapter>;
+  readonly createQuickCaptureWindow?: () => Promise<DesktopWindowAdapter>;
   readonly createTray: () => DesktopTrayAdapter;
+  readonly globalShortcut?: DesktopGlobalShortcutAdapter;
+  readonly quickCaptureAccelerator?: string;
   readonly machineBridge?: MachineBridgeControllerLike;
   readonly browserController?: BrowserControllerLike;
   readonly notification?: DesktopNotificationAdapter;
 }
 
+const DEFAULT_QUICK_CAPTURE_ACCELERATOR = 'CommandOrControl+Shift+Space';
+
 const MAX_NOTIFICATION_BODY_CHARS = 120;
-const MAX_SEEN_APPROVAL_IDS = 200;
+const MAX_SEEN_ALERT_IDS = 200;
 const NOTIFICATION_CONTROL_AND_BIDI_RE =
   // eslint-disable-next-line no-control-regex
   /[\u0000-\u001F\u007F‎‏‪-‮⁦-⁩]/g;
@@ -109,6 +127,17 @@ function formatApprovalNotificationTitle(
   }
 }
 
+function formatActivityNotificationTitle(
+  frame: Pick<MachineActivityNotifiedFrame, 'kind' | 'routineName'>,
+): string {
+  switch (frame.kind) {
+    case 'routine_failed':
+      return `Routine failed: ${frame.routineName}`;
+    case 'routine_auto_paused':
+      return `Routine paused: ${frame.routineName}`;
+  }
+}
+
 function formatBridgeStatusLabel(status: MachineBridgeStatus): string {
   switch (status) {
     case 'connected':
@@ -126,24 +155,37 @@ export class DesktopLifecycleController {
   private readonly app: DesktopAppAdapter;
   private readonly onReadySetup?: () => void | Promise<void>;
   private readonly createMainWindow: () => Promise<DesktopWindowAdapter>;
+  private readonly createQuickCaptureWindow?: () => Promise<DesktopWindowAdapter>;
   private readonly createTray: () => DesktopTrayAdapter;
+  private readonly globalShortcut?: DesktopGlobalShortcutAdapter;
+  private readonly quickCaptureAccelerator: string;
   private readonly machineBridge?: MachineBridgeControllerLike;
   private readonly browserController?: BrowserControllerLike;
   private readonly notification?: DesktopNotificationAdapter;
   private mainWindow: DesktopWindowAdapter | null = null;
   private windowCreationPromise: Promise<DesktopWindowAdapter> | null = null;
+  private quickCaptureWindow: DesktopWindowAdapter | null = null;
+  private quickCaptureCreationPromise: Promise<DesktopWindowAdapter | null> | null =
+    null;
+  private quickCaptureGeneration = 0;
+  private quickCaptureSuppressBlurHide = false;
+  private quickCaptureShortcutRegistered = false;
   private tray: DesktopTrayAdapter | null = null;
   private unsubscribeBridge: (() => void) | null = null;
   private lastRemoteUseEnabled: boolean | null = null;
   private isQuitting = false;
   private pendingNavigateSessionId: string | null = null;
-  private readonly notifiedApprovalIds = new Set<string>();
+  private readonly notifiedAlertKeys = new Set<string>();
 
   constructor(options: DesktopLifecycleControllerOptions) {
     this.app = options.app;
     this.onReadySetup = options.onReadySetup;
     this.createMainWindow = options.createMainWindow;
+    this.createQuickCaptureWindow = options.createQuickCaptureWindow;
     this.createTray = options.createTray;
+    this.globalShortcut = options.globalShortcut;
+    this.quickCaptureAccelerator =
+      options.quickCaptureAccelerator ?? DEFAULT_QUICK_CAPTURE_ACCELERATOR;
     this.machineBridge = options.machineBridge;
     this.browserController = options.browserController;
     this.notification = options.notification;
@@ -158,6 +200,17 @@ export class DesktopLifecycleController {
 
     this.app.onBeforeQuit(async () => {
       this.isQuitting = true;
+      this.quickCaptureGeneration += 1;
+      if (this.quickCaptureShortcutRegistered) {
+        this.quickCaptureShortcutRegistered = false;
+        this.globalShortcut?.unregister(this.quickCaptureAccelerator);
+      }
+      if (this.quickCaptureWindow && !this.quickCaptureWindow.isDestroyed()) {
+        const win = this.quickCaptureWindow;
+        this.quickCaptureWindow = null;
+        this.quickCaptureSuppressBlurHide = false;
+        win.destroy?.();
+      }
       this.unsubscribeBridge?.();
       this.unsubscribeBridge = null;
       this.machineBridge?.dispose();
@@ -185,6 +238,7 @@ export class DesktopLifecycleController {
     this.app.onReady(async () => {
       try {
         await this.onReadySetup?.();
+        this.registerQuickCaptureShortcut();
         this.initializeTray();
         await this.ensureMainWindow();
       } catch (error) {
@@ -208,9 +262,49 @@ export class DesktopLifecycleController {
   }
 
   notifySessionCleared(): void {
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.sendSessionCleared?.();
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.sendSessionCleared?.();
+    this.getQuickCaptureWindow()?.sendSessionCleared?.();
+  }
+
+  notifySessionUpdated(): void {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.sendSessionUpdated?.();
+    this.getQuickCaptureWindow()?.sendSessionUpdated?.();
+  }
+
+  getQuickCaptureWindow(): DesktopWindowAdapter | null {
+    return this.quickCaptureWindow && !this.quickCaptureWindow.isDestroyed()
+      ? this.quickCaptureWindow
+      : null;
+  }
+
+  setQuickCaptureInteractionState(state: { suppressBlurHide: boolean }): void {
+    this.quickCaptureSuppressBlurHide = state.suppressBlurHide;
+  }
+
+  async toggleQuickCapture(): Promise<DesktopWindowAdapter | null> {
+    if (this.isQuitting || !this.createQuickCaptureWindow) return null;
+    if (this.getQuickCaptureWindow()?.isVisible()) {
+      this.hideQuickCapture();
+      return null;
     }
+    return this.showOrCreateQuickCapture();
+  }
+
+  async showOrCreateQuickCapture(): Promise<DesktopWindowAdapter | null> {
+    if (this.isQuitting || !this.createQuickCaptureWindow) return null;
+    const win = await this.ensureQuickCaptureWindow();
+    if (!win || win.isDestroyed() || this.isQuitting) return null;
+    win.repositionToCursorDisplay?.();
+    this.revealAndFocusWindow(win);
+    return win;
+  }
+
+  hideQuickCapture(): void {
+    this.quickCaptureSuppressBlurHide = false;
+    const win = this.getQuickCaptureWindow();
+    if (!win) return;
+    win.hide();
+    win.sendQuickCaptureHidden?.();
   }
 
   notifyApprovalRequested(
@@ -219,34 +313,65 @@ export class DesktopLifecycleController {
       'approvalId' | 'sessionId' | 'toolName' | 'category' | 'summary'
     >,
   ): void {
+    this.notifyAlert({
+      dedupeKey: `approval:${frame.approvalId}`,
+      title: formatApprovalNotificationTitle(frame.category),
+      body: frame.summary,
+      sessionId: frame.sessionId,
+      errorLabel: 'approval notification',
+    });
+  }
+
+  notifyActivityNotified(
+    frame: Pick<
+      MachineActivityNotifiedFrame,
+      'eventId' | 'kind' | 'routineName' | 'sessionId' | 'summary'
+    >,
+  ): void {
+    this.notifyAlert({
+      dedupeKey: `activity:${frame.eventId}`,
+      title: formatActivityNotificationTitle(frame),
+      body: frame.summary,
+      sessionId: frame.sessionId,
+      errorLabel: 'activity notification',
+    });
+  }
+
+  private notifyAlert(alert: {
+    readonly dedupeKey: string;
+    readonly title: string;
+    readonly body: string;
+    readonly sessionId?: string;
+    readonly errorLabel: string;
+  }): void {
     if (!this.notification || this.isMainWindowForeground()) {
       return;
     }
-    if (this.notifiedApprovalIds.has(frame.approvalId)) {
+    if (this.notifiedAlertKeys.has(alert.dedupeKey)) {
       return;
     }
-    this.rememberNotifiedApprovalId(frame.approvalId);
+    this.rememberNotifiedAlertKey(alert.dedupeKey);
 
     this.notification.show({
-      title: formatApprovalNotificationTitle(frame.category),
-      body: sanitizeNotificationBody(frame.summary),
+      title: alert.title,
+      body: sanitizeNotificationBody(alert.body),
       onClick: () => {
         const isCold = !this.mainWindow || this.mainWindow.isDestroyed();
-        if (frame.sessionId && isCold) {
-          this.pendingNavigateSessionId = frame.sessionId;
+        if (alert.sessionId && isCold) {
+          this.pendingNavigateSessionId = alert.sessionId;
         }
         void this.showOrCreateMainWindow()
           .then((win) => {
-            if (!frame.sessionId || win.isDestroyed()) {
+            if (!alert.sessionId || win.isDestroyed()) {
               return;
             }
-            if (!isCold || this.pendingNavigateSessionId === frame.sessionId) {
-              win.sendNavigateSession?.(frame.sessionId);
+            if (!isCold || this.pendingNavigateSessionId === alert.sessionId) {
+              win.sendNavigateSession?.(alert.sessionId);
             }
           })
           .catch((error) => {
             console.error(
-              'Failed to open main window from approval notification:',
+              `Failed to open main window from ${alert.errorLabel}:`,
               error,
             );
           });
@@ -262,12 +387,12 @@ export class DesktopLifecycleController {
     return win.isFocused?.() ?? true;
   }
 
-  private rememberNotifiedApprovalId(approvalId: string): void {
-    this.notifiedApprovalIds.add(approvalId);
-    if (this.notifiedApprovalIds.size > MAX_SEEN_APPROVAL_IDS) {
-      const oldest = this.notifiedApprovalIds.values().next().value;
+  private rememberNotifiedAlertKey(key: string): void {
+    this.notifiedAlertKeys.add(key);
+    if (this.notifiedAlertKeys.size > MAX_SEEN_ALERT_IDS) {
+      const oldest = this.notifiedAlertKeys.values().next().value;
       if (oldest !== undefined) {
-        this.notifiedApprovalIds.delete(oldest);
+        this.notifiedAlertKeys.delete(oldest);
       }
     }
   }
@@ -318,43 +443,25 @@ export class DesktopLifecycleController {
   }
 
   private updateTrayMenu(): void {
-    if (!this.tray) {
-      return;
-    }
+    if (!this.tray) return;
     const snapshot = this.machineBridge?.getSnapshot();
-    const statusLabel = snapshot
-      ? formatBridgeStatusLabel(snapshot.status)
-      : 'Bots Desktop — Running';
-
+    const statusLabel = snapshot ? formatBridgeStatusLabel(snapshot.status) : 'Bots Desktop — Running';
     const items: DesktopTrayMenuItem[] = [
-      {
-        id: 'status',
-        label: statusLabel,
-        enabled: false,
-      },
+      { id: 'status', label: statusLabel, enabled: false },
       ...(this.machineBridge && snapshot
-        ? [
-            {
-              id: 'remote-use',
-              label: 'Allow Remote Use',
-              type: 'checkbox' as const,
-              checked: snapshot.remoteUseEnabled,
-              enabled: snapshot.status === 'connected',
-              onSelect: () => {
-                const latest = this.machineBridge?.getSnapshot();
-                if (latest) {
-                  this.machineBridge?.setRemoteUseEnabled(
-                    !latest.remoteUseEnabled,
-                  );
-                }
-              },
+        ? [{
+            id: 'remote-use',
+            label: 'Allow Remote Use',
+            type: 'checkbox' as const,
+            checked: snapshot.remoteUseEnabled,
+            enabled: snapshot.status === 'connected',
+            onSelect: () => {
+              const latest = this.machineBridge?.getSnapshot();
+              if (latest) this.machineBridge?.setRemoteUseEnabled(!latest.remoteUseEnabled);
             },
-          ]
+          }]
         : []),
-      {
-        id: 'separator-main',
-        type: 'separator',
-      },
+      { id: 'separator-main', type: 'separator' },
       {
         id: 'show-window',
         label: 'Open Bots',
@@ -364,52 +471,107 @@ export class DesktopLifecycleController {
           });
         },
       },
-      {
-        id: 'quit-app',
-        label: 'Quit Bots',
-        onSelect: () => {
-          this.requestQuit();
-        },
-      },
+      ...(this.createQuickCaptureWindow
+        ? [{
+            id: 'quick-capture',
+            label: this.formatQuickCaptureMenuLabel(),
+            onSelect: () => {
+              void this.toggleQuickCapture().catch((error) => {
+                console.error('Failed to toggle Quick Capture from tray menu:', error);
+              });
+            },
+          }]
+        : []),
+      { id: 'quit-app', label: 'Quit Bots', onSelect: () => this.requestQuit() },
     ];
     this.tray.setContextMenu(items);
   }
 
   private async ensureMainWindow(): Promise<DesktopWindowAdapter> {
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      return this.mainWindow;
-    }
-    if (this.windowCreationPromise) {
-      return this.windowCreationPromise;
-    }
-
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) return this.mainWindow;
+    if (this.windowCreationPromise) return this.windowCreationPromise;
     const pending = this.createMainWindow().then((win) => {
       this.attachWindowListeners(win);
       this.mainWindow = win;
       return win;
     });
     this.windowCreationPromise = pending;
-
-    try {
-      return await pending;
-    } finally {
-      if (this.windowCreationPromise === pending) {
-        this.windowCreationPromise = null;
-      }
+    try { return await pending; } finally {
+      if (this.windowCreationPromise === pending) this.windowCreationPromise = null;
     }
   }
 
   private attachWindowListeners(win: DesktopWindowAdapter): void {
     win.onClose((event) => {
+      if (!this.isQuitting) { event.preventDefault(); win.hide(); }
+    });
+    win.onClosed(() => { if (this.mainWindow === win) this.mainWindow = null; });
+  }
+
+  private registerQuickCaptureShortcut(): void {
+    if (!this.globalShortcut || !this.createQuickCaptureWindow) return;
+    try {
+      const ok = this.globalShortcut.register(this.quickCaptureAccelerator, () => {
+        void this.toggleQuickCapture().catch((error) => {
+          console.error('Failed to toggle Quick Capture from global shortcut:', error);
+        });
+      });
+      this.quickCaptureShortcutRegistered = ok;
+      if (!ok) {
+        console.warn(`Global shortcut "${this.quickCaptureAccelerator}" could not be registered; Quick Capture remains available from the tray menu.`);
+      }
+    } catch (error) {
+      this.quickCaptureShortcutRegistered = false;
+      console.warn(`Failed to register global shortcut "${this.quickCaptureAccelerator}"; Quick Capture remains available from the tray menu.`, error);
+    }
+  }
+
+  private formatQuickCaptureMenuLabel(): string {
+    if (!this.globalShortcut) return 'Quick Capture';
+    return this.quickCaptureShortcutRegistered
+      ? `Quick Capture (${this.quickCaptureAccelerator})`
+      : 'Quick Capture (shortcut unavailable)';
+  }
+
+  private async ensureQuickCaptureWindow(): Promise<DesktopWindowAdapter | null> {
+    if (this.isQuitting || !this.createQuickCaptureWindow) return null;
+    const existing = this.getQuickCaptureWindow();
+    if (existing) return existing;
+    if (this.quickCaptureCreationPromise) return this.quickCaptureCreationPromise;
+
+    const generation = this.quickCaptureGeneration;
+    const pending = this.createQuickCaptureWindow().then((win) => {
+      if (this.isQuitting || generation !== this.quickCaptureGeneration) {
+        if (!win.isDestroyed()) win.destroy?.();
+        return null;
+      }
+      if (win.isDestroyed()) return null;
+      this.attachQuickCaptureWindowListeners(win);
+      this.quickCaptureWindow = win;
+      return win;
+    });
+    this.quickCaptureCreationPromise = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.quickCaptureCreationPromise === pending) this.quickCaptureCreationPromise = null;
+    }
+  }
+
+  private attachQuickCaptureWindowListeners(win: DesktopWindowAdapter): void {
+    win.onClose((event) => {
       if (!this.isQuitting) {
         event.preventDefault();
-        win.hide();
+        this.hideQuickCapture();
       }
     });
-
+    win.onBlur?.(() => {
+      if (!this.isQuitting && !this.quickCaptureSuppressBlurHide) this.hideQuickCapture();
+    });
     win.onClosed(() => {
-      if (this.mainWindow === win) {
-        this.mainWindow = null;
+      if (this.quickCaptureWindow === win) {
+        this.quickCaptureWindow = null;
+        this.quickCaptureSuppressBlurHide = false;
       }
     });
   }

@@ -105,6 +105,7 @@ describe('Listing sanitizer & slug deduplicator', () => {
       webSearchEnabled: true,
       targetPreference: 'prefer_desktop',
       preferredMachineId: 'macbook-pro-secret-id',
+      modelTier: 'deep',
       connectorIds: ['c-1', 'c-2'],
       skillIds: ['s-1'],
       isDefault: true,
@@ -178,6 +179,7 @@ describe('Listing sanitizer & slug deduplicator', () => {
     expect(raw).not.toContain('192.168.1.10');
     expect(raw).not.toContain('memoryNotes');
     expect(raw).not.toContain('preferredMachineId');
+    expect(raw).not.toContain('modelTier');
     expect(raw).not.toContain('sdkSessionId');
 
     expect(snapshot.connectorDeclarations).toEqual([
@@ -388,6 +390,7 @@ describe.each(repoBackends)('ListingStore Parity ($label)', ({ createRepo }) => 
       webSearchEnabled: false,
       targetPreference: 'prefer_desktop',
       preferredMachineId: 'author-machine',
+      modelTier: 'deep',
     });
     await repo.createSkill({
       userId: author.id,
@@ -434,6 +437,7 @@ describe.each(repoBackends)('ListingStore Parity ($label)', ({ createRepo }) => 
       expect(installed.bot.webSearchEnabled).toBe(false);
       expect(installed.bot.targetPreference).toBe('prefer_desktop');
       expect(installed.bot.preferredMachineId).toBeNull();
+      expect(installed.bot.modelTier).toBeNull();
       expect(installed.bot.memoryNotes).toBe('');
       expect(installed.clonedSkills).toHaveLength(1);
       expect(installed.bot.skillIds).toEqual([installed.clonedSkills[0]!.id]);

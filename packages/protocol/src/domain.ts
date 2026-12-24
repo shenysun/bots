@@ -20,6 +20,9 @@ export const UserDtoSchema = z.object({
 
 export type UserDto = z.infer<typeof UserDtoSchema>;
 
+export const ModelTierSchema = z.enum(['fast', 'balanced', 'deep']);
+export type ModelTier = z.infer<typeof ModelTierSchema>;
+
 export const TargetPreferenceSchema = z.enum([
   'auto',
   'cloud_only',
@@ -137,6 +140,7 @@ export const BotDtoSchema = z.object({
   webSearchEnabled: z.boolean(),
   targetPreference: TargetPreferenceSchema,
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
+  modelTier: ModelTierSchema.nullable().optional(),
   connectorIds: z.array(z.string().min(1)).optional(),
   skillIds: z.array(z.string().min(1)).default([]),
   isDefault: z.boolean(),

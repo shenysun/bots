@@ -1,11 +1,13 @@
 import {
   McpConnectorApprovalModeSchema,
   McpConnectorTransportSchema,
+  ModelTierSchema,
   TargetPreferenceSchema,
   type BotDto,
   type McpConnectorApprovalMode,
   type McpConnectorDto,
   type McpConnectorTransport,
+  type ModelTier,
   type SkillDto,
   type TargetPreference,
 } from '@bots/protocol';
@@ -24,6 +26,12 @@ import type {
 export function parseTargetPreference(value: string): TargetPreference {
   const parsed = TargetPreferenceSchema.safeParse(value);
   return parsed.success ? parsed.data : 'auto';
+}
+
+export function parseModelTier(value: string | null | undefined): ModelTier | null {
+  if (!value) return null;
+  const parsed = ModelTierSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 export function toUserRecord(row: typeof botsUsers.$inferSelect): UserRecord {
@@ -53,6 +61,7 @@ export function toBotDto(
     webSearchEnabled: row.webSearchEnabled,
     targetPreference: parseTargetPreference(row.targetPreference),
     preferredMachineId: row.preferredMachineId ?? null,
+    modelTier: parseModelTier(row.modelTier),
     connectorIds: [...connectorIds],
     skillIds: [...skillIds],
     isDefault: row.isDefault,

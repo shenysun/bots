@@ -131,7 +131,14 @@ function stripRoutineTagForReply(message: string): string {
 }
 
 function parseDirective(message: string): {
-  readonly kind: 'shell' | 'handoff' | 'artifact' | 'routine-webhook' | 'default';
+  readonly kind:
+    | 'shell'
+    | 'handoff'
+    | 'artifact'
+    | 'artifact-state-get'
+    | 'artifact-state-patch'
+    | 'routine-webhook'
+    | 'default';
   readonly arg: string;
 } {
   const trimmed = stripRoutineTagForReply(message.trim());
@@ -142,6 +149,24 @@ function parseDirective(message: string): {
   const handoffMatch = /^\[e2e:handoff\]\s*(.*)$/is.exec(trimmed);
   if (handoffMatch) {
     return { kind: 'handoff', arg: (handoffMatch[1] ?? '').trim() };
+  }
+  const artifactStatePatchMatch = /^\[e2e:artifact-state-patch\]\s*(.*)$/is.exec(
+    trimmed,
+  );
+  if (artifactStatePatchMatch) {
+    return {
+      kind: 'artifact-state-patch',
+      arg: (artifactStatePatchMatch[1] ?? '').trim(),
+    };
+  }
+  const artifactStateGetMatch = /^\[e2e:artifact-state-get\]\s*(.*)$/is.exec(
+    trimmed,
+  );
+  if (artifactStateGetMatch) {
+    return {
+      kind: 'artifact-state-get',
+      arg: (artifactStateGetMatch[1] ?? '').trim(),
+    };
   }
   const artifactMatch = /^\[e2e:artifact\]\s*(.*)$/is.exec(trimmed);
   if (artifactMatch) {
@@ -248,6 +273,46 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       replyText = executed.result.ok
         ? `Handoff resumed: ${JSON.stringify(executed.result.data ?? {})}`
         : `Handoff ended (${executed.result.code}): ${executed.result.message}`;
+    } else if (
+      directive.kind === 'artifact-state-get' &&
+      request.artifactTools
+    ) {
+      const artifactTools = request.artifactTools;
+      const artifactId = directive.arg.trim();
+      const input = { artifactId };
+      const executed = yield* executeScriptedTool({
+        name: 'mcp__artifacts__artifact_state_get',
+        summary: `artifact_state_get: ${artifactId}`,
+        input,
+        invoke: () => artifactTools.invoke('artifact_state_get', input),
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Artifact state: ${JSON.stringify(executed.result.data)}`
+        : `Artifact state read failed: ${executed.result.message}`;
+    } else if (
+      directive.kind === 'artifact-state-patch' &&
+      request.artifactTools
+    ) {
+      const artifactTools = request.artifactTools;
+      const [artifactId, rawPatch] = splitFirstPipe(directive.arg);
+      let patch: Record<string, unknown> = {};
+      try {
+        patch = JSON.parse(rawPatch || '{}') as Record<string, unknown>;
+      } catch {
+        patch = {};
+      }
+      const input = { artifactId, patch };
+      const executed = yield* executeScriptedTool({
+        name: 'mcp__artifacts__artifact_state_patch',
+        summary: `artifact_state_patch: ${artifactId}`,
+        input,
+        invoke: () => artifactTools.invoke('artifact_state_patch', input),
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Patched artifact state: ${JSON.stringify(executed.result.data)}`
+        : `Artifact state patch failed (${executed.result.code}): ${executed.result.message}`;
     } else if (directive.kind === 'artifact' && request.artifactTools) {
       const artifactTools = request.artifactTools;
       const [rawTitle, rawContent] = splitFirstPipe(directive.arg);

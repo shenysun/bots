@@ -15,6 +15,7 @@ const props = defineProps<{
   activeBotIdBySessionId: Readonly<Record<string, string | undefined>>;
   connectorCount: number;
   routineCount: number;
+  attentionCount?: number;
 }>();
 
 const emit = defineEmits<{
@@ -25,6 +26,7 @@ const emit = defineEmits<{
   openMarketplace: [];
   openConnectors: [];
   openRoutines: [];
+  openActivity: [];
   openSettings: [];
   logout: [];
   closeMobile: [];
@@ -69,6 +71,7 @@ useDialogFocusTrap({
         :active-bot-id-by-session-id="props.activeBotIdBySessionId"
         :connector-count="props.connectorCount"
         :routine-count="props.routineCount"
+        :attention-count="props.attentionCount ?? 0"
         @select-session="(id) => emit('selectSession', id)"
         @select-space="(id) => emit('selectSpace', id)"
         @create-group="emit('createGroup')"
@@ -76,6 +79,7 @@ useDialogFocusTrap({
         @open-marketplace="emit('openMarketplace')"
         @open-connectors="emit('openConnectors')"
         @open-routines="emit('openRoutines')"
+        @open-activity="emit('openActivity')"
         @open-settings="emit('openSettings')"
         @logout="emit('logout')"
       />
@@ -121,6 +125,7 @@ useDialogFocusTrap({
       :active-bot-id-by-session-id="props.activeBotIdBySessionId"
       :connector-count="props.connectorCount"
       :routine-count="props.routineCount"
+      :attention-count="props.attentionCount ?? 0"
       :show-close-button="true"
       @select-session="(id) => emit('selectSession', id)"
       @select-space="(id) => emit('selectSpace', id)"
@@ -129,6 +134,7 @@ useDialogFocusTrap({
       @open-marketplace="emit('openMarketplace')"
       @open-connectors="emit('openConnectors')"
       @open-routines="emit('openRoutines')"
+      @open-activity="emit('openActivity')"
       @open-settings="emit('openSettings')"
       @logout="emit('logout')"
       @close-drawer="emit('closeMobile')"

@@ -340,9 +340,20 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
       getSessionToken: () => credentialStore.getSessionToken(),
       setSessionToken: (token) => credentialStore.setSessionToken(token),
       clearSessionToken: () => credentialStore.clearSessionToken(),
+      hideQuickCapture: async () => undefined,
+      openMainWindow: async () => undefined,
+      readClipboardImage: async () => ({ ok: false, reason: 'empty' }),
+      captureScreen: async () => ({ ok: false, reason: 'unavailable' }),
+      setQuickCaptureInteractionState: async () => undefined,
       onSessionCleared: (listener) =>
         credentialStore.onTokenChange((token) => {
           if (token === null) {
+            listener();
+          }
+        }),
+      onSessionUpdated: (listener) =>
+        credentialStore.onTokenChange((token) => {
+          if (token !== null) {
             listener();
           }
         }),
@@ -352,6 +363,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
           navigateListeners.delete(listener);
         };
       },
+      onQuickCaptureHidden: () => () => undefined,
     };
 
     // 1. First launch: unauthenticated -> Dev Quick Login -> streams chat

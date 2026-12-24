@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -62,6 +63,7 @@ export const botsBots = botsTable(
       .notNull()
       .default('auto'),
     preferredMachineId: varchar('preferred_machine_id', { length: 64 }),
+    modelTier: varchar('model_tier', { length: 16 }),
     isDefault: boolean('is_default').notNull().default(false),
     sdkSessionId: varchar('sdk_session_id', { length: 128 }),
     deletedAt: timestamp('deleted_at', { fsp: 3 }),
@@ -336,6 +338,41 @@ export const botsArtifactRevisions = botsTable(
   ],
 );
 
+export const botsArtifactStates = botsTable(
+  'artifact_states',
+  {
+    artifactId: varchar('artifact_id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    stateJson: longtext('state_json')
+      .notNull()
+      .default(sql`('{}')`),
+    version: int('version').notNull().default(0),
+    updatedBy: varchar('updated_by', { length: 36 }),
+    updatedAt: timestamp('updated_at', { fsp: 3 }),
+  },
+  (table) => [index('idx_bots_artifact_states_user_id').on(table.userId)],
+);
+
+export const botsArtifactShares = botsTable(
+  'artifact_shares',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    artifactId: varchar('artifact_id', { length: 36 }).notNull(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+    tokenPrefix: varchar('token_prefix', { length: 32 }).notNull(),
+    snapshotVersion: int('snapshot_version').notNull(),
+    snapshotContent: longtext('snapshot_content').notNull(),
+    snapshotStateJson: longtext('snapshot_state_json').notNull(),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_artifact_shares_artifact_id').on(table.artifactId),
+    uniqueIndex('uq_bots_artifact_shares_token_hash').on(table.tokenHash),
+    index('idx_bots_artifact_shares_user_id').on(table.userId),
+  ],
+);
+
 export const botsRoutines = botsTable(
   'routines',
   {
@@ -346,6 +383,7 @@ export const botsRoutines = botsTable(
     targetType: varchar('target_type', { length: 16 }).notNull(),
     targetId: varchar('target_id', { length: 36 }).notNull(),
     mentionBotIdsJson: text('mention_bot_ids_json'),
+    modelTier: varchar('model_tier', { length: 16 }),
     triggerKind: varchar('trigger_kind', { length: 16 }).notNull(),
     scheduleKind: varchar('schedule_kind', { length: 16 }),
     cronExpression: varchar('cron_expression', { length: 128 }),
@@ -381,7 +419,16 @@ export const botsRoutineRuns = botsTable(
     routineId: varchar('routine_id', { length: 36 }).notNull(),
     userId: varchar('user_id', { length: 36 }).notNull(),
     triggerKind: varchar('trigger_kind', { length: 16 }).notNull(),
+    countedTowardQuota: boolean('counted_toward_quota').notNull().default(true),
+    status: varchar('status', { length: 32 }),
+    chatRunId: varchar('chat_run_id', { length: 36 }),
+    targetType: varchar('target_type', { length: 16 }),
+    targetId: varchar('target_id', { length: 36 }),
+    summary: varchar('summary', { length: 500 }),
+    errorMessage: varchar('error_message', { length: 500 }),
     triggeredAt: timestamp('triggered_at', { fsp: 3 }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { fsp: 3 }),
+    durationMs: int('duration_ms'),
   },
   (table) => [
     index('idx_bots_routine_runs_user_triggered').on(
@@ -389,6 +436,27 @@ export const botsRoutineRuns = botsTable(
       table.triggeredAt,
     ),
     index('idx_bots_routine_runs_routine_id').on(table.routineId),
+  ],
+);
+
+export const botsPushSubscriptions = botsTable(
+  'push_subscriptions',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    endpoint: varchar('endpoint', { length: 2048 }).notNull(),
+    endpointHash: varchar('endpoint_hash', { length: 64 }).notNull(),
+    p256dh: varchar('p256dh', { length: 512 }).notNull(),
+    auth: varchar('auth', { length: 512 }).notNull(),
+    deviceLabel: varchar('device_label', { length: 120 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_push_subscriptions_endpoint_hash').on(
+      table.endpointHash,
+    ),
+    index('idx_bots_push_subscriptions_user_id').on(table.userId),
   ],
 );
 
@@ -448,5 +516,77 @@ export const botsBotListings = botsTable(
   (table) => [
     index('idx_bots_bot_listings_author_id').on(table.authorUserId),
     index('idx_bots_bot_listings_created_at').on(table.createdAt),
+  ],
+);
+
+export const botsChannels = botsTable(
+  'channels',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    provider: varchar('provider', { length: 32 }).notNull(),
+    name: varchar('name', { length: 100 }).notNull(),
+    encryptedCredentials: text('encrypted_credentials').notNull(),
+    credentialHint: varchar('credential_hint', { length: 64 }).notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    status: varchar('status', { length: 24 }).notNull().default('disconnected'),
+    lastError: varchar('last_error', { length: 500 }),
+    cursor: bigint('cursor', { mode: 'number', unsigned: true }),
+    deletedAt: timestamp('deleted_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [index('idx_bots_channels_user_id').on(table.userId)],
+);
+
+export const botsChannelBindings = botsTable(
+  'channel_bindings',
+  {
+    id: varchar('id', { length: 36 }).primaryKey(),
+    channelId: varchar('channel_id', { length: 36 }).notNull(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    externalChatId: varchar('external_chat_id', { length: 128 }).notNull(),
+    externalChatType: varchar('external_chat_type', { length: 16 }).notNull(),
+    externalChatTitle: varchar('external_chat_title', { length: 255 }),
+    ownerExternalUserId: varchar('owner_external_user_id', {
+      length: 128,
+    }).notNull(),
+    targetType: varchar('target_type', { length: 16 }).notNull(),
+    targetId: varchar('target_id', { length: 36 }).notNull(),
+    notifyProactive: boolean('notify_proactive').notNull().default(false),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('uq_bots_channel_bindings_channel_chat').on(
+      table.channelId,
+      table.externalChatId,
+    ),
+    index('idx_bots_channel_bindings_user_id').on(table.userId),
+    index('idx_bots_channel_bindings_target').on(
+      table.targetType,
+      table.targetId,
+    ),
+  ],
+);
+
+export const botsChannelPairingCodes = botsTable(
+  'channel_pairing_codes',
+  {
+    codeHash: varchar('code_hash', { length: 64 }).primaryKey(),
+    userId: varchar('user_id', { length: 36 }).notNull(),
+    channelId: varchar('channel_id', { length: 36 }).notNull(),
+    targetType: varchar('target_type', { length: 16 }).notNull(),
+    targetId: varchar('target_id', { length: 36 }).notNull(),
+    notifyProactive: boolean('notify_proactive').notNull().default(false),
+    expiresAt: timestamp('expires_at', { fsp: 3 }).notNull(),
+    consumedAt: timestamp('consumed_at', { fsp: 3 }),
+    createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_bots_channel_pairing_codes_user_expires').on(
+      table.userId,
+      table.expiresAt,
+    ),
   ],
 );

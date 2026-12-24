@@ -13,7 +13,9 @@ import type { BotsSessionStore } from '../transcript/session-store.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
 import type { GroupResponderRouter } from './group-router.js';
+import type { ModelTierMap } from './model-tiers.js';
 import type { ActiveRun } from './run-state.js';
+import type { ApprovalAlertNotice } from './run-turn.js';
 import type { InferenceRunner } from './types.js';
 
 /**
@@ -42,6 +44,7 @@ export interface SessionOrchestratorOptions {
   runner: InferenceRunner;
   registry: WsConnectionRegistry;
   model: string;
+  modelTiers?: ModelTierMap;
   logger: FastifyBaseLogger;
   /** Identity of this process, recorded as the owner of each run. */
   instanceId?: string;
@@ -63,4 +66,5 @@ export interface SessionOrchestratorOptions {
   attachmentMaxPerMessage?: number;
   groupResponderRouter?: GroupResponderRouter;
   routineRuntime?: RoutineRuntimeConfig;
+  onApprovalRequested?: (notice: ApprovalAlertNotice) => void;
 }

@@ -48,6 +48,14 @@ const BotsYamlConfigSchema = z
       .object({
         model: OptionalNonEmptyStringSchema,
         routerModel: OptionalNonEmptyStringSchema,
+        tiers: z
+          .object({
+            fast: OptionalNonEmptyStringSchema,
+            balanced: OptionalNonEmptyStringSchema,
+            deep: OptionalNonEmptyStringSchema,
+          })
+          .strict()
+          .optional(),
         anthropic: z
           .object({
             baseUrl: OptionalNonEmptyStringSchema,
@@ -122,6 +130,12 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    channels: z
+      .object({
+        enabled: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     voice: z
       .object({
         stt: z
@@ -137,6 +151,14 @@ const BotsYamlConfigSchema = z
           })
           .strict()
           .optional(),
+      })
+      .strict()
+      .optional(),
+    push: z
+      .object({
+        vapidPublicKey: OptionalNonEmptyStringSchema,
+        vapidPrivateKey: OptionalNonEmptyStringSchema,
+        subject: OptionalNonEmptyStringSchema,
       })
       .strict()
       .optional(),
@@ -224,6 +246,9 @@ function yamlConfigToEnvMap(
         : undefined,
     MYSQL_URL: config.database?.mysqlUrl,
     BOTS_LLM_MODEL: config.llm?.model,
+    BOTS_LLM_TIER_FAST: config.llm?.tiers?.fast,
+    BOTS_LLM_TIER_BALANCED: config.llm?.tiers?.balanced,
+    BOTS_LLM_TIER_DEEP: config.llm?.tiers?.deep,
     BOTS_GROUP_ROUTER_MODEL: config.llm?.routerModel,
     ANTHROPIC_BASE_URL: config.llm?.anthropic?.baseUrl,
     ANTHROPIC_API_KEY: config.llm?.anthropic?.apiKey,
@@ -293,6 +318,10 @@ function yamlConfigToEnvMap(
       config.attachments?.s3?.forcePathStyle !== undefined
         ? String(config.attachments.s3.forcePathStyle)
         : undefined,
+    CHANNELS_ENABLED:
+      config.channels?.enabled !== undefined
+        ? String(config.channels.enabled)
+        : undefined,
     VOICE_STT_PROVIDER: config.voice?.stt?.provider,
     VOICE_STT_BASE_URL: config.voice?.stt?.baseUrl,
     VOICE_STT_API_KEY: config.voice?.stt?.apiKey,
@@ -305,6 +334,9 @@ function yamlConfigToEnvMap(
       config.voice?.stt?.timeoutMs !== undefined
         ? String(config.voice.stt.timeoutMs)
         : undefined,
+    PUSH_VAPID_PUBLIC_KEY: config.push?.vapidPublicKey,
+    PUSH_VAPID_PRIVATE_KEY: config.push?.vapidPrivateKey,
+    PUSH_VAPID_SUBJECT: config.push?.subject,
   };
 }
 

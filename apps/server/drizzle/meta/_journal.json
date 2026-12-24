@@ -113,6 +113,34 @@
       "when": 1798015752920,
       "tag": "0015_bot_listings",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "5",
+      "when": 1798037963305,
+      "tag": "0016_external_channels",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "5",
+      "when": 1798079516755,
+      "tag": "0017_model_tiering",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "5",
+      "when": 1798079666823,
+      "tag": "0018_artifact_state_and_shares",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "5",
+      "when": 1798079825815,
+      "tag": "0019_activity_inbox_and_push",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  DesktopClipboardImageResult,
+  DesktopQuickCaptureInteractionState,
+  DesktopScreenCaptureResult,
+} from '@bots/protocol';
 import {
   DESKTOP_IPC_CHANNELS,
   type DesktopHostBridge,
@@ -14,6 +19,21 @@ const desktopHostBridge: DesktopHostBridge = Object.freeze({
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.SET_SESSION_TOKEN, token),
   clearSessionToken: (): Promise<void> =>
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.CLEAR_SESSION_TOKEN),
+  hideQuickCapture: (): Promise<void> =>
+    ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.HIDE_QUICK_CAPTURE),
+  openMainWindow: (): Promise<void> =>
+    ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.OPEN_MAIN_WINDOW),
+  readClipboardImage: (): Promise<DesktopClipboardImageResult> =>
+    ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.READ_CLIPBOARD_IMAGE),
+  captureScreen: (): Promise<DesktopScreenCaptureResult> =>
+    ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.CAPTURE_SCREEN),
+  setQuickCaptureInteractionState: (
+    state: DesktopQuickCaptureInteractionState,
+  ): Promise<void> =>
+    ipcRenderer.invoke(
+      DESKTOP_IPC_CHANNELS.SET_QUICK_CAPTURE_INTERACTION_STATE,
+      state,
+    ),
   onSessionCleared: (listener: () => void): (() => void) => {
     const wrapped = () => {
       listener();
@@ -21,6 +41,15 @@ const desktopHostBridge: DesktopHostBridge = Object.freeze({
     ipcRenderer.on(DESKTOP_IPC_CHANNELS.SESSION_CLEARED, wrapped);
     return () => {
       ipcRenderer.removeListener(DESKTOP_IPC_CHANNELS.SESSION_CLEARED, wrapped);
+    };
+  },
+  onSessionUpdated: (listener: () => void): (() => void) => {
+    const wrapped = () => {
+      listener();
+    };
+    ipcRenderer.on(DESKTOP_IPC_CHANNELS.SESSION_UPDATED, wrapped);
+    return () => {
+      ipcRenderer.removeListener(DESKTOP_IPC_CHANNELS.SESSION_UPDATED, wrapped);
     };
   },
   onNavigateSession: (listener: (sessionId: string) => void): (() => void) => {
@@ -32,6 +61,18 @@ const desktopHostBridge: DesktopHostBridge = Object.freeze({
     ipcRenderer.on(DESKTOP_IPC_CHANNELS.NAVIGATE_SESSION, wrapped);
     return () => {
       ipcRenderer.removeListener(DESKTOP_IPC_CHANNELS.NAVIGATE_SESSION, wrapped);
+    };
+  },
+  onQuickCaptureHidden: (listener: () => void): (() => void) => {
+    const wrapped = () => {
+      listener();
+    };
+    ipcRenderer.on(DESKTOP_IPC_CHANNELS.QUICK_CAPTURE_HIDDEN, wrapped);
+    return () => {
+      ipcRenderer.removeListener(
+        DESKTOP_IPC_CHANNELS.QUICK_CAPTURE_HIDDEN,
+        wrapped,
+      );
     };
   },
 });

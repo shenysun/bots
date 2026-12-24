@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto } from '@bots/protocol';
+import type { ChatMessageDto, ExecutionApprovalCategory } from '@bots/protocol';
 import {
   buildMultimodalUserContent,
   type MultimodalUserContent,
@@ -46,6 +46,10 @@ import {
   resolveExternalMcpSetup,
   type LiveApprovalSink,
 } from './run-turn-approvals.js';
+import {
+  resolveEffectiveModel,
+  type ModelTierMap,
+} from './model-tiers.js';
 import { materializeSkillsToConfigDir } from './skill-materializer.js';
 import {
   buildBotSystemPrompt,
@@ -54,11 +58,26 @@ import {
 } from './system-prompt.js';
 import type { InferenceRunner, InferenceStreamEvent } from './types.js';
 
+/** Immediate approval alert payload fired on every requested approval. */
+export interface ApprovalAlertNotice {
+  readonly approvalId: string;
+  readonly userId: string;
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly machineId: string;
+  readonly machineLabel: string;
+  readonly toolName: string;
+  readonly category: ExecutionApprovalCategory;
+  readonly summary: string;
+  readonly expiresAt: string;
+}
+
 /** What running a turn needs, and what writing its transcript needs. */
 export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly runner: InferenceRunner;
   readonly registry: WsConnectionRegistry;
   readonly model: string;
+  readonly modelTiers?: ModelTierMap;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
@@ -70,6 +89,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
   readonly routineRuntime?: RoutineRuntimeConfig;
+  readonly onApprovalRequested?: (notice: ApprovalAlertNotice) => void;
   readonly onConnectorSetupPrompted?: (info: {
     userId: string;
     sessionId: string;
@@ -323,6 +343,7 @@ function buildTurnRunnerInput(
     memoryProvider: deps.memoryProvider,
     attachmentStorage: deps.attachmentStorage,
     routineRuntime: deps.routineRuntime,
+    modelTiers: deps.modelTiers,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.leases.dropByBotId(mutatedBotId);
@@ -357,7 +378,12 @@ function buildTurnRunnerInput(
     userMessage: multimodal ? multimodal.textPrompt : run.prompt,
     ...(multimodal ? { userContentBlocks: multimodal.contentBlocks } : {}),
     systemPrompt: run.systemPrompt,
-    model: deps.model,
+    model: resolveEffectiveModel(
+      deps.model,
+      deps.modelTiers ?? {},
+      run.bot.modelTier,
+      run.routineModelTier,
+    ),
     resumeSessionId: run.sdkSessionId,
     claudeConfigDir: run.claudeConfigDir,
     sessionStore: deps.sessionStore,

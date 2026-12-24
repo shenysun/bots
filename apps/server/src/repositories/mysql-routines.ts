@@ -4,27 +4,37 @@ import {
   asc,
   count,
   eq,
-  gte,
   isNotNull,
   isNull,
-  lt,
   lte,
 } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import type {
+  ActivityItem,
+  ActivityItemStatus,
   RoutineLastRunStatus,
   RoutineTargetType,
   RoutineTrigger,
 } from '@bots/protocol';
-import { botsRoutineRuns, botsRoutines, botsUsers } from '../db/schema.js';
+import { botsRoutines, botsUsers } from '../db/schema.js';
 import { parseOnceRunAt } from '../routines/schedule.js';
+import { parseModelTier } from './mappers.js';
+import {
+  finishRoutineRunMysql,
+  listRecentRoutineRunsByUserMysql,
+  recordRoutineRunMysql,
+  tryConsumeAutomaticRunQuotaMysql,
+} from './mysql-routine-runs.js';
 import {
   ActiveRoutineLimitExceededError,
   MAX_ACTIVE_ROUTINES_PER_USER,
   type ClaimScheduledRoutineInput,
   type ConsumeAutomaticRunQuotaInput,
+  type ConsumeAutomaticRunQuotaResult,
   type CreateRoutineInput,
+  type FinishRoutineRunInput,
   type RecordRoutineOutcomeInput,
+  type RecordRoutineRunInput,
   type RotateRoutineWebhookTokenInput,
   type RoutineRecord,
   type RoutineStore,
@@ -83,6 +93,7 @@ function mapRow(row: typeof botsRoutines.$inferSelect): RoutineRecord {
       id: row.targetId,
       ...(mentionBotIds ? { mentionBotIds } : {}),
     },
+    modelTier: parseModelTier(row.modelTier),
     trigger,
     webhookTokenHash: row.webhookTokenHash ?? null,
     enabled: row.enabled,
@@ -264,6 +275,7 @@ export class MysqlRoutineStore implements RoutineStore {
           targetType: input.target.type,
           targetId: input.target.id,
           mentionBotIdsJson: serializeMentionBotIds(input.target.mentionBotIds),
+          modelTier: input.modelTier ?? null,
           ...trigCols,
           webhookTokenHash: input.webhookTokenHash ?? null,
           enabled,
@@ -333,6 +345,9 @@ export class MysqlRoutineStore implements RoutineStore {
                   patch.target.mentionBotIds,
                 ),
               }
+            : {}),
+          ...(patch.modelTier !== undefined
+            ? { modelTier: patch.modelTier }
             : {}),
           ...(patch.trigger !== undefined
             ? triggerToColumns(patch.trigger)
@@ -516,51 +531,28 @@ export class MysqlRoutineStore implements RoutineStore {
     return this.findRoutineById(routineId);
   }
 
-  async tryConsumeAutomaticRunQuota(
+  tryConsumeAutomaticRunQuota(
     input: ConsumeAutomaticRunQuotaInput,
-  ): Promise<boolean> {
-    const cutoff = new Date(input.now.getTime() - input.windowMs);
-    return this.db.transaction(
-      async (tx) => {
-        await tx
-          .select({ id: botsUsers.id })
-          .from(botsUsers)
-          .where(eq(botsUsers.id, input.userId))
-          .for('update')
-          .limit(1);
+  ): Promise<ConsumeAutomaticRunQuotaResult> {
+    return tryConsumeAutomaticRunQuotaMysql(this.db, input);
+  }
 
-        await tx
-          .delete(botsRoutineRuns)
-          .where(
-            and(
-              eq(botsRoutineRuns.userId, input.userId),
-              lt(botsRoutineRuns.triggeredAt, cutoff),
-            ),
-          );
+  recordRoutineRun(input: RecordRoutineRunInput): Promise<ActivityItem> {
+    return recordRoutineRunMysql(this.db, input);
+  }
 
-        const countRows = await tx
-          .select({ total: count() })
-          .from(botsRoutineRuns)
-          .where(
-            and(
-              eq(botsRoutineRuns.userId, input.userId),
-              gte(botsRoutineRuns.triggeredAt, cutoff),
-            ),
-          );
-        if (Number(countRows[0]?.total ?? 0) >= input.maxRuns) {
-          return false;
-        }
+  finishRoutineRun(
+    routineRunId: string,
+    input: FinishRoutineRunInput,
+  ): Promise<ActivityItem | null> {
+    return finishRoutineRunMysql(this.db, routineRunId, input);
+  }
 
-        await tx.insert(botsRoutineRuns).values({
-          id: randomUUID(),
-          routineId: input.routineId,
-          userId: input.userId,
-          triggerKind: input.triggerKind,
-          triggeredAt: input.now,
-        });
-        return true;
-      },
-      { isolationLevel: 'read committed' },
-    );
+  listRecentRoutineRunsByUser(
+    userId: string,
+    limit?: number,
+    status?: ActivityItemStatus,
+  ): Promise<ActivityItem[]> {
+    return listRecentRoutineRunsByUserMysql(this.db, userId, limit, status);
   }
 }

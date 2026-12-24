@@ -34,10 +34,15 @@ import {
   SessionNotFoundError,
 } from '../orchestrator/session-errors.js';
 import type { MemoryProvider } from '../memory/types.js';
+import type { PushService } from '../push/index.js';
 import {
   InvalidGroupMembersError,
   type BotsRepository,
 } from '../repositories/types.js';
+import { captureChannelBroadcastOnChange } from '../channels/channel-broadcast.js';
+import type { ChannelBridge } from '../channels/channel-bridge.js';
+import type { ChannelManager } from '../channels/channel-manager.js';
+import type { TelegramClient } from '../channels/telegram-client.js';
 import {
   captureRoutineBroadcastOnChange,
   type RoutineRuntimeConfig,
@@ -55,10 +60,25 @@ import {
   handleConnectorsUpdate,
 } from './connector-handlers.js';
 import {
+  handleChannelsBindingsDelete,
+  handleChannelsBindingsUpdate,
+  handleChannelsCreate,
+  handleChannelsDelete,
+  handleChannelsList,
+  handleChannelsPairingCreate,
+  handleChannelsTest,
+  handleChannelsUpdate,
+} from './channel-handlers.js';
+import {
   handleArtifactsDelete,
   handleArtifactsGet,
   handleArtifactsList,
   handleArtifactsPin,
+  handleArtifactsShareCreate,
+  handleArtifactsShareGet,
+  handleArtifactsShareRevoke,
+  handleArtifactsStateGet,
+  handleArtifactsStatePatch,
 } from './artifact-handlers.js';
 import {
   handleMemoriesDelete,
@@ -83,6 +103,13 @@ import {
   handleListingsPublish,
   handleListingsUnpublish,
 } from './listing-handlers.js';
+import { handleActivityList } from './handlers/activity.js';
+import { handleAttentionList } from './handlers/attention.js';
+import {
+  handlePushStatus,
+  handlePushSubscribe,
+  handlePushUnsubscribe,
+} from './handlers/push.js';
 import {
   handleMachinesList,
   handleMachinesRemove,
@@ -113,6 +140,11 @@ export interface RequestDeps {
   readonly attachmentStorage?: AttachmentStorage;
   readonly routineScheduler?: RoutineScheduler;
   readonly routineRuntime?: RoutineRuntimeConfig;
+  readonly pushService?: PushService;
+  readonly buildArtifactShareUrlForToken?: (token: string) => string;
+  readonly telegramClient?: TelegramClient;
+  readonly channelBridge?: ChannelBridge;
+  readonly channelManager?: ChannelManager;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -245,6 +277,11 @@ const handlers: Record<string, RequestHandler> = {
       conn.userId,
       routineRuntime?.buildWebhookUrlForId,
     );
+    const notifyChannelsIfChanged = await captureChannelBroadcastOnChange(
+      repository,
+      registry,
+      conn.userId,
+    );
     const deleted = await repository.deleteGroup(params.groupId, conn.userId);
     if (!deleted) {
       reply.error('NOT_FOUND', 'Group not found');
@@ -261,6 +298,7 @@ const handlers: Record<string, RequestHandler> = {
       groupId: params.groupId,
     });
     await notifyRoutinesIfChanged();
+    await notifyChannelsIfChanged();
     reply.ok({ deleted: true as const, groupId: params.groupId });
   },
 
@@ -459,6 +497,11 @@ const handlers: Record<string, RequestHandler> = {
   'artifacts.get': (_req, ctx) => handleArtifactsGet(ctx),
   'artifacts.pin': (_req, ctx) => handleArtifactsPin(ctx),
   'artifacts.delete': (_req, ctx) => handleArtifactsDelete(ctx),
+  'artifacts.state.get': (_req, ctx) => handleArtifactsStateGet(ctx),
+  'artifacts.state.patch': (_req, ctx) => handleArtifactsStatePatch(ctx),
+  'artifacts.share.get': (_req, ctx) => handleArtifactsShareGet(ctx),
+  'artifacts.share.create': (_req, ctx) => handleArtifactsShareCreate(ctx),
+  'artifacts.share.revoke': (_req, ctx) => handleArtifactsShareRevoke(ctx),
   'skills.list': (_req, ctx) => handleSkillsList(ctx),
   'skills.delete': (_req, ctx) => handleSkillsDelete(ctx),
   'listings.list': (_req, ctx) => handleListingsList(ctx),
@@ -473,6 +516,19 @@ const handlers: Record<string, RequestHandler> = {
   'routines.rotateWebhookToken': (_req, ctx) =>
     handleRoutinesRotateWebhookToken(ctx),
   'routines.delete': (_req, ctx) => handleRoutinesDelete(ctx),
+  'attention.list': async (_req, ctx) => { handleAttentionList(ctx); },
+  'activity.list': (_req, ctx) => handleActivityList(ctx),
+  'push.status': (_req, ctx) => handlePushStatus(ctx),
+  'push.subscribe': (_req, ctx) => handlePushSubscribe(ctx),
+  'push.unsubscribe': (_req, ctx) => handlePushUnsubscribe(ctx),
+  'channels.list': (_req, ctx) => handleChannelsList(ctx),
+  'channels.create': (_req, ctx) => handleChannelsCreate(ctx),
+  'channels.update': (_req, ctx) => handleChannelsUpdate(ctx),
+  'channels.delete': (_req, ctx) => handleChannelsDelete(ctx),
+  'channels.test': (_req, ctx) => handleChannelsTest(ctx),
+  'channels.pairing.create': (_req, ctx) => handleChannelsPairingCreate(ctx),
+  'channels.bindings.update': (_req, ctx) => handleChannelsBindingsUpdate(ctx),
+  'channels.bindings.delete': (_req, ctx) => handleChannelsBindingsDelete(ctx),
 };
 
 /**

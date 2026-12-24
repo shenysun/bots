@@ -154,14 +154,19 @@ function createState(options?: {
       label: 'Personal Cloud Sandbox',
     },
     machines: [],
+    channels: [],
     connectors: [],
     skills: [],
     routines: [],
     rotatedRoutineWebhook: null,
+    attentionItems: [],
+    activityItems: [],
+    pushCapability: { configured: false, vapidPublicKey: null, subscribed: false, subscriptionCount: 0 },
     userMemories: [],
     botMemoriesByBotId: {},
     artifacts: options?.artifacts ?? [],
     artifactRevisionsByKey: {},
+    artifactStatesById: {},
     lastArtifactUpdatedEvent: options?.lastArtifactUpdatedEvent ?? null,
     pendingConnectorSetup: null,
     lastConnectorOAuthResult: null,
@@ -569,5 +574,204 @@ describe('Inline Artifact Cards, Desktop split-screen & Mobile sheet (#50)', () 
 
     await wrapper.find('[data-testid="artifact-preview-back-btn"]').trigger('click');
     expect(wrapper.find('[data-testid="artifact-preview-panel"]').exists()).toBe(false);
+  });
+
+  it('guards non-html artifacts from sharing in v1 without calling share RPCs', async () => {
+    setViewportWidth(1280);
+    const mdSummary = makeArtifactSummary({
+      id: 'art-md',
+      title: 'Meeting Notes',
+      kind: 'markdown',
+      currentVersion: 1,
+    });
+    const getArtifact = vi.fn(async () =>
+      makeDetail(mdSummary, 1, '# Notes', [1]),
+    );
+    const getArtifactShare = vi.fn(async () => null);
+    const createArtifactShare = vi.fn();
+
+    const wrapper = mount(AppShell, {
+      props: {
+        state: createState({
+          artifacts: [mdSummary],
+          messages: [
+            {
+              id: 'm-md',
+              role: 'assistant',
+              content: '',
+              createdAt: '2026-04-01T00:00:00.000Z',
+              toolCalls: [
+                {
+                  id: 'tc-md',
+                  name: ARTIFACT_CREATE_MCP_TOOL,
+                  summary: 'Meeting Notes',
+                  status: 'completed',
+                  output: JSON.stringify({
+                    ok: true,
+                    data: {
+                      artifactId: 'art-md',
+                      title: 'Meeting Notes',
+                      kind: 'markdown',
+                      version: 1,
+                      pinned: false,
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        }),
+        getArtifact,
+        getArtifactShare,
+        createArtifactShare,
+      },
+    });
+    wrappers.push(wrapper);
+
+    await wrapper.find('[data-testid="artifact-inline-card-art-md-v1"]').trigger('click');
+    await flushPromises();
+
+    await wrapper.find('[data-testid="artifact-share-btn"]').trigger('click');
+    await flushPromises();
+
+    const dialog = wrapper.find('[data-testid="artifact-share-dialog"]');
+    expect(dialog.exists()).toBe(true);
+    expect(dialog.find('[data-testid="artifact-share-unsupported"]').exists()).toBe(true);
+    expect(dialog.text()).toContain('HTML');
+    expect(dialog.find('[data-testid="artifact-share-create-btn"]').exists()).toBe(false);
+    expect(getArtifactShare).not.toHaveBeenCalled();
+    expect(createArtifactShare).not.toHaveBeenCalled();
+  });
+
+  it('requires explicit disclosure confirmation to create, shows URL once, shows metadata on reopen, warns on rotate, and revokes', async () => {
+    setViewportWidth(1280);
+    const summary = makeArtifactSummary({ id: 'art-share', currentVersion: 3 });
+    const getArtifact = vi.fn(async () =>
+      makeDetail(summary, 3, '<h1>Shared App</h1>', [1, 2, 3]),
+    );
+    let currentShare: {
+      artifactId: string;
+      tokenPrefix: string;
+      snapshotVersion: number;
+      createdAt: string;
+    } | null = null;
+    const getArtifactShare = vi.fn(async () => currentShare);
+    let createCount = 0;
+    const createArtifactShare = vi.fn(async () => {
+      createCount += 1;
+      currentShare = {
+        artifactId: 'art-share',
+        tokenPrefix: createCount === 1 ? 'shr_first123' : 'shr_second45',
+        snapshotVersion: 3,
+        createdAt: `2026-04-0${createCount}T00:00:00.000Z`,
+      };
+      return {
+        share: currentShare,
+        url: `http://127.0.0.1:8787/api/shared/artifacts/${currentShare.tokenPrefix}_secret`,
+      };
+    });
+    const revokeArtifactShare = vi.fn(async () => {
+      currentShare = null;
+      return { revoked: true as const, artifactId: 'art-share' };
+    });
+
+    const wrapper = mount(AppShell, {
+      props: {
+        state: createState({
+          artifacts: [summary],
+          messages: [
+            {
+              id: 'm-sh',
+              role: 'assistant',
+              content: '',
+              createdAt: '2026-04-01T00:00:00.000Z',
+              toolCalls: [
+                {
+                  id: 'tc-sh',
+                  name: ARTIFACT_CREATE_MCP_TOOL,
+                  summary: 'Quarterly Revenue',
+                  status: 'completed',
+                  output: JSON.stringify({
+                    ok: true,
+                    data: {
+                      artifactId: 'art-share',
+                      title: 'Quarterly Revenue',
+                      kind: 'html',
+                      version: 3,
+                      pinned: false,
+                    },
+                  }),
+                },
+              ],
+            },
+          ],
+        }),
+        getArtifact,
+        getArtifactShare,
+        createArtifactShare,
+        revokeArtifactShare,
+      },
+    });
+    wrappers.push(wrapper);
+
+    await wrapper.find('[data-testid="artifact-inline-card-art-share-v3"]').trigger('click');
+    await flushPromises();
+
+    // Open share dialog
+    await wrapper.find('[data-testid="artifact-share-btn"]').trigger('click');
+    await flushPromises();
+    expect(getArtifactShare).toHaveBeenCalledWith('art-share');
+
+    const dialog = wrapper.find('[data-testid="artifact-share-dialog"]');
+    expect(dialog.exists()).toBe(true);
+    // Disclosure copy: full HTML + full JSON state + revoke only blocks future requests + frozen snapshot
+    expect(dialog.text()).toContain('HTML');
+    expect(dialog.text()).toContain('JSON');
+    expect(dialog.text()).toContain('撤销');
+    expect(dialog.text()).toContain('冻结');
+
+    // Create button is disabled until confirmed
+    const createBtn = dialog.find('[data-testid="artifact-share-create-btn"]');
+    expect(createBtn.attributes('disabled')).toBeDefined();
+    await dialog.find('[data-testid="artifact-share-confirm-checkbox"]').setValue(true);
+    expect(createBtn.attributes('disabled')).toBeUndefined();
+
+    // Create share link -> displays full URL once
+    await createBtn.trigger('click');
+    await flushPromises();
+    expect(createArtifactShare).toHaveBeenCalledWith('art-share');
+    expect(dialog.find('[data-testid="artifact-share-url"]').text()).toBe(
+      'http://127.0.0.1:8787/api/shared/artifacts/shr_first123_secret',
+    );
+    expect(dialog.find('[data-testid="artifact-share-copy-btn"]').exists()).toBe(true);
+
+    // Close & reopen -> shows metadata (prefix, snapshotVersion, createdAt) but NO raw URL
+    await dialog.find('[data-testid="artifact-share-close-btn"]').trigger('click');
+    await flushPromises();
+    await wrapper.find('[data-testid="artifact-share-btn"]').trigger('click');
+    await flushPromises();
+
+    const reopened = wrapper.find('[data-testid="artifact-share-dialog"]');
+    expect(reopened.find('[data-testid="artifact-share-url"]').exists()).toBe(false);
+    expect(reopened.find('[data-testid="artifact-share-token-prefix"]').text()).toContain('shr_first123');
+    expect(reopened.find('[data-testid="artifact-share-snapshot-version"]').text()).toContain('v3');
+    expect(reopened.find('[data-testid="artifact-share-created-at"]').exists()).toBe(true);
+    // Rotate warning mentions 404
+    expect(reopened.text()).toContain('404');
+
+    // Rotate -> calls createArtifactShare again and shows new URL
+    await reopened.find('[data-testid="artifact-share-rotate-btn"]').trigger('click');
+    await flushPromises();
+    expect(createArtifactShare).toHaveBeenCalledTimes(2);
+    expect(reopened.find('[data-testid="artifact-share-url"]').text()).toBe(
+      'http://127.0.0.1:8787/api/shared/artifacts/shr_second45_secret',
+    );
+
+    // Revoke -> clears active share state
+    await reopened.find('[data-testid="artifact-share-revoke-btn"]').trigger('click');
+    await flushPromises();
+    expect(revokeArtifactShare).toHaveBeenCalledWith('art-share');
+    expect(reopened.find('[data-testid="artifact-share-token-prefix"]').exists()).toBe(false);
+    expect(reopened.find('[data-testid="artifact-share-create-btn"]').exists()).toBe(true);
   });
 });

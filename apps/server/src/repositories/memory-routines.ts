@@ -1,12 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import type { RoutineTarget, RoutineTargetType, RoutineTrigger } from '@bots/protocol';
+import type {
+  ActivityItem,
+  ActivityItemStatus,
+  ActivityTriggerKind,
+  RoutineTarget,
+  RoutineTargetType,
+  RoutineTrigger,
+} from '@bots/protocol';
 import {
   ActiveRoutineLimitExceededError,
   MAX_ACTIVE_ROUTINES_PER_USER,
+  MAX_ROUTINE_RUN_HISTORY_PER_USER,
+  ROUTINE_RUN_HISTORY_RETENTION_MS,
+  truncateRoutineRunText,
   type ClaimScheduledRoutineInput,
   type ConsumeAutomaticRunQuotaInput,
+  type ConsumeAutomaticRunQuotaResult,
   type CreateRoutineInput,
+  type FinishRoutineRunInput,
   type RecordRoutineOutcomeInput,
+  type RecordRoutineRunInput,
   type RotateRoutineWebhookTokenInput,
   type RoutineRecord,
   type RoutineStore,
@@ -35,17 +48,27 @@ function cloneRecord(record: RoutineRecord): RoutineRecord {
   };
 }
 
-interface StoredAutoRun {
+interface StoredRoutineRun {
   readonly id: string;
   readonly routineId: string;
   readonly userId: string;
-  readonly triggerKind: 'schedule' | 'webhook';
+  readonly triggerKind: ActivityTriggerKind;
+  readonly countedTowardQuota: boolean;
+  readonly status: ActivityItemStatus;
+  readonly chatRunId: string | null;
+  readonly targetType: RoutineTargetType | null;
+  readonly targetId: string | null;
+  readonly summary: string | null;
+  readonly errorMessage: string | null;
   readonly triggeredAtMs: number;
+  readonly finishedAtMs: number | null;
+  readonly durationMs: number | null;
 }
 
 export class InMemoryRoutineStore implements RoutineStore {
   private readonly recordsById = new Map<string, RoutineRecord>();
-  private readonly autoRunsByUser = new Map<string, StoredAutoRun[]>();
+  private readonly runsByUser = new Map<string, StoredRoutineRun[]>();
+  private readonly userIdByRunId = new Map<string, string>();
 
   async listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> {
     return [...this.recordsById.values()]
@@ -102,6 +125,7 @@ export class InMemoryRoutineStore implements RoutineStore {
       name: input.name.trim(),
       prompt: input.prompt,
       target: cloneTarget(input.target),
+      modelTier: input.modelTier ?? null,
       trigger: cloneTrigger(input.trigger),
       webhookTokenHash: input.webhookTokenHash ?? null,
       enabled,
@@ -142,6 +166,7 @@ export class InMemoryRoutineStore implements RoutineStore {
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
       ...(patch.target !== undefined ? { target: cloneTarget(patch.target) } : {}),
+      ...(patch.modelTier !== undefined ? { modelTier: patch.modelTier } : {}),
       ...(patch.trigger !== undefined
         ? { trigger: cloneTrigger(patch.trigger) }
         : {}),
@@ -328,24 +353,179 @@ export class InMemoryRoutineStore implements RoutineStore {
 
   async tryConsumeAutomaticRunQuota(
     input: ConsumeAutomaticRunQuotaInput,
-  ): Promise<boolean> {
+  ): Promise<ConsumeAutomaticRunQuotaResult> {
     const cutoffMs = input.now.getTime() - input.windowMs;
-    const existing = this.autoRunsByUser.get(input.userId) ?? [];
-    const active = existing.filter((item) => item.triggeredAtMs >= cutoffMs);
-    if (active.length >= input.maxRuns) {
-      this.autoRunsByUser.set(input.userId, active);
-      return false;
+    const existing = this.runsByUser.get(input.userId) ?? [];
+    const countedInWindow = existing.filter(
+      (item) => item.countedTowardQuota && item.triggeredAtMs >= cutoffMs,
+    );
+    if (countedInWindow.length >= input.maxRuns) {
+      return { allowed: false };
     }
-    this.autoRunsByUser.set(input.userId, [
-      ...active,
-      {
-        id: randomUUID(),
-        routineId: input.routineId,
-        userId: input.userId,
-        triggerKind: input.triggerKind,
-        triggeredAtMs: input.now.getTime(),
-      },
-    ]);
-    return true;
+    const id = randomUUID();
+    const row: StoredRoutineRun = {
+      id,
+      routineId: input.routineId,
+      userId: input.userId,
+      triggerKind: input.triggerKind,
+      countedTowardQuota: true,
+      status: 'running',
+      chatRunId: null,
+      targetType: input.targetType ?? null,
+      targetId: input.targetId ?? null,
+      summary: null,
+      errorMessage: null,
+      triggeredAtMs: input.now.getTime(),
+      finishedAtMs: null,
+      durationMs: null,
+    };
+    this.appendAndPruneRun(input.userId, row, input.now.getTime());
+    return { allowed: true, routineRunId: id };
+  }
+
+  async recordRoutineRun(input: RecordRoutineRunInput): Promise<ActivityItem> {
+    const id = input.id ?? randomUUID();
+    const triggeredAtMs = input.triggeredAt.getTime();
+    const finishedAtMs = input.finishedAt ? input.finishedAt.getTime() : null;
+    const durationMs =
+      input.durationMs !== undefined
+        ? input.durationMs
+        : finishedAtMs !== null
+          ? Math.max(0, finishedAtMs - triggeredAtMs)
+          : null;
+    const row: StoredRoutineRun = {
+      id,
+      routineId: input.routineId,
+      userId: input.userId,
+      triggerKind: input.triggerKind,
+      countedTowardQuota: input.countedTowardQuota,
+      status: input.status,
+      chatRunId: input.chatRunId ?? null,
+      targetType: input.targetType ?? null,
+      targetId: input.targetId ?? null,
+      summary: truncateRoutineRunText(input.summary),
+      errorMessage: truncateRoutineRunText(input.errorMessage),
+      triggeredAtMs,
+      finishedAtMs,
+      durationMs,
+    };
+    this.appendAndPruneRun(input.userId, row, triggeredAtMs);
+    return this.toActivityItem(row);
+  }
+
+  async finishRoutineRun(
+    routineRunId: string,
+    input: FinishRoutineRunInput,
+  ): Promise<ActivityItem | null> {
+    const userId = this.userIdByRunId.get(routineRunId);
+    if (!userId) {
+      return null;
+    }
+    const existingList = this.runsByUser.get(userId);
+    if (!existingList) {
+      return null;
+    }
+    const idx = existingList.findIndex((item) => item.id === routineRunId);
+    if (idx === -1) {
+      return null;
+    }
+    const current = existingList[idx]!;
+    const finishedAtMs = input.finishedAt.getTime();
+    const durationMs =
+      input.durationMs !== undefined
+        ? input.durationMs
+        : Math.max(0, finishedAtMs - current.triggeredAtMs);
+    const updated: StoredRoutineRun = {
+      ...current,
+      status: input.status,
+      ...(input.chatRunId !== undefined ? { chatRunId: input.chatRunId } : {}),
+      ...(input.targetType !== undefined
+        ? { targetType: input.targetType }
+        : {}),
+      ...(input.targetId !== undefined ? { targetId: input.targetId } : {}),
+      ...(input.summary !== undefined
+        ? { summary: truncateRoutineRunText(input.summary) }
+        : {}),
+      ...(input.errorMessage !== undefined
+        ? { errorMessage: truncateRoutineRunText(input.errorMessage) }
+        : {}),
+      finishedAtMs,
+      durationMs,
+    };
+    existingList[idx] = updated;
+    return this.toActivityItem(updated);
+  }
+
+  async listRecentRoutineRunsByUser(
+    userId: string,
+    limit = 50,
+    status?: ActivityItemStatus,
+  ): Promise<ActivityItem[]> {
+    const boundedLimit = Math.max(
+      1,
+      Math.min(limit, MAX_ROUTINE_RUN_HISTORY_PER_USER),
+    );
+    const retentionCutoffMs = Date.now() - ROUTINE_RUN_HISTORY_RETENTION_MS;
+    const runs = this.runsByUser.get(userId) ?? [];
+    return runs
+      .filter(
+        (item) =>
+          item.triggeredAtMs >= retentionCutoffMs &&
+          (status ? item.status === status : true),
+      )
+      .sort(
+        (a, b) =>
+          b.triggeredAtMs - a.triggeredAtMs || b.id.localeCompare(a.id),
+      )
+      .slice(0, boundedLimit)
+      .map((item) => this.toActivityItem(item));
+  }
+
+  private appendAndPruneRun(
+    userId: string,
+    row: StoredRoutineRun,
+    nowMs: number,
+  ): void {
+    const retentionCutoffMs = nowMs - ROUTINE_RUN_HISTORY_RETENTION_MS;
+    const next = [...(this.runsByUser.get(userId) ?? []), row]
+      .filter((item) => item.triggeredAtMs >= retentionCutoffMs)
+      .sort(
+        (a, b) =>
+          b.triggeredAtMs - a.triggeredAtMs || b.id.localeCompare(a.id),
+      );
+    const kept = next.slice(0, MAX_ROUTINE_RUN_HISTORY_PER_USER);
+    for (const removed of next.slice(MAX_ROUTINE_RUN_HISTORY_PER_USER)) {
+      this.userIdByRunId.delete(removed.id);
+    }
+    for (const existing of this.runsByUser.get(userId) ?? []) {
+      if (existing.triggeredAtMs < retentionCutoffMs) {
+        this.userIdByRunId.delete(existing.id);
+      }
+    }
+    this.runsByUser.set(userId, kept);
+    if (kept.some((item) => item.id === row.id)) {
+      this.userIdByRunId.set(row.id, userId);
+    }
+  }
+
+  private toActivityItem(row: StoredRoutineRun): ActivityItem {
+    return {
+      id: row.id,
+      routineId: row.routineId,
+      routineName: this.recordsById.get(row.routineId)?.name ?? 'Routine',
+      triggerKind: row.triggerKind,
+      status: row.status,
+      chatRunId: row.chatRunId,
+      targetType: row.targetType,
+      targetId: row.targetId,
+      summary: row.summary,
+      errorMessage: row.errorMessage,
+      triggeredAt: new Date(row.triggeredAtMs).toISOString(),
+      finishedAt:
+        row.finishedAtMs !== null
+          ? new Date(row.finishedAtMs).toISOString()
+          : null,
+      durationMs: row.durationMs,
+    };
   }
 }

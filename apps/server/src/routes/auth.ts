@@ -10,6 +10,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { generateSessionToken, hashSessionToken } from '../auth/session-token.js';
 import type { WsTicketStore } from '../auth/ws-ticket-store.js';
 import type { ServerEnv } from '../config/env.js';
+import type { PushService } from '../push/index.js';
 import {
   EmailAlreadyExistsError,
   type AuthSessionRecord,
@@ -103,9 +104,10 @@ export function registerAuthRoutes(
     wsTicketStore: WsTicketStore;
     registry: WsConnectionRegistry;
     onSessionRevoked?: (sessionId: string, reason: string) => void | Promise<void>;
+    pushService?: PushService;
   },
 ): void {
-  const { env, repository, wsTicketStore, registry, onSessionRevoked } = deps;
+  const { env, repository, wsTicketStore, registry, onSessionRevoked, pushService } = deps;
 
   app.addHook('onSend', async (request, reply) => {
     if (request.url.startsWith('/api/auth/')) {
@@ -271,6 +273,7 @@ export function registerAuthRoutes(
       wsTicketStore.revokeBySessionId(resolved.session.id);
       registry.revokeSessionConnections(resolved.session.id, reason);
       await onSessionRevoked?.(resolved.session.id, reason);
+      await pushService?.cleanupUser(resolved.user.id);
     }
 
     reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });

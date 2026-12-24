@@ -12,6 +12,7 @@ export {
   type DispatchRoutineOptions,
   type RoutineDispatcherOptions,
   type RoutineDispatchResult,
+  type RoutineTerminalAlert,
 } from './routine-dispatcher.js';
 export {
   postRoutineAutoPauseNotice,

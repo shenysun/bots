@@ -24,6 +24,7 @@ import AppShellOverlays from './AppShellOverlays.vue';
 import AppShellSidebar from './AppShellSidebar.vue';
 import AppTopBar from './AppTopBar.vue';
 import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
+import ArtifactShareDialog from './ArtifactShareDialog.vue';
 import BrowserLiveViewPanel from './BrowserLiveViewPanel.vue';
 import ChatStage, {
   type ChatActionError,
@@ -50,11 +51,17 @@ const emit = defineEmits<{
   clearGroupError: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
+  toggleChannel: [channelId: string, enabled: boolean];
+  deleteChannel: [channelId: string];
+  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  unbindChannel: [bindingId: string];
   createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
   updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
   deleteConnector: [connectorId: string];
   clearPendingConnectorSetup: [];
   refreshRoutines: [];
+  refreshActivity: [];
+  togglePush: [enabled: boolean];
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
   rotateRoutineWebhook: [routineId: string];
@@ -77,6 +84,7 @@ const enabledConnectorCount = computed(
 const enabledRoutineCount = computed(
   () => props.state.routines.filter((r) => r.enabled).length,
 );
+const attentionCount = computed(() => props.state.attentionItems.length);
 
 usePointerSheen(shellRootRef);
 
@@ -131,6 +139,7 @@ const {
   isProfileDrawerOpen,
   isSettingsDrawerOpen,
   isRoutinesDrawerOpen,
+  isActivityDrawerOpen,
   isConnectorModalOpen,
   isMarketplaceModalOpen,
   publishingBotId,
@@ -145,6 +154,7 @@ const {
   closePublishListingDialog,
   openRoutinesDrawer,
   toggleRoutinesDrawer,
+  toggleActivityDrawer,
   openCreateGroupModal,
   openEditGroupModal,
   forceCloseGroupModal,
@@ -156,6 +166,7 @@ const {
   onRefreshBotMemories: (botId) => emit('refreshMemories', { scope: 'bot', botId }),
   onRefreshUserMemories: () => emit('refreshMemories', { scope: 'user' }),
   onRefreshRoutines: () => emit('refreshRoutines'),
+  onRefreshActivity: () => emit('refreshActivity'),
   onRefreshSkills: () => emit('refreshSkills'),
   onProfileWillOpen: () => artifactPreview.closePreview(),
 });
@@ -165,6 +176,11 @@ const artifactPreview = useArtifactPreview({
   getArtifact: () => props.getArtifact,
   pinArtifact: () => props.pinArtifact,
   deleteArtifact: () => props.deleteArtifact,
+  getArtifactState: () => props.getArtifactState,
+  patchArtifactState: () => props.patchArtifactState,
+  getArtifactShare: () => props.getArtifactShare,
+  createArtifactShare: () => props.createArtifactShare,
+  revokeArtifactShare: () => props.revokeArtifactShare,
   onWillOpen: () => {
     isProfileDrawerOpen.value = false;
   },
@@ -243,6 +259,11 @@ function handleDismissActionError(): void {
 
 function handleJumpToRoutineTarget(sessionId: string): void {
   isRoutinesDrawerOpen.value = false;
+  handleSelectSession(sessionId);
+}
+
+function handleJumpToActivitySession(sessionId: string): void {
+  isActivityDrawerOpen.value = false;
   handleSelectSession(sessionId);
 }
 
@@ -325,6 +346,7 @@ const liveView = useBrowserLiveView({
       :active-bot-id-by-session-id="activeBotIdBySessionId"
       :connector-count="enabledConnectorCount"
       :routine-count="enabledRoutineCount"
+      :attention-count="attentionCount"
       @select-session="handleSelectSession"
       @select-space="handleSelectSpace"
       @create-group="openCreateGroupModal"
@@ -332,6 +354,7 @@ const liveView = useBrowserLiveView({
       @open-marketplace="openMarketplaceModal"
       @open-connectors="openConnectorsModal"
       @open-routines="toggleRoutinesDrawer"
+      @open-activity="toggleActivityDrawer"
       @open-settings="toggleSettingsDrawer"
       @logout="emit('logout')"
       @close-mobile="isMobileDrawerOpen = false"
@@ -360,11 +383,13 @@ const liveView = useBrowserLiveView({
         :active-session-visual-state="activeSessionVisualState"
         :is-desktop-sidebar-collapsed="isDesktopSidebarCollapsed"
         :is-context-drawer-open="isProfileDrawerOpen"
+        :attention-count="attentionCount"
         @toggle-mobile-drawer="toggleMobileDrawer"
         @toggle-desktop-sidebar="
           isDesktopSidebarCollapsed = !isDesktopSidebarCollapsed
         "
         @open-presence="toggleProfileDrawer"
+        @open-activity="toggleActivityDrawer"
       />
 
       <!-- Streaming Chat Stage -->
@@ -445,6 +470,19 @@ const liveView = useBrowserLiveView({
       @confirm="artifactPreview.confirmDelete()"
     />
 
+    <ArtifactShareDialog
+      :artifact="artifactPreview.shareCandidate.value"
+      :share="artifactPreview.shareInfo.value"
+      :share-url="artifactPreview.shareUrl.value"
+      :loading="artifactPreview.shareLoading.value"
+      :busy="artifactPreview.shareBusy.value"
+      :error="artifactPreview.shareError.value"
+      @close="artifactPreview.closeShare()"
+      @create="artifactPreview.createOrRotateShare()"
+      @rotate="artifactPreview.createOrRotateShare()"
+      @revoke="artifactPreview.revokeShare()"
+    />
+
     <!-- Session Context Drawer (Single Bot Profile or Group Context) -->
     <ProfileDrawer
       :bot="activeBot"
@@ -471,18 +509,27 @@ const liveView = useBrowserLiveView({
       :state="props.state"
       :is-settings-drawer-open="isSettingsDrawerOpen"
       :is-routines-drawer-open="isRoutinesDrawerOpen"
+      :is-activity-drawer-open="isActivityDrawerOpen"
       :is-connector-modal-open="isConnectorModalOpen"
       :is-marketplace-modal-open="isMarketplaceModalOpen"
       :publishing-bot-id="publishingBotId"
       :is-group-modal-open="isGroupModalOpen"
       :editing-group="editingGroup"
       :machine-error="props.machineError"
+      :channel-error="props.channelError"
+      :test-channel="props.testChannel"
+      :create-channel="props.createChannel"
+      :create-pairing-code="props.createPairingCode"
       :connector-error="props.connectorError"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
       :skill-error="props.skillError"
       :deleting-skill-ids="props.deletingSkillIds"
       :routine-ui="props.routineUi"
+      :pending-approval-ids="props.pendingApprovalIds"
+      :approval-errors="props.approvalErrors"
+      :push-busy="props.pushBusy"
+      :push-error="props.pushError"
       :group-error="props.groupError"
       :is-saving-group="props.isSavingGroup"
       :test-connector="props.testConnector"
@@ -497,6 +544,7 @@ const liveView = useBrowserLiveView({
       :install-listing="props.installListing"
       @close-settings="isSettingsDrawerOpen = false"
       @close-routines="isRoutinesDrawerOpen = false"
+      @close-activity="isActivityDrawerOpen = false"
       @close-connectors="isConnectorModalOpen = false"
       @close-marketplace="isMarketplaceModalOpen = false"
       @open-connectors-from-marketplace="openConnectorsModal"
@@ -504,6 +552,10 @@ const liveView = useBrowserLiveView({
       @close-group="closeGroupModal"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
       @remove-machine="(id) => emit('removeMachine', id)"
+      @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
+      @delete-channel="(id) => emit('deleteChannel', id)"
+      @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+      @unbind-channel="(id) => emit('unbindChannel', id)"
       @create-connector="(p) => emit('createConnector', p)"
       @update-connector="(p) => emit('updateConnector', p)"
       @delete-connector="(id) => emit('deleteConnector', id)"
@@ -515,6 +567,9 @@ const liveView = useBrowserLiveView({
       @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
       @delete-routine="(id) => emit('deleteRoutine', id)"
       @jump-to-routine-target="handleJumpToRoutineTarget"
+      @jump-to-activity-session="handleJumpToActivitySession"
+      @resolve-approval="(p) => emit('resolveApproval', p)"
+      @toggle-push="(enabled) => emit('togglePush', enabled)"
       @submit-group="handleGroupSubmit"
       @delete-group="handleGroupDelete"
       @logout="emit('logout')"

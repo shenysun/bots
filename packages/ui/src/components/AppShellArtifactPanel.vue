@@ -40,6 +40,9 @@ const editInChatTitle = computed(() => {
     :unavailable="props.preview.unavailable.value"
     :fallback-title="props.preview.fallbackTitle.value"
     :fallback-kind="props.preview.fallbackKind.value"
+    :state-snapshot="props.preview.stateSnapshot.value"
+    :on-get-state="props.preview.getState"
+    :on-patch-state="props.preview.patchState"
     @close="props.preview.closePreview()"
     @open-sidebar="emit('openSidebar')"
     @toggle-mobile-drawer="emit('toggleMobileDrawer')"
@@ -54,6 +57,7 @@ const editInChatTitle = computed(() => {
         :edit-in-chat-title="editInChatTitle"
         @toggle-pin="props.preview.togglePin()"
         @edit-in-chat="props.preview.editInChat()"
+        @request-share="props.preview.openShare()"
         @request-delete="props.preview.requestDelete()"
       />
     </template>

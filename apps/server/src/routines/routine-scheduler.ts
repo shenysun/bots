@@ -91,6 +91,26 @@ export class RoutineScheduler {
     dispatchOptions: Omit<DispatchRoutineOptions, 'signal'>,
   ): Promise<RoutineDispatchResult> {
     if (this.stopped) {
+      if (dispatchOptions.routineRunId) {
+        const finishedAt = new Date((this.options.nowMs ?? Date.now)());
+        return this.options.repository
+          .finishRoutineRun(dispatchOptions.routineRunId, {
+            status: 'aborted',
+            errorMessage: 'Routine scheduler is stopping',
+            finishedAt,
+          })
+          .then((item) => {
+            if (item) {
+              this.options.registry.broadcastToUser(
+                routine.userId,
+                'activity.updated',
+                { item },
+              );
+            }
+          })
+          .catch(() => undefined)
+          .then(() => ({ outcome: 'aborted' as const }));
+      }
       return Promise.resolve({ outcome: 'aborted' });
     }
     const task = this.options.dispatcher
@@ -98,11 +118,31 @@ export class RoutineScheduler {
         ...dispatchOptions,
         signal: this.stopController.signal,
       })
-      .catch((err: unknown): RoutineDispatchResult => {
+      .catch(async (err: unknown): Promise<RoutineDispatchResult> => {
         this.options.logger?.error(
           { err, routineId: routine.id },
           'Background Routine dispatch failed unexpectedly',
         );
+        if (dispatchOptions.routineRunId) {
+          const finishedAt = new Date((this.options.nowMs ?? Date.now)());
+          const item = await this.options.repository
+            .finishRoutineRun(dispatchOptions.routineRunId, {
+              status: 'failed',
+              errorMessage:
+                err instanceof Error
+                  ? err.message
+                  : 'Background Routine dispatch failed unexpectedly',
+              finishedAt,
+            })
+            .catch(() => null);
+          if (item) {
+            this.options.registry.broadcastToUser(
+              routine.userId,
+              'activity.updated',
+              { item },
+            );
+          }
+        }
         return { outcome: 'failed', runId: 'unstarted', autoPaused: false };
       })
       .finally(() => {
@@ -163,6 +203,8 @@ export class RoutineScheduler {
         }
 
         if (evaluation.action === 'missed_once') {
+          const errorMessage =
+            'One-shot routine missed its 10-minute grace window';
           const claimed = await this.options.repository.claimScheduledRoutine({
             routineId: routine.id,
             expectedNextRunAt,
@@ -170,11 +212,29 @@ export class RoutineScheduler {
             enabled: false,
             lastRunStatus: 'missed',
             lastRunAt: now,
-            lastError: 'One-shot routine missed its 10-minute grace window',
+            lastError: errorMessage,
             now,
           });
           if (claimed) {
             claimedCount += 1;
+            const activity = await this.options.repository.recordRoutineRun({
+              userId: claimed.userId,
+              routineId: claimed.id,
+              triggerKind: 'schedule',
+              countedTowardQuota: false,
+              status: 'missed',
+              targetType: claimed.target.type,
+              targetId: claimed.target.id,
+              errorMessage,
+              triggeredAt: now,
+              finishedAt: now,
+              durationMs: 0,
+            });
+            this.options.registry.broadcastToUser(
+              claimed.userId,
+              'activity.updated',
+              { item: activity },
+            );
             await this.broadcast(claimed.userId);
           }
           continue;

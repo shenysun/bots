@@ -1,16 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import {
   ARTIFACT_MAX_REVISIONS,
+  applyJsonMergePatch,
+  createEmptyArtifactState,
+  isPlainJsonObject,
+  validateArtifactStateObject,
   type ArtifactDetailDto,
   type ArtifactRevisionDto,
+  type ArtifactShareDto,
+  type ArtifactStateDto,
   type ArtifactSummaryDto,
 } from '@bots/protocol';
 import {
   assertArtifactContentWithinLimit,
   type ArtifactStore,
   type CreateArtifactInput,
+  type CreateOrReplaceShareInput,
+  type CreateOrReplaceShareResult,
   type GetArtifactResult,
+  type GetShareResult,
   type ListArtifactsOptions,
+  type PatchArtifactStateInput,
+  type PatchArtifactStateResult,
+  type ResolvedArtifactShare,
+  type RevokeShareResult,
   type UpdateArtifactInput,
 } from './artifact-types.js';
 
@@ -34,6 +47,9 @@ function listSortedVersions(revisions: Map<number, ArtifactRevisionDto>): number
 
 export class InMemoryArtifactStore implements ArtifactStore {
   private readonly artifactsById = new Map<string, StoredArtifact>();
+  private readonly statesByArtifactId = new Map<string, ArtifactStateDto>();
+  private readonly sharesByArtifactId = new Map<string, ResolvedArtifactShare>();
+  private readonly shareArtifactIdByTokenHash = new Map<string, string>();
 
   async createArtifact(input: CreateArtifactInput): Promise<ArtifactDetailDto> {
     assertArtifactContentWithinLimit(input.content);
@@ -204,6 +220,156 @@ export class InMemoryArtifactStore implements ArtifactStore {
     if (!stored || stored.userId !== userId) {
       return false;
     }
+    this.statesByArtifactId.delete(artifactId);
+    const existingShare = this.sharesByArtifactId.get(artifactId);
+    if (existingShare) {
+      this.shareArtifactIdByTokenHash.delete(existingShare.tokenHash);
+      this.sharesByArtifactId.delete(artifactId);
+    }
     return this.artifactsById.delete(artifactId);
   }
+
+  async getArtifactState(
+    userId: string,
+    artifactId: string,
+  ): Promise<ArtifactStateDto | null> {
+    const stored = this.artifactsById.get(artifactId);
+    if (!stored || stored.userId !== userId) {
+      return null;
+    }
+    const existing = this.statesByArtifactId.get(artifactId);
+    if (!existing) {
+      return createEmptyArtifactState(artifactId);
+    }
+    return structuredClone(existing);
+  }
+
+  async patchArtifactState(
+    input: PatchArtifactStateInput,
+  ): Promise<PatchArtifactStateResult> {
+    const stored = this.artifactsById.get(input.artifactId);
+    if (!stored || stored.userId !== input.userId) {
+      return { status: 'not_found' };
+    }
+    if (!isPlainJsonObject(input.patch)) {
+      return {
+        status: 'invalid',
+        message: 'Artifact state patch must be a plain JSON object',
+      };
+    }
+
+    const current =
+      this.statesByArtifactId.get(input.artifactId) ??
+      createEmptyArtifactState(input.artifactId);
+
+    if (
+      input.expectedVersion !== undefined &&
+      input.expectedVersion !== current.version
+    ) {
+      return { status: 'conflict', current: structuredClone(current) };
+    }
+
+    const merged = applyJsonMergePatch(current.state, input.patch);
+    const validated = validateArtifactStateObject(merged);
+    if (!validated.ok) {
+      return validated.code === 'ARTIFACT_STATE_TOO_LARGE'
+        ? { status: 'too_large', message: validated.message }
+        : { status: 'invalid', message: validated.message };
+    }
+
+    const next: ArtifactStateDto = {
+      artifactId: input.artifactId,
+      version: current.version + 1,
+      state: validated.value,
+      updatedBy: input.updatedBy,
+      updatedAt: new Date().toISOString(),
+    };
+    this.statesByArtifactId.set(input.artifactId, next);
+    return { status: 'ok', state: structuredClone(next) };
+  }
+
+  async getShare(userId: string, artifactId: string): Promise<GetShareResult> {
+    const stored = this.artifactsById.get(artifactId);
+    if (!stored || stored.userId !== userId) {
+      return { status: 'not_found' };
+    }
+    const share = this.sharesByArtifactId.get(artifactId);
+    return {
+      status: 'ok',
+      share: share ? toShareDto(share) : null,
+    };
+  }
+
+  async createOrReplaceShare(
+    input: CreateOrReplaceShareInput,
+  ): Promise<CreateOrReplaceShareResult> {
+    const stored = this.artifactsById.get(input.artifactId);
+    if (!stored || stored.userId !== input.userId) {
+      return { status: 'not_found' };
+    }
+    if (stored.summary.kind !== 'html') {
+      return { status: 'unsupported_kind', kind: stored.summary.kind };
+    }
+
+    const currentRevision = stored.revisions.get(stored.summary.currentVersion);
+    const currentState = this.statesByArtifactId.get(input.artifactId);
+
+    const existing = this.sharesByArtifactId.get(input.artifactId);
+    if (existing) {
+      this.shareArtifactIdByTokenHash.delete(existing.tokenHash);
+    }
+
+    const share: ResolvedArtifactShare = {
+      id: randomUUID(),
+      artifactId: input.artifactId,
+      userId: input.userId,
+      tokenHash: input.tokenHash,
+      tokenPrefix: input.tokenPrefix,
+      snapshotVersion: stored.summary.currentVersion,
+      snapshotContent: currentRevision?.content ?? '',
+      snapshotStateJson: JSON.stringify(currentState?.state ?? {}),
+      createdAt: new Date().toISOString(),
+    };
+    this.sharesByArtifactId.set(input.artifactId, share);
+    this.shareArtifactIdByTokenHash.set(input.tokenHash, input.artifactId);
+
+    return { status: 'ok', share: toShareDto(share) };
+  }
+
+  async revokeShare(
+    userId: string,
+    artifactId: string,
+  ): Promise<RevokeShareResult> {
+    const stored = this.artifactsById.get(artifactId);
+    if (!stored || stored.userId !== userId) {
+      return { status: 'not_found' };
+    }
+    const existing = this.sharesByArtifactId.get(artifactId);
+    if (!existing) {
+      return { status: 'share_not_found' };
+    }
+    this.shareArtifactIdByTokenHash.delete(existing.tokenHash);
+    this.sharesByArtifactId.delete(artifactId);
+    return { status: 'ok' };
+  }
+
+  async resolveShareByTokenHash(
+    tokenHash: string,
+  ): Promise<ResolvedArtifactShare | null> {
+    const artifactId = this.shareArtifactIdByTokenHash.get(tokenHash);
+    if (!artifactId) {
+      return null;
+    }
+    const share = this.sharesByArtifactId.get(artifactId);
+    return share ? { ...share } : null;
+  }
+}
+
+function toShareDto(share: ResolvedArtifactShare): ArtifactShareDto {
+  return {
+    artifactId: share.artifactId,
+    tokenPrefix: share.tokenPrefix,
+    snapshotVersion: share.snapshotVersion,
+    createdAt: share.createdAt,
+  };
 }

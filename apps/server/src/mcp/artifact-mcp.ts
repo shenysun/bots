@@ -11,6 +11,7 @@ import {
   ARTIFACT_PIN_TOOL_NAME,
   ARTIFACT_UPDATE_TOOL_NAME,
   ArtifactKindSchema,
+  ArtifactStateObjectSchema,
   ArtifactToolResultEnvelopeSchema,
   type ArtifactSummaryDto,
   type ArtifactToolCardRef,
@@ -32,6 +33,8 @@ export const ARTIFACT_TOOL_NAMES = [
   ARTIFACT_GET_TOOL_NAME,
   ARTIFACT_LIST_TOOL_NAME,
   ARTIFACT_PIN_TOOL_NAME,
+  'artifact_state_get',
+  'artifact_state_patch',
 ] as const;
 
 export type ArtifactToolName = (typeof ARTIFACT_TOOL_NAMES)[number];
@@ -68,6 +71,16 @@ export const ArtifactListShape = {
 export const ArtifactPinShape = {
   artifactId: z.string().trim().min(1).max(128),
   pinned: z.boolean(),
+};
+
+export const ArtifactStateGetShape = {
+  artifactId: z.string().trim().min(1).max(128),
+};
+
+export const ArtifactStatePatchShape = {
+  artifactId: z.string().trim().min(1).max(128),
+  patch: ArtifactStateObjectSchema,
+  expectedVersion: z.number().int().nonnegative().optional(),
 };
 
 export interface ArtifactToolContext {
@@ -278,6 +291,68 @@ async function handlePin(
   return { ok: true, data: { artifact: updated } };
 }
 
+async function handleStateGet(
+  ctx: ArtifactToolContext,
+  rawInput: unknown,
+): Promise<ArtifactToolResult> {
+  const parsed = z.object(ArtifactStateGetShape).safeParse(rawInput ?? {});
+  if (!parsed.success) {
+    return fail('VALIDATION_ERROR', parsed.error.message);
+  }
+  const state = await ctx.repository.getArtifactState(
+    ctx.userId,
+    parsed.data.artifactId,
+  );
+  if (!state) {
+    return fail('ARTIFACT_NOT_FOUND', 'Artifact not found');
+  }
+  return { ok: true, data: { state } };
+}
+
+async function handleStatePatch(
+  ctx: ArtifactToolContext,
+  rawInput: unknown,
+): Promise<ArtifactToolResult> {
+  const parsed = z.object(ArtifactStatePatchShape).safeParse(rawInput ?? {});
+  if (!parsed.success) {
+    return fail('VALIDATION_ERROR', parsed.error.message);
+  }
+  const result = await ctx.repository.patchArtifactState({
+    userId: ctx.userId,
+    artifactId: parsed.data.artifactId,
+    patch: parsed.data.patch,
+    expectedVersion: parsed.data.expectedVersion,
+    updatedBy: ctx.authorBotId,
+  });
+  if (result.status === 'not_found') {
+    return fail('ARTIFACT_NOT_FOUND', 'Artifact not found');
+  }
+  if (result.status === 'conflict') {
+    return {
+      ok: false,
+      code: 'ARTIFACT_STATE_CONFLICT',
+      message: 'Artifact state version conflict',
+      data: {
+        version: result.current.version,
+        state: result.current.state,
+      },
+    };
+  }
+  if (result.status === 'too_large') {
+    return fail('ARTIFACT_STATE_TOO_LARGE', result.message);
+  }
+  if (result.status === 'invalid') {
+    return fail('ARTIFACT_STATE_INVALID', result.message);
+  }
+
+  // State-before-Broadcast: omit sourceSessionId/runId so background patches never hijack focus
+  ctx.registry.broadcastToUser(ctx.userId, 'artifacts.state.updated', {
+    state: result.state,
+  });
+
+  return { ok: true, data: { state: result.state } };
+}
+
 export function createArtifactToolDispatcher(
   ctx: ArtifactToolContext,
 ): ArtifactToolDispatcher {
@@ -294,6 +369,10 @@ export function createArtifactToolDispatcher(
           return handleList(ctx, rawInput);
         case 'artifact_pin':
           return handlePin(ctx, rawInput);
+        case 'artifact_state_get':
+          return handleStateGet(ctx, rawInput);
+        case 'artifact_state_patch':
+          return handleStatePatch(ctx, rawInput);
       }
     },
   };
@@ -338,6 +417,18 @@ export function createArtifactMcpServer(
         'Pin or unpin an Artifact as a sidebar Space (pinned: true | false).',
         ArtifactPinShape,
         async (args) => toMcpResult(await dispatcher.invoke('artifact_pin', args)),
+      ),
+      tool(
+        'artifact_state_get',
+        'Read the persisted JSON state ({ artifactId, version, state, updatedBy, updatedAt }) for an Artifact owned by the user.',
+        ArtifactStateGetShape,
+        async (args) => toMcpResult(await dispatcher.invoke('artifact_state_get', args)),
+      ),
+      tool(
+        'artifact_state_patch',
+        'Apply an RFC 7396 JSON Merge Patch to an Artifact’s persisted state (optional expectedVersion for optimistic concurrency). Open Spaces update live without resetting DOM or hijacking focus.',
+        ArtifactStatePatchShape,
+        async (args) => toMcpResult(await dispatcher.invoke('artifact_state_patch', args)),
       ),
     ],
   });

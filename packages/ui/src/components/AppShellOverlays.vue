@@ -1,18 +1,28 @@
 <script setup lang="ts">
-import type { ClientState, InstallListingResult } from '@bots/client-core';
+import type {
+  ClientState,
+  CreateChannelInput,
+  CreateChannelPairingInput,
+  InstallListingResult,
+  TestChannelInput,
+  TestChannelResult,
+} from '@bots/client-core';
 import type {
   BotListingDetailDto,
   BotListingSnapshot,
   BotListingSummaryDto,
+  ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
+  ExecutionApprovalDecision,
   GroupDto,
   McpConnectorApprovalMode,
   McpConnectorTransport,
   MemoryScope,
 } from '@bots/protocol';
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
+import ActivityDrawer from './ActivityDrawer.vue';
 import ConnectorModal from './ConnectorModal.vue';
 import GroupModal from './GroupModal.vue';
 import MarketplaceModal from './MarketplaceModal.vue';
@@ -23,18 +33,29 @@ const props = defineProps<{
   state: ClientState;
   isSettingsDrawerOpen: boolean;
   isRoutinesDrawerOpen: boolean;
+  isActivityDrawerOpen: boolean;
   isConnectorModalOpen: boolean;
   isMarketplaceModalOpen: boolean;
   publishingBotId: string | null;
   isGroupModalOpen: boolean;
   editingGroup: GroupDto | null;
   machineError?: string | null;
+  channelError?: string | null;
+  testChannel?: (input: TestChannelInput) => Promise<TestChannelResult>;
+  createChannel?: (input: CreateChannelInput) => Promise<boolean>;
+  createPairingCode?: (
+    input: CreateChannelPairingInput,
+  ) => Promise<ChannelPairingCodeDto | null>;
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
   routineUi?: RoutineUiFeedback;
+  pendingApprovalIds?: Readonly<Record<string, boolean>>;
+  approvalErrors?: Readonly<Record<string, string | undefined>>;
+  pushBusy?: boolean;
+  pushError?: string | null;
   groupError?: string | null;
   isSavingGroup?: boolean;
   testConnector?: (
@@ -70,6 +91,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   closeSettings: [];
   closeRoutines: [];
+  closeActivity: [];
   closeConnectors: [];
   closeMarketplace: [];
   openConnectorsFromMarketplace: [];
@@ -77,6 +99,10 @@ const emit = defineEmits<{
   closeGroup: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
+  toggleChannel: [channelId: string, enabled: boolean];
+  deleteChannel: [channelId: string];
+  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  unbindChannel: [bindingId: string];
   createConnector: [
     payload: {
       name: string;
@@ -109,6 +135,9 @@ const emit = defineEmits<{
   dismissRotatedWebhook: [];
   deleteRoutine: [routineId: string];
   jumpToRoutineTarget: [sessionId: string];
+  jumpToActivitySession: [sessionId: string];
+  resolveApproval: [payload: { sessionId: string; runId: string; approvalId: string; decision: ExecutionApprovalDecision }];
+  togglePush: [enabled: boolean];
   submitGroup: [
     payload: {
       groupId?: string;
@@ -123,6 +152,28 @@ const emit = defineEmits<{
 </script>
 
 <template>
+  <ActivityDrawer
+    :open="props.isActivityDrawerOpen"
+    :attention-items="props.state.attentionItems"
+    :activity-items="props.state.activityItems"
+    :pending-connector-setup="props.state.pendingConnectorSetup"
+    :push-capability="props.state.pushCapability"
+    :push-busy="props.pushBusy"
+    :push-error="props.pushError"
+    :bots="props.state.bots"
+    :groups="props.state.groups"
+    :pending-approval-ids="props.pendingApprovalIds"
+    :approval-errors="props.approvalErrors"
+    :routine-busy-ids="props.routineUi?.busyIds"
+    :routine-run-feedback-by-id="props.routineUi?.runFeedbackById"
+    :routine-error="props.routineUi?.error ?? null"
+    @close="emit('closeActivity')"
+    @resolve-approval="(payload) => emit('resolveApproval', payload)"
+    @jump-to-session="(sessionId) => emit('jumpToActivitySession', sessionId)"
+    @run-routine-now="(id) => emit('runRoutineNow', id)"
+    @toggle-push="(enabled) => emit('togglePush', enabled)"
+  />
+
   <RoutinesDrawer
     :open="props.isRoutinesDrawerOpen"
     :routines="props.state.routines"
@@ -152,11 +203,21 @@ const emit = defineEmits<{
     :deleting-memory-ids="props.deletingMemoryIds"
     :skills="props.state.skills"
     :bots="props.state.bots"
+    :groups="props.state.groups"
+    :channels="props.state.channels"
+    :channel-error="props.channelError"
+    :test-channel="props.testChannel"
+    :create-channel="props.createChannel"
+    :create-pairing-code="props.createPairingCode"
     :skill-error="props.skillError"
     :deleting-skill-ids="props.deletingSkillIds"
     @close="emit('closeSettings')"
     @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
     @remove-machine="(id) => emit('removeMachine', id)"
+    @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
+    @delete-channel="(id) => emit('deleteChannel', id)"
+    @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+    @unbind-channel="(id) => emit('unbindChannel', id)"
     @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
     @delete-skill="(id) => emit('deleteSkill', id)"
     @logout="emit('logout')"
