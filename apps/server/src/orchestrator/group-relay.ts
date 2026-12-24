@@ -4,6 +4,7 @@ import type {
   BotDto,
   ChatMessageDto,
   GroupDto,
+  ModelTier,
   RoutineTriggerMeta,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
@@ -118,6 +119,7 @@ export interface CreateInitialGroupRunInput {
   readonly continuationDepth?: number;
   readonly attachments?: readonly AttachmentRecord[];
   readonly routineMeta?: RoutineTriggerMeta;
+  readonly routineModelTier?: ModelTier | null;
   readonly clientTimezone?: string;
   readonly buffer: RunBuffer;
 }
@@ -161,6 +163,9 @@ export function createInitialGroupRun(
     }),
     ...(input.continuationDepth !== undefined
       ? { continuationDepth: input.continuationDepth }
+      : {}),
+    ...(input.routineModelTier !== undefined
+      ? { routineModelTier: input.routineModelTier }
       : {}),
     ...(input.attachments && input.attachments.length > 0
       ? { attachments: input.attachments }
@@ -358,13 +363,18 @@ export async function launchGroupChatTurn(input: {
   readonly uniqueAttIds: readonly string[];
   readonly continuationDepth?: number;
   readonly routineMeta?: RoutineTriggerMeta;
+  readonly routineModelTier?: ModelTier | null;
   readonly clientTimezone?: string;
   readonly runDeps: RunTurnDeps;
   readonly host: GroupRelayHost;
   readonly onSettled: (
     sessionId: string,
     runId: string,
-    continuation?: { readonly depth: number; readonly botId: string },
+    continuation?: {
+      readonly depth: number;
+      readonly botId: string;
+      readonly routineModelTier?: ModelTier | null;
+    },
   ) => void;
 }): Promise<TrackedRun> {
   const { firstBot, responders, history } = input.prepared;
@@ -391,6 +401,7 @@ export async function launchGroupChatTurn(input: {
     continuationDepth: input.continuationDepth,
     attachments: boundAttachments,
     routineMeta: input.routineMeta,
+    routineModelTier: input.routineModelTier,
     clientTimezone: input.clientTimezone,
     buffer,
   });
@@ -415,7 +426,13 @@ export async function launchGroupChatTurn(input: {
         input.sessionId,
         run.runId,
         continuationBotId
-          ? { depth: run.continuationDepth ?? 0, botId: continuationBotId }
+          ? {
+              depth: run.continuationDepth ?? 0,
+              botId: continuationBotId,
+              ...(run.routineModelTier !== undefined
+                ? { routineModelTier: run.routineModelTier }
+                : {}),
+            }
           : undefined,
       ),
     );

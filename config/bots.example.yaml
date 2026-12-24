@@ -25,6 +25,10 @@ database:
 llm:
   model: agy-cli/claude-sonnet-5-5
   # routerModel: claude-haiku-4-5 # 可选：群组自动路由使用的轻量模型（未填则回退到 model）
+  # tiers: # 可选：按模型档位映射到具体模型 ID（未配置的档位回退到 model）
+  #   fast: claude-haiku-4-5
+  #   balanced: claude-sonnet-4-6
+  #   deep: claude-opus-4-6
   anthropic:
     # baseUrl: http://127.0.0.1:3425
     # apiKey: ""

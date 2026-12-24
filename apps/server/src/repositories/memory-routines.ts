@@ -102,6 +102,7 @@ export class InMemoryRoutineStore implements RoutineStore {
       name: input.name.trim(),
       prompt: input.prompt,
       target: cloneTarget(input.target),
+      modelTier: input.modelTier ?? null,
       trigger: cloneTrigger(input.trigger),
       webhookTokenHash: input.webhookTokenHash ?? null,
       enabled,
@@ -142,6 +143,7 @@ export class InMemoryRoutineStore implements RoutineStore {
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
       ...(patch.target !== undefined ? { target: cloneTarget(patch.target) } : {}),
+      ...(patch.modelTier !== undefined ? { modelTier: patch.modelTier } : {}),
       ...(patch.trigger !== undefined
         ? { trigger: cloneTrigger(patch.trigger) }
         : {}),

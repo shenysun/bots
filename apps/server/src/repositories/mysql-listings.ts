@@ -182,6 +182,7 @@ export class MysqlListingStore {
         webSearchEnabled: listing.webSearchEnabled,
         targetPreference: parseTargetPreference(listing.targetPreference),
         preferredMachineId: null,
+        modelTier: null,
         isDefault: false,
         sdkSessionId: null,
         deletedAt: null,

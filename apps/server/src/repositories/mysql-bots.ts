@@ -148,6 +148,7 @@ export class MySqlBotHelpers {
       targetPreference:
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
       preferredMachineId: input.preferredMachineId ?? null,
+      modelTier: input.modelTier ?? null,
       isDefault: false,
       sdkSessionId: null,
       deletedAt: null,
@@ -203,6 +204,9 @@ export class MySqlBotHelpers {
           : {}),
         ...(patch.preferredMachineId !== undefined
           ? { preferredMachineId: patch.preferredMachineId }
+          : {}),
+        ...(patch.modelTier !== undefined
+          ? { modelTier: patch.modelTier }
           : {}),
         updatedAt: now,
       };

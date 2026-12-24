@@ -335,6 +335,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       targetPreference:
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
       preferredMachineId: input.preferredMachineId ?? null,
+      modelTier: input.modelTier ?? null,
       skillIds: [],
       isDefault: false,
       sdkSessionId: null,
@@ -373,6 +374,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       ...(patch.webSearchEnabled !== undefined ? { webSearchEnabled: patch.webSearchEnabled } : {}),
       ...(patch.targetPreference !== undefined ? { targetPreference: patch.targetPreference } : {}),
       ...(patch.preferredMachineId !== undefined ? { preferredMachineId: patch.preferredMachineId } : {}),
+      ...(patch.modelTier !== undefined ? { modelTier: patch.modelTier } : {}),
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);

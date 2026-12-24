@@ -129,4 +129,41 @@ describe('loadServerConfig (YAML)', () => {
       }),
     ).toThrow(/Invalid YAML configuration/);
   });
+
+  it('parses llm.tiers from YAML and lets BOTS_LLM_TIER_* env vars override them', () => {
+    const dir = createTempWorkspace();
+    writeFileSync(
+      join(dir, 'config/bots.local.yaml'),
+      [
+        'auth:',
+        '  sessionSecret: tier-secret-0123456789',
+        'llm:',
+        '  model: default-model',
+        '  tiers:',
+        '    fast: yaml-fast',
+        '    balanced: yaml-balanced',
+        '    deep: yaml-deep',
+      ].join('\n'),
+    );
+
+    const fromYaml = loadServerConfig({
+      rootDir: dir,
+      baseEnv: { NODE_ENV: 'development' },
+    });
+    expect(fromYaml.env.BOTS_LLM_TIER_FAST).toBe('yaml-fast');
+    expect(fromYaml.env.BOTS_LLM_TIER_BALANCED).toBe('yaml-balanced');
+    expect(fromYaml.env.BOTS_LLM_TIER_DEEP).toBe('yaml-deep');
+
+    const withOverrides = loadServerConfig({
+      rootDir: dir,
+      baseEnv: {
+        NODE_ENV: 'development',
+        BOTS_LLM_TIER_FAST: 'env-fast',
+        BOTS_LLM_TIER_DEEP: 'env-deep',
+      },
+    });
+    expect(withOverrides.env.BOTS_LLM_TIER_FAST).toBe('env-fast');
+    expect(withOverrides.env.BOTS_LLM_TIER_BALANCED).toBe('yaml-balanced');
+    expect(withOverrides.env.BOTS_LLM_TIER_DEEP).toBe('env-deep');
+  });
 });

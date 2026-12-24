@@ -488,4 +488,65 @@ describe('Self-Configuration Routine MCP tools seam', () => {
     expect(reEnableUpdate.ok).toBe(false);
     expect(reEnableUpdate.code).toBe('VALIDATION_ERROR');
   });
+
+  it('supports modelTier in create_routine, update_routine (.refine and null clear), list_routines, and warns on unmapped tier', async () => {
+    const ctx = await setupUnitContext();
+    const dispatcher = createSelfConfigToolDispatcher({
+      userId: ctx.user.id,
+      currentBotId: ctx.defaultBot.id,
+      repository: ctx.repository,
+      registry: ctx.registry,
+      modelTiers: { fast: 'claude-haiku-fast' },
+      routineRuntime: { buildWebhookUrlForId: ctx.buildUrl },
+    });
+
+    // create_routine with mapped tier -> no warning
+    const createdMapped = await dispatcher.invoke('create_routine', {
+      name: 'Fast Routine',
+      prompt: 'Quick check.',
+      triggerKind: 'webhook',
+      modelTier: 'fast',
+    });
+    expect(createdMapped.ok).toBe(true);
+    const mappedDto = (createdMapped.data as { routine: RoutineDto }).routine;
+    expect(mappedDto.modelTier).toBe('fast');
+    expect(createdMapped.message.toLowerCase()).not.toContain('not configured');
+
+    // create_routine with unmapped non-null tier -> non-blocking warning
+    const createdUnmapped = await dispatcher.invoke('create_routine', {
+      name: 'Deep Routine',
+      prompt: 'Deep check.',
+      triggerKind: 'webhook',
+      modelTier: 'deep',
+    });
+    expect(createdUnmapped.ok).toBe(true);
+    const unmappedDto = (createdUnmapped.data as { routine: RoutineDto }).routine;
+    expect(unmappedDto.modelTier).toBe('deep');
+    expect(createdUnmapped.message.toLowerCase()).toContain('not configured');
+
+    // list_routines includes modelTier
+    const listed = await dispatcher.invoke('list_routines', {});
+    expect(listed.ok).toBe(true);
+    const routines = (listed.data as { routines: RoutineDto[] }).routines;
+    expect(routines.find((r) => r.id === mappedDto.id)?.modelTier).toBe('fast');
+    expect(routines.find((r) => r.id === unmappedDto.id)?.modelTier).toBe('deep');
+
+    // update_routine modelTier-only patch passes .refine(...) and emits warning when unmapped
+    const updatedUnmapped = await dispatcher.invoke('update_routine', {
+      routineId: mappedDto.id,
+      modelTier: 'balanced',
+    });
+    expect(updatedUnmapped.ok).toBe(true);
+    expect((updatedUnmapped.data as { routine: RoutineDto }).routine.modelTier).toBe('balanced');
+    expect(updatedUnmapped.message.toLowerCase()).toContain('not configured');
+
+    // update_routine clears modelTier with explicit null and emits no warning
+    const cleared = await dispatcher.invoke('update_routine', {
+      routineId: mappedDto.id,
+      modelTier: null,
+    });
+    expect(cleared.ok).toBe(true);
+    expect((cleared.data as { routine: RoutineDto }).routine.modelTier).toBeNull();
+    expect(cleared.message.toLowerCase()).not.toContain('not configured');
+  });
 });

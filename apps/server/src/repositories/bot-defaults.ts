@@ -1,4 +1,4 @@
-import type { BotDto, TargetPreference } from '@bots/protocol';
+import type { BotDto, ModelTier, TargetPreference } from '@bots/protocol';
 
 export const DEFAULT_PRIME_BOT_CONFIG = {
   name: 'Prime',
@@ -12,6 +12,7 @@ export const DEFAULT_PRIME_BOT_CONFIG = {
   webSearchEnabled: true,
   targetPreference: 'auto' as TargetPreference,
   preferredMachineId: null as string | null,
+  modelTier: null as ModelTier | null,
 } as const;
 
 export const DEFAULT_BOT_CAPABILITIES = {
@@ -20,6 +21,7 @@ export const DEFAULT_BOT_CAPABILITIES = {
   webSearchEnabled: true,
   targetPreference: 'auto' as TargetPreference,
   preferredMachineId: null as string | null,
+  modelTier: null as ModelTier | null,
 } as const;
 
 export interface BotUpdatePatch {
@@ -32,6 +34,7 @@ export interface BotUpdatePatch {
   webSearchEnabled?: boolean;
   targetPreference?: TargetPreference;
   preferredMachineId?: string | null;
+  modelTier?: ModelTier | null;
 }
 
 export interface CreateDerivedBotInput {
@@ -45,6 +48,7 @@ export interface CreateDerivedBotInput {
   webSearchEnabled?: boolean;
   targetPreference?: TargetPreference;
   preferredMachineId?: string | null;
+  modelTier?: ModelTier | null;
 }
 
 export interface CreateDerivedBotResult {
@@ -61,6 +65,7 @@ export function buildResetBotValues(isDefault: boolean): {
   webSearchEnabled: boolean;
   targetPreference: TargetPreference;
   preferredMachineId: string | null;
+  modelTier: ModelTier | null;
 } {
   if (isDefault) {
     return { ...DEFAULT_PRIME_BOT_CONFIG };

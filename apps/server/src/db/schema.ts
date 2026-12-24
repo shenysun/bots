@@ -62,6 +62,7 @@ export const botsBots = botsTable(
       .notNull()
       .default('auto'),
     preferredMachineId: varchar('preferred_machine_id', { length: 64 }),
+    modelTier: varchar('model_tier', { length: 16 }),
     isDefault: boolean('is_default').notNull().default(false),
     sdkSessionId: varchar('sdk_session_id', { length: 128 }),
     deletedAt: timestamp('deleted_at', { fsp: 3 }),
@@ -346,6 +347,7 @@ export const botsRoutines = botsTable(
     targetType: varchar('target_type', { length: 16 }).notNull(),
     targetId: varchar('target_id', { length: 36 }).notNull(),
     mentionBotIdsJson: text('mention_bot_ids_json'),
+    modelTier: varchar('model_tier', { length: 16 }),
     triggerKind: varchar('trigger_kind', { length: 16 }).notNull(),
     scheduleKind: varchar('schedule_kind', { length: 16 }),
     cronExpression: varchar('cron_expression', { length: 128 }),
