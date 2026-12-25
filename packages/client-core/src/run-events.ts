@@ -153,7 +153,11 @@ export function activeRunFromSnapshot(
       ? { statusText: snapshot.statusText }
       : {}),
     content: snapshot.content,
-    toolCalls: snapshot.toolCalls.map((tool) => ({ ...tool })),
+    toolCalls: snapshot.toolCalls.map((tool) => ({
+      ...tool,
+      ...(tool.executionTarget ? { executionTarget: { ...tool.executionTarget } } : {}),
+      ...(tool.approval ? { approval: { ...tool.approval } } : {}),
+    })),
     subagents: (snapshot.subagents ?? []).map((task) => ({ ...task })),
   };
 }
@@ -324,24 +328,25 @@ export const textDelta: RunReducer<'chat.text.delta'> = (
     };
   });
 
-export const toolStarted: RunReducer<'chat.tool.started'> = (
-  state,
-  payload,
-  seq,
-) =>
-  streamed(state, payload, seq, (run) => ({
-    ...run,
-    toolCalls: [
-      ...run.toolCalls,
-      {
-        id: payload.toolCallId,
-        name: payload.name,
-        status: 'running',
-        summary: payload.summary,
-        ...(payload.input !== undefined ? { input: payload.input } : {}),
-      },
-    ],
-  }));
+export const toolStarted: RunReducer<'chat.tool.started'> = (state, payload, seq) =>
+  streamed(state, payload, seq, (run) => {
+    const existing = run.toolCalls.find((t) => t.id === payload.toolCallId);
+    const startedAt = existing?.startedAt ?? payload.startedAt;
+    const target = existing?.executionTarget ?? payload.executionTarget;
+    const next: ToolCallProjection = {
+      ...(existing ?? { id: payload.toolCallId, name: payload.name, status: 'running' as const }),
+      summary: payload.summary,
+      ...(payload.input !== undefined ? { input: payload.input } : {}),
+      ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(target ? { executionTarget: { ...target } } : {}),
+    };
+    return {
+      ...run,
+      toolCalls: existing
+        ? run.toolCalls.map((t) => (t.id === payload.toolCallId ? next : t))
+        : [...run.toolCalls, next],
+    };
+  });
 
 export const toolCompleted: RunReducer<'chat.tool.completed'> = (
   state,
@@ -359,12 +364,17 @@ function settledToolCall(
   tool: ToolCallProjection,
   payload: WsEventMap['chat.tool.completed'],
 ): ToolCallProjection {
+  const target = payload.executionTarget ?? tool.executionTarget;
   return {
     ...tool,
     status: payload.isError === true ? 'error' : 'completed',
     summary: payload.summary,
+    ...(payload.input !== undefined ? { input: payload.input } : {}),
     ...(payload.output !== undefined ? { output: payload.output } : {}),
     ...(payload.isError !== undefined ? { isError: payload.isError } : {}),
+    ...(payload.completedAt !== undefined ? { completedAt: payload.completedAt } : {}),
+    ...(payload.durationMs !== undefined ? { durationMs: payload.durationMs } : {}),
+    ...(target ? { executionTarget: { ...target } } : {}),
   };
 }
 
