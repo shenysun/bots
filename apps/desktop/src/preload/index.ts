@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   DesktopClipboardImageResult,
+  DesktopHostMode,
   DesktopQuickCaptureInteractionState,
   DesktopScreenCaptureResult,
 } from '@bots/protocol';
@@ -19,6 +20,8 @@ const desktopHostBridge: DesktopHostBridge = Object.freeze({
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.SET_SESSION_TOKEN, token),
   clearSessionToken: (): Promise<void> =>
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.CLEAR_SESSION_TOKEN),
+  setHostMode: (mode: DesktopHostMode): Promise<DesktopHostMode> =>
+    ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.SET_HOST_MODE, { hostMode: mode }),
   hideQuickCapture: (): Promise<void> =>
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.HIDE_QUICK_CAPTURE),
   openMainWindow: (): Promise<void> =>
@@ -34,6 +37,23 @@ const desktopHostBridge: DesktopHostBridge = Object.freeze({
       DESKTOP_IPC_CHANNELS.SET_QUICK_CAPTURE_INTERACTION_STATE,
       state,
     ),
+  onHostModeUpdated: (
+    listener: (mode: DesktopHostMode) => void,
+  ): (() => void) => {
+    const wrapped = (_event: unknown, mode: unknown) => {
+      // Preload stays zero-dependency (`import type` only) so the sandboxed CJS bundle only requires `electron`.
+      if (mode === 'desktop_host' || mode === 'remote_only') {
+        listener(mode);
+      }
+    };
+    ipcRenderer.on(DESKTOP_IPC_CHANNELS.HOST_MODE_UPDATED, wrapped);
+    return () => {
+      ipcRenderer.removeListener(
+        DESKTOP_IPC_CHANNELS.HOST_MODE_UPDATED,
+        wrapped,
+      );
+    };
+  },
   onSessionCleared: (listener: () => void): (() => void) => {
     const wrapped = () => {
       listener();

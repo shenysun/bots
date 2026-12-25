@@ -10,7 +10,12 @@ import {
   type WebSocketLike,
   type WebSocketMessageEventLike,
 } from '@bots/client-core';
-import type { UserDto, WsFrame, WsReqFrame } from '@bots/protocol';
+import type {
+  DesktopHostMode,
+  UserDto,
+  WsFrame,
+  WsReqFrame,
+} from '@bots/protocol';
 import { DesktopCredentialStore } from '../src/main/credential-store.js';
 import App from '../src/renderer/App.vue';
 import type { DesktopHostBridge } from '../src/shared/ipc.js';
@@ -330,6 +335,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
     const hostBridge: DesktopHostBridge = {
       getRuntimeInfo: async () => ({
         machineId: await credentialStore.getOrCreateMachineId(),
+        hostMode: await credentialStore.getHostMode(),
         platform: 'darwin',
         arch: 'arm64',
         appVersion: '0.1.0',
@@ -340,11 +346,17 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
       getSessionToken: () => credentialStore.getSessionToken(),
       setSessionToken: (token) => credentialStore.setSessionToken(token),
       clearSessionToken: () => credentialStore.clearSessionToken(),
+      setHostMode: async (mode) => {
+        await credentialStore.setHostMode(mode);
+        return mode;
+      },
       hideQuickCapture: async () => undefined,
       openMainWindow: async () => undefined,
       readClipboardImage: async () => ({ ok: false, reason: 'empty' }),
       captureScreen: async () => ({ ok: false, reason: 'unavailable' }),
       setQuickCaptureInteractionState: async () => undefined,
+      onHostModeUpdated: (listener) =>
+        credentialStore.onHostModeChange(listener),
       onSessionCleared: (listener) =>
         credentialStore.onTokenChange((token) => {
           if (token === null) {
@@ -464,5 +476,199 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
       wrapper3.text().includes('Ops Bot awaiting approval here'),
     );
     wrapper3.unmount();
+  });
+
+  it('wires Remote-Only host mode through DesktopHostBridge before sign-in and switches live in Account Settings without signing out', async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'bots-desktop-mode-seam-'));
+    tempDirs.push(storageDir);
+
+    const credentialStore = new DesktopCredentialStore({
+      storageDir,
+      safeStorage: {
+        isEncryptionAvailable: () => false,
+        encryptString: (plain) => Buffer.from(plain, 'utf8'),
+        decryptString: (buf) => buf.toString('utf8'),
+      },
+    });
+
+    const events: string[] = [];
+    let activeServerToken: string | null = null;
+    let releaseDeferredMode: (() => void) | null = null;
+    let deferNextSetHostMode = true;
+    let failNextSetHostMode: string | null = null;
+
+    const fakeFetch: typeof globalThis.fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const headers = new Headers(init?.headers);
+      const isAuthed =
+        activeServerToken !== null &&
+        headers.get('authorization') === `Bearer ${activeServerToken}`;
+      const json = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        });
+      if (path === '/healthz') {
+        return json(200, { ok: true, service: 'bots-server', devLoginEnabled: true });
+      }
+      if (path === '/api/auth/dev-login') {
+        events.push('auth:dev-login');
+        activeServerToken = 'desktop-mode-token-001';
+        return json(200, { user: DEV_USER, sessionToken: activeServerToken });
+      }
+      if (path === '/api/auth/me') {
+        return isAuthed
+          ? json(200, { user: DEV_USER })
+          : json(401, { error: { code: 'UNAUTHORIZED', message: 'Not signed in' } });
+      }
+      if (path === '/api/auth/ws-ticket') {
+        return isAuthed
+          ? json(200, {
+              ticket: 'ws-ticket-mode',
+              expiresAt: '2026-01-01T00:01:00.000Z',
+              purpose: 'client',
+            })
+          : json(401, { error: { code: 'UNAUTHORIZED', message: 'Not signed in' } });
+      }
+      return json(404, { error: { code: 'NOT_FOUND', message: 'Not found' } });
+    };
+
+    const createSocket = (): WebSocketLike =>
+      new InMemoryDesktopWs((socket, frame) => {
+        if (frame.method === 'bots.list') {
+          socket.deliver({ type: 'res', id: frame.id, ok: true, data: { bots: [DEFAULT_BOT] } });
+        } else if (frame.method === 'groups.list') {
+          socket.deliver({ type: 'res', id: frame.id, ok: true, data: { groups: [] } });
+        } else if (frame.method === 'machines.list') {
+          socket.deliver({ type: 'res', id: frame.id, ok: true, data: { machines: [] } });
+        } else if (frame.method === 'chat.messages.list') {
+          const params = frame.params as { sessionId: string };
+          socket.deliver({
+            type: 'res',
+            id: frame.id,
+            ok: true,
+            data: { sessionId: params.sessionId, messages: [] },
+          });
+        } else if (frame.method === 'chat.subscribe') {
+          const params = frame.params as { sessionId: string };
+          socket.deliver({
+            type: 'res',
+            id: frame.id,
+            ok: true,
+            data: { mode: 'snapshot', sessionId: params.sessionId, runId: null, status: null },
+          });
+        }
+      });
+
+    const hostBridge: DesktopHostBridge = {
+      getRuntimeInfo: async () => ({
+        machineId: await credentialStore.getOrCreateMachineId(),
+        hostMode: await credentialStore.getHostMode(),
+        platform: 'darwin',
+        arch: 'arm64',
+        appVersion: '0.1.0',
+        serverBaseUrl: 'http://127.0.0.1:3000',
+        serverWsUrl: 'ws://127.0.0.1:3000/ws',
+        credentialEncryptionAvailable: false,
+      }),
+      getSessionToken: () => credentialStore.getSessionToken(),
+      setSessionToken: (token) => credentialStore.setSessionToken(token),
+      clearSessionToken: () => credentialStore.clearSessionToken(),
+      setHostMode: async (mode: DesktopHostMode) => {
+        events.push(`setHostMode:start:${mode}`);
+        if (failNextSetHostMode) {
+          const message = failNextSetHostMode;
+          failNextSetHostMode = null;
+          throw new Error(message);
+        }
+        if (deferNextSetHostMode) {
+          deferNextSetHostMode = false;
+          await new Promise<void>((resolve) => {
+            releaseDeferredMode = resolve;
+          });
+        }
+        await credentialStore.setHostMode(mode);
+        events.push(`setHostMode:done:${mode}`);
+        return mode;
+      },
+      hideQuickCapture: async () => undefined,
+      openMainWindow: async () => undefined,
+      readClipboardImage: async () => ({ ok: false, reason: 'empty' }),
+      captureScreen: async () => ({ ok: false, reason: 'unavailable' }),
+      setQuickCaptureInteractionState: async () => undefined,
+      onHostModeUpdated: (listener) => credentialStore.onHostModeChange(listener),
+      onSessionCleared: (listener) =>
+        credentialStore.onTokenChange((token) => {
+          if (token === null) listener();
+        }),
+      onSessionUpdated: (listener) =>
+        credentialStore.onTokenChange((token) => {
+          if (token !== null) listener();
+        }),
+      onNavigateSession: () => () => undefined,
+      onQuickCaptureHidden: () => () => undefined,
+    };
+
+    const wrapper = mount(App, {
+      props: { hostBridge, customFetch: fakeFetch, customCreateWebSocket: createSocket },
+    });
+
+    await waitUntil(() => wrapper.find('[data-testid="auth-remote-only-toggle"]').exists());
+    const authToggle = wrapper.get('[data-testid="auth-remote-only-toggle"]');
+    expect(authToggle.attributes('aria-checked')).toBe('false');
+
+    // Toggle Remote-Only before sign-in -> dev-login stays blocked while IPC is in flight
+    await authToggle.trigger('click');
+    await waitUntil(() => releaseDeferredMode !== null);
+    const devBtn = wrapper.get('[data-testid="dev-login-btn"]');
+    expect(devBtn.attributes('disabled')).toBeDefined();
+    await devBtn.trigger('click');
+    await flushUi();
+    expect(events).toEqual(['setHostMode:start:remote_only']);
+
+    // Finish mode persistence, then sign in
+    releaseDeferredMode!();
+    await waitUntil(() => authToggle.attributes('aria-checked') === 'true');
+    expect(await credentialStore.getHostMode()).toBe('remote_only');
+    expect(devBtn.attributes('disabled')).toBeUndefined();
+
+    await devBtn.trigger('click');
+    await waitUntil(() => wrapper.text().includes('Prime'));
+    expect(events).toEqual([
+      'setHostMode:start:remote_only',
+      'setHostMode:done:remote_only',
+      'auth:dev-login',
+    ]);
+
+    // Open Account Settings and toggle live to desktop_host without signing out
+    await wrapper.get('[data-testid="open-settings-drawer-btn"]').trigger('click');
+    await waitUntil(() => wrapper.find('[data-testid="settings-host-mode-toggle"]').exists());
+    const settingsToggle = wrapper.get('[data-testid="settings-host-mode-toggle"]');
+    expect(settingsToggle.attributes('aria-checked')).toBe('true');
+    expect(wrapper.get('[data-testid="settings-host-mode-badge"]').text()).toContain('仅远程模式');
+
+    await settingsToggle.trigger('click');
+    await waitUntil(() => settingsToggle.attributes('aria-checked') === 'false');
+    expect(await credentialStore.getHostMode()).toBe('desktop_host');
+    expect(await credentialStore.getSessionToken()).toBe('desktop-mode-token-001');
+    expect(wrapper.text()).toContain('Prime');
+
+    // Main-process push updates UI reactively
+    await credentialStore.setHostMode('remote_only');
+    await waitUntil(() => settingsToggle.attributes('aria-checked') === 'true');
+
+    // IPC failure surfaces error inline, and retry clears error & commits
+    failNextSetHostMode = '磁盘写入失败';
+    await settingsToggle.trigger('click');
+    await waitUntil(() => wrapper.find('[data-testid="settings-host-mode-error"]').exists());
+    expect(wrapper.get('[data-testid="settings-host-mode-error"]').text()).toContain('磁盘写入失败');
+    expect(settingsToggle.attributes('aria-checked')).toBe('true');
+
+    await settingsToggle.trigger('click');
+    await waitUntil(() => settingsToggle.attributes('aria-checked') === 'false');
+    expect(wrapper.find('[data-testid="settings-host-mode-error"]').exists()).toBe(false);
+    expect(await credentialStore.getHostMode()).toBe('desktop_host');
+
+    wrapper.unmount();
   });
 });

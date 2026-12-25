@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { provide, ref } from 'vue';
 import type { BotsClient, FetchAttachmentBlobResult, UploadAttachmentOptions } from '@bots/client-core';
 import type {
   AttachmentDto, ConnectorsOAuthStartParams, ConnectorsOAuthStartResult,
@@ -7,6 +7,7 @@ import type {
   McpConnectorTransport, MemoriesUpdateParams, MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
+import { DESKTOP_HOST_MODE_KEY, type DesktopHostModeControl } from '../composables/useDesktopHostMode.js';
 import { useChannelActions } from '../composables/useChannelActions.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useTheme } from '../composables/useTheme.js';
@@ -16,7 +17,10 @@ import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
 
 interface StoredChatActionError extends ChatActionError { readonly retry: () => Promise<void>; }
 
-const props = defineProps<{ client: BotsClient }>();
+const props = defineProps<{ client: BotsClient; desktopHostMode?: DesktopHostModeControl }>();
+if (props.desktopHostMode) {
+  provide(DESKTOP_HOST_MODE_KEY, props.desktopHostMode);
+}
 
 useTheme();
 const state = useBotsClient(props.client);

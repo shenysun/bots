@@ -4,6 +4,7 @@ import {
   BotDtoSchema,
   ConnectionReadyPayloadSchema,
   DesktopHostDtoSchema,
+  DesktopHostModeSchema,
   ExecutionApprovalCategorySchema,
   ExecutionErrorCodeSchema,
   ExecutionStatusGetParamsSchema,
@@ -20,6 +21,7 @@ import {
   MemoriesUpdateResultSchema,
   RegisterRequestSchema,
   ServerToMachineFrameSchema,
+  SetDesktopHostModeInputSchema,
   SKILL_CONTENT_MAX_BYTES,
   SkillDtoSchema,
   SkillsDeleteParamsSchema,
@@ -562,5 +564,31 @@ describe('@bots/protocol', () => {
         },
       });
     expect(validResult.memory.id).toBe('mem-1');
+  });
+
+  it('validates DesktopHostModeSchema and strict SetDesktopHostModeInputSchema', () => {
+    expect(DesktopHostModeSchema.parse('desktop_host')).toBe('desktop_host');
+    expect(DesktopHostModeSchema.parse('remote_only')).toBe('remote_only');
+    expect(DesktopHostModeSchema.safeParse('cloud_only').success).toBe(false);
+    expect(DesktopHostModeSchema.safeParse('').success).toBe(false);
+    expect(DesktopHostModeSchema.safeParse(123).success).toBe(false);
+
+    expect(
+      SetDesktopHostModeInputSchema.parse({ hostMode: 'desktop_host' }),
+    ).toEqual({ hostMode: 'desktop_host' });
+    expect(
+      SetDesktopHostModeInputSchema.parse({ hostMode: 'remote_only' }),
+    ).toEqual({ hostMode: 'remote_only' });
+
+    expect(SetDesktopHostModeInputSchema.safeParse({}).success).toBe(false);
+    expect(
+      SetDesktopHostModeInputSchema.safeParse({ hostMode: 'invalid' }).success,
+    ).toBe(false);
+    expect(
+      SetDesktopHostModeInputSchema.safeParse({
+        hostMode: 'remote_only',
+        extra: true,
+      }).success,
+    ).toBe(false);
   });
 });

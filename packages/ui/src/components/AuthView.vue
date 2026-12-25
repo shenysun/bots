@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
+import { useDesktopHostMode } from '../composables/useDesktopHostMode.js';
 import { useTheme } from '../composables/useTheme.js';
 
 const props = defineProps<{
@@ -17,6 +18,13 @@ const emit = defineEmits<{
 
 useTheme();
 
+const { desktopHostMode, isRemoteOnly, isHostModeBusy, toggleHostMode } =
+  useDesktopHostMode();
+const isAuthActionDisabled = computed(() => props.isLoading || isHostModeBusy.value);
+const displayError = computed(
+  () => localError.value || props.error || desktopHostMode?.error.value,
+);
+
 const mode = ref<'login' | 'register'>('login');
 const email = ref('');
 const password = ref('');
@@ -29,7 +37,17 @@ function switchMode(next: 'login' | 'register'): void {
   emit('clearError');
 }
 
+function handleToggleRemoteOnly(): void {
+  if (isAuthActionDisabled.value) {
+    return;
+  }
+  toggleHostMode();
+}
+
 function handleSubmit(): void {
+  if (isAuthActionDisabled.value) {
+    return;
+  }
   localError.value = null;
   emit('clearError');
 
@@ -123,13 +141,13 @@ function handleSubmit(): void {
 
         <!-- Error Banner -->
         <div
-          v-if="localError || props.error"
+          v-if="displayError"
           data-testid="auth-error"
           role="alert"
           aria-live="assertive"
           class="rounded-control bg-danger-soft px-3.5 py-2.5 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
         >
-          {{ localError || props.error }}
+          {{ displayError }}
         </div>
 
         <!-- Form (novalidate unifies validation feedback in the glass alert banner) -->
@@ -190,10 +208,45 @@ function handleSubmit(): void {
             />
           </div>
 
+          <div
+            v-if="desktopHostMode"
+            data-testid="auth-remote-only-card"
+            class="rounded-control border border-hairline bg-ink/[0.03] px-3.5 py-3 space-y-1.5"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-xs font-medium text-ink">
+                仅远程控制（不将本机注册为桌面宿主）
+              </span>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="isRemoteOnly"
+                aria-label="仅远程控制（不将本机注册为桌面宿主）"
+                data-testid="auth-remote-only-toggle"
+                :disabled="isAuthActionDisabled"
+                class="relative inline-flex h-6 w-10 shrink-0 cursor-pointer rounded-pill border-2 border-transparent transition-colors duration-200 ease-liquid disabled:opacity-50 disabled:cursor-not-allowed"
+                :class="isRemoteOnly ? 'bg-accent' : 'bg-ink/20'"
+                @click="handleToggleRemoteOnly"
+              >
+                <span
+                  class="pointer-events-none inline-block h-5 w-5 transform rounded-pill bg-white shadow-xs transition-transform duration-200 ease-out-expo"
+                  :class="isRemoteOnly ? 'translate-x-4' : 'translate-x-0'"
+                />
+              </button>
+            </div>
+            <p class="text-[11px] leading-relaxed text-ink-secondary">
+              {{
+                isHostModeBusy
+                  ? '正在保存本机运行模式…'
+                  : '开启后仅访问云端与其他在线桌面宿主，不连接本机机器桥，也不暴露本地执行能力。'
+              }}
+            </p>
+          </div>
+
           <button
             type="submit"
             data-testid="auth-submit-btn"
-            :disabled="props.isLoading"
+            :disabled="isAuthActionDisabled"
             class="w-full rounded-pill bg-accent text-accent-foreground font-medium text-sm py-2.5 shadow-glass-sm hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 ease-liquid active:scale-[0.985]"
           >
             {{
@@ -211,9 +264,9 @@ function handleSubmit(): void {
           <button
             type="button"
             data-testid="dev-login-btn"
-            :disabled="props.isLoading"
-            class="w-full rounded-pill border border-hairline bg-ink/[0.035] py-2 text-xs font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink disabled:opacity-50 transition-colors duration-200 ease-liquid"
-            @click="emit('devLogin')"
+            :disabled="isAuthActionDisabled"
+            class="w-full rounded-pill border border-hairline bg-ink/[0.035] py-2 text-xs font-medium text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200 ease-liquid"
+            @click="!isAuthActionDisabled && emit('devLogin')"
           >
             开发者快捷登录 (dev@bots.local)
           </button>

@@ -37,7 +37,9 @@ Match changed areas to user-POV scenarios:
 - `Execution Approval` / `Execution Target` routing → `S3` (`desktop/execution-approval.spec.ts`)
 - `Artifact` / sidebar `Space` → `S4` (`web-artifact.spec.ts`)
 - `Routine` / Webhook `Trigger` → `S5` (`web-routine-webhook.spec.ts`)
-- `Group`, `Skill`, `Browser Profile`, E2B `Cloud Sandbox` → listed in `tests/scenarios/GAP_LEDGER.md`; report explicitly as `UNVERIFIED` by fixed E2E unless probed via `E2E_EXPLORE=1`.
+- `Group` multi-bot routing → `S6` (`web-group-routing.spec.ts`)
+- `Skill` authoring & mounting → `S7` (`web-skill-mounting.spec.ts`)
+- `Browser Profile`, E2B `Cloud Sandbox`, live Chromium JPEG streaming → listed in `tests/scenarios/GAP_LEDGER.md`; report explicitly as `UNVERIFIED` by fixed E2E unless probed via `E2E_EXPLORE=1`.
 
 ## 2. Strict Execution Order
 
