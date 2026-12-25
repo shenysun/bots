@@ -16,6 +16,14 @@ export {
   type DigestSchedulerOptions,
 } from './digest-scheduler.js';
 export {
+  broadcastDigestSettingsIfChanged,
+  createDigestWiring,
+  type CreateDigestWiringInput,
+  type DigestBroadcastDeps,
+  type DigestRuntimeConfig,
+  type DigestWiring,
+} from './digest-wiring.js';
+export {
   buildRoutineDigest,
   formatRoutineDigestText,
   MAX_DIGEST_FAILURES,
