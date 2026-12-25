@@ -4,7 +4,7 @@ import type { BotsClient, FetchAttachmentBlobResult, UploadAttachmentOptions } f
 import type {
   AttachmentDto, ConnectorsOAuthStartParams, ConnectorsOAuthStartResult,
   ConnectorsTestResult, ExecutionApprovalDecision, McpConnectorApprovalMode,
-  McpConnectorTransport, MemoryScope,
+  McpConnectorTransport, MemoriesUpdateParams, MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
 import { useChannelActions } from '../composables/useChannelActions.js';
@@ -432,7 +432,7 @@ async function handleRefreshMemories(payload: {
   }
 }
 
-async function handleUpdateMemory(payload: { scope: MemoryScope; memoryId: string; content: string; botId?: string }): Promise<boolean> {
+async function handleUpdateMemory(payload: MemoriesUpdateParams): Promise<boolean> {
   memoryError.value = null;
   try {
     await props.client.updateMemory(payload);

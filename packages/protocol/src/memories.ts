@@ -42,6 +42,8 @@ export const MemoriesUpdateParamsSchema = z.object({
   content: z.string().trim().min(1).max(2_000),
 });
 
+export type MemoriesUpdateParams = z.infer<typeof MemoriesUpdateParamsSchema>;
+
 export const MemoriesUpdateResultSchema = z.object({
   memory: MemoryDtoSchema,
 });
@@ -51,3 +53,7 @@ export const MemoriesUpdatedPayloadSchema = z.object({
   botId: z.string().min(1).nullable(),
   memories: z.array(MemoryDtoSchema),
 });
+
+export type MemoriesUpdatedPayload = z.infer<
+  typeof MemoriesUpdatedPayloadSchema
+>;

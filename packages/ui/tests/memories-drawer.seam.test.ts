@@ -10,7 +10,7 @@ import {
   type WebSocketLike,
   type WebSocketMessageEventLike,
 } from '@bots/client-core';
-import type { BotDto, MemoryDto, MemoryScope, UserDto, WsReqFrame } from '@bots/protocol';
+import type { BotDto, MemoriesUpdateParams, MemoryDto, MemoryScope, UserDto, WsReqFrame } from '@bots/protocol';
 import AccountSettingsDrawer from '../src/components/AccountSettingsDrawer.vue';
 import AppShell from '../src/components/AppShell.vue';
 import BotsWorkspace from '../src/components/BotsWorkspace.vue';
@@ -467,41 +467,53 @@ describe('Layered Memory Drawer UI', () => {
   });
 
   it('cancels inline edit on Escape without closing AccountSettingsDrawer or ProfileDrawer, and resets ProfileDrawer memory state on Bot switch', async () => {
+    const dispatchEscape = (target: EventTarget) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     const updateUserMemory = vi.fn(async () => true);
-    const accountWrapper = mount(AccountSettingsDrawer, {
+    const accountWrapper = track(mount(AccountSettingsDrawer, {
       attachTo: document.body,
       props: {
         open: true,
         user: USER,
         wsStatus: 'connected',
-        userMemories: [USER_MEMORY],
+        userMemories: [USER_MEMORY, USER_MEMORY_WORK],
         updateUserMemory,
       },
-    });
+    }));
 
-    try {
+    // Escape from textarea, Save button, Cancel button, and outside-section header button all cancel edit without closing drawer
+    for (const focusTestId of [
+      'user-memory-edit-input-um-1',
+      'user-memory-edit-save-um-1',
+      'user-memory-edit-cancel-um-1',
+      'close-settings-drawer-btn',
+    ]) {
       await accountWrapper.get('[data-testid="user-memory-edit-um-1"]').trigger('click');
       await nextTick();
-      const input = accountWrapper.get('[data-testid="user-memory-edit-input-um-1"]');
-      input.element.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
+      const target = accountWrapper.get(`[data-testid="${focusTestId}"]`).element as HTMLElement;
+      target.focus();
+      expect(document.activeElement).toBe(target);
+      dispatchEscape(target);
       await nextTick();
-
-      expect(accountWrapper.find('[data-testid="user-memory-edit-input-um-1"]').exists()).toBe(
-        false,
-      );
+      expect(accountWrapper.find('[data-testid="user-memory-edit-input-um-1"]').exists()).toBe(false);
       expect(accountWrapper.emitted('close')).toBeUndefined();
-
-      // Second Escape (no longer editing) closes the drawer
-      document.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-      await nextTick();
-      expect(accountWrapper.emitted('close')).toHaveLength(1);
-    } finally {
-      accountWrapper.unmount();
+      expect(document.activeElement).toBe(accountWrapper.get('[data-testid="user-memory-edit-um-1"]').element);
     }
+
+    // Filtering out an actively edited row exits edit mode without stealing search focus so Escape closes the drawer
+    await accountWrapper.get('[data-testid="user-memory-edit-um-1"]').trigger('click');
+    await nextTick();
+    const searchInput = accountWrapper.get('[data-testid="user-memory-search"]');
+    (searchInput.element as HTMLInputElement).focus();
+    await searchInput.setValue('TypeScript');
+    await nextTick();
+    expect(accountWrapper.find('[data-testid="user-memory-edit-input-um-1"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(searchInput.element);
+
+    dispatchEscape(searchInput.element);
+    await nextTick();
+    expect(accountWrapper.emitted('close')).toHaveLength(1);
+    accountWrapper.unmount();
 
     const bot2: BotDto = { ...BOT, id: 'b2', name: 'Reviewer' };
     const bot2Memory: MemoryDto = {
@@ -511,7 +523,7 @@ describe('Layered Memory Drawer UI', () => {
       content: 'Focus on security regressions',
     };
     const updateBotMemory = vi.fn(async () => true);
-    const profileWrapper = mount(ProfileDrawer, {
+    const profileWrapper = track(mount(ProfileDrawer, {
       attachTo: document.body,
       props: {
         open: true,
@@ -524,41 +536,27 @@ describe('Layered Memory Drawer UI', () => {
           label: 'Personal Cloud Sandbox',
         },
       },
-    });
+    }));
 
-    try {
-      await profileWrapper.get('[data-testid="bot-memory-search"]').setValue('pnpm');
-      await profileWrapper.get('[data-testid="bot-memory-edit-bm-1"]').trigger('click');
-      await nextTick();
-      const input = profileWrapper.get('[data-testid="bot-memory-edit-input-bm-1"]');
-      input.element.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      );
-      await nextTick();
+    await profileWrapper.get('[data-testid="bot-memory-search"]').setValue('pnpm');
+    await profileWrapper.get('[data-testid="bot-memory-edit-bm-1"]').trigger('click');
+    await nextTick();
+    dispatchEscape(profileWrapper.get('[data-testid="bot-memory-edit-input-bm-1"]').element);
+    await nextTick();
+    expect(profileWrapper.find('[data-testid="bot-memory-edit-input-bm-1"]').exists()).toBe(false);
+    expect(profileWrapper.emitted('close')).toBeUndefined();
 
-      expect(profileWrapper.find('[data-testid="bot-memory-edit-input-bm-1"]').exists()).toBe(
-        false,
-      );
-      expect(profileWrapper.emitted('close')).toBeUndefined();
+    // Re-open edit and switch active Bot -> keyed MemoryListSection resets search and edit state
+    await profileWrapper.get('[data-testid="bot-memory-edit-bm-1"]').trigger('click');
+    await nextTick();
+    await profileWrapper.setProps({ bot: bot2, botMemories: [bot2Memory] });
+    await nextTick();
 
-      // Re-open edit and switch active Bot -> keyed MemoryListSection resets search and edit state
-      await profileWrapper.get('[data-testid="bot-memory-edit-bm-1"]').trigger('click');
-      await nextTick();
-      await profileWrapper.setProps({ bot: bot2, botMemories: [bot2Memory] });
-      await nextTick();
-
-      expect(
-        (profileWrapper.get('[data-testid="bot-memory-search"]').element as HTMLInputElement).value,
-      ).toBe('');
-      expect(profileWrapper.find('[data-testid="bot-memory-edit-input-bm-b2"]').exists()).toBe(
-        false,
-      );
-      expect(profileWrapper.get('[data-testid="bot-memory-item-bm-b2"]').text()).toContain(
-        'Focus on security regressions',
-      );
-    } finally {
-      profileWrapper.unmount();
-    }
+    expect((profileWrapper.get('[data-testid="bot-memory-search"]').element as HTMLInputElement).value).toBe('');
+    expect(profileWrapper.find('[data-testid="bot-memory-edit-input-bm-b2"]').exists()).toBe(false);
+    expect(profileWrapper.get('[data-testid="bot-memory-item-bm-b2"]').text()).toContain(
+      'Focus on security regressions',
+    );
   });
 
   it('refreshes Bot Memory in AppShell when switching active Bot while ProfileDrawer is open', async () => {
@@ -610,7 +608,7 @@ function createMemoryWorkspaceChannel() {
     b2: [{ ...BOT_MEMORY_STYLE, id: 'bm-b2', botId: 'b2', content: 'Review PR security boundaries' }],
   };
   const listedScopes: Array<{ scope: MemoryScope; botId?: string }> = [];
-  const updateCalls: Array<{ scope: MemoryScope; memoryId: string; content: string; botId?: string }> = [];
+  const updateCalls: MemoriesUpdateParams[] = [];
   let failNextUpdate = true;
 
   class InMemoryWs implements WebSocketLike {

@@ -5,7 +5,7 @@ import type {
   ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
   ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
   DesktopHostDto, ExecutionApprovalDecision, ExternalChannelDto, GroupDto,
-  JsonObject, LoginRequest, McpConnectorDto, MemoryDto, MemoryScope,
+  JsonObject, LoginRequest, McpConnectorDto, MemoriesUpdateParams, MemoryDto, MemoryScope,
   PushCapability, RegisterRequest, RoutineDto, SkillDto, UserDto,
   VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
@@ -277,7 +277,7 @@ export class BotsClient {
   refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
     return refreshMemoriesInClient(this.sessionContext(), params);
   }
-  updateMemory(input: { scope: MemoryScope; memoryId: string; content: string; botId?: string }): Promise<MemoryDto> {
+  updateMemory(input: MemoriesUpdateParams): Promise<MemoryDto> {
     return updateMemoryInClient(this.sessionContext(), input);
   }
   deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> {

@@ -280,6 +280,7 @@ function createFakeMemoryServer(initial?: {
     bridge,
     calls,
     pendingRpcs,
+    initialUserMemoryCount: userMemories.length,
     hold(methods: string[]) {
       holdMethods = new Set(methods);
     },
@@ -312,7 +313,20 @@ describe('BotsClient memories update & sequence-fenced sync', () => {
     });
     clients.push(client);
     await client.devQuickLogin();
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    const isHydrated = (state: ReturnType<BotsClient['getState']>) =>
+      state.wsStatus === 'connected' &&
+      server.calls.some((c) => c.method === 'memories.list') &&
+      state.userMemories.length === server.initialUserMemoryCount;
+    if (!isHydrated(client.getState())) {
+      await new Promise<void>((resolve) => {
+        const unsubscribe = client.subscribe((state) => {
+          if (isHydrated(state)) {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+    }
     return client;
   }
 

@@ -1,4 +1,9 @@
-import type { MemoryDto, MemoryScope } from '@bots/protocol';
+import type {
+  MemoriesUpdatedPayload,
+  MemoriesUpdateParams,
+  MemoryDto,
+  MemoryScope,
+} from '@bots/protocol';
 import type { ClientState } from './bots-client-state.js';
 import type { WsClient } from './ws-client.js';
 
@@ -65,11 +70,7 @@ function cloneMemory(memory: MemoryDto): MemoryDto {
 
 export function reduceMemoriesUpdated(
   state: ClientState,
-  payload: {
-    readonly scope: MemoryScope;
-    readonly botId: string | null;
-    readonly memories: MemoryDto[];
-  },
+  payload: MemoriesUpdatedPayload,
 ): Partial<ClientState> {
   const nextMemories = payload.memories.map(cloneMemory);
   if (payload.scope === 'user') {
@@ -89,11 +90,7 @@ export function reduceMemoriesUpdated(
 export function handleMemoriesUpdatedBroadcast(
   ws: WsClient,
   state: ClientState,
-  payload: {
-    readonly scope: MemoryScope;
-    readonly botId: string | null;
-    readonly memories: MemoryDto[];
-  },
+  payload: MemoriesUpdatedPayload,
 ): Partial<ClientState> {
   advanceMemorySyncSeq(ws, payload.scope, payload.botId);
   return reduceMemoriesUpdated(state, payload);
@@ -133,6 +130,21 @@ function reduceMemoryPatched(
   };
 }
 
+function applyRefreshedScope(
+  ctx: BotsClientMemoryContext,
+  seqBefore: number | null,
+  payload: MemoriesUpdatedPayload,
+): void {
+  if (
+    seqBefore === null ||
+    getMemorySyncSeq(ctx.ws, payload.scope, payload.botId) !== seqBefore
+  ) {
+    return;
+  }
+  advanceMemorySyncSeq(ctx.ws, payload.scope, payload.botId);
+  ctx.updateState(reduceMemoriesUpdated(ctx.getState(), payload));
+}
+
 export async function refreshMemoriesInClient(
   ctx: BotsClientMemoryContext,
   params?: { scope?: MemoryScope; botId?: string },
@@ -147,48 +159,25 @@ export async function refreshMemoriesInClient(
 
   const { memories } = await ctx.ws.call('memories.list', params ?? {});
   if (params?.scope === 'bot' && params.botId) {
-    if (
-      botSeqBefore !== null &&
-      getMemorySyncSeq(ctx.ws, 'bot', params.botId) === botSeqBefore
-    ) {
-      advanceMemorySyncSeq(ctx.ws, 'bot', params.botId);
-      ctx.updateState(
-        reduceMemoriesUpdated(ctx.getState(), {
-          scope: 'bot',
-          botId: params.botId,
-          memories,
-        }),
-      );
-    }
+    applyRefreshedScope(ctx, botSeqBefore, {
+      scope: 'bot',
+      botId: params.botId,
+      memories,
+    });
   } else if (!params?.scope || params.scope === 'user') {
-    if (
-      userSeqBefore !== null &&
-      getMemorySyncSeq(ctx.ws, 'user') === userSeqBefore
-    ) {
-      advanceMemorySyncSeq(ctx.ws, 'user');
-      ctx.updateState(
-        reduceMemoriesUpdated(ctx.getState(), {
-          scope: 'user',
-          botId: null,
-          memories: memories.filter((m) => m.scope === 'user'),
-        }),
-      );
-    }
-    if (
-      params?.botId &&
-      botSeqBefore !== null &&
-      getMemorySyncSeq(ctx.ws, 'bot', params.botId) === botSeqBefore
-    ) {
-      advanceMemorySyncSeq(ctx.ws, 'bot', params.botId);
-      ctx.updateState(
-        reduceMemoriesUpdated(ctx.getState(), {
-          scope: 'bot',
-          botId: params.botId,
-          memories: memories.filter(
-            (m) => m.scope === 'bot' && m.botId === params.botId,
-          ),
-        }),
-      );
+    applyRefreshedScope(ctx, userSeqBefore, {
+      scope: 'user',
+      botId: null,
+      memories: memories.filter((m) => m.scope === 'user'),
+    });
+    if (params?.botId) {
+      applyRefreshedScope(ctx, botSeqBefore, {
+        scope: 'bot',
+        botId: params.botId,
+        memories: memories.filter(
+          (m) => m.scope === 'bot' && m.botId === params.botId,
+        ),
+      });
     }
   }
   return memories.map(cloneMemory);
@@ -196,12 +185,7 @@ export async function refreshMemoriesInClient(
 
 export async function updateMemoryInClient(
   ctx: BotsClientMemoryContext,
-  input: {
-    scope: MemoryScope;
-    memoryId: string;
-    content: string;
-    botId?: string;
-  },
+  input: MemoriesUpdateParams,
 ): Promise<MemoryDto> {
   const seqBefore = getMemorySyncSeq(ctx.ws, input.scope, input.botId);
   const { memory } = await ctx.ws.call('memories.update', input);

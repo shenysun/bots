@@ -64,6 +64,14 @@ function extractMemoryText(raw: Mem0Memory): string {
   return nested;
 }
 
+function extractCategories(raw: Mem0Memory): string[] {
+  return Array.isArray(raw.categories)
+    ? raw.categories.filter(
+        (item): item is string => typeof item === 'string' && item.trim().length > 0,
+      )
+    : [];
+}
+
 function toMemoryDto(
   raw: Mem0Memory,
   scope: 'user' | 'bot',
@@ -76,11 +84,7 @@ function toMemoryDto(
   const now = new Date().toISOString();
   const createdAt = toIsoString(raw.createdAt, now);
   const updatedAt = toIsoString(raw.updatedAt, createdAt);
-  const categories = Array.isArray(raw.categories)
-    ? raw.categories.filter(
-        (item): item is string => typeof item === 'string' && item.trim().length > 0,
-      )
-    : [];
+  const categories = extractCategories(raw);
   return {
     id: raw.id,
     scope,
@@ -284,12 +288,7 @@ export class Mem0CloudMemoryProvider implements MemoryProvider {
       throw err;
     }
     const now = new Date().toISOString();
-    const existingCategories = Array.isArray(existing.categories)
-      ? existing.categories.filter(
-          (item): item is string =>
-            typeof item === 'string' && item.trim().length > 0,
-        )
-      : [];
+    const existingCategories = extractCategories(existing);
     const candidate = Array.isArray(response)
       ? (response.find((item) => item && item.id === memoryId) ?? response[0])
       : response && typeof response === 'object' && 'id' in response

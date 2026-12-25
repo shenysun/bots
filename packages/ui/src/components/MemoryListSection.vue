@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { MemoryDto } from '@bots/protocol';
 
 const props = withDefaults(
@@ -145,30 +145,50 @@ function handleEditKeydown(event: KeyboardEvent, item: MemoryDto): void {
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
     event.preventDefault();
     void submitEdit(item);
-    return;
-  }
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    if (savingId.value === null) {
-      cancelEdit();
-    }
   }
 }
 
-watch(
-  () => props.memories,
-  (nextMemories) => {
-    const activeId = editingId.value;
-    if (!activeId) return;
-    if (!nextMemories.some((item) => item.id === activeId)) {
-      editingId.value = null;
-      draftContent.value = '';
-      savingId.value = null;
-      void nextTick(() => focusSectionFallback());
-    }
-  },
-);
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.defaultPrevented || !isEditing.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (savingId.value === null) {
+    cancelEdit();
+  }
+}
+
+let listeningForEscape = false;
+
+function setEscapeListener(enabled: boolean): void {
+  if (typeof document === 'undefined' || listeningForEscape === enabled) return;
+  listeningForEscape = enabled;
+  if (enabled) {
+    document.addEventListener('keydown', handleEscape);
+  } else {
+    document.removeEventListener('keydown', handleEscape);
+  }
+}
+
+watch(isEditing, (editing) => setEscapeListener(editing), { flush: 'sync' });
+onBeforeUnmount(() => setEscapeListener(false));
+
+watch(filteredMemories, (nextFiltered) => {
+  const activeId = editingId.value;
+  if (!activeId || nextFiltered.some((item) => item.id === activeId)) return;
+  const stillInProps = props.memories.some((item) => item.id === activeId);
+  const keepSearchFocus =
+    stillInProps &&
+    typeof document !== 'undefined' &&
+    document.activeElement === searchInputRef.value;
+  editingId.value = null;
+  draftContent.value = '';
+  if (!stillInProps) {
+    savingId.value = null;
+  }
+  if (!keepSearchFocus) {
+    void nextTick(() => focusSectionFallback());
+  }
+});
 </script>
 
 <template>
@@ -177,6 +197,7 @@ watch(
     tabindex="-1"
     class="space-y-2.5 focus:outline-none"
     :data-testid="`${props.testIdPrefix}-section`"
+    @keydown="handleEscape"
   >
     <div class="flex items-center justify-between gap-2">
       <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">

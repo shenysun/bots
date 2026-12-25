@@ -27,7 +27,7 @@ import type {
   JsonObject,
   McpConnectorApprovalMode,
   McpConnectorTransport,
-  MemoryScope,
+  MemoriesUpdateParams,
   VoiceTranscribeResult,
 } from '@bots/protocol';
 import type { ChatActionError } from './ChatStage.vue';
@@ -46,12 +46,7 @@ export interface AppShellProps {
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
-  updateMemory?: (payload: {
-    scope: MemoryScope;
-    memoryId: string;
-    content: string;
-    botId?: string;
-  }) => Promise<boolean>;
+  updateMemory?: (payload: MemoriesUpdateParams) => Promise<boolean>;
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
   routineUi?: RoutineUiFeedback;
