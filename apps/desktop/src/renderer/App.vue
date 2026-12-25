@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { onMounted, onUnmounted, readonly, ref, shallowRef } from 'vue';
 import {
   createBotsClient,
   type BotsClient,
   type WebSocketLike,
 } from '@bots/client-core';
-import { BotsWorkspace, useTheme } from '@bots/ui';
+import type { DesktopHostMode } from '@bots/protocol';
+import {
+  BotsWorkspace,
+  useTheme,
+  type DesktopHostModeControl,
+} from '@bots/ui';
 import type { DesktopHostBridge } from '../shared/ipc.js';
 import { buildDesktopPlatformBridge } from './desktop-bridge.js';
 
@@ -18,10 +23,24 @@ const props = defineProps<{
 }>();
 
 const client = shallowRef<BotsClient | null>(null);
+const desktopHostMode = shallowRef<DesktopHostModeControl | null>(null);
+const hostMode = ref<DesktopHostMode>('desktop_host');
+const hostModeBusy = ref(false);
+const hostModeError = ref<string | null>(null);
 const bootError = ref<string | null>(null);
 let unmounted = false;
 let unsubscribeSessionCleared: (() => void) | null = null;
 let unsubscribeNavigateSession: (() => void) | null = null;
+let unsubscribeHostModeUpdated: (() => void) | null = null;
+
+function cleanupSubscriptions(): void {
+  unsubscribeSessionCleared?.();
+  unsubscribeSessionCleared = null;
+  unsubscribeNavigateSession?.();
+  unsubscribeNavigateSession = null;
+  unsubscribeHostModeUpdated?.();
+  unsubscribeHostModeUpdated = null;
+}
 
 async function initializeDesktopWorkspace(): Promise<void> {
   const hostBridge = props.hostBridge ?? window.botsDesktop;
@@ -46,13 +65,59 @@ async function initializeDesktopWorkspace(): Promise<void> {
       pendingNavigateSessionId = sessionId;
     });
 
+    let receivedHostModeUpdate = false;
+    unsubscribeHostModeUpdated = hostBridge.onHostModeUpdated((nextMode) => {
+      if (unmounted) {
+        return;
+      }
+      receivedHostModeUpdate = true;
+      hostMode.value = nextMode;
+    });
+
     const runtimeInfo = await hostBridge.getRuntimeInfo();
     if (unmounted) {
+      cleanupSubscriptions();
       return;
+    }
+    if (!receivedHostModeUpdate) {
+      hostMode.value = runtimeInfo.hostMode;
     }
     if (runtimeInfo.pendingNavigateSessionId && !pendingNavigateSessionId) {
       pendingNavigateSessionId = runtimeInfo.pendingNavigateSessionId;
     }
+
+    desktopHostMode.value = {
+      mode: readonly(hostMode),
+      busy: readonly(hostModeBusy),
+      error: readonly(hostModeError),
+      setMode: async (nextMode: DesktopHostMode) => {
+        if (unmounted || hostModeBusy.value) {
+          return;
+        }
+        hostModeError.value = null;
+        if (nextMode === hostMode.value) {
+          return;
+        }
+        hostModeBusy.value = true;
+        try {
+          const persisted = await hostBridge.setHostMode(nextMode);
+          if (!unmounted) {
+            hostMode.value = persisted;
+          }
+        } catch (error) {
+          if (!unmounted) {
+            hostModeError.value =
+              error instanceof Error && error.message
+                ? error.message
+                : '切换本机运行模式失败，请重试';
+          }
+        } finally {
+          if (!unmounted) {
+            hostModeBusy.value = false;
+          }
+        }
+      },
+    };
 
     const createdClient = createBotsClient({
       baseUrl: runtimeInfo.serverBaseUrl,
@@ -72,10 +137,7 @@ async function initializeDesktopWorkspace(): Promise<void> {
     });
     await createdClient.initialize();
     if (unmounted) {
-      unsubscribeSessionCleared?.();
-      unsubscribeSessionCleared = null;
-      unsubscribeNavigateSession?.();
-      unsubscribeNavigateSession = null;
+      cleanupSubscriptions();
       createdClient.dispose();
       return;
     }
@@ -103,10 +165,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   unmounted = true;
-  unsubscribeSessionCleared?.();
-  unsubscribeSessionCleared = null;
-  unsubscribeNavigateSession?.();
-  unsubscribeNavigateSession = null;
+  cleanupSubscriptions();
   client.value?.dispose();
   client.value = null;
 });
@@ -127,5 +186,9 @@ onUnmounted(() => {
     Loading workspace...
   </div>
 
-  <BotsWorkspace v-else :client="client" />
+  <BotsWorkspace
+    v-else
+    :client="client"
+    :desktop-host-mode="desktopHostMode ?? undefined"
+  />
 </template>
