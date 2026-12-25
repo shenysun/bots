@@ -61,6 +61,7 @@ const emit = defineEmits<{
   clearPendingConnectorSetup: [];
   refreshRoutines: [];
   refreshActivity: [];
+  refreshDigest: [windowHours: number];
   togglePush: [enabled: boolean];
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
@@ -526,6 +527,7 @@ const liveView = useBrowserLiveView({
       :skill-error="props.skillError"
       :deleting-skill-ids="props.deletingSkillIds"
       :routine-ui="props.routineUi"
+      :digest-ui="props.digestUi"
       :pending-approval-ids="props.pendingApprovalIds"
       :approval-errors="props.approvalErrors"
       :push-busy="props.pushBusy"
@@ -563,6 +565,7 @@ const liveView = useBrowserLiveView({
       @delete-skill="(id) => emit('deleteSkill', id)"
       @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
       @run-routine-now="(id) => emit('runRoutineNow', id)"
+      @refresh-digest="(hours) => emit('refreshDigest', hours)"
       @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
       @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
       @delete-routine="(id) => emit('deleteRoutine', id)"

@@ -10,6 +10,7 @@ import { useBotsClient } from '../composables/useBotsClient.js';
 import { useChannelActions } from '../composables/useChannelActions.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useTheme } from '../composables/useTheme.js';
+import type { DigestUiState } from './ActivityDigestView.vue';
 import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
 import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
@@ -40,6 +41,8 @@ const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
 const approvalErrorById = ref<Readonly<Record<string, string | undefined>>>({});
 const pushBusy = ref(false);
 const pushError = ref<string | null>(null);
+const digestUi = ref<DigestUiState>({ windowHours: 24, loading: false, error: null });
+let digestReqSeq = 0;
 const actionErrorBySessionId = ref<Readonly<Record<string, StoredChatActionError | undefined>>>({});
 
 function clearSessionActionError(sessionId: string): void {
@@ -393,12 +396,17 @@ async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
   }
 }
 
+async function handleRefreshDigest(windowHours = digestUi.value.windowHours): Promise<void> {
+  const seq = ++digestReqSeq;
+  digestUi.value = { windowHours, loading: true, error: null };
+  const [res] = await Promise.allSettled([props.client.refreshDigest({ windowHours }), props.client.refreshDigestSettings()]);
+  if (seq !== digestReqSeq) return;
+  const err = res.status === 'rejected' ? res.reason : null;
+  digestUi.value = { windowHours, loading: false, error: err ? (err instanceof Error && err.message ? err.message : '加载摘要失败，请稍后重试') : null };
+}
+
 async function handleRefreshActivity(): Promise<void> {
-  await Promise.allSettled([
-    props.client.refreshAttention(),
-    props.client.refreshActivity(),
-    props.client.refreshPushStatus(),
-  ]);
+  await Promise.allSettled([props.client.refreshAttention(), props.client.refreshActivity(), props.client.refreshPushStatus(), handleRefreshDigest()]);
 }
 
 async function handleTogglePush(enabled: boolean): Promise<void> {
@@ -514,6 +522,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :skill-error="skillError"
     :deleting-skill-ids="deletingSkillIds"
     :routine-ui="routineUi"
+    :digest-ui="digestUi"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
@@ -568,6 +577,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
     @refresh-routines="handleRefreshRoutines"
     @refresh-activity="handleRefreshActivity"
+    @refresh-digest="handleRefreshDigest"
     @toggle-push="handleTogglePush"
     @toggle-routine="handleToggleRoutine"
     @run-routine-now="handleRunRoutineNow"

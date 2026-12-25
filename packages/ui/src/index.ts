@@ -18,6 +18,8 @@ export { default as SidebarContent } from './components/SidebarContent.vue';
 export { default as SidebarFooter } from './components/SidebarFooter.vue';
 export { default as ProfileDrawer } from './components/ProfileDrawer.vue';
 export { default as ActivityDrawer } from './components/ActivityDrawer.vue';
+export { default as ActivityDigestView } from './components/ActivityDigestView.vue';
+export type { DigestUiState } from './components/ActivityDigestView.vue';
 export { default as RoutinesDrawer } from './components/RoutinesDrawer.vue';
 export { useBotsClient } from './composables/useBotsClient.js';
 export { useTheme } from './composables/useTheme.js';

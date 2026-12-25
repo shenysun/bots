@@ -29,6 +29,7 @@ import type {
   McpConnectorTransport,
   VoiceTranscribeResult,
 } from '@bots/protocol';
+import type { DigestUiState } from './ActivityDigestView.vue';
 import type { ChatActionError } from './ChatStage.vue';
 import type { InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
 import type { RoutineUiFeedback } from './RoutinesDrawer.vue';
@@ -48,6 +49,7 @@ export interface AppShellProps {
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
   routineUi?: RoutineUiFeedback;
+  digestUi?: DigestUiState;
   testConnector?: (
     input:
       | { connectorId: string }
