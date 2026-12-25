@@ -125,7 +125,10 @@ function submitDecision(
           }}
         </button>
         <button
-          v-if="tool.approval!.category !== 'human_handoff'"
+          v-if="
+            tool.approval!.category !== 'human_handoff' &&
+            tool.approval!.category !== 'routine_write'
+          "
           type="button"
           data-testid="approval-allow-session"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"
