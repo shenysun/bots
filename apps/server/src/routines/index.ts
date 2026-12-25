@@ -1,4 +1,29 @@
 export {
+  computeNextDigestDeliveryAt,
+  DIGEST_GRACE_WINDOW_MS,
+  evaluateDueDigest,
+  InvalidDigestScheduleError,
+  isValidDigestDeliveryTime,
+  validateDigestSchedule,
+  type DigestScheduleValidationResult,
+  type DueDigestEvaluation,
+} from './digest-schedule.js';
+export {
+  DEFAULT_DIGEST_POLL_INTERVAL_MS,
+  DigestScheduler,
+  type DigestApprovalReader,
+  type DigestChannelSender,
+  type DigestSchedulerOptions,
+} from './digest-scheduler.js';
+export {
+  buildRoutineDigest,
+  formatRoutineDigestText,
+  MAX_DIGEST_FAILURES,
+  MAX_DIGEST_HIGHLIGHTS,
+  type FormatRoutineDigestOptions,
+  type RoutineDigestWindow,
+} from './routine-digest.js';
+export {
   broadcastUserRoutines,
   broadcastUserRoutinesIfChanged,
   captureRoutineBroadcastOnChange,
