@@ -246,4 +246,10 @@ export interface RoutineStore {
     limit?: number,
     status?: ActivityItemStatus,
   ): Promise<ActivityItem[]>;
+  listRoutineRunsByUserInWindow(
+    userId: string,
+    start: Date,
+    end: Date,
+    limit?: number,
+  ): Promise<ActivityItem[]>;
 }
