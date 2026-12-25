@@ -15,6 +15,7 @@ import type {
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
+  DigestSettingsUpdateParams,
   ExecutionApprovalDecision,
   GroupDto,
   McpConnectorApprovalMode,
@@ -25,6 +26,7 @@ import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
 import type { DigestUiState } from './ActivityDigestView.vue';
 import ActivityDrawer from './ActivityDrawer.vue';
 import ConnectorModal from './ConnectorModal.vue';
+import DigestSettingsPanel from './DigestSettingsPanel.vue';
 import GroupModal from './GroupModal.vue';
 import MarketplaceModal from './MarketplaceModal.vue';
 import PublishListingDialog from './PublishListingDialog.vue';
@@ -134,6 +136,8 @@ const emit = defineEmits<{
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
   refreshDigest: [windowHours: number];
+  updateDigestSettings: [params: DigestSettingsUpdateParams];
+  sendDigestNow: [windowHours: number];
   rotateRoutineWebhook: [routineId: string];
   dismissRotatedWebhook: [];
   deleteRoutine: [routineId: string];
@@ -180,7 +184,24 @@ const emit = defineEmits<{
     @run-routine-now="(id) => emit('runRoutineNow', id)"
     @refresh-digest="(hours) => emit('refreshDigest', hours)"
     @toggle-push="(enabled) => emit('togglePush', enabled)"
-  />
+  >
+    <template #digest-settings>
+      <DigestSettingsPanel
+        :settings="props.state.digestSettings"
+        :channels="props.state.channels"
+        :window-hours="props.digestUi?.windowHours ?? 24"
+        :default-timezone="props.digestUi?.defaultTimezone"
+        :saving="props.digestUi?.savingSettings ?? false"
+        :save-error="props.digestUi?.settingsError ?? null"
+        :save-feedback="props.digestUi?.settingsFeedback ?? null"
+        :sending-now="props.digestUi?.isSendingDigest ?? false"
+        :send-error="props.digestUi?.sendError ?? null"
+        :send-feedback="props.digestUi?.sendFeedback ?? null"
+        @save="(params) => emit('updateDigestSettings', params)"
+        @send-now="(hours) => emit('sendDigestNow', hours)"
+      />
+    </template>
+  </ActivityDrawer>
 
   <RoutinesDrawer
     :open="props.isRoutinesDrawerOpen"
