@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type {
   BotDto,
   ExecutionApprovalDecision,
@@ -169,6 +169,20 @@ const {
   onRefreshActivity: () => emit('refreshActivity'),
   onRefreshSkills: () => emit('refreshSkills'),
   onProfileWillOpen: () => artifactPreview.closePreview(),
+});
+
+watch(() => activeBot.value?.id, (botId, prevBotId) => {
+  if (isProfileDrawerOpen.value && botId && botId !== prevBotId) {
+    emit('refreshMemories', { scope: 'bot', botId });
+  }
+});
+
+const updateBotMemoryHandler = computed(() => {
+  const botId = activeBot.value?.id;
+  const update = props.updateMemory;
+  return botId && update
+    ? (memoryId: string, content: string) => update({ scope: 'bot', botId, memoryId, content })
+    : undefined;
 });
 
 const artifactPreview = useArtifactPreview({
@@ -494,6 +508,7 @@ const liveView = useBrowserLiveView({
       :bot-memories="activeBot ? (props.state.botMemoriesByBotId[activeBot.id] ?? []) : []"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
+      :update-bot-memory="updateBotMemoryHandler"
       :open="isProfileDrawerOpen"
       :execution-target-status="props.state.executionTargetStatus"
       @close="isProfileDrawerOpen = false"
@@ -523,6 +538,7 @@ const liveView = useBrowserLiveView({
       :connector-error="props.connectorError"
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
+      :update-memory="props.updateMemory"
       :skill-error="props.skillError"
       :deleting-skill-ids="props.deletingSkillIds"
       :routine-ui="props.routineUi"
