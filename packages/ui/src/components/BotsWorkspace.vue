@@ -31,8 +31,8 @@ const {
   handleDeleteChannel, handleCreatePairingCode, handleToggleBindingNotify, handleUnbindChannel,
 } = useChannelActions(() => props.client);
 const {
-  routineUi, handleRefreshRoutines, handleToggleRoutine,
-  handleRunRoutineNow, handleRotateRoutineWebhook, handleDeleteRoutine,
+  routineUi, handleRefreshRoutines, handleToggleRoutineWriteGuard,
+  handleToggleRoutine, handleRunRoutineNow, handleRotateRoutineWebhook, handleDeleteRoutine,
 } = useRoutineActions(() => props.client);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
@@ -569,6 +569,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     @refresh-routines="handleRefreshRoutines"
     @refresh-activity="handleRefreshActivity"
     @toggle-push="handleTogglePush"
+    @toggle-routine-write-guard="handleToggleRoutineWriteGuard"
     @toggle-routine="handleToggleRoutine"
     @run-routine-now="handleRunRoutineNow"
     @rotate-routine-webhook="handleRotateRoutineWebhook"

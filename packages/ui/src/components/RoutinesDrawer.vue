@@ -16,6 +16,8 @@ export interface RoutineUiFeedback {
   readonly error: string | null;
   readonly busyIds: Readonly<Record<string, boolean>>;
   readonly runFeedbackById: Readonly<Record<string, string | undefined>>;
+  readonly writeGuardBusy?: boolean;
+  readonly writeGuardError?: string | null;
 }
 
 const props = withDefaults(
@@ -24,6 +26,9 @@ const props = withDefaults(
     routines: readonly RoutineDto[];
     bots?: readonly BotDto[];
     groups?: readonly GroupDto[];
+    routineWriteGuardEnabled?: boolean;
+    writeGuardBusy?: boolean;
+    writeGuardError?: string | null;
     error?: string | null;
     busyIds?: Readonly<Record<string, boolean>>;
     runFeedbackById?: Readonly<Record<string, string | undefined>>;
@@ -32,6 +37,9 @@ const props = withDefaults(
   {
     bots: () => [],
     groups: () => [],
+    routineWriteGuardEnabled: true,
+    writeGuardBusy: false,
+    writeGuardError: null,
     error: null,
     busyIds: () => ({}),
     runFeedbackById: () => ({}),
@@ -41,6 +49,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: [];
+  toggleRoutineWriteGuard: [enabled: boolean];
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
   rotateRoutineWebhook: [routineId: string];
@@ -155,6 +164,45 @@ function confirmDelete(routineId: string): void {
         <p class="text-xs text-ink-secondary leading-relaxed">
           通过与任意 Bot 自然语言对话创建或调整例程；此处提供全局总览与快捷控制。
         </p>
+
+        <section
+          data-testid="routine-write-guard-card"
+          class="rounded-item border border-hairline bg-code p-3.5 space-y-2"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0 space-y-0.5">
+              <div class="text-xs font-semibold text-ink">后台例程写入保护</div>
+              <p class="text-[11px] text-ink-secondary leading-relaxed">
+                默认开启：后台例程修改用户记忆或 Bot 人设指令前，需先经你审批确认。
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="props.routineWriteGuardEnabled"
+              aria-label="切换后台例程写入保护"
+              :disabled="props.writeGuardBusy"
+              data-testid="routine-write-guard-toggle"
+              class="relative inline-flex h-6 w-10 shrink-0 cursor-pointer rounded-pill border-2 border-transparent transition-colors duration-200 ease-liquid disabled:opacity-50 disabled:cursor-not-allowed"
+              :class="props.routineWriteGuardEnabled ? 'bg-ok' : 'bg-ink/20'"
+              @click="emit('toggleRoutineWriteGuard', !props.routineWriteGuardEnabled)"
+            >
+              <span
+                class="pointer-events-none inline-block h-5 w-5 transform rounded-pill bg-white shadow-xs transition-transform duration-200 ease-out-expo"
+                :class="props.routineWriteGuardEnabled ? 'translate-x-4' : 'translate-x-0'"
+              />
+            </button>
+          </div>
+          <p
+            v-if="props.writeGuardError"
+            data-testid="routine-write-guard-error"
+            role="alert"
+            aria-live="assertive"
+            class="rounded-control bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger-foreground ring-1 ring-inset ring-danger/25"
+          >
+            {{ props.writeGuardError }}
+          </p>
+        </section>
 
         <div
           v-if="props.error"
