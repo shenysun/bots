@@ -168,6 +168,7 @@ export const ExecutionApprovalCategorySchema = z.enum([
   'external_mcp',
   'browser_action',
   'human_handoff',
+  'routine_write',
 ]);
 export type ExecutionApprovalCategory = z.infer<
   typeof ExecutionApprovalCategorySchema

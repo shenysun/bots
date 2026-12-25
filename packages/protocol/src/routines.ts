@@ -101,6 +101,14 @@ export type RoutineDto = z.infer<typeof RoutineDtoSchema>;
 export const RoutinesListParamsSchema = z.object({}).optional();
 export const RoutinesListResultSchema = z.object({
   routines: z.array(RoutineDtoSchema),
+  routineWriteGuardEnabled: z.boolean().optional(),
+});
+
+export const RoutinesWriteGuardSetParamsSchema = z.object({
+  enabled: z.boolean(),
+});
+export const RoutinesWriteGuardSetResultSchema = z.object({
+  enabled: z.boolean(),
 });
 
 export const RoutinesToggleParamsSchema = z.object({
@@ -142,6 +150,10 @@ export const RoutinesUpdatedPayloadSchema = z.object({
   routines: z.array(RoutineDtoSchema),
 });
 
+export const RoutinesWriteGuardUpdatedPayloadSchema = z.object({
+  enabled: z.boolean(),
+});
+
 export const RoutinesNoticePostedPayloadSchema = z.object({
   sessionId: z.string().min(1),
   routineId: z.string().min(1),
@@ -172,9 +184,16 @@ export interface RoutinesWsMethodMap {
     params: z.infer<typeof RoutinesDeleteParamsSchema>;
     result: z.infer<typeof RoutinesDeleteResultSchema>;
   };
+  'routines.writeGuard.set': {
+    params: z.infer<typeof RoutinesWriteGuardSetParamsSchema>;
+    result: z.infer<typeof RoutinesWriteGuardSetResultSchema>;
+  };
 }
 
 export interface RoutinesWsEventMap {
   'routines.updated': z.infer<typeof RoutinesUpdatedPayloadSchema>;
   'routines.notice.posted': RoutinesNoticePostedPayload;
+  'routines.writeGuard.updated': z.infer<
+    typeof RoutinesWriteGuardUpdatedPayloadSchema
+  >;
 }

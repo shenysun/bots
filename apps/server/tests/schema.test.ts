@@ -65,6 +65,11 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     }
 
     expect(getTableConfig(botsUsers).name).toBe('bots_users');
+    const guardCol = getTableConfig(botsUsers).columns.find(
+      (col) => col.name === 'routine_write_guard_enabled',
+    );
+    expect(guardCol?.notNull).toBe(true);
+    expect(guardCol?.default).toBe(true);
     expect(getTableConfig(botsAuthSessions).name).toBe('bots_auth_sessions');
     expect(getTableConfig(botsBots).name).toBe('bots_bots');
     expect(getTableConfig(botsTranscriptEntries).name).toBe(

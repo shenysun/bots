@@ -4,6 +4,7 @@ import {
   RoutinesRotateWebhookTokenParamsSchema,
   RoutinesRunNowParamsSchema,
   RoutinesToggleParamsSchema,
+  RoutinesWriteGuardSetParamsSchema,
   type ErrorCode,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
@@ -47,11 +48,43 @@ export async function handleRoutinesList(
   if (params === null) {
     return;
   }
-  const records = await ctx.repository.listRoutinesByUserId(ctx.conn.userId);
+  const [records, guardEnabled] = await Promise.all([
+    ctx.repository.listRoutinesByUserId(ctx.conn.userId),
+    ctx.repository.getRoutineWriteGuardEnabled(ctx.conn.userId),
+  ]);
   const routines = records.map((record) =>
     toRoutineDto(record, ctx.routineRuntime?.buildWebhookUrlForId),
   );
-  ctx.reply.ok({ routines });
+  ctx.reply.ok({
+    routines,
+    routineWriteGuardEnabled: guardEnabled ?? true,
+  });
+}
+
+export async function handleRoutinesWriteGuardSet(
+  ctx: RoutineHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    RoutinesWriteGuardSetParamsSchema,
+    'Invalid routines.writeGuard.set params',
+  );
+  if (!params) {
+    return;
+  }
+  const updated = await ctx.repository.setRoutineWriteGuardEnabled(
+    ctx.conn.userId,
+    params.enabled,
+  );
+  if (updated === null) {
+    ctx.reply.error('NOT_FOUND', 'User not found');
+    return;
+  }
+  ctx.registry.broadcastToUser(
+    ctx.conn.userId,
+    'routines.writeGuard.updated',
+    { enabled: updated },
+  );
+  ctx.reply.ok({ enabled: updated });
 }
 
 export async function handleRoutinesToggle(

@@ -24,6 +24,8 @@ function approvalNotificationTitle(
       return 'Approval required: Browser action';
     case 'human_handoff':
       return 'Handoff required: Browser takeover';
+    case 'routine_write':
+      return 'Approval required: Routine write';
   }
 }
 

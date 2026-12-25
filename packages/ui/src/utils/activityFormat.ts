@@ -12,6 +12,7 @@ export const APPROVAL_CATEGORY_LABELS: Record<ExecutionApprovalCategory, string>
   external_mcp: '外部 MCP',
   browser_action: '浏览器操作',
   human_handoff: '人工接管',
+  routine_write: '例程写入',
 };
 
 export interface ActivityStatusMeta {

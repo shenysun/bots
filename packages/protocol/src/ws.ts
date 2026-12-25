@@ -366,6 +366,7 @@ export const ConnectionReadyPayloadSchema = z.object({
   executionTargetStatus: ExecutionTargetStatusSchema.optional(),
   cloudSandboxStatus: ExecutionTargetStatusSchema.optional(),
   voiceSttEnabled: z.boolean().optional(),
+  routineWriteGuardEnabled: z.boolean().optional(),
 });
 
 export const ExecutionTargetUpdatedPayloadSchema = z.object({

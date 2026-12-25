@@ -347,4 +347,92 @@ describe('Routine WS control handlers seam', () => {
       rig.first.client.ws.call('routines.delete', { routineId: mine.id }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
+
+  it('delivers routineWriteGuardEnabled on connection.ready and routines.list, persists before broadcasting routines.writeGuard.updated, and leaves UserDto unchanged', async () => {
+    const rig = await startRig();
+
+    // First device's connection.ready reported routineWriteGuardEnabled: true
+    const firstReady = rig.first.wire.events.find(
+      (e) => e.event === 'connection.ready',
+    );
+    expect(firstReady?.payload).toMatchObject({
+      routineWriteGuardEnabled: true,
+    });
+
+    // Verify initial routines.list reports routineWriteGuardEnabled: true
+    const initialList = await rig.first.client.ws.call('routines.list', {});
+    expect(initialList.routineWriteGuardEnabled).toBe(true);
+
+    // Connect a second device and capture routines.writeGuard.updated
+    const secondDevice = await rig.openDevice();
+    const guardEventsOnSecond: boolean[] = [];
+    let dbValueWhenBroadcastArrived: boolean | null = null;
+    secondDevice.client.ws.onEvent('routines.writeGuard.updated', (payload) => {
+      guardEventsOnSecond.push(payload.enabled);
+      void rig.repository
+        .getRoutineWriteGuardEnabled(rig.userId)
+        .then((val) => {
+          dbValueWhenBroadcastArrived = val;
+        });
+    });
+
+    // Reject invalid params
+    await expect(
+      (
+        rig.first.client.ws.call as (
+          method: string,
+          params: unknown,
+        ) => Promise<unknown>
+      )('routines.writeGuard.set', { enabled: 'no' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    // Disable guard via RPC
+    const disabledRes = await rig.first.client.ws.call(
+      'routines.writeGuard.set',
+      { enabled: false },
+    );
+    expect(disabledRes).toEqual({ enabled: false });
+
+    await waitFor(() => guardEventsOnSecond.length >= 1);
+    await waitFor(() => dbValueWhenBroadcastArrived === false);
+    expect(guardEventsOnSecond[0]).toBe(false);
+
+    // Subsequent routines.list reflects persisted false
+    const updatedList = await rig.first.client.ws.call('routines.list', {});
+    expect(updatedList.routineWriteGuardEnabled).toBe(false);
+
+    // A third device connecting now observes routineWriteGuardEnabled: false in connection.ready
+    // and UserDto remains unchanged (no routineWriteGuardEnabled on payload.user)
+    const thirdDevice = await rig.openDevice();
+    await waitFor(() =>
+      thirdDevice.wire.events.some((e) => e.event === 'connection.ready'),
+    );
+    const thirdReady = thirdDevice.wire.events.find(
+      (e) => e.event === 'connection.ready',
+    );
+    const thirdReadyPayload = thirdReady?.payload as
+      | Record<string, unknown>
+      | undefined;
+    expect(thirdReadyPayload?.['routineWriteGuardEnabled']).toBe(false);
+    const readyUser = thirdReadyPayload?.['user'] as Record<string, unknown>;
+    expect(Object.keys(readyUser).sort()).toEqual([
+      'createdAt',
+      'displayName',
+      'email',
+      'id',
+    ]);
+
+    // Re-enable and verify thirdDevice receives broadcast
+    const reEnabledOnThird: boolean[] = [];
+    thirdDevice.client.ws.onEvent('routines.writeGuard.updated', (payload) => {
+      reEnabledOnThird.push(payload.enabled);
+    });
+    const reEnabledRes = await rig.first.client.ws.call(
+      'routines.writeGuard.set',
+      { enabled: true },
+    );
+    expect(reEnabledRes).toEqual({ enabled: true });
+    await waitFor(() => reEnabledOnThird.length >= 1);
+    expect(reEnabledOnThird[0]).toBe(true);
+  });
 });

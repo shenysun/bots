@@ -7,6 +7,7 @@ import {
   reduceRoutineNoticePosted,
   reduceRoutinesUpdated,
   reduceRoutineUpserted,
+  reduceRoutineWriteGuardUpdated,
   WS_READY_STATE,
   type ClientState,
   type PlatformBridge,
@@ -128,10 +129,15 @@ describe('@bots/client-core routines store reducers', () => {
     expect(deletedPatch.routines).not.toBe(stateWithBoth.routines);
     expect(deletedPatch.rotatedRoutineWebhook).toBeNull();
 
-    // Unauthenticated reset clears routines and rotated secret
+    // Unauthenticated reset clears routines, rotated secret, and restores routineWriteGuardEnabled default true
     const unauthPatch = createUnauthenticatedStatePatch();
     expect(unauthPatch.routines).toEqual([]);
     expect(unauthPatch.rotatedRoutineWebhook).toBeNull();
+    expect(INITIAL_CLIENT_STATE.routineWriteGuardEnabled).toBe(true);
+    expect(unauthPatch.routineWriteGuardEnabled).toBe(true);
+    expect(reduceRoutineWriteGuardUpdated(false)).toEqual({
+      routineWriteGuardEnabled: false,
+    });
   });
 
   it('clears rotatedRoutineWebhook when routines.updated omits that routine', () => {
@@ -194,6 +200,7 @@ describe('@bots/client-core BotsClient routines seam', () => {
       },
     });
     let serverRoutines: RoutineDto[] = [r1, r2];
+    let serverWriteGuardEnabled = false;
     const sockets: FakeRoutineSocket[] = [];
     let uuidSeq = 0;
 
@@ -249,9 +256,23 @@ describe('@bots/client-core BotsClient routines seam', () => {
                 type: 'res',
                 id: frame.id,
                 ok: true,
-                data: { routines: serverRoutines },
+                data: {
+                  routines: serverRoutines,
+                  routineWriteGuardEnabled: serverWriteGuardEnabled,
+                },
               });
               return;
+            case 'routines.writeGuard.set': {
+              const params = frame.params as { enabled: boolean };
+              serverWriteGuardEnabled = params.enabled;
+              sock.deliver({
+                type: 'res',
+                id: frame.id,
+                ok: true,
+                data: { enabled: serverWriteGuardEnabled },
+              });
+              return;
+            }
             case 'routines.toggle': {
               const params = frame.params as { routineId: string; enabled: boolean };
               serverRoutines = serverRoutines.map((r) =>
@@ -439,10 +460,68 @@ describe('@bots/client-core BotsClient routines seam', () => {
     await client.deleteRoutine('rt-2');
     expect(client.getState().routines.map((r) => r.id)).toEqual(['rt-1', 'rt-3']);
 
-    // Reset session clears routines
+    // routines.list hydrated serverWriteGuardEnabled === false
+    expect(client.getState().routineWriteGuardEnabled).toBe(false);
+
+    // connection.ready with routineWriteGuardEnabled updates state; omitting preserves current value
+    sockets[0]!.deliver({
+      type: 'event',
+      event: 'connection.ready',
+      payload: {
+        user: {
+          id: 'user-1',
+          email: 'dev@example.com',
+          displayName: 'Dev',
+          createdAt: '2026-12-22T00:00:00.000Z',
+        },
+        connectionId: 'conn-1',
+        routineWriteGuardEnabled: true,
+      },
+    });
+    expect(client.getState().routineWriteGuardEnabled).toBe(true);
+
+    // setRoutineWriteGuard RPC updates state and returns persisted boolean
+    const disabled = await client.setRoutineWriteGuard(false);
+    expect(disabled).toBe(false);
+    expect(client.getState().routineWriteGuardEnabled).toBe(false);
+
+    // Backward-compatible connection.ready without routineWriteGuardEnabled preserves current value
+    sockets[0]!.deliver({
+      type: 'event',
+      event: 'connection.ready',
+      payload: {
+        user: {
+          id: 'user-1',
+          email: 'dev@example.com',
+          displayName: 'Dev',
+          createdAt: '2026-12-22T00:00:00.000Z',
+        },
+        connectionId: 'conn-2',
+      },
+    });
+    expect(client.getState().routineWriteGuardEnabled).toBe(false);
+
+    // Live routines.writeGuard.updated broadcast syncs across clients
+    sockets[0]!.deliver({
+      type: 'event',
+      event: 'routines.writeGuard.updated',
+      payload: { enabled: true },
+    });
+    expect(client.getState().routineWriteGuardEnabled).toBe(true);
+
+    // Flip off again before logout/reset so we verify reset restores default true
+    sockets[0]!.deliver({
+      type: 'event',
+      event: 'routines.writeGuard.updated',
+      payload: { enabled: false },
+    });
+    expect(client.getState().routineWriteGuardEnabled).toBe(false);
+
+    // Reset session clears routines and restores routineWriteGuardEnabled default true
     client.resetSessionState('signed out');
     expect(client.getState().routines).toEqual([]);
     expect(client.getState().rotatedRoutineWebhook).toBeNull();
+    expect(client.getState().routineWriteGuardEnabled).toBe(true);
 
     client.dispose();
   });

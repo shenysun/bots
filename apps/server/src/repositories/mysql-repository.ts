@@ -158,6 +158,7 @@ export class MySqlBotsRepository implements BotsRepository {
           email: normalizedEmail,
           passwordHash: input.passwordHash,
           displayName: input.displayName,
+          routineWriteGuardEnabled: true,
           createdAt: now,
           updatedAt: now,
         });
@@ -180,6 +181,7 @@ export class MySqlBotsRepository implements BotsRepository {
             email: normalizedEmail,
             passwordHash: input.passwordHash,
             displayName: input.displayName,
+            routineWriteGuardEnabled: true,
             createdAt: now.toISOString(),
           },
           defaultBot: toBotDto(defaultBotRow),
@@ -216,6 +218,36 @@ export class MySqlBotsRepository implements BotsRepository {
       .where(eq(botsUsers.id, userId))
       .limit(1);
     return rows[0] ? toUserRecord(rows[0]) : null;
+  }
+
+  async getRoutineWriteGuardEnabled(userId: string): Promise<boolean | null> {
+    const rows = await this.db
+      .select({
+        routineWriteGuardEnabled: botsUsers.routineWriteGuardEnabled,
+      })
+      .from(botsUsers)
+      .where(eq(botsUsers.id, userId))
+      .limit(1);
+    return rows[0] ? rows[0].routineWriteGuardEnabled : null;
+  }
+
+  async setRoutineWriteGuardEnabled(
+    userId: string,
+    enabled: boolean,
+  ): Promise<boolean | null> {
+    return this.db.transaction(async (tx) => {
+      const existing = await tx
+        .select({ id: botsUsers.id })
+        .from(botsUsers)
+        .where(eq(botsUsers.id, userId))
+        .limit(1);
+      if (existing.length === 0) return null;
+      await tx
+        .update(botsUsers)
+        .set({ routineWriteGuardEnabled: enabled, updatedAt: new Date() })
+        .where(eq(botsUsers.id, userId));
+      return enabled;
+    });
   }
 
   async createSession(input: {

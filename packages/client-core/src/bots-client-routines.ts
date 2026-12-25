@@ -78,12 +78,35 @@ export function reduceRoutineNoticePosted(
   };
 }
 
+export function reduceRoutineWriteGuardUpdated(
+  enabled: boolean,
+): Partial<ClientState> {
+  return { routineWriteGuardEnabled: enabled };
+}
+
 export async function refreshRoutinesInClient(
   ctx: BotsClientRoutineContext,
 ): Promise<RoutineDto[]> {
-  const { routines } = await ctx.ws.call('routines.list', {});
-  ctx.updateState(reduceRoutinesUpdated(ctx.getState(), routines));
+  const { routines, routineWriteGuardEnabled } = await ctx.ws.call(
+    'routines.list',
+    {},
+  );
+  ctx.updateState({
+    ...reduceRoutinesUpdated(ctx.getState(), routines),
+    ...(routineWriteGuardEnabled !== undefined
+      ? { routineWriteGuardEnabled }
+      : {}),
+  });
   return routines;
+}
+
+export async function setRoutineWriteGuardInClient(
+  ctx: BotsClientRoutineContext,
+  enabled: boolean,
+): Promise<boolean> {
+  const result = await ctx.ws.call('routines.writeGuard.set', { enabled });
+  ctx.updateState(reduceRoutineWriteGuardUpdated(result.enabled));
+  return result.enabled;
 }
 
 export async function toggleRoutineInClient(

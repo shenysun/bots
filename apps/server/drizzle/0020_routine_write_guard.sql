@@ -1,0 +1,1 @@
+ALTER TABLE `bots_users` ADD `routine_write_guard_enabled` boolean DEFAULT true NOT NULL;
