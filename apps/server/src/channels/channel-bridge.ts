@@ -5,10 +5,7 @@ import type {
   WsEventFrame,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
-import {
-  PairingCodeInvalidError,
-  decryptChannelCredentials,
-} from '../repositories/channel-types.js';
+import { PairingCodeInvalidError } from '../repositories/channel-types.js';
 import {
   SessionBusyError,
   SessionNotFoundError,
@@ -18,12 +15,21 @@ import type { BotsRepository } from '../repositories/types.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import { broadcastUserChannels } from './channel-broadcast.js';
 import {
+  ChannelDeliveryError,
+  ChannelOutboundQueue,
+  deliverChannelText,
+  deliverChannelTextOrThrow,
+  type ChannelDeliveryErrorCode,
+} from './channel-delivery.js';
+import {
   parseTelegramUpdate,
   type TelegramBotInfo,
   type TelegramCallbackQueryUpdate,
   type TelegramClient,
   type TelegramMessageUpdate,
 } from './telegram-client.js';
+
+export { ChannelDeliveryError, type ChannelDeliveryErrorCode };
 
 export interface ChannelApprovalHook {
   handleEvent?(userId: string, frame: WsEventFrame): void;
@@ -119,11 +125,12 @@ function buildEmptyTextFallback(publicBaseUrl?: string): string {
 export class ChannelBridge {
   private readonly runOrigins = new Map<string, RunOrigin>();
   private readonly botInfoByChannel = new Map<string, TelegramBotInfo>();
-  private readonly sendQueues = new Map<string, Promise<void>>();
+  private readonly outboundQueue: ChannelOutboundQueue;
   private approvalHook?: ChannelApprovalHook;
 
   constructor(private readonly options: ChannelBridgeOptions) {
     this.approvalHook = options.approvalHook;
+    this.outboundQueue = new ChannelOutboundQueue(options.logger);
   }
 
   setApprovalHook(hook: ChannelApprovalHook): void {
@@ -157,27 +164,7 @@ export class ChannelBridge {
     chatId: string,
     task: () => Promise<void>,
   ): Promise<void> {
-    const key = `${channelId}\0${chatId}`;
-    const prev = this.sendQueues.get(key) ?? Promise.resolve();
-    const next = prev
-      .catch(() => undefined)
-      .then(async () => {
-        try {
-          await task();
-        } catch (err) {
-          this.options.logger?.warn(
-            { err, channelId, chatId },
-            'Channel outbound send failed',
-          );
-        }
-      });
-    this.sendQueues.set(key, next);
-    void next.finally(() => {
-      if (this.sendQueues.get(key) === next) {
-        this.sendQueues.delete(key);
-      }
-    });
-    return next;
+    return this.outboundQueue.enqueue(channelId, chatId, task);
   }
 
   sendText(
@@ -186,15 +173,28 @@ export class ChannelBridge {
     text: string,
     options?: { botToken?: string; replyToMessageId?: string },
   ): Promise<void> {
-    return this.enqueueSend(channelId, chatId, async () => {
-      const token = options?.botToken ?? (await this.resolveBotToken(channelId));
-      if (!token) return;
-      await this.options.telegramClient.sendMessage(token, {
-        chatId,
-        text,
-        replyToMessageId: options?.replyToMessageId,
-      });
-    });
+    return deliverChannelText(
+      this.outboundQueue,
+      this.options,
+      channelId,
+      chatId,
+      text,
+      options,
+    );
+  }
+
+  sendTextOrThrow(
+    channelId: string,
+    chatId: string,
+    text: string,
+  ): Promise<void> {
+    return deliverChannelTextOrThrow(
+      this.outboundQueue,
+      this.options,
+      channelId,
+      chatId,
+      text,
+    );
   }
 
   async handleTelegramUpdate(
@@ -571,15 +571,5 @@ export class ChannelBridge {
       return targeting;
     }
     return targeting.filter((b) => b.notifyProactive);
-  }
-
-  private async resolveBotToken(channelId: string): Promise<string | null> {
-    const record = await this.options.repository.channels.findChannelById(channelId);
-    if (!record || !record.enabled || record.deletedAt !== null) return null;
-    const creds = decryptChannelCredentials(
-      record.encryptedCredentials,
-      this.options.encryptionKey,
-    );
-    return creds?.botToken ?? null;
   }
 }
