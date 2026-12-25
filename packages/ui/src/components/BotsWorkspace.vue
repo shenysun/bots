@@ -4,7 +4,7 @@ import type { BotsClient, FetchAttachmentBlobResult, UploadAttachmentOptions } f
 import type {
   AttachmentDto, ConnectorsOAuthStartParams, ConnectorsOAuthStartResult,
   ConnectorsTestResult, ExecutionApprovalDecision, McpConnectorApprovalMode,
-  McpConnectorTransport, MemoryScope,
+  McpConnectorTransport, MemoriesUpdateParams, MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
 import { DESKTOP_HOST_MODE_KEY, type DesktopHostModeControl } from '../composables/useDesktopHostMode.js';
@@ -436,6 +436,17 @@ async function handleRefreshMemories(payload: {
   }
 }
 
+async function handleUpdateMemory(payload: MemoriesUpdateParams): Promise<boolean> {
+  memoryError.value = null;
+  try {
+    await props.client.updateMemory(payload);
+    return true;
+  } catch (err) {
+    memoryError.value = err instanceof Error ? err.message : '更新记忆失败，请重试';
+    return false;
+  }
+}
+
 async function handleDeleteMemory(payload: {
   scope: MemoryScope;
   memoryId: string;
@@ -515,6 +526,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :connector-error="connectorError"
     :memory-error="memoryError"
     :deleting-memory-ids="deletingMemoryIds"
+    :update-memory="handleUpdateMemory"
     :skill-error="skillError"
     :deleting-skill-ids="deletingSkillIds"
     :routine-ui="routineUi"

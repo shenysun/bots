@@ -41,6 +41,7 @@ const props = withDefaults(
     userMemories?: readonly MemoryDto[];
     memoryError?: string | null;
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
+    updateUserMemory?: (memoryId: string, content: string) => Promise<boolean>;
     skills?: readonly SkillDto[];
     bots?: readonly BotDto[];
     groups?: readonly GroupDto[];
@@ -87,7 +88,9 @@ const { mode, variant, setMode, setVariant } = useTheme();
 const { desktopHostMode, isRemoteOnly, isHostModeBusy, toggleHostMode } =
   useDesktopHostMode();
 const drawerRef = ref<HTMLElement | null>(null);
+const memorySectionRef = ref<InstanceType<typeof MemoryListSection> | null>(null);
 const isDrawerOpen = computed(() => props.open);
+const isEditingMemory = computed(() => Boolean(memorySectionRef.value?.isEditing));
 const confirmingRemoveMachineId = ref<string | null>(null);
 const previewSkillId = ref<string | null>(null);
 
@@ -130,6 +133,7 @@ useDialogFocusTrap({
   containerRef: drawerRef,
   isOpen: isDrawerOpen,
   onClose: () => emit('close'),
+  closeDisabled: isEditingMemory,
   paused: isPreviewOpen,
 });
 
@@ -455,10 +459,12 @@ const wsStatusDotClass = computed(() => {
       <!-- User Memory (Shared across all Bots) -->
       <div class="pt-2 border-t border-hairline">
         <MemoryListSection
+          ref="memorySectionRef"
           title="用户记忆（跨 Bot 共享）"
           empty-text="暂无用户记忆，在对话中告诉任意 Bot 你的偏好或背景即可自动沉淀。"
           :memories="props.userMemories"
           :deleting-ids="props.deletingMemoryIds"
+          :update-memory="props.updateUserMemory"
           :error="props.memoryError"
           test-id-prefix="user-memory"
           @delete-memory="(id) => emit('deleteUserMemory', id)"
