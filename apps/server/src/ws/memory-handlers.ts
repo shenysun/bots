@@ -1,6 +1,7 @@
 import {
   MemoriesDeleteParamsSchema,
   MemoriesListParamsSchema,
+  MemoriesUpdateParamsSchema,
   type ErrorCode,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
@@ -132,4 +133,56 @@ export async function handleMemoriesDelete(
     memories: updatedMemories,
   });
   ctx.reply.ok({ deleted: true as const, memoryId: params.memoryId });
+}
+
+export async function handleMemoriesUpdate(
+  ctx: MemoryHandlerContext,
+): Promise<void> {
+  const params = ctx.reply.params(
+    MemoriesUpdateParamsSchema,
+    'Invalid memories.update params',
+  );
+  if (!params) {
+    return;
+  }
+  const provider = ctx.memoryProvider;
+  if (!provider || provider.kind === 'disabled') {
+    ctx.reply.error('NOT_FOUND', 'Memory not found');
+    return;
+  }
+  if (params.scope === 'bot') {
+    if (!params.botId) {
+      ctx.reply.error(
+        'VALIDATION_ERROR',
+        'botId is required to update a bot memory',
+      );
+      return;
+    }
+    const bot = await ctx.repository.findBotByIdForUser(
+      params.botId,
+      ctx.conn.userId,
+    );
+    if (!bot) {
+      ctx.reply.error('NOT_FOUND', 'Bot not found');
+      return;
+    }
+  }
+
+  const target = {
+    userId: ctx.conn.userId,
+    scope: params.scope,
+    ...(params.scope === 'bot' && params.botId ? { botId: params.botId } : {}),
+  };
+  const updated = await provider.update(target, params.memoryId, params.content);
+  if (!updated) {
+    ctx.reply.error('NOT_FOUND', 'Memory not found');
+    return;
+  }
+  const updatedMemories = await provider.list(target);
+  ctx.registry.broadcastToUser(ctx.conn.userId, 'memories.updated', {
+    scope: params.scope,
+    botId: params.scope === 'bot' ? (params.botId ?? null) : null,
+    memories: updatedMemories,
+  });
+  ctx.reply.ok({ memory: updated });
 }

@@ -35,6 +35,17 @@ export const MemoriesDeleteResultSchema = z.object({
   memoryId: z.string().min(1),
 });
 
+export const MemoriesUpdateParamsSchema = z.object({
+  memoryId: z.string().min(1).max(128),
+  scope: MemoryScopeSchema,
+  botId: z.string().min(1).optional(),
+  content: z.string().trim().min(1).max(2_000),
+});
+
+export const MemoriesUpdateResultSchema = z.object({
+  memory: MemoryDtoSchema,
+});
+
 export const MemoriesUpdatedPayloadSchema = z.object({
   scope: MemoryScopeSchema,
   botId: z.string().min(1).nullable(),
