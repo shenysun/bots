@@ -12,7 +12,7 @@ import {
 } from './bots-client-artifacts.js';
 import { reduceChannelsUpdated } from './bots-client-channels.js';
 import { reduceDigestSettings } from './bots-client-digest.js';
-import { reduceMemoriesUpdated } from './bots-client-memories.js';
+import { handleMemoriesUpdatedBroadcast } from './bots-client-memories.js';
 import { reduceSkillsUpdated } from './bots-client-skills.js';
 import {
   reduceRoutineNoticePosted,
@@ -127,7 +127,7 @@ export function bindBotsClientWsEvents(
       updateState({ pendingConnectorSetup: payload });
     }),
     ws.onEvent('memories.updated', (payload) => {
-      updateState(reduceMemoriesUpdated(getState(), payload));
+      updateState(handleMemoriesUpdatedBroadcast(ws, getState(), payload));
     }),
     ws.onEvent('artifacts.updated', (payload) => {
       updateState(reduceArtifactUpdated(getState(), payload));

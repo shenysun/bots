@@ -16,6 +16,18 @@ export const MACHINE_CALL_ARGS_MAX_BYTES = EXECUTION_TOOL_ARGS_MAX_BYTES;
 export const MACHINE_CALL_RESULT_MAX_BYTES = EXECUTION_RESULT_MAX_BYTES;
 export const MACHINE_WS_MAX_PAYLOAD_BYTES = EXECUTION_WS_MAX_PAYLOAD_BYTES;
 
+export const DesktopHostModeSchema = z.enum(['desktop_host', 'remote_only']);
+export type DesktopHostMode = z.infer<typeof DesktopHostModeSchema>;
+
+export const SetDesktopHostModeInputSchema = z
+  .object({
+    hostMode: DesktopHostModeSchema,
+  })
+  .strict();
+export type SetDesktopHostModeInput = z.infer<
+  typeof SetDesktopHostModeInputSchema
+>;
+
 export const MachineToolNameSchema = z.enum([
   'shell',
   'read_file',

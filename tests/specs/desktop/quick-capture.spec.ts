@@ -111,7 +111,9 @@ test.describe('Desktop Quick Capture', () => {
       initialHeaderText ?? '',
     );
     await expect(
-      mainWin.getByTestId('user-message').getByText(messageText, { exact: true }),
+      mainWin
+        .getByTestId('user-message')
+        .getByText(messageText, { exact: true }),
     ).toBeVisible({
       timeout: 15_000,
     });

@@ -33,6 +33,7 @@ const props = withDefaults(
     botMemories?: readonly MemoryDto[];
     memoryError?: string | null;
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
+    updateBotMemory?: (memoryId: string, content: string) => Promise<boolean>;
     open: boolean;
     executionTargetStatus: ExecutionTargetStatus;
   }>(),
@@ -58,6 +59,7 @@ const emit = defineEmits<{
 }>();
 
 const drawerRef = ref<HTMLElement | null>(null);
+const memorySectionRef = ref<InstanceType<typeof MemoryListSection> | null>(null);
 const isPromptExpanded = ref(false);
 const isMemoryExpanded = ref(false);
 const previewSkillId = ref<string | null>(null);
@@ -77,11 +79,13 @@ const activePreviewSkill = computed(
 );
 
 const isPreviewOpen = computed(() => activePreviewSkill.value !== null);
+const isEditingMemory = computed(() => Boolean(memorySectionRef.value?.isEditing));
 
 useDialogFocusTrap({
   containerRef: drawerRef,
   isOpen: isDrawerOpen,
   onClose: () => emit('close'),
+  closeDisabled: isEditingMemory,
   paused: isPreviewOpen,
 });
 
@@ -496,10 +500,13 @@ const targetStatusLabel = computed(() => {
 
       <!-- Bot Memory (Private to this Bot) -->
       <MemoryListSection
+        :key="props.bot.id"
+        ref="memorySectionRef"
         title="Bot 记忆"
         empty-text="暂无专属记忆，可在对话中让该 Bot 记住项目约定或偏好。"
         :memories="props.botMemories"
         :deleting-ids="props.deletingMemoryIds"
+        :update-memory="props.updateBotMemory"
         :error="props.memoryError"
         test-id-prefix="bot-memory"
         @delete-memory="(id) => emit('deleteBotMemory', id)"

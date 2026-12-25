@@ -29,6 +29,8 @@ import type {
   MemoriesListParamsSchema,
   MemoriesListResultSchema,
   MemoriesUpdatedPayloadSchema,
+  MemoriesUpdateParamsSchema,
+  MemoriesUpdateResultSchema,
 } from './memories.js';
 import type {
   SkillsDeleteParamsSchema,
@@ -495,6 +497,10 @@ export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, L
   'memories.delete': {
     params: z.infer<typeof MemoriesDeleteParamsSchema>;
     result: z.infer<typeof MemoriesDeleteResultSchema>;
+  };
+  'memories.update': {
+    params: z.infer<typeof MemoriesUpdateParamsSchema>;
+    result: z.infer<typeof MemoriesUpdateResultSchema>;
   };
   'artifacts.list': {
     params: z.infer<typeof ArtifactsListParamsSchema>;

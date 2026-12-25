@@ -24,6 +24,12 @@ export { default as DigestSettingsPanel } from './components/DigestSettingsPanel
 export { default as RoutinesDrawer } from './components/RoutinesDrawer.vue';
 export { useBotsClient } from './composables/useBotsClient.js';
 export { useDigestActions, resolveDigestFormTimezone } from './composables/useDigestActions.js';
+export {
+  DESKTOP_HOST_MODE_KEY,
+  useDesktopHostMode,
+  type DesktopHostModeControl,
+  type UseDesktopHostModeResult,
+} from './composables/useDesktopHostMode.js';
 export { useTheme } from './composables/useTheme.js';
 export { useVoiceInput } from './composables/useVoiceInput.js';
 export type { VoiceInputMode, VoiceInputStatus, UseVoiceInputOptions } from './composables/useVoiceInput.js';

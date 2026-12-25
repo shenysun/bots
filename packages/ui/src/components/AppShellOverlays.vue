@@ -20,6 +20,7 @@ import type {
   GroupDto,
   McpConnectorApprovalMode,
   McpConnectorTransport,
+  MemoriesUpdateParams,
   MemoryScope,
 } from '@bots/protocol';
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
@@ -52,6 +53,7 @@ const props = defineProps<{
   connectorError?: string | null;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
+  updateMemory?: (payload: MemoriesUpdateParams) => Promise<boolean>;
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
   routineUi?: RoutineUiFeedback;
@@ -230,6 +232,7 @@ const emit = defineEmits<{
     :user-memories="props.state.userMemories"
     :memory-error="props.memoryError"
     :deleting-memory-ids="props.deletingMemoryIds"
+    :update-user-memory="props.updateMemory ? (memoryId, content) => props.updateMemory!({ scope: 'user', memoryId, content }) : undefined"
     :skills="props.state.skills"
     :bots="props.state.bots"
     :groups="props.state.groups"

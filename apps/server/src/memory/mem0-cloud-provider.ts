@@ -22,12 +22,18 @@ export interface Mem0CloudClientLike {
     messages: Array<Mem0Message>,
     options?: AddMemoryOptions & Record<string, unknown>,
   ): Promise<Array<Mem0Memory>>;
-  get(memoryId: string): Promise<Mem0Memory>;
+  get(memoryId: string): Promise<Mem0Memory | null | undefined>;
   getAll(options?: GetAllMemoryOptions): Promise<{ results: Array<Mem0Memory> }>;
   search(
     query: string,
     options?: SearchMemoryOptions,
   ): Promise<{ results: Array<Mem0Memory> }>;
+  update(
+    memoryId: string,
+    data: { text?: string; metadata?: Record<string, unknown> },
+  ): Promise<
+    Array<Mem0Memory> | Mem0Memory | { message?: string } | null | undefined
+  >;
   delete(memoryId: string): Promise<{ message: string }>;
   deleteAll(options?: DeleteAllMemoryOptions): Promise<{ message: string }>;
 }
@@ -58,6 +64,14 @@ function extractMemoryText(raw: Mem0Memory): string {
   return nested;
 }
 
+function extractCategories(raw: Mem0Memory): string[] {
+  return Array.isArray(raw.categories)
+    ? raw.categories.filter(
+        (item): item is string => typeof item === 'string' && item.trim().length > 0,
+      )
+    : [];
+}
+
 function toMemoryDto(
   raw: Mem0Memory,
   scope: 'user' | 'bot',
@@ -70,11 +84,7 @@ function toMemoryDto(
   const now = new Date().toISOString();
   const createdAt = toIsoString(raw.createdAt, now);
   const updatedAt = toIsoString(raw.updatedAt, createdAt);
-  const categories = Array.isArray(raw.categories)
-    ? raw.categories.filter(
-        (item): item is string => typeof item === 'string' && item.trim().length > 0,
-      )
-    : [];
+  const categories = extractCategories(raw);
   return {
     id: raw.id,
     scope,
@@ -226,18 +236,93 @@ export class Mem0CloudMemoryProvider implements MemoryProvider {
       .filter((dto): dto is MemoryDto => dto !== null);
   }
 
-  async delete(target: MemoryScopeTarget, memoryId: string): Promise<boolean> {
-    const resolved = assertValidScopeTarget(target);
-    let existing: Mem0Memory;
+  private async findOwnedMemory(
+    resolved: {
+      readonly userId: string;
+      readonly scope: 'user' | 'bot';
+      readonly botId: string | null;
+    },
+    memoryId: string,
+  ): Promise<Mem0Memory | null> {
+    let existing: Mem0Memory | null | undefined;
     try {
       existing = await this.client.get(memoryId);
     } catch (err) {
       if (err instanceof MemoryNotFoundError) {
-        return false;
+        return null;
       }
       throw err;
     }
-    if (!ownsMemory(existing, resolved)) {
+    if (!existing || !ownsMemory(existing, resolved)) {
+      return null;
+    }
+    return existing;
+  }
+
+  async update(
+    target: MemoryScopeTarget,
+    memoryId: string,
+    content: string,
+  ): Promise<MemoryDto | null> {
+    const resolved = assertValidScopeTarget(target);
+    const trimmed = content.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const existing = await this.findOwnedMemory(resolved, memoryId);
+    if (!existing) {
+      return null;
+    }
+    let response:
+      | Array<Mem0Memory>
+      | Mem0Memory
+      | { message?: string }
+      | null
+      | undefined;
+    try {
+      response = await this.client.update(memoryId, { text: trimmed });
+    } catch (err) {
+      if (err instanceof MemoryNotFoundError) {
+        return null;
+      }
+      throw err;
+    }
+    const now = new Date().toISOString();
+    const existingCategories = extractCategories(existing);
+    const candidate = Array.isArray(response)
+      ? (response.find((item) => item && item.id === memoryId) ?? response[0])
+      : response && typeof response === 'object' && 'id' in response
+        ? response
+        : undefined;
+    if (candidate) {
+      const parsed = toMemoryDto(candidate, resolved.scope, resolved.botId);
+      if (parsed) {
+        return {
+          ...parsed,
+          ...(!candidate.createdAt && existing.createdAt
+            ? { createdAt: toIsoString(existing.createdAt, parsed.createdAt) }
+            : {}),
+          ...(!candidate.categories && existingCategories.length > 0
+            ? { categories: existingCategories }
+            : {}),
+        };
+      }
+    }
+    return {
+      id: existing.id || memoryId,
+      scope: resolved.scope,
+      botId: resolved.botId,
+      content: trimmed,
+      ...(existingCategories.length > 0 ? { categories: existingCategories } : {}),
+      createdAt: toIsoString(existing.createdAt, now),
+      updatedAt: now,
+    };
+  }
+
+  async delete(target: MemoryScopeTarget, memoryId: string): Promise<boolean> {
+    const resolved = assertValidScopeTarget(target);
+    const existing = await this.findOwnedMemory(resolved, memoryId);
+    if (!existing) {
       return false;
     }
     await this.client.delete(memoryId);

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { provide, ref } from 'vue';
 import type { BotsClient, FetchAttachmentBlobResult, UploadAttachmentOptions } from '@bots/client-core';
 import type {
   AttachmentDto, ConnectorsOAuthStartParams, ConnectorsOAuthStartResult,
   ConnectorsTestResult, ExecutionApprovalDecision, McpConnectorApprovalMode,
-  McpConnectorTransport, MemoryScope,
+  McpConnectorTransport, MemoriesUpdateParams, MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
+import { DESKTOP_HOST_MODE_KEY, type DesktopHostModeControl } from '../composables/useDesktopHostMode.js';
 import { useChannelActions } from '../composables/useChannelActions.js';
 import { useDigestActions } from '../composables/useDigestActions.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
@@ -17,7 +18,10 @@ import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
 
 interface StoredChatActionError extends ChatActionError { readonly retry: () => Promise<void>; }
 
-const props = defineProps<{ client: BotsClient }>();
+const props = defineProps<{ client: BotsClient; desktopHostMode?: DesktopHostModeControl }>();
+if (props.desktopHostMode) {
+  provide(DESKTOP_HOST_MODE_KEY, props.desktopHostMode);
+}
 
 useTheme();
 const state = useBotsClient(props.client);
@@ -52,14 +56,8 @@ function clearSessionActionError(sessionId: string): void {
   actionErrorBySessionId.value = rest;
 }
 
-function setSessionActionError(
-  sessionId: string,
-  error: StoredChatActionError,
-): void {
-  actionErrorBySessionId.value = {
-    ...actionErrorBySessionId.value,
-    [sessionId]: error,
-  };
+function setSessionActionError(sessionId: string, error: StoredChatActionError): void {
+  actionErrorBySessionId.value = { ...actionErrorBySessionId.value, [sessionId]: error };
 }
 
 function clearApprovalError(approvalId: string): void {
@@ -68,18 +66,11 @@ function clearApprovalError(approvalId: string): void {
   approvalErrorById.value = rest;
 }
 
-async function handleLogin(payload: {
-  email: string;
-  password: string;
-}): Promise<void> {
+async function handleLogin(payload: { email: string; password: string }): Promise<void> {
   await props.client.login(payload).catch(() => undefined);
 }
 
-async function handleRegister(payload: {
-  email: string;
-  password: string;
-  displayName?: string;
-}): Promise<void> {
+async function handleRegister(payload: { email: string; password: string; displayName?: string }): Promise<void> {
   await props.client.register(payload).catch(() => undefined);
 }
 
@@ -432,6 +423,17 @@ async function handleRefreshMemories(payload: {
   }
 }
 
+async function handleUpdateMemory(payload: MemoriesUpdateParams): Promise<boolean> {
+  memoryError.value = null;
+  try {
+    await props.client.updateMemory(payload);
+    return true;
+  } catch (err) {
+    memoryError.value = err instanceof Error ? err.message : '更新记忆失败，请重试';
+    return false;
+  }
+}
+
 async function handleDeleteMemory(payload: {
   scope: MemoryScope;
   memoryId: string;
@@ -511,6 +513,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :connector-error="connectorError"
     :memory-error="memoryError"
     :deleting-memory-ids="deletingMemoryIds"
+    :update-memory="handleUpdateMemory"
     :skill-error="skillError"
     :deleting-skill-ids="deletingSkillIds"
     :routine-ui="routineUi"

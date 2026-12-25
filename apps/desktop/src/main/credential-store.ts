@@ -8,8 +8,10 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DesktopHostModeSchema, type DesktopHostMode } from '@bots/protocol';
 
 const STATE_FILENAME = 'desktop-auth-state.json';
+const DEFAULT_HOST_MODE: DesktopHostMode = 'desktop_host';
 const MAX_TOKEN_LENGTH = 4096;
 const UUID_V4_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -28,6 +30,7 @@ interface StoredSessionSecret {
 interface DesktopAuthStateRecord {
   readonly version: 1;
   readonly machineId: string;
+  readonly hostMode: DesktopHostMode;
   readonly session: StoredSessionSecret | null;
   readonly updatedAt: string;
 }
@@ -51,6 +54,9 @@ export class DesktopCredentialStore {
   private readonly stateFilePath: string;
   private readonly safeStorage: SafeStorageLike;
   private readonly listeners = new Set<(token: string | null) => void>();
+  private readonly hostModeListeners = new Set<
+    (mode: DesktopHostMode) => void
+  >();
   private opQueue: Promise<void> = Promise.resolve();
 
   constructor(options: DesktopCredentialStoreOptions) {
@@ -70,6 +76,13 @@ export class DesktopCredentialStore {
     };
   }
 
+  onHostModeChange(listener: (mode: DesktopHostMode) => void): () => void {
+    this.hostModeListeners.add(listener);
+    return () => {
+      this.hostModeListeners.delete(listener);
+    };
+  }
+
   async getOrCreateMachineId(): Promise<string> {
     return this.runExclusive(async () => {
       const existing = await this.readRecord();
@@ -80,11 +93,39 @@ export class DesktopCredentialStore {
       const initial: DesktopAuthStateRecord = {
         version: 1,
         machineId: randomUUID(),
+        hostMode: DEFAULT_HOST_MODE,
         session: null,
         updatedAt: new Date().toISOString(),
       };
       await this.writeRecord(initial);
       return initial.machineId;
+    });
+  }
+
+  async getHostMode(): Promise<DesktopHostMode> {
+    return this.runExclusive(async () => {
+      const existing = await this.readRecord();
+      return existing?.hostMode ?? DEFAULT_HOST_MODE;
+    });
+  }
+
+  async setHostMode(mode: DesktopHostMode): Promise<void> {
+    const parsed = DesktopHostModeSchema.safeParse(mode);
+    if (!parsed.success) {
+      throw new Error('Invalid desktop host mode');
+    }
+
+    await this.runExclusive(async () => {
+      const existing = await this.readRecord();
+      const nextRecord: DesktopAuthStateRecord = {
+        version: 1,
+        machineId: existing?.machineId ?? randomUUID(),
+        hostMode: parsed.data,
+        session: existing?.session ?? null,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.writeRecord(nextRecord);
+      this.notifyHostModeListeners(parsed.data);
     });
   }
 
@@ -112,6 +153,7 @@ export class DesktopCredentialStore {
       const nextRecord: DesktopAuthStateRecord = {
         version: 1,
         machineId: existing?.machineId ?? randomUUID(),
+        hostMode: existing?.hostMode ?? DEFAULT_HOST_MODE,
         session: this.sealToken(normalized),
         updatedAt: new Date().toISOString(),
       };
@@ -126,6 +168,7 @@ export class DesktopCredentialStore {
       const nextRecord: DesktopAuthStateRecord = {
         version: 1,
         machineId: existing?.machineId ?? randomUUID(),
+        hostMode: existing?.hostMode ?? DEFAULT_HOST_MODE,
         session: null,
         updatedAt: new Date().toISOString(),
       };
@@ -208,9 +251,15 @@ export class DesktopCredentialStore {
           }
         : null;
 
+    const parsedHostMode = DesktopHostModeSchema.safeParse(parsed.hostMode);
+    const hostMode: DesktopHostMode = parsedHostMode.success
+      ? parsedHostMode.data
+      : DEFAULT_HOST_MODE;
+
     return {
       version: 1,
       machineId: parsed.machineId,
+      hostMode,
       session: validSession,
       updatedAt:
         typeof parsed.updatedAt === 'string'
@@ -238,6 +287,12 @@ export class DesktopCredentialStore {
   private notifyListeners(token: string | null): void {
     for (const listener of this.listeners) {
       listener(token);
+    }
+  }
+
+  private notifyHostModeListeners(mode: DesktopHostMode): void {
+    for (const listener of this.hostModeListeners) {
+      listener(mode);
     }
   }
 

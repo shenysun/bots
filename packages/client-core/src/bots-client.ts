@@ -6,7 +6,7 @@ import type {
   ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
   DesktopHostDto, DigestSendNowParams, DigestSendNowResult, DigestSettingsDto,
   DigestSettingsUpdateParams, ExecutionApprovalDecision, ExternalChannelDto,
-  GroupDto, JsonObject, LoginRequest, McpConnectorDto, MemoryDto, MemoryScope,
+  GroupDto, JsonObject, LoginRequest, McpConnectorDto, MemoriesUpdateParams, MemoryDto, MemoryScope,
   PushCapability, RegisterRequest, RoutineDigestDto, RoutineDto, SkillDto,
   UserDto, VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
@@ -42,7 +42,7 @@ import {
   type CreateConnectorInput, type TestConnectorInput, type UpdateConnectorInput,
 } from './bots-client-connectors.js';
 import { refreshDigestInClient, refreshDigestSettingsInClient, sendDigestNowInClient, updateDigestSettingsInClient } from './bots-client-digest.js';
-import { deleteMemoryInClient, refreshMemoriesInClient } from './bots-client-memories.js';
+import { deleteMemoryInClient, refreshMemoriesInClient, updateMemoryInClient } from './bots-client-memories.js';
 import {
   createGroupInClient, deleteGroupInClient, refreshGroupsInClient,
   refreshMachinesInClient, removeMachineInClient, toggleMachineRemoteUseInClient,
@@ -283,6 +283,9 @@ export class BotsClient {
 
   refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
     return refreshMemoriesInClient(this.sessionContext(), params);
+  }
+  updateMemory(input: MemoriesUpdateParams): Promise<MemoryDto> {
+    return updateMemoryInClient(this.sessionContext(), input);
   }
   deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> {
     return deleteMemoryInClient(this.sessionContext(), input);

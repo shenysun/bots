@@ -145,6 +145,7 @@ describe('Desktop Security, Config & Tray Icon Contracts', () => {
       const info = await getInfo(trustedEvent);
       expect(info).toMatchObject({
         appVersion: '0.1.0',
+        hostMode: 'desktop_host',
         serverBaseUrl: 'http://127.0.0.1:3000',
         serverWsUrl: 'ws://127.0.0.1:3000/ws',
         credentialEncryptionAvailable: true,

@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { afterEach, describe, expect, it } from 'vitest';
+import { ref } from 'vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createBotsClient,
   WS_READY_STATE,
@@ -13,12 +14,22 @@ import type {
   BotDto,
   ChatMessageDto,
   DesktopHostDto,
+  DesktopHostMode,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
-import { BotsWorkspace } from '../src/index.js';
+import {
+  AuthView,
+  BotsWorkspace,
+  DESKTOP_HOST_MODE_KEY,
+  type DesktopHostModeControl,
+} from '../src/index.js';
 
-function createMachinesUiChannel() {
+function createMachinesUiChannel(options?: {
+  authenticated?: boolean;
+  onAuthRequest?: (path: string) => void;
+}) {
+  const isAuthenticated = options?.authenticated ?? true;
   const now = new Date().toISOString();
   const user: UserDto = {
     id: 'user-1',
@@ -162,6 +173,23 @@ function createMachinesUiChannel() {
       );
     }
     if (url.endsWith('/api/auth/me')) {
+      if (!isAuthenticated) {
+        return new Response(
+          JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Not signed in' } }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ user }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (
+      url.endsWith('/api/auth/login') ||
+      url.endsWith('/api/auth/register') ||
+      url.endsWith('/api/auth/dev-login')
+    ) {
+      options?.onAuthRequest?.(new URL(url).pathname);
       return new Response(JSON.stringify({ user }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -206,6 +234,44 @@ function createMachinesUiChannel() {
       toggleErrorMessage = message;
     },
     getRemovedMachineIds: () => [...removedMachineIds],
+  };
+}
+
+function createDeferredHostModeControl(
+  initialMode: DesktopHostMode = 'desktop_host',
+) {
+  const mode = ref<DesktopHostMode>(initialMode);
+  const busy = ref(false);
+  const error = ref<string | null>(null);
+  let resolvePending: (() => void) | null = null;
+  let rejectNext: string | null = null;
+
+  const setMode = vi.fn(async (next: DesktopHostMode) => {
+    error.value = null;
+    busy.value = true;
+    await new Promise<void>((resolve) => {
+      resolvePending = resolve;
+    });
+    if (rejectNext) {
+      const message = rejectNext;
+      rejectNext = null;
+      error.value = message;
+      busy.value = false;
+      return;
+    }
+    mode.value = next;
+    busy.value = false;
+  });
+
+  const control: DesktopHostModeControl = { mode, busy, error, setMode };
+  return {
+    control,
+    setMode,
+    resolveNext: () => resolvePending?.(),
+    failNext: (message: string) => {
+      rejectNext = message;
+      resolvePending?.();
+    },
   };
 }
 
@@ -357,5 +423,235 @@ describe('Machine Bridge UI Seam (ProfileDrawer Desktop Machines)', () => {
     expect(
       wrapper.get('[data-testid="profile-drawer-machines-empty"]').text(),
     ).toContain('暂未绑定桌面宿主设备');
+  });
+
+  it('omits Desktop host-mode controls in Web sign-in and Account Settings when desktopHostMode is not provided', async () => {
+    const unauthChannel = createMachinesUiChannel({ authenticated: false });
+    const unauthClient = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: unauthChannel.bridge,
+    });
+    clients.push(unauthClient);
+
+    const authWrapper = mount(BotsWorkspace, { props: { client: unauthClient } });
+    mountedWrappers.push(authWrapper);
+
+    await unauthClient.initialize();
+    await flushPromises();
+
+    expect(authWrapper.find('[data-testid="auth-remote-only-card"]').exists()).toBe(false);
+    expect(authWrapper.find('[data-testid="auth-remote-only-toggle"]').exists()).toBe(false);
+    await authWrapper.get('[data-testid="mode-register-btn"]').trigger('click');
+    await flushPromises();
+    expect(authWrapper.find('[data-testid="auth-remote-only-toggle"]').exists()).toBe(false);
+
+    const authedChannel = createMachinesUiChannel({ authenticated: true });
+    const authedClient = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: authedChannel.bridge,
+    });
+    clients.push(authedClient);
+
+    const authedWrapper = mount(BotsWorkspace, { props: { client: authedClient } });
+    mountedWrappers.push(authedWrapper);
+
+    await authedClient.initialize();
+    await flushPromises();
+
+    await authedWrapper.get('[data-testid="open-settings-drawer-btn"]').trigger('click');
+    await flushPromises();
+    expect(authedWrapper.find('[data-testid="settings-host-mode-card"]').exists()).toBe(false);
+    expect(authedWrapper.find('[data-testid="settings-host-mode-toggle"]').exists()).toBe(false);
+  });
+
+  it('renders Desktop sign-in Remote-Only toggle in login & register modes, blocks auth while busy, and surfaces/clears inline errors', async () => {
+    const authRequests: string[] = [];
+    const channel = createMachinesUiChannel({
+      authenticated: false,
+      onAuthRequest: (path) => authRequests.push(path),
+    });
+    const client = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: channel.bridge,
+    });
+    clients.push(client);
+
+    const hostMode = createDeferredHostModeControl();
+    const wrapper = mount(BotsWorkspace, {
+      props: { client, desktopHostMode: hostMode.control },
+    });
+    mountedWrappers.push(wrapper);
+
+    await client.initialize();
+    await flushPromises();
+
+    const card = wrapper.get('[data-testid="auth-remote-only-card"]');
+    expect(card.text()).toContain('仅远程控制（不将本机注册为桌面宿主）');
+    const toggle = wrapper.get('[data-testid="auth-remote-only-toggle"]');
+    expect(toggle.attributes('aria-checked')).toBe('false');
+
+    // Toggle visible in register mode too
+    await wrapper.get('[data-testid="mode-register-btn"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="auth-remote-only-toggle"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="mode-login-btn"]').trigger('click');
+    await flushPromises();
+
+    // Start toggling to remote_only -> busy disables submit + dev login and blocks form submit
+    await wrapper.get('[data-testid="email-input"]').setValue('user@bots.local');
+    await wrapper.get('[data-testid="password-input"]').setValue('password123');
+    await toggle.trigger('click');
+    await flushPromises();
+
+    expect(hostMode.setMode).toHaveBeenCalledWith('remote_only');
+    expect(toggle.attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="auth-submit-btn"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="dev-login-btn"]').attributes('disabled')).toBeDefined();
+
+    await wrapper.get('form').trigger('submit');
+    await wrapper.get('[data-testid="dev-login-btn"]').trigger('click');
+    await flushPromises();
+    expect(authRequests).toEqual([]);
+
+    // Failing mode change surfaces error in auth-error banner
+    hostMode.failNext('保存运行模式失败');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('保存运行模式失败');
+    expect(toggle.attributes('aria-checked')).toBe('false');
+
+    // Next toggle clears previous error immediately and commits remote_only
+    await toggle.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="auth-error"]').exists()).toBe(false);
+    hostMode.resolveNext();
+    await flushPromises();
+
+    expect(toggle.attributes('aria-checked')).toBe('true');
+    expect(wrapper.get('[data-testid="auth-submit-btn"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.get('[data-testid="dev-login-btn"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('renders 本机运行模式 card above 桌面宿主设备 in AccountSettingsDrawer with badge, toggle, busy/error states, and remote_only offline note', async () => {
+    const channel = createMachinesUiChannel({ authenticated: true });
+    const client = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: channel.bridge,
+    });
+    clients.push(client);
+
+    const hostMode = createDeferredHostModeControl();
+    const wrapper = mount(BotsWorkspace, {
+      props: {
+        client,
+        desktopHostMode: hostMode.control,
+      },
+    });
+    mountedWrappers.push(wrapper);
+
+    await client.initialize();
+    await flushPromises();
+
+    await wrapper.get('[data-testid="open-settings-drawer-btn"]').trigger('click');
+    await flushPromises();
+
+    const hostModeCard = wrapper.get('[data-testid="settings-host-mode-card"]');
+    const machinesSection = wrapper.get('[data-testid="profile-drawer-machines"]');
+    expect(
+      hostModeCard.element.compareDocumentPosition(machinesSection.element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    expect(hostModeCard.text()).toContain('本机运行模式');
+    expect(wrapper.get('[data-testid="settings-host-mode-badge"]').text()).toContain('桌面宿主');
+    const toggle = wrapper.get('[data-testid="settings-host-mode-toggle"]');
+    expect(toggle.attributes('aria-checked')).toBe('false');
+    expect(wrapper.find('[data-testid="settings-host-mode-offline-note"]').exists()).toBe(false);
+
+    // Toggle to remote_only -> busy state & error handling
+    await toggle.trigger('click');
+    await flushPromises();
+    expect(hostMode.setMode).toHaveBeenCalledWith('remote_only');
+    expect(toggle.attributes('disabled')).toBeDefined();
+    expect(wrapper.find('[data-testid="settings-host-mode-busy"]').exists()).toBe(true);
+
+    hostMode.failNext('无法写入本机配置');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="settings-host-mode-error"]').text()).toContain(
+      '无法写入本机配置',
+    );
+    expect(toggle.attributes('aria-checked')).toBe('false');
+
+    // Retry succeeds -> clears error, updates badge & shows offline removal note
+    await toggle.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="settings-host-mode-error"]').exists()).toBe(false);
+    hostMode.resolveNext();
+    await flushPromises();
+
+    expect(toggle.attributes('aria-checked')).toBe('true');
+    expect(wrapper.get('[data-testid="settings-host-mode-badge"]').text()).toContain(
+      '仅远程模式',
+    );
+    expect(wrapper.get('[data-testid="settings-host-mode-offline-note"]').text()).toContain(
+      '离线',
+    );
+
+    // Toggle back to desktop_host
+    await toggle.trigger('click');
+    await flushPromises();
+    expect(hostMode.setMode).toHaveBeenLastCalledWith('desktop_host');
+    hostMode.resolveNext();
+    await flushPromises();
+
+    expect(toggle.attributes('aria-checked')).toBe('false');
+    expect(wrapper.get('[data-testid="settings-host-mode-badge"]').text()).toContain('桌面宿主');
+    expect(wrapper.find('[data-testid="settings-host-mode-offline-note"]').exists()).toBe(false);
+  });
+
+  it('disables auth-remote-only-toggle while auth isLoading is true and does not call setMode', async () => {
+    const setMode = vi.fn(async () => undefined);
+    const desktopHostMode: DesktopHostModeControl = {
+      mode: ref<DesktopHostMode>('desktop_host'),
+      busy: ref(false),
+      error: ref<string | null>(null),
+      setMode,
+    };
+
+    const wrapper = mount(AuthView, {
+      props: { isLoading: true, error: null, devLoginEnabled: false },
+      global: { provide: { [DESKTOP_HOST_MODE_KEY as symbol]: desktopHostMode } },
+    });
+    mountedWrappers.push(wrapper);
+
+    const toggle = wrapper.get('[data-testid="auth-remote-only-toggle"]');
+    expect(toggle.attributes('disabled')).toBeDefined();
+    await toggle.trigger('click');
+    await flushPromises();
+    expect(setMode).not.toHaveBeenCalled();
+  });
+
+  it('prefers props.error over stale desktopHostMode.error while still showing desktopHostMode.error when props.error is null', async () => {
+    const desktopHostMode: DesktopHostModeControl = {
+      mode: ref<DesktopHostMode>('desktop_host'),
+      busy: ref(false),
+      error: ref<string | null>('保存运行模式失败'),
+      setMode: vi.fn(async () => undefined),
+    };
+
+    const wrapper = mount(AuthView, {
+      props: { isLoading: false, error: null, devLoginEnabled: false },
+      global: { provide: { [DESKTOP_HOST_MODE_KEY as symbol]: desktopHostMode } },
+    });
+    mountedWrappers.push(wrapper);
+
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('保存运行模式失败');
+
+    await wrapper.setProps({ error: '邮箱或密码错误' });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="auth-error"]').text()).toContain('邮箱或密码错误');
   });
 });

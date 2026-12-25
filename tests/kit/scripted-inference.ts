@@ -7,6 +7,12 @@ import {
   type InferenceStreamEvent,
   type SessionStoreEntry,
 } from '@bots/server/testing';
+import { unwrapGroupTurnPrompt } from './scripted-group.js';
+import {
+  parseSkillDirective,
+  prepareSkillDirective,
+  splitFirstPipe,
+} from './scripted-self-config.js';
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) {
@@ -116,14 +122,6 @@ async function persistTurn(
   };
 }
 
-function splitFirstPipe(raw: string): readonly [string, string] {
-  const idx = raw.indexOf('|');
-  if (idx === -1) {
-    return [raw.trim(), ''];
-  }
-  return [raw.slice(0, idx).trim(), raw.slice(idx + 1).trim()];
-}
-
 const ROUTINE_META_PREFIX_RE = /^<bots_routine\s+meta="[^"]+"\s*\/>\r?\n?/;
 
 function stripRoutineTagForReply(message: string): string {
@@ -138,6 +136,8 @@ function parseDirective(message: string): {
     | 'artifact-state-get'
     | 'artifact-state-patch'
     | 'routine-webhook'
+    | 'memory-save'
+    | 'create-bot'
     | 'default';
   readonly arg: string;
 } {
@@ -176,7 +176,31 @@ function parseDirective(message: string): {
   if (routineMatch) {
     return { kind: 'routine-webhook', arg: (routineMatch[1] ?? '').trim() };
   }
+  const memorySaveMatch = /^\[e2e:memory-save\]\s*(.+)$/is.exec(trimmed);
+  if (memorySaveMatch?.[1]) {
+    return { kind: 'memory-save', arg: memorySaveMatch[1].trim() };
+  }
+  const createBotMatch = /^\[e2e:create-bot\]\s*(.*)$/is.exec(trimmed);
+  if (createBotMatch) {
+    return { kind: 'create-bot', arg: (createBotMatch[1] ?? '').trim() };
+  }
   return { kind: 'default', arg: trimmed };
+}
+
+function extractSavedMemoryId(data: unknown): string | null {
+  if (!data || typeof data !== 'object' || !('memories' in data)) {
+    return null;
+  }
+  const memories = (data as { readonly memories?: unknown }).memories;
+  if (!Array.isArray(memories) || memories.length === 0) {
+    return null;
+  }
+  const first: unknown = memories[0];
+  if (!first || typeof first !== 'object' || !('id' in first)) {
+    return null;
+  }
+  const id = (first as { readonly id?: unknown }).id;
+  return typeof id === 'string' && id.length > 0 ? id : null;
 }
 
 async function* executeScriptedTool<
@@ -238,11 +262,35 @@ export class ScriptedInferenceRunner implements InferenceRunner {
     const sdkSessionId = request.resumeSessionId ?? randomUUID();
     yield { type: 'session_id', sessionId: sdkSessionId };
 
-    const directive = parseDirective(request.userMessage);
+    const unwrapped = unwrapGroupTurnPrompt(
+      request.userMessage,
+      request.bot.name,
+    );
+    const skillDirective = parseSkillDirective(
+      stripRoutineTagForReply(unwrapped.latestMessage),
+    );
+    const directive = parseDirective(unwrapped.latestMessage);
     let replyText: string;
     let persistedTool: PersistedToolCall | undefined;
 
-    if (directive.kind === 'shell') {
+    if (skillDirective) {
+      const prepared = await prepareSkillDirective(skillDirective, request);
+      if (prepared.kind === 'reply') {
+        replyText = prepared.replyText;
+      } else {
+        const executed = yield* executeScriptedTool({
+          name: prepared.name,
+          summary: prepared.summary,
+          input: prepared.input,
+          invoke: () =>
+            request.selfConfigTools.invoke(prepared.name, prepared.input),
+          formatOutputText: (r) =>
+            JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
+        });
+        persistedTool = executed.persistedTool;
+        replyText = prepared.formatReply(executed.result);
+      }
+    } else if (directive.kind === 'shell') {
       const input = { command: directive.arg };
       const executed = yield* executeScriptedTool({
         name: 'shell',
@@ -348,10 +396,68 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       replyText = executed.result.ok
         ? `Created webhook routine "${name}".`
         : `Routine creation failed: ${executed.result.message}`;
+    } else if (directive.kind === 'memory-save') {
+      const [rawScope = '', rawContent = '', rawCategory = ''] = directive.arg
+        .split('|')
+        .map((part) => part.trim());
+      const scope = rawScope === 'bot' ? 'bot' : 'user';
+      const content = rawContent;
+      const category = rawCategory || undefined;
+      const input = {
+        scope,
+        content,
+        ...(category ? { category } : {}),
+      };
+      const executed = yield* executeScriptedTool({
+        name: 'memory_save',
+        summary: `memory_save (${scope}): ${content.slice(0, 48)}`,
+        input,
+        invoke: () => request.selfConfigTools.invoke('memory_save', input),
+      });
+      persistedTool = executed.persistedTool;
+      const savedId = executed.result.ok
+        ? extractSavedMemoryId(executed.result.data)
+        : null;
+      replyText =
+        executed.result.ok && savedId
+          ? `Saved ${scope} memory (${savedId}): ${content}`
+          : `Memory save failed: ${executed.result.message}`;
+    } else if (directive.kind === 'create-bot') {
+      const [rawName, rest] = splitFirstPipe(directive.arg);
+      const [rawDescription, rawSystemPrompt] = splitFirstPipe(rest);
+      const name = rawName || 'Derived Bot';
+      const description = rawDescription;
+      const systemPrompt =
+        rawSystemPrompt ||
+        `You are ${name}${description ? `, ${description}` : ''}.`;
+      const input = {
+        name,
+        ...(description ? { description } : {}),
+        systemPrompt,
+      };
+      const executed = yield* executeScriptedTool({
+        name: 'create_bot',
+        summary: `create_bot: ${name}`,
+        input,
+        invoke: () => request.selfConfigTools.invoke('create_bot', input),
+        formatOutputText: (r) =>
+          JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Created derived Bot "${name}".`
+        : `Bot creation failed (${executed.result.code}): ${executed.result.message}`;
     } else {
       yield { type: 'thinking_delta', delta: 'Preparing deterministic reply…' };
       await sleep(this.chunkDelayMs, request.signal);
-      replyText = `Scripted reply to: ${directive.arg}`;
+      const isGroupSession = request.sessionId !== request.bot.id;
+      const sawSuffix =
+        unwrapped.priorSpeakers.length > 0
+          ? ` (saw: ${unwrapped.priorSpeakers.join(', ')})`
+          : '';
+      replyText = isGroupSession
+        ? `[${request.bot.name}] Scripted reply to: ${directive.arg}${sawSuffix}`
+        : `Scripted reply to: ${directive.arg}`;
     }
 
     for (const chunk of splitIntoChunks(replyText, 3)) {
