@@ -16,6 +16,8 @@ import {
   MachineToServerFrameSchema,
   MachinesRemoveParamsSchema,
   MachinesToggleRemoteUseParamsSchema,
+  MemoriesUpdateParamsSchema,
+  MemoriesUpdateResultSchema,
   RegisterRequestSchema,
   ServerToMachineFrameSchema,
   SKILL_CONTENT_MAX_BYTES,
@@ -486,5 +488,79 @@ describe('@bots/protocol', () => {
         buildCommit: '',
       }).success,
     ).toBe(false);
+  });
+
+  it('validates MemoriesUpdateParamsSchema, MemoriesUpdateResultSchema, and memories.update WS contract', () => {
+    const validParams: WsMethodMap['memories.update']['params'] =
+      MemoriesUpdateParamsSchema.parse({
+        memoryId: 'mem-1',
+        scope: 'user',
+        content: '  Prefers concise Chinese replies  ',
+      });
+    expect(validParams).toEqual({
+      memoryId: 'mem-1',
+      scope: 'user',
+      content: 'Prefers concise Chinese replies',
+    });
+
+    const botParams = MemoriesUpdateParamsSchema.parse({
+      memoryId: 'm'.repeat(128),
+      scope: 'bot',
+      botId: 'bot-1',
+      content: 'a'.repeat(2_000),
+    });
+    expect(botParams.memoryId).toHaveLength(128);
+    expect(botParams.content).toHaveLength(2_000);
+
+    // Reject empty/whitespace content, >2000-char content, and empty/>128-char memoryId
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: 'mem-1',
+        scope: 'user',
+        content: '',
+      }).success,
+    ).toBe(false);
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: 'mem-1',
+        scope: 'user',
+        content: '   \n\t  ',
+      }).success,
+    ).toBe(false);
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: 'mem-1',
+        scope: 'user',
+        content: 'a'.repeat(2_001),
+      }).success,
+    ).toBe(false);
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: '',
+        scope: 'user',
+        content: 'Valid content',
+      }).success,
+    ).toBe(false);
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: 'm'.repeat(129),
+        scope: 'user',
+        content: 'Valid content',
+      }).success,
+    ).toBe(false);
+
+    const validResult: WsMethodMap['memories.update']['result'] =
+      MemoriesUpdateResultSchema.parse({
+        memory: {
+          id: 'mem-1',
+          scope: 'user',
+          botId: null,
+          content: 'Prefers concise Chinese replies',
+          categories: ['preference'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-02T00:00:00.000Z',
+        },
+      });
+    expect(validResult.memory.id).toBe('mem-1');
   });
 });

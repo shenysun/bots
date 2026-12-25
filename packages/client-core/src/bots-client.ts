@@ -40,7 +40,7 @@ import {
   testConnectorInClient, updateConnectorInClient,
   type CreateConnectorInput, type TestConnectorInput, type UpdateConnectorInput,
 } from './bots-client-connectors.js';
-import { deleteMemoryInClient, refreshMemoriesInClient } from './bots-client-memories.js';
+import { deleteMemoryInClient, refreshMemoriesInClient, updateMemoryInClient } from './bots-client-memories.js';
 import {
   createGroupInClient, deleteGroupInClient, refreshGroupsInClient,
   refreshMachinesInClient, removeMachineInClient, toggleMachineRemoteUseInClient,
@@ -276,6 +276,9 @@ export class BotsClient {
 
   refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
     return refreshMemoriesInClient(this.sessionContext(), params);
+  }
+  updateMemory(input: { scope: MemoryScope; memoryId: string; content: string; botId?: string }): Promise<MemoryDto> {
+    return updateMemoryInClient(this.sessionContext(), input);
   }
   deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> {
     return deleteMemoryInClient(this.sessionContext(), input);

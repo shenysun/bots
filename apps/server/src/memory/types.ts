@@ -38,6 +38,12 @@ export interface MemoryProvider {
     messages: readonly MemoryTurnMessage[],
   ): Promise<MemoryDto[]>;
 
+  update(
+    target: MemoryScopeTarget,
+    memoryId: string,
+    content: string,
+  ): Promise<MemoryDto | null>;
+
   delete(target: MemoryScopeTarget, memoryId: string): Promise<boolean>;
 
   clearBotMemories(userId: string, botId: string): Promise<void>;

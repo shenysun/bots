@@ -137,6 +137,29 @@ export class InMemoryMemoryProvider implements MemoryProvider {
     return [];
   }
 
+  async update(
+    target: MemoryScopeTarget,
+    memoryId: string,
+    content: string,
+  ): Promise<MemoryDto | null> {
+    const resolved = assertValidScopeTarget(target);
+    const trimmed = content.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const existing = this.records.get(memoryId);
+    if (!existing || !matchesTarget(existing, resolved)) {
+      return null;
+    }
+    const updated: StoredMemory = {
+      ...existing,
+      content: trimmed,
+      updatedAt: new Date().toISOString(),
+    };
+    this.records.set(memoryId, updated);
+    return toDto(updated);
+  }
+
   async delete(target: MemoryScopeTarget, memoryId: string): Promise<boolean> {
     const resolved = assertValidScopeTarget(target);
     const existing = this.records.get(memoryId);
@@ -174,6 +197,13 @@ export class DisabledMemoryProvider implements MemoryProvider {
   }
   async extractFromTurn(): Promise<MemoryDto[]> {
     return [];
+  }
+  async update(
+    _target: MemoryScopeTarget,
+    _memoryId: string,
+    _content: string,
+  ): Promise<MemoryDto | null> {
+    return null;
   }
   async delete(): Promise<boolean> {
     return false;

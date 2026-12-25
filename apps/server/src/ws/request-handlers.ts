@@ -83,6 +83,7 @@ import {
 import {
   handleMemoriesDelete,
   handleMemoriesList,
+  handleMemoriesUpdate,
 } from './memory-handlers.js';
 import {
   handleRoutinesDelete,
@@ -493,6 +494,7 @@ const handlers: Record<string, RequestHandler> = {
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
   'memories.list': (_req, ctx) => handleMemoriesList(ctx),
   'memories.delete': (_req, ctx) => handleMemoriesDelete(ctx),
+  'memories.update': (_req, ctx) => handleMemoriesUpdate(ctx),
   'artifacts.list': (_req, ctx) => handleArtifactsList(ctx),
   'artifacts.get': (_req, ctx) => handleArtifactsGet(ctx),
   'artifacts.pin': (_req, ctx) => handleArtifactsPin(ctx),
