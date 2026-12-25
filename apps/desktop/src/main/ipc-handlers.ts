@@ -3,7 +3,9 @@ import {
   DesktopClipboardImageResultSchema,
   DesktopQuickCaptureInteractionStateSchema,
   DesktopScreenCaptureResultSchema,
+  SetDesktopHostModeInputSchema,
   type DesktopClipboardImageResult,
+  type DesktopHostMode,
   type DesktopQuickCaptureInteractionState,
   type DesktopScreenCaptureResult,
 } from '@bots/protocol';
@@ -83,6 +85,25 @@ function assertTrustedSender(
   }
 }
 
+function assertMainWindowSender(
+  event: IpcMainInvokeEvent,
+  trustedRendererFileUrl: string,
+  allowedDevOrigin: string | null,
+  getMainWindowWebContentsId: (() => number | null) | undefined,
+): void {
+  assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
+  if (event.sender.isDestroyed?.()) {
+    throw new Error('Untrusted destroyed IPC sender');
+  }
+  const mainWindowWebContentsId = getMainWindowWebContentsId?.() ?? null;
+  if (
+    typeof mainWindowWebContentsId !== 'number' ||
+    event.sender.id !== mainWindowWebContentsId
+  ) {
+    throw new Error('Untrusted main window IPC sender');
+  }
+}
+
 function assertQuickCaptureSender(
   event: IpcMainInvokeEvent,
   trustedRendererFileUrl: string,
@@ -115,6 +136,7 @@ export function registerDesktopIpcHandlers(
     async (event): Promise<DesktopRuntimeInfo> => {
       assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
       const machineId = await deps.credentialStore.getOrCreateMachineId();
+      const hostMode = await deps.credentialStore.getHostMode();
       const shouldConsumePendingNavigate = deps.getMainWindowWebContentsId
         ? (() => {
             const mainId = deps.getMainWindowWebContentsId();
@@ -123,6 +145,7 @@ export function registerDesktopIpcHandlers(
         : true;
       return {
         machineId,
+        hostMode,
         platform,
         arch,
         appVersion: deps.appVersion,
@@ -161,6 +184,21 @@ export function registerDesktopIpcHandlers(
     async (event): Promise<void> => {
       assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
       await deps.credentialStore.clearSessionToken();
+    },
+  );
+
+  deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.SET_HOST_MODE,
+    async (event, rawInput: unknown): Promise<DesktopHostMode> => {
+      assertMainWindowSender(
+        event,
+        trustedRendererFileUrl,
+        allowedDevOrigin,
+        deps.getMainWindowWebContentsId,
+      );
+      const { hostMode } = SetDesktopHostModeInputSchema.parse(rawInput);
+      await deps.credentialStore.setHostMode(hostMode);
+      return hostMode;
     },
   );
 
@@ -236,6 +274,7 @@ export function registerDesktopIpcHandlers(
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.GET_SESSION_TOKEN);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.SET_SESSION_TOKEN);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.CLEAR_SESSION_TOKEN);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.SET_HOST_MODE);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.HIDE_QUICK_CAPTURE);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.OPEN_MAIN_WINDOW);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.READ_CLIPBOARD_IMAGE);

@@ -330,6 +330,7 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
     const hostBridge: DesktopHostBridge = {
       getRuntimeInfo: async () => ({
         machineId: await credentialStore.getOrCreateMachineId(),
+        hostMode: await credentialStore.getHostMode(),
         platform: 'darwin',
         arch: 'arm64',
         appVersion: '0.1.0',
@@ -340,11 +341,17 @@ describe('Desktop Renderer + Preload Bridge + SafeStorage Credential Store Seam'
       getSessionToken: () => credentialStore.getSessionToken(),
       setSessionToken: (token) => credentialStore.setSessionToken(token),
       clearSessionToken: () => credentialStore.clearSessionToken(),
+      setHostMode: async (mode) => {
+        await credentialStore.setHostMode(mode);
+        return mode;
+      },
       hideQuickCapture: async () => undefined,
       openMainWindow: async () => undefined,
       readClipboardImage: async () => ({ ok: false, reason: 'empty' }),
       captureScreen: async () => ({ ok: false, reason: 'unavailable' }),
       setQuickCaptureInteractionState: async () => undefined,
+      onHostModeUpdated: (listener) =>
+        credentialStore.onHostModeChange(listener),
       onSessionCleared: (listener) =>
         credentialStore.onTokenChange((token) => {
           if (token === null) {

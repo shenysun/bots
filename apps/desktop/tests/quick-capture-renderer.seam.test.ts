@@ -152,6 +152,7 @@ function createHarness(options: {
   const hostBridge: DesktopHostBridge = {
     getRuntimeInfo: async () => ({
       machineId: 'machine-qc-1',
+      hostMode: 'desktop_host',
       platform: 'darwin',
       arch: 'arm64',
       appVersion: '0.1.0',
@@ -166,6 +167,7 @@ function createHarness(options: {
     clearSessionToken: async () => {
       token = null;
     },
+    setHostMode: async (mode) => mode,
     hideQuickCapture: async () => {
       hideCount += 1;
     },
@@ -194,6 +196,7 @@ function createHarness(options: {
     setQuickCaptureInteractionState: async (state) => {
       interactionStates.push(state);
     },
+    onHostModeUpdated: () => () => undefined,
     onSessionCleared: (listener) => {
       sessionClearedListeners.add(listener);
       return () => sessionClearedListeners.delete(listener);

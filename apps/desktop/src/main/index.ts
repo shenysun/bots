@@ -18,6 +18,7 @@ import {
   systemPreferences,
   type MenuItemConstructorOptions,
 } from 'electron';
+import type { DesktopHostMode } from '@bots/protocol';
 import { DESKTOP_IPC_CHANNELS } from '../shared/ipc.js';
 import { captureCursorDisplayScreen, readClipboardImage } from './capture.js';
 import { DesktopCredentialStore } from './credential-store.js';
@@ -248,6 +249,11 @@ function toElectronWindowAdapter(
         win.webContents.send(DESKTOP_IPC_CHANNELS.SESSION_UPDATED);
       }
     },
+    sendHostModeUpdated: (mode: DesktopHostMode) => {
+      if (!win.isDestroyed()) {
+        win.webContents.send(DESKTOP_IPC_CHANNELS.HOST_MODE_UPDATED, mode);
+      }
+    },
     sendNavigateSession: (sessionId: string) => {
       if (!win.isDestroyed()) {
         win.webContents.send(DESKTOP_IPC_CHANNELS.NAVIGATE_SESSION, sessionId);
@@ -466,6 +472,10 @@ function bootstrapDesktopMain(): void {
         } else {
           lifecycle?.notifySessionUpdated();
         }
+      });
+      credentialStore.onHostModeChange((mode) => {
+        machineBridge.setHostMode(mode);
+        lifecycle?.notifyHostModeUpdated(mode);
       });
     },
     createMainWindow: () =>
