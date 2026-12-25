@@ -1,8 +1,9 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { detectClientTimezone, type BotsClient } from '@bots/client-core';
-import type {
-  DigestSettingsDto,
-  DigestSettingsUpdateParams,
+import {
+  DIGEST_SETTINGS_DEFAULTS,
+  type DigestSettingsDto,
+  type DigestSettingsUpdateParams,
 } from '@bots/protocol';
 import type { DigestUiState } from '../components/ActivityDigestView.vue';
 
@@ -17,12 +18,15 @@ export function resolveDigestFormTimezone(
     return fallback;
   }
   const isUntouchedServerDefault =
-    settings.timezone === 'UTC' &&
-    !settings.enabled &&
-    settings.channelBindingId === null &&
-    settings.lastDeliveredAt === null &&
-    settings.nextDeliveryAt === null &&
-    settings.lastError === null;
+    settings.timezone === DIGEST_SETTINGS_DEFAULTS.timezone &&
+    settings.enabled === DIGEST_SETTINGS_DEFAULTS.enabled &&
+    settings.deliveryTimeLocal === DIGEST_SETTINGS_DEFAULTS.deliveryTimeLocal &&
+    settings.lookbackHours === DIGEST_SETTINGS_DEFAULTS.lookbackHours &&
+    settings.skipIfEmpty === DIGEST_SETTINGS_DEFAULTS.skipIfEmpty &&
+    settings.channelBindingId === DIGEST_SETTINGS_DEFAULTS.channelBindingId &&
+    settings.lastDeliveredAt === DIGEST_SETTINGS_DEFAULTS.lastDeliveredAt &&
+    settings.nextDeliveryAt === DIGEST_SETTINGS_DEFAULTS.nextDeliveryAt &&
+    settings.lastError === DIGEST_SETTINGS_DEFAULTS.lastError;
   return isUntouchedServerDefault ? fallback : settings.timezone;
 }
 

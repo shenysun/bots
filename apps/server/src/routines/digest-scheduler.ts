@@ -1,4 +1,3 @@
-import type { AttentionItem } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   toDigestSettingsDto,
@@ -12,17 +11,16 @@ import {
   type DueDigestEvaluation,
 } from './digest-schedule.js';
 import {
-  buildRoutineDigest,
+  computeUserRoutineDigest,
   formatRoutineDigestText,
+  resolveDigestDmDeliveryTarget,
+  type DigestApprovalReader,
 } from './routine-digest.js';
 
 export const DEFAULT_DIGEST_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_BATCH_LIMIT = 50;
-const HOUR_MS = 60 * 60 * 1000;
 
-export interface DigestApprovalReader {
-  listPendingByUser(userId: string): readonly AttentionItem[];
-}
+export type { DigestApprovalReader };
 
 export interface DigestChannelSender {
   sendTextOrThrow(
@@ -189,19 +187,19 @@ export class DigestScheduler {
     claimed: DigestSettingsRecord,
     windowEnd: Date,
   ): Promise<void> {
-    const windowStart = new Date(
-      windowEnd.getTime() - claimed.lookbackHours * HOUR_MS,
-    );
-    const runs = await this.options.repository.listRoutineRunsByUserInWindow(
+    const { digest, attentionItems } = await computeUserRoutineDigest(
+      this.options.repository,
+      this.options.approvalCoordinator,
       claimed.userId,
-      windowStart,
+      claimed.lookbackHours,
       windowEnd,
     );
-    const attentionItems = this.options.approvalCoordinator.listPendingByUser(
-      claimed.userId,
-    );
 
-    if (claimed.skipIfEmpty && runs.length === 0 && attentionItems.length === 0) {
+    if (
+      claimed.skipIfEmpty &&
+      digest.counts.total === 0 &&
+      attentionItems.length === 0
+    ) {
       this.broadcastSettings(claimed);
       return;
     }
@@ -214,50 +212,16 @@ export class DigestScheduler {
       return;
     }
 
-    const binding = await this.options.repository.channels.findBindingByIdForUser(
+    const target = await resolveDigestDmDeliveryTarget(
+      this.options.repository,
+      claimed.userId,
       claimed.channelBindingId,
-      claimed.userId,
     );
-    if (!binding) {
-      await this.persistFailureAndBroadcast(
-        claimed,
-        'Configured digest delivery channel binding was not found',
-      );
-      return;
-    }
-    if (binding.externalChatType !== 'dm') {
-      await this.persistFailureAndBroadcast(
-        claimed,
-        'Routine Digest can only be delivered to a private DM channel binding',
-      );
+    if (!target.ok) {
+      await this.persistFailureAndBroadcast(claimed, target.message);
       return;
     }
 
-    const channel = await this.options.repository.channels.findChannelByIdForUser(
-      binding.channelId,
-      claimed.userId,
-    );
-    if (!channel || channel.deletedAt !== null) {
-      await this.persistFailureAndBroadcast(
-        claimed,
-        'Configured digest delivery channel was not found',
-      );
-      return;
-    }
-    if (!channel.enabled) {
-      await this.persistFailureAndBroadcast(
-        claimed,
-        'Configured digest delivery channel is disabled',
-      );
-      return;
-    }
-
-    const digest = buildRoutineDigest(runs, attentionItems.length, {
-      windowStart,
-      windowEnd,
-      windowHours: claimed.lookbackHours,
-      generatedAt: windowEnd,
-    });
     const text = formatRoutineDigestText(digest, attentionItems, {
       timezone: claimed.timezone,
       publicBaseUrl: this.options.publicBaseUrl,
@@ -265,8 +229,8 @@ export class DigestScheduler {
 
     try {
       await this.options.channelBridge.sendTextOrThrow(
-        channel.id,
-        binding.externalChatId,
+        target.channel.id,
+        target.externalChatId,
         text,
       );
     } catch (err) {
