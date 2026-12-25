@@ -19,6 +19,8 @@ const EXPECTED_SCENARIO_FILES = [
   '03-execution-approval.md',
   '04-artifact-preview-space.md',
   '05-routine-webhook-trigger.md',
+  '06-group-multi-bot-routing.md',
+  '07-skill-mounting-and-authoring.md',
 ] as const;
 
 const REQUIRED_FOUR_SECTIONS = [
@@ -58,7 +60,7 @@ describe('verification documentation, skill, policy, and CI integrity', () => {
     expect(content).toContain('tests/artifacts/');
   });
 
-  it('maintains user-POV scenario index, 5 four-section scenario docs with valid spec links, and gap ledger', () => {
+  it('maintains user-POV scenario index, 7 four-section scenario docs with valid spec links, and gap ledger', () => {
     const indexPath = join(SCENARIOS_DIR, 'INDEX.md');
     const gapLedgerPath = join(SCENARIOS_DIR, 'GAP_LEDGER.md');
     expect(existsSync(indexPath)).toBe(true);
@@ -80,8 +82,8 @@ describe('verification documentation, skill, policy, and CI integrity', () => {
         expect(doc).toMatch(sectionPattern);
       }
 
-      // Every scenario doc must list short sub-feature IDs like S1-1, S2-1, ...
-      expect(doc).toMatch(/\bS[1-5]-\d+\b/);
+      // Every scenario doc must list short sub-feature IDs like S1-1, ..., S7-1
+      expect(doc).toMatch(/\bS[1-7]-\d+\b/);
 
       // Every referenced tests/specs/*.spec.ts file must exist on disk
       const specMatches = [...doc.matchAll(/tests\/specs\/[A-Za-z0-9_./-]+\.spec\.ts/g)];
@@ -93,7 +95,7 @@ describe('verification documentation, skill, policy, and CI integrity', () => {
       }
     }
 
-    // Confirm all 5 core fixed-regression spec files are covered by the scenario map
+    // Confirm all 7 core fixed-regression spec files are covered by the scenario map
     expect(referencedSpecs).toContain('tests/specs/web-auth-and-thread.spec.ts');
     expect(referencedSpecs).toContain('tests/specs/desktop/smoke.spec.ts');
     expect(referencedSpecs).toContain(
@@ -101,14 +103,43 @@ describe('verification documentation, skill, policy, and CI integrity', () => {
     );
     expect(referencedSpecs).toContain('tests/specs/web-artifact.spec.ts');
     expect(referencedSpecs).toContain('tests/specs/web-routine-webhook.spec.ts');
+    expect(referencedSpecs).toContain('tests/specs/web-group-routing.spec.ts');
+    expect(referencedSpecs).toContain('tests/specs/web-skill-mounting.spec.ts');
 
-    // Gap ledger must explicitly track all 4 known uncovered areas
+    // INDEX.md Known Coverage Gaps must list only remaining open gaps
+    const [, knownGapsSection = ''] = indexContent.split(
+      /^##\s+Known Coverage Gaps\b/m,
+    );
+    expect(knownGapsSection).toContain('Browser Profile');
+    expect(knownGapsSection).toContain('Cloud Sandbox');
+    expect(knownGapsSection).toContain('E2B');
+    expect(knownGapsSection).not.toContain('Group');
+    expect(knownGapsSection).not.toContain('Skill');
+
+    // Gap ledger must keep open gaps (G3-G5) in the open table and promote G1/G2 to S6/S7
     const gapContent = readFileSync(gapLedgerPath, 'utf8');
-    expect(gapContent).toContain('Group');
-    expect(gapContent).toContain('Skill');
-    expect(gapContent).toContain('Browser Profile');
-    expect(gapContent).toContain('Cloud Sandbox');
-    expect(gapContent).toContain('E2B');
+    const [openSection, promotedSection] = gapContent.split(
+      /^##\s+Promoted\s+\(Covered by Fixed E2E\)\s*$/m,
+    );
+    expect(promotedSection).toBeDefined();
+
+    expect(openSection).toContain('G3');
+    expect(openSection).toContain('Browser Profile');
+    expect(openSection).toContain('G4');
+    expect(openSection).toContain('Cloud Sandbox');
+    expect(openSection).toContain('E2B');
+    expect(openSection).toContain('G5');
+    expect(openSection).not.toMatch(/^\|\s*\*\*G[12]\*\*/m);
+
+    expect(promotedSection).toContain('G1');
+    expect(promotedSection).toContain('S6');
+    expect(promotedSection).toContain('tests/specs/web-group-routing.spec.ts');
+    expect(promotedSection).toContain('G2');
+    expect(promotedSection).toContain('S7');
+    expect(promotedSection).toContain('tests/specs/web-skill-mounting.spec.ts');
+    expect(promotedSection).toContain('ADR-0016');
+    expect(promotedSection).toContain('skills-native-loading.test.ts');
+    expect(promotedSection).toContain('E2E_LIVE=1');
   });
 
   it('tracks single verify orchestration skill and relative Claude Code symlink without unignoring local state', () => {
@@ -146,6 +177,19 @@ describe('verification documentation, skill, policy, and CI integrity', () => {
     expect(skillContent).toContain('BLOCKED');
     expect(skillContent).toContain('UNVERIFIED');
     expect(skillContent).toMatch(/3\s*(?:rounds?|consecutive)/i);
+    expect(skillContent).toContain('S6');
+    expect(skillContent).toContain('web-group-routing.spec.ts');
+    expect(skillContent).toContain('S7');
+    expect(skillContent).toContain('web-skill-mounting.spec.ts');
+
+    const gapBulletLine = skillContent
+      .split(/\r?\n/)
+      .find((line) => line.startsWith('- ') && line.includes('GAP_LEDGER.md'));
+    expect(gapBulletLine).toBeDefined();
+    expect(gapBulletLine).toContain('Browser Profile');
+    expect(gapBulletLine).toContain('Cloud Sandbox');
+    expect(gapBulletLine).not.toContain('Group');
+    expect(gapBulletLine).not.toContain('Skill');
   });
 
   it('documents sole verify entrypoint and staged verification discipline in AGENTS.md', () => {
