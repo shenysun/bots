@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type {
-  ActivityItem,
-  AttentionItem,
-  BotDto,
-  ConnectorsSetupRequestedPayload,
-  ExecutionApprovalDecision,
-  GroupDto,
-  PushCapability,
+import {
+  isSessionExemptibleApprovalCategory,
+  type ActivityItem,
+  type AttentionItem,
+  type BotDto,
+  type ConnectorsSetupRequestedPayload,
+  type ExecutionApprovalDecision,
+  type GroupDto,
+  type PushCapability,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import {
@@ -290,10 +291,7 @@ function activityMessage(item: ActivityItem): string | null {
                 仅本次允许
               </button>
               <button
-                v-if="
-                  item.category !== 'routine_write' &&
-                  item.category !== 'human_handoff'
-                "
+                v-if="isSessionExemptibleApprovalCategory(item.category)"
                 type="button"
                 :data-testid="`attention-allow-session-${item.approvalId}`"
                 :disabled="Boolean(props.pendingApprovalIds[item.approvalId])"

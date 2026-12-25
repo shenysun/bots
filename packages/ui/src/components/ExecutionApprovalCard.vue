@@ -1,18 +1,10 @@
 <script setup lang="ts">
-import type {
-  ExecutionApprovalCategory,
-  ExecutionApprovalDecision,
-  ToolCallProjection,
+import {
+  isSessionExemptibleApprovalCategory,
+  type ExecutionApprovalDecision,
+  type ToolCallProjection,
 } from '@bots/protocol';
-
-const CATEGORY_LABELS: Record<ExecutionApprovalCategory, string> = {
-  shell: 'Shell',
-  file_write: '写入文件',
-  external_mcp: '外部 MCP',
-  browser_action: '浏览器操作',
-  human_handoff: '人工接管',
-  routine_write: '例程写入',
-};
+import { APPROVAL_CATEGORY_LABELS } from '../utils/activityFormat.js';
 
 const props = defineProps<{
   toolCalls: readonly ToolCallProjection[];
@@ -69,7 +61,7 @@ function submitDecision(
           <span
             class="rounded-pill bg-warn-soft px-2 py-0.5 text-[10px] font-semibold text-warn-foreground shrink-0"
           >
-            {{ CATEGORY_LABELS[tool.approval!.category] }}
+            {{ APPROVAL_CATEGORY_LABELS[tool.approval!.category] }}
           </span>
           <span class="font-semibold text-ink truncate">
             {{ tool.approval!.machineLabel }}
@@ -125,10 +117,7 @@ function submitDecision(
           }}
         </button>
         <button
-          v-if="
-            tool.approval!.category !== 'human_handoff' &&
-            tool.approval!.category !== 'routine_write'
-          "
+          v-if="isSessionExemptibleApprovalCategory(tool.approval!.category)"
           type="button"
           data-testid="approval-allow-session"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"

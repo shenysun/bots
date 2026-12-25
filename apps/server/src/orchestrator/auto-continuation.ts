@@ -58,6 +58,7 @@ interface RecordedSetupPrompt {
   readonly botId: string;
   readonly userMessageSeq: number;
   readonly routineMeta?: RoutineTriggerMeta;
+  readonly routineModelTier?: ModelTier | null;
 }
 
 /**
@@ -90,12 +91,14 @@ export class AutoContinuationCoordinator {
     sessionId: string,
     botId: string,
     routineMeta?: RoutineTriggerMeta,
+    routineModelTier?: ModelTier | null,
   ): void {
     this.pendingSetupBySession.set(sessionId, {
       userId,
       botId,
       userMessageSeq: this.getUserMessageSeq(sessionId),
       ...(routineMeta ? { routineMeta } : {}),
+      ...(routineModelTier !== undefined ? { routineModelTier } : {}),
     });
   }
 
@@ -188,6 +191,10 @@ export class AutoContinuationCoordinator {
 
     const recordedRoutineMeta =
       recorded && recorded.userId === userId ? recorded.routineMeta : undefined;
+    const recordedRoutineModelTier =
+      recorded && recorded.userId === userId
+        ? recorded.routineModelTier
+        : undefined;
     try {
       return await this.host.dispatchContinuationTurn({
         userId,
@@ -195,6 +202,9 @@ export class AutoContinuationCoordinator {
         prompt: buildConnectorSetupContinuationPrompt(input.connectorName),
         depth: MAX_AUTO_CONTINUATION_DEPTH,
         preferredBotId: botId,
+        ...(recordedRoutineModelTier !== undefined
+          ? { routineModelTier: recordedRoutineModelTier }
+          : {}),
         ...(recordedRoutineMeta ? { routineMeta: recordedRoutineMeta } : {}),
       });
     } catch (err) {

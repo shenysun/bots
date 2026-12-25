@@ -28,7 +28,7 @@ import type {
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { BotsSessionStore } from '../src/transcript/session-store.js';
 import { WsConnectionRegistry } from '../src/ws/connection.js';
-import { waitFor } from './support/async.js';
+import { tick, waitFor } from './support/async.js';
 import { createRecordingPlatformBridge } from './support/node-platform-bridge.js';
 
 interface PlannedCall {
@@ -195,6 +195,7 @@ describe('Routine Write Guard orchestrator, propagation, and settlement seams', 
       NODE_ENV: 'test',
       SESSION_SECRET: 'test-secret-value-at-least-16',
       BOTS_SESSION_LEASE_TTL_MS: '60000',
+      BOTS_LLM_TIER_FAST: 'claude-haiku-fast',
     });
     const repository = new InMemoryBotsRepository();
     const runner = new ProgrammableGuardRunner();
@@ -271,7 +272,11 @@ describe('Routine Write Guard orchestrator, propagation, and settlement seams', 
       },
     ]);
     await client.ws.call('routines.runNow', { routineId: routine.id });
-    await waitFor(() => server.approvalCoordinator.pendingCount === 1);
+    await waitFor(
+      () =>
+        server.approvalCoordinator.pendingCount === 1 &&
+        client.getState().activeRunBySessionId[botId]?.toolCalls[0]?.status === 'awaiting_approval',
+    );
 
     const activeRun = client.getState().activeRunBySessionId[botId];
     expect(activeRun?.toolCalls).toHaveLength(1);
@@ -315,7 +320,11 @@ describe('Routine Write Guard orchestrator, propagation, and settlement seams', 
       },
     ]);
     await client.ws.call('routines.runNow', { routineId: routine.id });
-    await waitFor(() => server.approvalCoordinator.pendingCount === 1);
+    await waitFor(
+      () =>
+        server.approvalCoordinator.pendingCount === 1 &&
+        client.getState().activeRunBySessionId[botId]?.toolCalls[0]?.status === 'awaiting_approval',
+    );
     const pending2 = server.approvalCoordinator.listPendingByUser(userId)[0]!;
     await client.ws.call('chat.approval.resolve', {
       sessionId: pending2.sessionId,
@@ -633,7 +642,7 @@ describe('Routine Write Guard orchestrator, propagation, and settlement seams', 
     );
     expect(routineHeaderMsgs).toHaveLength(1);
 
-    // 3. Connector-setup continuation preserves routineMeta recorded from Routine turn
+    // 3. Connector-setup continuation preserves routineMeta and routineModelTier recorded from Routine turn
     const connRoutine = await repository.createRoutine({
       userId,
       name: 'Connector Routine',
@@ -641,20 +650,14 @@ describe('Routine Write Guard orchestrator, propagation, and settlement seams', 
       target: { type: 'bot', id: botId },
       trigger: { kind: 'webhook', tokenPrefix: 'rwg-conn' },
       webhookTokenHash: 'hash-conn',
+      modelTier: 'fast',
       nextRunAt: null,
       enabled: true,
     });
+    const requestsBeforeConn = runner.requests.length;
+    runner.planTurn([{ name: 'setup_connector', args: { templateId: 'github' } }]);
     runner.planTurn([
-      {
-        name: 'setup_connector',
-        args: { templateId: 'github' },
-      },
-    ]);
-    runner.planTurn([
-      {
-        name: 'memory_save',
-        args: { scope: 'user', content: 'After connector setup' },
-      },
+      { name: 'memory_save', args: { scope: 'user', content: 'After connector setup' } },
     ]);
 
     await client.ws.call('routines.runNow', { routineId: connRoutine.id });
@@ -663,6 +666,7 @@ describe('Routine Write Guard orchestrator, propagation, and settlement seams', 
         client.getState().pendingConnectorSetup?.templateId === 'github' &&
         !client.getState().activeRunBySessionId[botId],
     );
+    expect(runner.requests[requestsBeforeConn]?.model).toBe('claude-haiku-fast');
 
     // User completes inline credential save -> triggers connector-setup continuation
     await client.createConnector({
@@ -679,6 +683,7 @@ describe('Routine Write Guard orchestrator, propagation, and settlement seams', 
     const connPending = server.approvalCoordinator.listPendingByUser(userId)[0]!;
     expect(connPending.category).toBe('routine_write');
     expect(connPending.machineId).toBe(`routine:${connRoutine.id}`);
+    expect(runner.requests[requestsBeforeConn + 1]?.model).toBe('claude-haiku-fast');
     await client.ws.call('chat.approval.resolve', {
       sessionId: connPending.sessionId,
       runId: connPending.runId,
@@ -713,28 +718,37 @@ describe('Routine Write Guard orchestrator, propagation, and settlement seams', 
       enabled: true,
     });
 
+    // Track post-turn guard lookups deterministically instead of sleeping.
+    const originalGet = repository.getRoutineWriteGuardEnabled.bind(repository);
+    const pendingGuardChecks: Promise<unknown>[] = [];
+    const spyGuardCheck = (impl: (id: string) => Promise<boolean | null>) => {
+      repository.getRoutineWriteGuardEnabled = (id: string) => {
+        const pending = impl(id);
+        pendingGuardChecks.push(pending);
+        return pending;
+      };
+    };
+
     // 1. Guarded (default true) default-Bot Routine -> skips extractFromTurn
+    spyGuardCheck(originalGet);
     runner.planTurn([], 'Routine summary 1');
     await client.ws.call('routines.runNow', { routineId: defaultRoutine.id });
     await waitFor(
-      () =>
-        runner.requests.length === 1 &&
-        !client.getState().activeRunBySessionId[botId],
+      () => runner.requests.length === 1 && !client.getState().activeRunBySessionId[botId] && pendingGuardChecks.length > 0,
     );
-    await new Promise((r) => setTimeout(r, 60));
+    await Promise.all(pendingGuardChecks.splice(0));
+    await tick();
     expect(stubMemory.extractCalls).toHaveLength(0);
 
     // 2. Missing user row (null) -> fails closed and skips extractFromTurn
-    const originalGet = repository.getRoutineWriteGuardEnabled.bind(repository);
-    repository.getRoutineWriteGuardEnabled = async () => null;
+    spyGuardCheck(async () => null);
     runner.planTurn([], 'Routine summary null');
     await client.ws.call('routines.runNow', { routineId: defaultRoutine.id });
     await waitFor(
-      () =>
-        runner.requests.length === 2 &&
-        !client.getState().activeRunBySessionId[botId],
+      () => runner.requests.length === 2 && !client.getState().activeRunBySessionId[botId] && pendingGuardChecks.length > 0,
     );
-    await new Promise((r) => setTimeout(r, 60));
+    await Promise.all(pendingGuardChecks.splice(0));
+    await tick();
     expect(stubMemory.extractCalls).toHaveLength(0);
     repository.getRoutineWriteGuardEnabled = originalGet;
 

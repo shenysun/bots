@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   ChatMessageDto,
   ExecutionApprovalCategory,
+  ModelTier,
   RoutineTriggerMeta,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
@@ -104,6 +105,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
     sessionId: string;
     botId: string;
     routineMeta?: RoutineTriggerMeta;
+    routineModelTier?: ModelTier | null;
   }) => void;
 }
 
@@ -412,6 +414,9 @@ function buildTurnRunnerInput(
         userId: run.userId,
         ...info,
         ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
+        ...(run.routineModelTier !== undefined
+          ? { routineModelTier: run.routineModelTier }
+          : {}),
       });
     },
     ...(guardRoutineWrite ? { guardRoutineWrite } : {}),
