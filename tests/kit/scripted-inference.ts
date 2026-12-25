@@ -11,6 +11,7 @@ import { unwrapGroupTurnPrompt } from './scripted-group.js';
 import {
   parseSkillDirective,
   prepareSkillDirective,
+  splitFirstPipe,
 } from './scripted-self-config.js';
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -119,14 +120,6 @@ async function persistTurn(
     content: replyText,
     createdAt: timestamp,
   };
-}
-
-function splitFirstPipe(raw: string): readonly [string, string] {
-  const idx = raw.indexOf('|');
-  if (idx === -1) {
-    return [raw.trim(), ''];
-  }
-  return [raw.slice(0, idx).trim(), raw.slice(idx + 1).trim()];
 }
 
 const ROUTINE_META_PREFIX_RE = /^<bots_routine\s+meta="[^"]+"\s*\/>\r?\n?/;

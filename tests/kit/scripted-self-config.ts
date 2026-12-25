@@ -34,7 +34,7 @@ const DEFAULT_SKILL_DESCRIPTION = 'E2E scripted workflow skill';
 const DEFAULT_SKILL_CONTENT =
   '# Workflow\nFollow the scripted E2E skill instructions.';
 
-function splitFirstPipe(raw: string): readonly [string, string] {
+export function splitFirstPipe(raw: string): readonly [string, string] {
   const idx = raw.indexOf('|');
   if (idx === -1) {
     return [raw.trim(), ''];
