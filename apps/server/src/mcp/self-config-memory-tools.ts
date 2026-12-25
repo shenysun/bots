@@ -9,6 +9,10 @@ export interface SelfConfigMemoryToolContext {
   readonly currentBotId: string;
   readonly registry: WsConnectionRegistry;
   readonly memoryProvider?: MemoryProvider;
+  readonly guardRoutineWrite?: (
+    tool: string,
+    args: Record<string, unknown>,
+  ) => Promise<SelfConfigToolResult | null>;
 }
 
 export const MemorySearchShape = {
@@ -128,6 +132,12 @@ export async function handleMemorySave(
     };
   }
   const { scope, content, category } = parsed.data;
+  if (scope === 'user') {
+    const blocked = await ctx.guardRoutineWrite?.('memory_save', parsed.data);
+    if (blocked) {
+      return blocked;
+    }
+  }
   const saved = await ctx.memoryProvider.save(
     {
       userId: ctx.userId,
@@ -162,6 +172,12 @@ export async function handleMemoryDelete(
     };
   }
   const { scope, memoryId } = parsed.data;
+  if (scope === 'user') {
+    const blocked = await ctx.guardRoutineWrite?.('memory_delete', parsed.data);
+    if (blocked) {
+      return blocked;
+    }
+  }
   const deleted = await ctx.memoryProvider.delete(
     {
       userId: ctx.userId,

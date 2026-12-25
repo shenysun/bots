@@ -77,12 +77,14 @@ export class SessionOrchestrator {
       attachmentStorage: options.attachmentStorage,
       attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
       routineRuntime: options.routineRuntime,
+      logger: options.logger,
       onApprovalRequested: options.onApprovalRequested,
       onConnectorSetupPrompted: (info) =>
         this.continuation.recordConnectorSetupPrompt(
           info.userId,
           info.sessionId,
           info.botId,
+          info.routineMeta,
         ),
     };
     this.pending = new PendingMessageCoordinator({
@@ -404,6 +406,7 @@ export class SessionOrchestrator {
             ? {
                 depth: run.continuationDepth ?? 0, botId: run.botId,
                 ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
+                ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
               }
             : undefined,
         ),
@@ -418,7 +421,12 @@ export class SessionOrchestrator {
     sessionId: string,
     runId: string,
     userId: string,
-    continuation?: { readonly depth: number; readonly botId: string; readonly routineModelTier?: ModelTier | null },
+    continuation?: {
+      readonly depth: number;
+      readonly botId: string;
+      readonly routineModelTier?: ModelTier | null;
+      readonly routineMeta?: RoutineTriggerMeta;
+    },
   ): void {
     if (this.pending.has(sessionId)) {
       this.pending.scheduleDrain(sessionId, runId);
@@ -428,6 +436,7 @@ export class SessionOrchestrator {
       this.continuation.scheduleSelfConfigContinuation({
         userId, sessionId, depth: continuation.depth, preferredBotId: continuation.botId,
         ...(continuation.routineModelTier !== undefined ? { routineModelTier: continuation.routineModelTier } : {}),
+        ...(continuation.routineMeta ? { routineMeta: continuation.routineMeta } : {}),
       });
     }
   }

@@ -102,6 +102,29 @@ export async function handleUpdateSelfBot(
   const { botId, connectorIds, continueAfterApply, ...botPatch } = parsed.data;
   const targetBotId = botId ?? ctx.currentBotId;
   const hasBotFields = Object.values(botPatch).some((v) => v !== undefined);
+  const mutatesPersona =
+    botPatch.systemPrompt !== undefined || botPatch.memoryNotes !== undefined;
+
+  if (mutatesPersona) {
+    const existing = await ctx.repository.findBotByIdForUser(
+      targetBotId,
+      ctx.userId,
+    );
+    if (!existing) {
+      return {
+        ok: false,
+        code: 'BOT_NOT_FOUND',
+        message: `Bot not found: ${targetBotId}`,
+      };
+    }
+    const blocked = await ctx.guardRoutineWrite?.(
+      'update_self_bot',
+      parsed.data,
+    );
+    if (blocked) {
+      return blocked;
+    }
+  }
 
   let updated = hasBotFields
     ? await ctx.repository.updateBot(targetBotId, ctx.userId, botPatch)
@@ -209,6 +232,10 @@ export async function handleResetSelfBot(
       message: `Bot not found: ${targetBotId}`,
     };
   }
+  const blocked = await ctx.guardRoutineWrite?.('reset_self_bot', parsed.data);
+  if (blocked) {
+    return blocked;
+  }
   const hadSkills = existing.skillIds.length > 0;
   const reset = await ctx.repository.resetBotToDefaults(
     targetBotId,
@@ -281,6 +308,10 @@ export async function handleDeleteBot(
       message:
         'The default main Bot cannot be deleted. Offer or run reset_self_bot to restore factory defaults and clear memoryNotes instead.',
     };
+  }
+  const blocked = await ctx.guardRoutineWrite?.('delete_bot', parsed.data);
+  if (blocked) {
+    return blocked;
   }
 
   const notifyRoutinesIfChanged = await captureRoutineBroadcastOnChange(

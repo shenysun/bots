@@ -1,4 +1,3 @@
-import type { RoutineTriggerMeta } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
@@ -27,7 +26,6 @@ export type RunSeed = Omit<
   'userMessage' | 'controller' | 'buffer' | 'projection'
 > & {
   readonly userMessageId?: string;
-  readonly routineMeta?: RoutineTriggerMeta;
 };
 
 export interface TrackedRun {

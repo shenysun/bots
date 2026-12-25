@@ -136,7 +136,9 @@ export function createInitialGroupRun(
     ...(attachmentDtos && attachmentDtos.length > 0
       ? { attachments: attachmentDtos }
       : {}),
-    ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
+    ...(!isContinuation && input.routineMeta
+      ? { routineMeta: input.routineMeta }
+      : {}),
     createdAt: new Date().toISOString(),
   };
   return {
@@ -167,6 +169,7 @@ export function createInitialGroupRun(
     ...(input.routineModelTier !== undefined
       ? { routineModelTier: input.routineModelTier }
       : {}),
+    ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
     ...(input.attachments && input.attachments.length > 0
       ? { attachments: input.attachments }
       : {}),
@@ -374,6 +377,7 @@ export async function launchGroupChatTurn(input: {
       readonly depth: number;
       readonly botId: string;
       readonly routineModelTier?: ModelTier | null;
+      readonly routineMeta?: RoutineTriggerMeta;
     },
   ) => void;
 }): Promise<TrackedRun> {
@@ -432,6 +436,7 @@ export async function launchGroupChatTurn(input: {
               ...(run.routineModelTier !== undefined
                 ? { routineModelTier: run.routineModelTier }
                 : {}),
+              ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
             }
           : undefined,
       ),

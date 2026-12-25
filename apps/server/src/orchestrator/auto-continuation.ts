@@ -1,4 +1,4 @@
-import type { ModelTier } from '@bots/protocol';
+import type { ModelTier, RoutineTriggerMeta } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { BotsRepository } from '../repositories/types.js';
 import { launchGroupChatTurn, prepareGroupRelay, type GroupRelayHost } from './group-relay.js';
@@ -41,6 +41,7 @@ export interface AutoContinuationDispatchInput {
   readonly depth: number;
   readonly preferredBotId?: string;
   readonly routineModelTier?: ModelTier | null;
+  readonly routineMeta?: RoutineTriggerMeta;
 }
 
 export interface AutoContinuationHost {
@@ -56,6 +57,7 @@ interface RecordedSetupPrompt {
   readonly userId: string;
   readonly botId: string;
   readonly userMessageSeq: number;
+  readonly routineMeta?: RoutineTriggerMeta;
 }
 
 /**
@@ -87,11 +89,13 @@ export class AutoContinuationCoordinator {
     userId: string,
     sessionId: string,
     botId: string,
+    routineMeta?: RoutineTriggerMeta,
   ): void {
     this.pendingSetupBySession.set(sessionId, {
       userId,
       botId,
       userMessageSeq: this.getUserMessageSeq(sessionId),
+      ...(routineMeta ? { routineMeta } : {}),
     });
   }
 
@@ -113,6 +117,7 @@ export class AutoContinuationCoordinator {
     readonly depth: number;
     readonly preferredBotId?: string;
     readonly routineModelTier?: ModelTier | null;
+    readonly routineMeta?: RoutineTriggerMeta;
   }): void {
     if (this.disposing || input.depth >= MAX_AUTO_CONTINUATION_DEPTH) {
       return;
@@ -138,6 +143,7 @@ export class AutoContinuationCoordinator {
           ...(input.routineModelTier !== undefined
             ? { routineModelTier: input.routineModelTier }
             : {}),
+          ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
         })
         .catch((err: unknown) => {
           this.host.logger.error(
@@ -180,6 +186,8 @@ export class AutoContinuationCoordinator {
       return false;
     }
 
+    const recordedRoutineMeta =
+      recorded && recorded.userId === userId ? recorded.routineMeta : undefined;
     try {
       return await this.host.dispatchContinuationTurn({
         userId,
@@ -187,6 +195,7 @@ export class AutoContinuationCoordinator {
         prompt: buildConnectorSetupContinuationPrompt(input.connectorName),
         depth: MAX_AUTO_CONTINUATION_DEPTH,
         preferredBotId: botId,
+        ...(recordedRoutineMeta ? { routineMeta: recordedRoutineMeta } : {}),
       });
     } catch (err) {
       this.host.logger.error(
@@ -228,6 +237,7 @@ export async function dispatchScopeContinuationTurn(
         readonly depth: number;
         readonly botId: string;
         readonly routineModelTier?: ModelTier | null;
+        readonly routineMeta?: RoutineTriggerMeta;
       },
     ): void;
   },
@@ -265,6 +275,7 @@ export async function dispatchScopeContinuationTurn(
       ...(input.routineModelTier !== undefined
         ? { routineModelTier: input.routineModelTier }
         : {}),
+      ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
       runDeps: deps.runDeps,
       host: deps.groupRelayHost(),
       onSettled: (sid, rid, cont) => deps.onSettled(sid, rid, input.userId, cont),
@@ -286,6 +297,7 @@ export async function dispatchScopeContinuationTurn(
     ...(input.routineModelTier !== undefined
       ? { routineModelTier: input.routineModelTier }
       : {}),
+    ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
     sdkSessionId: scope.botRecord.sdkSessionId,
   });
   return true;

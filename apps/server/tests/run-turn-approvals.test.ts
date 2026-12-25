@@ -1,3 +1,4 @@
+import { SELF_CONFIG_MCP_SERVER_NAME } from '@bots/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { deriveConnectorEncryptionKey, encryptConnectorHeaders } from '../src/connectors/crypto.js';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
@@ -5,6 +6,8 @@ import type { ActiveRun, OpenedRun } from '../src/orchestrator/run-state.js';
 import type { RunTurnDeps } from '../src/orchestrator/run-turn.js';
 import {
   buildApprovalGate,
+  buildRoutineWriteApprovalGate,
+  findMatchingToolCallId,
   resolveExternalMcpSetup,
   type LiveApprovalSink,
 } from '../src/orchestrator/run-turn-approvals.js';
@@ -249,6 +252,183 @@ describe('run-turn-approvals', () => {
     });
     await pending;
 
+    expect(broadcasts).toHaveLength(2);
+    expect(broadcasts[1]).toEqual({
+      userId: 'u-1',
+      event: 'attention.updated',
+      payload: { items: [] },
+    });
+    coordinator.dispose();
+  });
+
+  it('matches both mcp__self_config__<tool> and scripted <tool> tool calls via findMatchingToolCallId', () => {
+    const runningMcp = {
+      id: 'tc-mcp-1',
+      name: `mcp__${SELF_CONFIG_MCP_SERVER_NAME}__memory_save`,
+      status: 'running' as const,
+      summary: 'memory_save',
+    };
+    const runningScripted = {
+      id: 'tc-script-1',
+      name: 'update_self_bot',
+      status: 'running' as const,
+      summary: 'update_self_bot',
+    };
+    const completedSame = {
+      id: 'tc-done-1',
+      name: `mcp__${SELF_CONFIG_MCP_SERVER_NAME}__memory_save`,
+      status: 'completed' as const,
+      summary: 'memory_save',
+    };
+
+    expect(
+      findMatchingToolCallId(
+        [runningMcp, completedSame],
+        'memory_save',
+        'fallback-id',
+        SELF_CONFIG_MCP_SERVER_NAME,
+      ),
+    ).toBe('tc-mcp-1');
+    expect(
+      findMatchingToolCallId(
+        [runningScripted],
+        'update_self_bot',
+        'fallback-id',
+        SELF_CONFIG_MCP_SERVER_NAME,
+      ),
+    ).toBe('tc-script-1');
+    expect(
+      findMatchingToolCallId(
+        [completedSame],
+        'memory_save',
+        'fallback-id',
+        SELF_CONFIG_MCP_SERVER_NAME,
+      ),
+    ).toBe('fallback-id');
+  });
+
+  it('builds routine_write approval gate with sanitized Routine label, self_config toolCall matching, machine broadcast, attention, and alerts', async () => {
+    const coordinator = new ApprovalCoordinator({
+      approvalTimeoutMs: 5_000,
+      now: () => 1_700_000_000_000,
+    });
+    const broadcasts: Array<{ userId: string; event: string; payload: unknown }> = [];
+    const machineFrames: Array<{ userId: string; frame: Record<string, unknown> }> = [];
+    const alerts: Array<Record<string, unknown>> = [];
+
+    const deps = {
+      approvalCoordinator: coordinator,
+      registry: {
+        broadcastToUser: (userId: string, event: string, payload: unknown) => {
+          broadcasts.push({ userId, event, payload });
+          return 1;
+        },
+      },
+      machineRegistry: {
+        broadcastToUser: (userId: string, frame: Record<string, unknown>) => {
+          machineFrames.push({ userId, frame });
+          return 1;
+        },
+      },
+      onApprovalRequested: (notice: Record<string, unknown>) => {
+        alerts.push(notice);
+      },
+    } as unknown as RunTurnDeps;
+
+    const events: InferenceStreamEvent[] = [];
+    const sink: LiveApprovalSink = {
+      getToolCalls: () => [
+        {
+          id: 'tc-self-cfg-1',
+          name: `mcp__${SELF_CONFIG_MCP_SERVER_NAME}__memory_save`,
+          status: 'running',
+          summary: 'memory_save',
+        },
+      ],
+      emit: (event) => {
+        events.push(event);
+      },
+    };
+
+    const runWithRoutine = {
+      ...createFakeRun(),
+      controller: new AbortController(),
+      routineMeta: {
+        routineId: 'rt-42',
+        routineName: 'Nightly\u202e\nDigest',
+        triggerKind: 'schedule' as const,
+      },
+    } as unknown as ActiveRun;
+
+    // Without approvalCoordinator or routineMeta returns undefined
+    expect(
+      buildRoutineWriteApprovalGate(
+        { ...createFakeRun(), controller: new AbortController() } as unknown as ActiveRun,
+        deps,
+        sink,
+      ),
+    ).toBeUndefined();
+    expect(
+      buildRoutineWriteApprovalGate(
+        runWithRoutine,
+        { ...deps, approvalCoordinator: undefined } as unknown as RunTurnDeps,
+        sink,
+      ),
+    ).toBeUndefined();
+
+    const gate = buildRoutineWriteApprovalGate(runWithRoutine, deps, sink);
+    expect(gate).toBeDefined();
+
+    const pending = gate!({
+      tool: 'memory_save',
+      args: { scope: 'user', content: 'Remember this' },
+    });
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'tool_approval_requested',
+      toolCallId: 'tc-self-cfg-1',
+      category: 'routine_write',
+      machineId: 'routine:rt-42',
+      machineLabel: 'Routine: Nightly Digest',
+      toolName: 'memory_save',
+      summary: 'memory_save (user): Remember this',
+    });
+    expect(machineFrames).toHaveLength(1);
+    expect(machineFrames[0]?.frame).toMatchObject({
+      type: 'machine.approval.requested',
+      toolName: 'memory_save',
+      category: 'routine_write',
+      summary: 'memory_save (user): Remember this',
+    });
+    expect(broadcasts).toHaveLength(1);
+    expect(broadcasts[0]?.event).toBe('attention.updated');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({
+      machineId: 'routine:rt-42',
+      machineLabel: 'Routine: Nightly Digest',
+      category: 'routine_write',
+      toolName: 'memory_save',
+    });
+
+    const approvalId = (
+      events[0] as Extract<InferenceStreamEvent, { type: 'tool_approval_requested' }>
+    ).approvalId;
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 's-1',
+      runId: 'r-1',
+      approvalId,
+      decision: 'allow_once',
+    });
+    await expect(pending).resolves.toBeUndefined();
+
+    expect(events[1]).toEqual({
+      type: 'tool_approval_resolved',
+      toolCallId: 'tc-self-cfg-1',
+      approvalId,
+      outcome: 'allow_once',
+    });
     expect(broadcasts).toHaveLength(2);
     expect(broadcasts[1]).toEqual({
       userId: 'u-1',
