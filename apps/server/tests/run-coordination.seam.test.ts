@@ -306,7 +306,7 @@ describe('Primary Seam: Serial Threads, Stop, Detached Runs & Reconnect', () => 
     expect(stored).toHaveLength(2);
     expect(stored[1]?.toolCalls?.[0]).toMatchObject({
       id: 'tool-1',
-      status: 'error',
+      status: 'cancelled',
       output: '[Stopped by user]',
       isError: true,
     });

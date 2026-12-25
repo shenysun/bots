@@ -1,0 +1,396 @@
+import type {
+  ChatMessageDto,
+  ChatRunSnapshot,
+  ExecutionTargetRef,
+} from '@bots/protocol';
+import { describe, expect, it } from 'vitest';
+import {
+  activeRunFromSnapshot,
+  runStarted,
+  toolApprovalRequested,
+  toolCompleted,
+  toolStarted,
+  type RunSyncState,
+} from '../src/run-events.js';
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    Object.freeze(value);
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      deepFreeze((value as Record<string, unknown>)[key]);
+    }
+  }
+  return value;
+}
+
+function makeStartedState(): RunSyncState {
+  const userMessage: ChatMessageDto = {
+    id: 'u-1',
+    role: 'user',
+    content: 'run check',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const initial: RunSyncState = {
+    messagesBySessionId: {},
+    activeRunBySessionId: {},
+    pendingMessageBySessionId: {},
+    chatErrorBySessionId: {},
+  };
+  const out = runStarted(
+    initial,
+    { sessionId: 'bot-1', runId: 'run-1', botId: 'bot-1', userMessage },
+    1,
+  );
+  return deepFreeze({ ...initial, ...out.state });
+}
+
+describe('run-events Run Trace reducers', () => {
+  it('stores startedAt and clones executionTarget on initial toolStarted', () => {
+    const state = makeStartedState();
+    const target: ExecutionTargetRef = {
+      kind: 'desktop_host',
+      label: 'MacBook Pro',
+      machineId: 'm-1',
+    };
+
+    const out = toolStarted(
+      state,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-1',
+        name: 'mcp__computer__shell',
+        summary: 'shell',
+        input: {},
+        startedAt: '2026-01-01T00:00:01.000Z',
+        executionTarget: target,
+      },
+      2,
+    );
+
+    expect(out.followUp).toBeNull();
+    const tool = out.state?.activeRunBySessionId?.['bot-1']?.toolCalls[0];
+    expect(tool).toEqual({
+      id: 'tc-1',
+      name: 'mcp__computer__shell',
+      status: 'running',
+      summary: 'shell',
+      input: {},
+      startedAt: '2026-01-01T00:00:01.000Z',
+      executionTarget: {
+        kind: 'desktop_host',
+        label: 'MacBook Pro',
+        machineId: 'm-1',
+      },
+    });
+    expect(tool?.executionTarget).not.toBe(target);
+    target.label = 'Mutated Host';
+    expect(tool?.executionTarget?.label).toBe('MacBook Pro');
+
+    // Legacy toolStarted omitting optional trace fields adds no undefined properties
+    const legacyOut = toolStarted(
+      deepFreeze({ ...state, ...out.state }),
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-legacy',
+        name: 'WebSearch',
+        summary: 'WebSearch: query',
+      },
+      3,
+    );
+    const legacyTool =
+      legacyOut.state?.activeRunBySessionId?.['bot-1']?.toolCalls[1];
+    expect(legacyTool).toEqual({
+      id: 'tc-legacy',
+      name: 'WebSearch',
+      status: 'running',
+      summary: 'WebSearch: query',
+    });
+    expect('startedAt' in (legacyTool ?? {})).toBe(false);
+    expect('executionTarget' in (legacyTool ?? {})).toBe(false);
+  });
+
+  it('upserts toolStarted idempotently by toolCallId while preserving startedAt, status, executionTarget, and approval', () => {
+    const started = makeStartedState();
+    const firstOut = toolStarted(
+      started,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-1',
+        name: 'mcp__computer__shell',
+        summary: 'shell',
+        input: {},
+        startedAt: '2026-01-01T00:00:01.000Z',
+        executionTarget: { kind: 'cloud_sandbox', label: 'Cloud Sandbox' },
+      },
+      2,
+    );
+    const afterFirst = deepFreeze({ ...started, ...firstOut.state });
+
+    const refreshOut = toolStarted(
+      afterFirst,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-1',
+        name: 'mcp__computer__shell',
+        summary: 'shell: ls -la',
+        input: { command: 'ls -la' },
+        startedAt: '2026-01-01T00:00:02.500Z',
+        executionTarget: {
+          kind: 'desktop_host',
+          label: 'Other Host',
+          machineId: 'm-9',
+        },
+      },
+      3,
+    );
+
+    const toolsAfterRefresh =
+      refreshOut.state?.activeRunBySessionId?.['bot-1']?.toolCalls ?? [];
+    expect(toolsAfterRefresh).toHaveLength(1);
+    expect(toolsAfterRefresh[0]).toEqual({
+      id: 'tc-1',
+      name: 'mcp__computer__shell',
+      status: 'running',
+      summary: 'shell: ls -la',
+      input: { command: 'ls -la' },
+      startedAt: '2026-01-01T00:00:01.000Z',
+      executionTarget: { kind: 'cloud_sandbox', label: 'Cloud Sandbox' },
+    });
+
+    // Also verify preserving awaiting_approval status + approval while filling missing startedAt/executionTarget
+    const afterApprovalOut = toolApprovalRequested(
+      deepFreeze({ ...afterFirst, ...refreshOut.state }),
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-2',
+        approvalId: 'apr-2',
+        category: 'shell',
+        machineId: 'm-1',
+        machineLabel: 'MacBook Pro',
+        toolName: 'mcp__computer__shell',
+        summary: 'shell: rm -rf tmp',
+        input: { command: 'rm -rf tmp' },
+        expiresAt: '2026-01-01T00:05:00.000Z',
+      },
+      4,
+    );
+    const afterApproval = deepFreeze({
+      ...afterFirst,
+      ...refreshOut.state,
+      ...afterApprovalOut.state,
+    });
+
+    const lateStartOut = toolStarted(
+      afterApproval,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-2',
+        name: 'mcp__computer__shell',
+        summary: 'shell: rm -rf tmp (updated)',
+        startedAt: '2026-01-01T00:00:04.000Z',
+        executionTarget: {
+          kind: 'desktop_host',
+          label: 'MacBook Pro',
+          machineId: 'm-1',
+        },
+      },
+      5,
+    );
+    const toolsAfterLateStart =
+      lateStartOut.state?.activeRunBySessionId?.['bot-1']?.toolCalls ?? [];
+    expect(toolsAfterLateStart).toHaveLength(2);
+    expect(toolsAfterLateStart[1]).toEqual({
+      id: 'tc-2',
+      name: 'mcp__computer__shell',
+      status: 'awaiting_approval',
+      summary: 'shell: rm -rf tmp (updated)',
+      input: { command: 'rm -rf tmp' },
+      startedAt: '2026-01-01T00:00:04.000Z',
+      executionTarget: {
+        kind: 'desktop_host',
+        label: 'MacBook Pro',
+        machineId: 'm-1',
+      },
+      approval: {
+        approvalId: 'apr-2',
+        category: 'shell',
+        machineId: 'm-1',
+        machineLabel: 'MacBook Pro',
+        toolName: 'mcp__computer__shell',
+        summary: 'shell: rm -rf tmp',
+        expiresAt: '2026-01-01T00:05:00.000Z',
+      },
+    });
+  });
+
+  it('applies and preserves input, completedAt, durationMs, and executionTarget immutably on toolCompleted', () => {
+    const started = makeStartedState();
+    const s1 = toolStarted(
+      started,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-1',
+        name: 'mcp__computer__shell',
+        summary: 'shell',
+        input: { command: 'echo ok' },
+        startedAt: '2026-01-01T00:00:01.000Z',
+        executionTarget: { kind: 'cloud_sandbox', label: 'Cloud Sandbox' },
+      },
+      2,
+    );
+    const s2 = toolStarted(
+      deepFreeze({ ...started, ...s1.state }),
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-2',
+        name: 'mcp__computer__read_file',
+        summary: 'read_file: missing.txt',
+        startedAt: '2026-01-01T00:00:02.000Z',
+      },
+      3,
+    );
+    const beforeComplete = deepFreeze({ ...started, ...s1.state, ...s2.state });
+
+    // Tool 1: completes with finalized input, completedAt, durationMs=0, omits executionTarget -> preserves existing target
+    const done1 = toolCompleted(
+      beforeComplete,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-1',
+        name: 'mcp__computer__shell',
+        summary: 'shell: echo ok',
+        input: { command: 'echo ok', cwd: '/workspace' },
+        output: 'ok\n',
+        completedAt: '2026-01-01T00:00:01.000Z',
+        durationMs: 0,
+      },
+      4,
+    );
+    const afterDone1 = deepFreeze({ ...beforeComplete, ...done1.state });
+    expect(
+      afterDone1.activeRunBySessionId['bot-1']?.toolCalls[0],
+    ).toEqual({
+      id: 'tc-1',
+      name: 'mcp__computer__shell',
+      status: 'completed',
+      summary: 'shell: echo ok',
+      input: { command: 'echo ok', cwd: '/workspace' },
+      output: 'ok\n',
+      startedAt: '2026-01-01T00:00:01.000Z',
+      completedAt: '2026-01-01T00:00:01.000Z',
+      durationMs: 0,
+      executionTarget: { kind: 'cloud_sandbox', label: 'Cloud Sandbox' },
+    });
+
+    // Tool 2: fails and supplies executionTarget on completion -> clones executionTarget cleanly
+    const completedTarget: ExecutionTargetRef = {
+      kind: 'desktop_host',
+      label: 'Studio Mac',
+      machineId: 'm-studio',
+    };
+    const done2 = toolCompleted(
+      afterDone1,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-2',
+        name: 'mcp__computer__read_file',
+        summary: 'read_file: missing.txt',
+        output: { ok: false, code: 'NOT_FOUND', message: 'File not found' },
+        isError: true,
+        completedAt: '2026-01-01T00:00:02.350Z',
+        durationMs: 350,
+        executionTarget: completedTarget,
+      },
+      5,
+    );
+    const tool2 = done2.state?.activeRunBySessionId?.['bot-1']?.toolCalls[1];
+    expect(tool2).toEqual({
+      id: 'tc-2',
+      name: 'mcp__computer__read_file',
+      status: 'error',
+      summary: 'read_file: missing.txt',
+      output: { ok: false, code: 'NOT_FOUND', message: 'File not found' },
+      isError: true,
+      startedAt: '2026-01-01T00:00:02.000Z',
+      completedAt: '2026-01-01T00:00:02.350Z',
+      durationMs: 350,
+      executionTarget: {
+        kind: 'desktop_host',
+        label: 'Studio Mac',
+        machineId: 'm-studio',
+      },
+    });
+    expect(tool2?.executionTarget).not.toBe(completedTarget);
+    completedTarget.label = 'Mutated';
+    expect(tool2?.executionTarget?.label).toBe('Studio Mac');
+  });
+
+  it('preserves timing fields and clones executionTarget and approval in activeRunFromSnapshot', () => {
+    const snapshotTarget: ExecutionTargetRef = {
+      kind: 'desktop_host',
+      label: 'Work Mac',
+      machineId: 'm-work',
+    };
+    const snapshotApproval = {
+      approvalId: 'apr-1',
+      category: 'shell' as const,
+      machineId: 'm-work',
+      machineLabel: 'Work Mac',
+      toolName: 'mcp__computer__shell',
+      summary: 'shell: pwd',
+      expiresAt: '2026-01-01T00:05:00.000Z',
+    };
+    const snapshot: ChatRunSnapshot = {
+      runId: 'run-1',
+      botId: 'bot-1',
+      userMessage: {
+        id: 'u-1',
+        role: 'user',
+        content: 'check pwd',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      seq: 5,
+      status: 'streaming',
+      thinking: 'thinking...',
+      content: 'partial',
+      toolCalls: [
+        {
+          id: 'tc-1',
+          name: 'mcp__computer__shell',
+          status: 'completed',
+          summary: 'shell: pwd',
+          input: { command: 'pwd' },
+          output: '/Users/dev\n',
+          startedAt: '2026-01-01T00:00:01.000Z',
+          completedAt: '2026-01-01T00:00:01.420Z',
+          durationMs: 420,
+          executionTarget: snapshotTarget,
+          approval: snapshotApproval,
+        },
+      ],
+      subagents: [],
+    };
+
+    const run = activeRunFromSnapshot(snapshot);
+    const clonedTool = run.toolCalls[0];
+    expect(clonedTool).toEqual(snapshot.toolCalls[0]);
+    expect(clonedTool).not.toBe(snapshot.toolCalls[0]);
+    expect(clonedTool?.executionTarget).not.toBe(snapshotTarget);
+    expect(clonedTool?.approval).not.toBe(snapshotApproval);
+
+    snapshotTarget.label = 'Mutated Mac';
+    snapshotApproval.summary = 'Mutated summary';
+    expect(clonedTool?.executionTarget?.label).toBe('Work Mac');
+    expect(clonedTool?.approval?.summary).toBe('shell: pwd');
+  });
+});

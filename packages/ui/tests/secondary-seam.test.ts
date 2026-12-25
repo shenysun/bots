@@ -386,7 +386,7 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     wrapper.unmount();
   });
 
-  it('switches Bot sessions with isolated messages, renders streaming deltas incrementally, and hides tool calls in chat', async () => {
+  it('switches Bot sessions with isolated messages, renders streaming deltas incrementally, and collapses tool calls into RunTraceCard', async () => {
     const channel = createFakeServerChannel({ devLoginEnabled: true });
     const client = createBotsClient({
       baseUrl: 'http://localhost:3000',
@@ -463,9 +463,10 @@ describe('Secondary Seam: Real Vue 3 UI + Real client-core over In-Memory WS Cha
     expect(wrapper.find('[data-testid="tool-capsule-toggle"]').exists()).toBe(
       false,
     );
-    expect(wrapper.find('[data-testid="streaming-turn"]').text()).not.toContain(
-      'sandbox_exec: uname -a',
-    );
+    const liveTraceCard = wrapper.find('[data-testid="run-trace-card"]');
+    expect(liveTraceCard.exists()).toBe(true);
+    expect(wrapper.find('[data-testid="run-trace-list"]').exists()).toBe(false);
+    expect(liveTraceCard.text()).toContain('sandbox_exec: uname -a');
 
     // Incremental text delta typing
     ws.emitEvent('chat.text.delta', {

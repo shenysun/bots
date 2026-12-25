@@ -23,7 +23,6 @@ import {
   type BotVisualState,
 } from '../utils/botVisualState.js';
 import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
-import { formatRoutineTriggerKindLabel } from '../utils/routineFormat.js';
 import { useVoiceSpeech } from '../composables/useVoiceSpeech.js';
 import ArtifactInlineCard from './ArtifactInlineCard.vue';
 import BotAvatar from './BotAvatar.vue';
@@ -35,6 +34,8 @@ import ImageLightbox from './ImageLightbox.vue';
 import MarkdownContent from './MarkdownContent.vue';
 import MessageAttachments from './MessageAttachments.vue';
 import MessageSpeechButton from './MessageSpeechButton.vue';
+import RoutineMessageBadge from './RoutineMessageBadge.vue';
+import RunTraceCard from './RunTraceCard.vue';
 import SubagentActivityCard from './SubagentActivityCard.vue';
 
 export type SendMessagePayload = ComposerSendPayload;
@@ -152,7 +153,8 @@ const visibleMessages = computed(() =>
     (msg) =>
       msg.role === 'user' ||
       msg.content.trim().length > 0 ||
-      extractArtifactToolCards(msg).length > 0,
+      extractArtifactToolCards(msg).length > 0 ||
+      (msg.toolCalls?.length ?? 0) > 0,
   ),
 );
 
@@ -185,6 +187,7 @@ watch(
     props.activeRun?.content,
     props.activeRun?.thinking,
     props.activeRun?.statusText,
+    props.activeRun?.toolCalls.length,
     activeSubagents.value.length,
     awaitingApprovalTools.value.length,
   ],
@@ -309,51 +312,10 @@ watch(
                     : 'rounded-[22px_22px_6px_22px] bg-[image:var(--user-bubble-bg)] text-[var(--user-bubble-text)] ring-1 ring-inset ring-white/45 dark:ring-white/10'
                 "
               >
-                <div
+                <RoutineMessageBadge
                   v-if="msg.routineMeta"
-                  data-testid="routine-message-badge"
-                  class="flex items-center gap-2 pb-1.5 border-b border-hairline text-[11px]"
-                >
-                  <span
-                    data-testid="routine-trigger-kind"
-                    class="inline-flex items-center gap-1 rounded-pill bg-accent-soft px-2 py-0.5 font-medium text-accent shrink-0"
-                  >
-                    <svg
-                      v-if="msg.routineMeta.triggerKind === 'webhook'"
-                      class="w-3 h-3 shrink-0"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      aria-hidden="true"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        d="M13 10V3L4 14h7v7l9-11h-7Z"
-                      />
-                    </svg>
-                    <svg
-                      v-else
-                      class="w-3 h-3 shrink-0"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      aria-hidden="true"
-                    >
-                      <circle cx="12" cy="12" r="9" />
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
-                    </svg>
-                    <span>{{ formatRoutineTriggerKindLabel(msg.routineMeta.triggerKind) }}</span>
-                  </span>
-                  <span
-                    data-testid="routine-message-name"
-                    class="font-medium text-ink truncate"
-                  >
-                    {{ msg.routineMeta.routineName }}
-                  </span>
-                </div>
+                  :meta="msg.routineMeta"
+                />
                 <MessageAttachments
                   v-if="msg.attachments && msg.attachments.length > 0"
                   :attachments="msg.attachments"
@@ -387,6 +349,12 @@ watch(
                     · {{ speakerForMessage(msg)!.description }}
                   </span>
                 </div>
+
+                <RunTraceCard
+                  v-if="(msg.toolCalls?.length ?? 0) > 0"
+                  :tool-calls="msg.toolCalls!"
+                  :run-trace="msg.runTrace"
+                />
 
                 <MarkdownContent
                   v-if="msg.content"
@@ -505,6 +473,12 @@ watch(
                   })
               "
               @open-live-view="(payload) => emit('openLiveView', payload)"
+            />
+
+            <RunTraceCard
+              v-if="props.activeRun.toolCalls.length > 0"
+              :tool-calls="props.activeRun.toolCalls"
+              :streaming="true"
             />
 
             <MarkdownContent
