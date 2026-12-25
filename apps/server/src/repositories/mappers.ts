@@ -40,6 +40,7 @@ export function toUserRecord(row: typeof botsUsers.$inferSelect): UserRecord {
     email: row.email,
     passwordHash: row.passwordHash,
     displayName: row.displayName,
+    routineWriteGuardEnabled: row.routineWriteGuardEnabled,
     createdAt: row.createdAt.toISOString(),
   };
 }

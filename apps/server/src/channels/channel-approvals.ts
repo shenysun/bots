@@ -1,9 +1,12 @@
-import type {
-  ChannelBindingDto,
-  ExecutionApprovalDecision,
-  ExecutionApprovalOutcome,
-  ExternalChannelDto,
-  WsEventFrame,
+import {
+  ExecutionApprovalCategorySchema,
+  isSessionExemptibleApprovalCategory,
+  type ChannelBindingDto,
+  type ExecutionApprovalCategory,
+  type ExecutionApprovalDecision,
+  type ExecutionApprovalOutcome,
+  type ExternalChannelDto,
+  type WsEventFrame,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -68,6 +71,7 @@ export interface TrackedApproval {
   readonly userId: string;
   readonly sessionId: string;
   readonly runId: string;
+  readonly category: ExecutionApprovalCategory;
   readonly toolName: string;
   readonly machineLabel: string;
   readonly summary: string;
@@ -104,13 +108,26 @@ export function parseApprovalCallbackData(
   return { decision: CODE_TO_DECISION[match[1] as '1' | 's' | 'd'], approvalId: match[2] };
 }
 
-function buildApprovalKeyboard(approvalId: string) {
+function buildApprovalKeyboard(
+  approvalId: string,
+  category: ExecutionApprovalCategory,
+) {
+  const allowOnce = {
+    text: 'Allow once',
+    callback_data: encodeApprovalCallbackData(approvalId, 'allow_once'),
+  };
+  const allowRow = isSessionExemptibleApprovalCategory(category)
+    ? [
+        allowOnce,
+        {
+          text: 'Allow for thread',
+          callback_data: encodeApprovalCallbackData(approvalId, 'allow_for_session'),
+        },
+      ]
+    : [allowOnce];
   return {
     inline_keyboard: [
-      [
-        { text: 'Allow once', callback_data: encodeApprovalCallbackData(approvalId, 'allow_once') },
-        { text: 'Allow for thread', callback_data: encodeApprovalCallbackData(approvalId, 'allow_for_session') },
-      ],
+      allowRow,
       [{ text: 'Deny', callback_data: encodeApprovalCallbackData(approvalId, 'deny') }],
     ],
   };
@@ -200,14 +217,12 @@ export class ChannelApprovals implements ChannelApprovalHook {
       typeof payload['runId'] === 'string' ? payload['runId'] : null;
     if (!approvalId || !sessionId || !runId) return;
 
-    const toolName =
-      typeof payload['toolName'] === 'string' ? payload['toolName'] : 'tool';
+    const parsedCat = ExecutionApprovalCategorySchema.safeParse(payload['category']);
+    const category: ExecutionApprovalCategory = parsedCat.success ? parsedCat.data : 'shell';
+    const toolName = typeof payload['toolName'] === 'string' ? payload['toolName'] : 'tool';
     const machineLabel =
-      typeof payload['machineLabel'] === 'string'
-        ? payload['machineLabel']
-        : 'Execution Target';
-    const rawSummary =
-      typeof payload['summary'] === 'string' ? payload['summary'] : toolName;
+      typeof payload['machineLabel'] === 'string' ? payload['machineLabel'] : 'Execution Target';
+    const rawSummary = typeof payload['summary'] === 'string' ? payload['summary'] : toolName;
     const summary = sanitizeApprovalSummaryText(rawSummary);
     const expiresAt =
       typeof payload['expiresAt'] === 'string'
@@ -219,6 +234,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
       userId,
       sessionId,
       runId,
+      category,
       toolName,
       machineLabel,
       summary,
@@ -245,7 +261,10 @@ export class ChannelApprovals implements ChannelApprovalHook {
     if (targets.length === 0) return;
 
     const text = formatApprovalCardText(tracked);
-    const replyMarkup = buildApprovalKeyboard(tracked.approvalId);
+    const replyMarkup = buildApprovalKeyboard(
+      tracked.approvalId,
+      tracked.category,
+    );
 
     for (const binding of targets) {
       void this.options.bridge.enqueueSend(
@@ -378,6 +397,11 @@ export class ChannelApprovals implements ChannelApprovalHook {
     if (this.now() >= Date.parse(tracked.expiresAt)) {
       await this.answerSilently(botToken, update.callbackQueryId, 'Approval timed out');
       await this.editCardSilently(botToken, update.chatId, update.messageId, formatApprovalCardText(tracked, 'Timed out'));
+      return;
+    }
+
+    if (!isSessionExemptibleApprovalCategory(tracked.category) && parsed.decision === 'allow_for_session') {
+      await this.answerSilently(botToken, update.callbackQueryId, 'Session-wide approval is not supported for this action.', true);
       return;
     }
 

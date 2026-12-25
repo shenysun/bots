@@ -135,6 +135,7 @@ const emit = defineEmits<{
   deleteConnector: [connectorId: string];
   deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
   deleteSkill: [skillId: string];
+  toggleRoutineWriteGuard: [enabled: boolean];
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
   refreshDigest: [windowHours: number];
@@ -210,11 +211,15 @@ const emit = defineEmits<{
     :routines="props.state.routines"
     :bots="props.state.bots"
     :groups="props.state.groups"
+    :routine-write-guard-enabled="props.state.routineWriteGuardEnabled"
+    :write-guard-busy="props.routineUi?.writeGuardBusy"
+    :write-guard-error="props.routineUi?.writeGuardError ?? null"
     :error="props.routineUi?.error ?? null"
     :busy-ids="props.routineUi?.busyIds"
     :run-feedback-by-id="props.routineUi?.runFeedbackById"
     :rotated-webhook="props.state.rotatedRoutineWebhook"
     @close="emit('closeRoutines')"
+    @toggle-routine-write-guard="(enabled) => emit('toggleRoutineWriteGuard', enabled)"
     @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
     @run-routine-now="(id) => emit('runRoutineNow', id)"
     @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"

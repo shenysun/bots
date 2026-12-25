@@ -145,6 +145,7 @@ export {
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
+  routineWriteGuardEnabled: boolean;
 }
 
 export interface BotRecord extends BotDto {
@@ -309,6 +310,11 @@ export interface BotsRepository
 
   findUserByEmail(email: string): Promise<UserRecord | null>;
   findUserById(userId: string): Promise<UserRecord | null>;
+  getRoutineWriteGuardEnabled(userId: string): Promise<boolean | null>;
+  setRoutineWriteGuardEnabled(
+    userId: string,
+    enabled: boolean,
+  ): Promise<boolean | null>;
 
   createSession(input: {
     userId: string;

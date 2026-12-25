@@ -35,6 +35,8 @@ export function formatApprovalNotificationTitle(
       return 'Approval required: Browser action';
     case 'human_handoff':
       return 'Human handoff required';
+    case 'routine_write':
+      return 'Approval required: Routine write';
   }
 }
 

@@ -1,11 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import type { ToolCallProjection } from '@bots/protocol';
+import {
+  SELF_CONFIG_MCP_SERVER_NAME,
+  type ToolCallProjection,
+} from '@bots/protocol';
 import {
   createExternalMcpCanUseTool,
   resolveExternalMcpRuntimeConfig,
 } from '../connectors/can-use-tool.js';
 import { createConnectorToolHintResolver } from '../connectors/probe.js';
-import { HANDOFF_TIMEOUT_MS } from '../execution/approval-coordinator.js';
+import {
+  HANDOFF_TIMEOUT_MS,
+  sanitizeApprovalSummaryText,
+  type RequestApprovalInput,
+} from '../execution/approval-coordinator.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
 import {
   COMPUTER_MCP_SERVER_NAME,
@@ -41,12 +48,13 @@ export interface LiveApprovalSink {
   emit(event: InferenceStreamEvent): void;
 }
 
-function findMatchingToolCallId(
+export function findMatchingToolCallId(
   toolCalls: readonly ToolCallProjection[],
   toolName: string,
   fallbackId: string,
+  serverName = COMPUTER_MCP_SERVER_NAME,
 ): string {
-  const mcpName = `mcp__${COMPUTER_MCP_SERVER_NAME}__${toolName}`;
+  const mcpName = `mcp__${serverName}__${toolName}`;
   for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
     const tc = toolCalls[i]!;
     if (
@@ -59,6 +67,105 @@ function findMatchingToolCallId(
   return fallbackId;
 }
 
+function createApprovalCallbacks(
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+  serverName = COMPUTER_MCP_SERVER_NAME,
+): Pick<RequestApprovalInput, 'onRequested' | 'onResolved'> {
+  const toolCallIdByApprovalId = new Map<string, string>();
+  return {
+    onRequested: (notice) => {
+      const toolCallId = findMatchingToolCallId(
+        sink.getToolCalls(),
+        notice.tool,
+        notice.approvalId,
+        serverName,
+      );
+      toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
+      sink.emit({
+        type: 'tool_approval_requested',
+        toolCallId,
+        approvalId: notice.approvalId,
+        category: notice.category,
+        machineId: notice.machineId,
+        machineLabel: notice.machineLabel,
+        toolName: notice.tool,
+        summary: notice.summary,
+        input: notice.input,
+        expiresAt: notice.expiresAt,
+      });
+      deps.machineRegistry?.broadcastToUser(notice.userId, {
+        type: 'machine.approval.requested',
+        approvalId: notice.approvalId,
+        sessionId: notice.sessionId,
+        runId: notice.runId,
+        toolName: notice.tool,
+        category: notice.category,
+        summary: notice.summary,
+        expiresAt: notice.expiresAt,
+      });
+      broadcastAttention(deps, notice.userId);
+      notifyApprovalAlert(deps, {
+        approvalId: notice.approvalId,
+        userId: notice.userId,
+        sessionId: notice.sessionId,
+        runId: notice.runId,
+        machineId: notice.machineId,
+        machineLabel: notice.machineLabel,
+        toolName: notice.tool,
+        category: notice.category,
+        summary: notice.summary,
+        expiresAt: notice.expiresAt,
+      });
+    },
+    onResolved: (notice) => {
+      const toolCallId =
+        toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
+      toolCallIdByApprovalId.delete(notice.approvalId);
+      sink.emit({
+        type: 'tool_approval_resolved',
+        toolCallId,
+        approvalId: notice.approvalId,
+        outcome: notice.outcome,
+      });
+      broadcastAttention(deps, notice.userId);
+    },
+  };
+}
+
+export function buildRoutineWriteApprovalGate(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): ((req: { tool: string; args: Record<string, unknown> }) => Promise<void>) | undefined {
+  const coordinator = deps.approvalCoordinator;
+  const routineMeta = run.routineMeta;
+  if (!coordinator || !routineMeta) {
+    return undefined;
+  }
+  const machineId = `routine:${routineMeta.routineId}`;
+  const machineLabel = sanitizeApprovalSummaryText(`Routine: ${routineMeta.routineName}`);
+  const callbacks = createApprovalCallbacks(
+    deps,
+    sink,
+    SELF_CONFIG_MCP_SERVER_NAME,
+  );
+  return async ({ tool, args }) => {
+    await coordinator.requestApproval({
+      userId: run.userId,
+      sessionId: run.sessionId,
+      runId: run.runId,
+      machineId,
+      machineLabel,
+      tool,
+      category: 'routine_write',
+      args,
+      signal: run.controller.signal,
+      ...callbacks,
+    });
+  };
+}
+
 export function buildApprovalGate(
   run: ActiveRun,
   deps: RunTurnDeps,
@@ -69,7 +176,7 @@ export function buildApprovalGate(
   if (!coordinator) {
     return undefined;
   }
-  const toolCallIdByApprovalId = new Map<string, string>();
+  const callbacks = createApprovalCallbacks(deps, sink);
   return async ({ tool, args, signal }) => {
     const meta = getTargetMeta();
     const label = meta.machineLabel ?? 'Desktop Host';
@@ -83,61 +190,7 @@ export function buildApprovalGate(
       tool,
       args,
       signal,
-      onRequested: (notice) => {
-        const toolCallId = findMatchingToolCallId(
-          sink.getToolCalls(),
-          notice.tool,
-          notice.approvalId,
-        );
-        toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
-        sink.emit({
-          type: 'tool_approval_requested',
-          toolCallId,
-          approvalId: notice.approvalId,
-          category: notice.category,
-          machineId: notice.machineId,
-          machineLabel: notice.machineLabel,
-          toolName: notice.tool,
-          summary: notice.summary,
-          input: notice.input,
-          expiresAt: notice.expiresAt,
-        });
-        deps.machineRegistry?.broadcastToUser(notice.userId, {
-          type: 'machine.approval.requested',
-          approvalId: notice.approvalId,
-          sessionId: notice.sessionId,
-          runId: notice.runId,
-          toolName: notice.tool,
-          category: notice.category,
-          summary: notice.summary,
-          expiresAt: notice.expiresAt,
-        });
-        broadcastAttention(deps, notice.userId);
-        notifyApprovalAlert(deps, {
-          approvalId: notice.approvalId,
-          userId: notice.userId,
-          sessionId: notice.sessionId,
-          runId: notice.runId,
-          machineId: notice.machineId,
-          machineLabel: notice.machineLabel,
-          toolName: notice.tool,
-          category: notice.category,
-          summary: notice.summary,
-          expiresAt: notice.expiresAt,
-        });
-      },
-      onResolved: (notice) => {
-        const toolCallId =
-          toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
-        toolCallIdByApprovalId.delete(notice.approvalId);
-        sink.emit({
-          type: 'tool_approval_resolved',
-          toolCallId,
-          approvalId: notice.approvalId,
-          outcome: notice.outcome,
-        });
-        broadcastAttention(deps, notice.userId);
-      },
+      ...callbacks,
     });
   };
 }

@@ -4,6 +4,8 @@ import type { RoutineUiFeedback } from '../components/RoutinesDrawer.vue';
 
 export function useRoutineActions(getClient: () => BotsClient) {
   const routineError = ref<string | null>(null);
+  const writeGuardBusy = ref(false);
+  const writeGuardError = ref<string | null>(null);
   const busyRoutineIds = ref<Readonly<Record<string, boolean>>>({});
   const routineRunFeedbackById = ref<
     Readonly<Record<string, string | undefined>>
@@ -17,6 +19,8 @@ export function useRoutineActions(getClient: () => BotsClient) {
     error: routineError.value,
     busyIds: busyRoutineIds.value,
     runFeedbackById: routineRunFeedbackById.value,
+    writeGuardBusy: writeGuardBusy.value,
+    writeGuardError: writeGuardError.value,
   }));
 
   async function runRoutineAction(
@@ -87,6 +91,24 @@ export function useRoutineActions(getClient: () => BotsClient) {
     );
   }
 
+  async function handleToggleRoutineWriteGuard(
+    enabled: boolean,
+  ): Promise<void> {
+    if (writeGuardBusy.value) return;
+    writeGuardError.value = null;
+    writeGuardBusy.value = true;
+    try {
+      await getClient().setRoutineWriteGuard(enabled);
+    } catch (err) {
+      writeGuardError.value =
+        err instanceof Error && err.message
+          ? err.message
+          : '更新后台例程写入保护失败，请重试';
+    } finally {
+      writeGuardBusy.value = false;
+    }
+  }
+
   function handleDeleteRoutine(routineId: string): Promise<void> {
     return runRoutineAction(routineId, '删除例程失败，请重试', async () => {
       await getClient().deleteRoutine(routineId);
@@ -103,6 +125,7 @@ export function useRoutineActions(getClient: () => BotsClient) {
   return {
     routineUi,
     handleRefreshRoutines,
+    handleToggleRoutineWriteGuard,
     handleToggleRoutine,
     handleRunRoutineNow,
     handleRotateRoutineWebhook,

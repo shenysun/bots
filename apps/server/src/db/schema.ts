@@ -25,6 +25,7 @@ export const botsUsers = botsTable(
     email: varchar('email', { length: 255 }).notNull(),
     passwordHash: varchar('password_hash', { length: 255 }).notNull(),
     displayName: varchar('display_name', { length: 100 }).notNull(),
+    routineWriteGuardEnabled: boolean('routine_write_guard_enabled').notNull().default(true),
     createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
   },

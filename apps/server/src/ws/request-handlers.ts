@@ -1,38 +1,21 @@
 import type { ErrorCode, WsReqFrame } from '@bots/protocol';
 import {
-  BrowserLiveOpenParamsSchema,
-  ChatApprovalResolveParamsSchema,
-  ChatMessagesListParamsSchema,
-  ChatPendingInterruptParamsSchema,
-  ChatSendParamsSchema,
-  ChatStopParamsSchema,
-  ChatSubscribeParamsSchema,
-  ExecutionStatusGetParamsSchema,
-  GroupsCreateParamsSchema,
-  GroupsDeleteParamsSchema,
-  GroupsUpdateParamsSchema,
-  SystemPingParamsSchema,
+  BrowserLiveOpenParamsSchema, ChatApprovalResolveParamsSchema, ChatMessagesListParamsSchema,
+  ChatPendingInterruptParamsSchema, ChatSendParamsSchema, ChatStopParamsSchema,
+  ChatSubscribeParamsSchema, ExecutionStatusGetParamsSchema, GroupsCreateParamsSchema,
+  GroupsDeleteParamsSchema, GroupsUpdateParamsSchema, SystemPingParamsSchema,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
 import type { WebSocket } from 'ws';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
-import {
-  BrowserLiveError,
-  type BrowserLiveSessionManager,
-} from '../execution/browser-live-session-manager.js';
+import { BrowserLiveError, type BrowserLiveSessionManager } from '../execution/browser-live-session-manager.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
-import type {
-  SessionOrchestrator,
-} from '../orchestrator/session-orchestrator.js';
-import {
-  InvalidAttachmentError,
-  SessionBusyError,
-  SessionNotFoundError,
-} from '../orchestrator/session-errors.js';
+import type { SessionOrchestrator } from '../orchestrator/session-orchestrator.js';
+import { InvalidAttachmentError, SessionBusyError, SessionNotFoundError } from '../orchestrator/session-errors.js';
 import type { MemoryProvider } from '../memory/types.js';
 import type { PushService } from '../push/index.js';
 import {
@@ -92,6 +75,7 @@ import {
   handleRoutinesRotateWebhookToken,
   handleRoutinesRunNow,
   handleRoutinesToggle,
+  handleRoutinesWriteGuardSet,
 } from './routine-handlers.js';
 import {
   handleSkillsDelete,
@@ -524,6 +508,7 @@ const handlers: Record<string, RequestHandler> = {
   'routines.rotateWebhookToken': (_req, ctx) =>
     handleRoutinesRotateWebhookToken(ctx),
   'routines.delete': (_req, ctx) => handleRoutinesDelete(ctx),
+  'routines.writeGuard.set': (_req, ctx) => handleRoutinesWriteGuardSet(ctx),
   'attention.list': async (_req, ctx) => { handleAttentionList(ctx); },
   'activity.list': (_req, ctx) => handleActivityList(ctx),
   'push.status': (_req, ctx) => handlePushStatus(ctx),

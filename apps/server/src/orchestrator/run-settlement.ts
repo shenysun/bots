@@ -107,28 +107,34 @@ function schedulePostTurnMemoryExtraction(
     scope,
     ...(scope === 'bot' ? { botId: run.bot.id } : {}),
   };
-  void provider
-    .extractFromTurn(target, [
-      { role: 'user', content: run.prompt },
-      { role: 'assistant', content: message.content },
-    ])
-    .then(async (extracted) => {
-      if (extracted.length === 0) {
+  void (async () => {
+    if (run.routineMeta !== undefined && scope === 'user') {
+      const guardEnabled = await host.repository.getRoutineWriteGuardEnabled(
+        run.userId,
+      );
+      if (guardEnabled !== false) {
         return;
       }
-      const memories = await provider.list(target);
-      host.registry.broadcastToUser(run.userId, 'memories.updated', {
-        scope,
-        botId: scope === 'bot' ? run.bot.id : null,
-        memories,
-      });
-    })
-    .catch((err: unknown) => {
-      host.logger.warn(
-        { err, userId: run.userId, botId: run.bot.id, scope },
-        'Post-turn memory extraction failed',
-      );
+    }
+    const extracted = await provider.extractFromTurn(target, [
+      { role: 'user', content: run.prompt },
+      { role: 'assistant', content: message.content },
+    ]);
+    if (extracted.length === 0) {
+      return;
+    }
+    const memories = await provider.list(target);
+    host.registry.broadcastToUser(run.userId, 'memories.updated', {
+      scope,
+      botId: scope === 'bot' ? run.bot.id : null,
+      memories,
     });
+  })().catch((err: unknown) => {
+    host.logger.warn(
+      { err, userId: run.userId, botId: run.bot.id, scope },
+      'Post-turn memory extraction failed',
+    );
+  });
 }
 
 /**

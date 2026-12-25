@@ -306,14 +306,23 @@ describe('DesktopLifecycleController', () => {
       category: 'external_mcp',
       summary: 'create_issue ENG-42',
     });
+    env.controller.notifyApprovalRequested({
+      approvalId: 'approval-4',
+      sessionId: 'bot-routine',
+      toolName: 'memory_save',
+      category: 'routine_write',
+      summary: 'Save user memory',
+    });
 
-    expect(env.notifications).toHaveLength(3);
+    expect(env.notifications).toHaveLength(4);
     expect(env.notifications[0]!.title).toBe('Approval required: Shell command');
     expect(env.notifications[0]!.body).toBe('rm -rf ./dist');
     expect(env.notifications[1]!.title).toBe('Approval required: File write');
     expect(env.notifications[1]!.body).toBe('write_file /tmp/out.txt');
     expect(env.notifications[2]!.title).toBe('Approval required: External tool');
     expect(env.notifications[2]!.body).toBe('create_issue ENG-42');
+    expect(env.notifications[3]!.title).toBe('Approval required: Routine write');
+    expect(env.notifications[3]!.body).toBe('Save user memory');
 
     env.notifications[2]!.onClick?.();
     await Promise.resolve();

@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AttentionItemSchema,
   ChatMessageDtoSchema,
   ChatSendParamsSchema,
+  ChatToolApprovalRequestedPayloadSchema,
+  ConnectionReadyPayloadSchema,
   ErrorCodeSchema,
+  ExecutionApprovalCategorySchema,
+  isSessionExemptibleApprovalCategory,
+  MachineApprovalRequestedFrameSchema,
   RoutineDtoSchema,
   RoutineLastRunStatusSchema,
   RoutineTriggerMetaSchema,
@@ -19,6 +25,11 @@ import {
   RoutinesToggleParamsSchema,
   RoutinesToggleResultSchema,
   RoutinesUpdatedPayloadSchema,
+  RoutinesWriteGuardSetParamsSchema,
+  RoutinesWriteGuardSetResultSchema,
+  RoutinesWriteGuardUpdatedPayloadSchema,
+  ToolApprovalMetadataSchema,
+  UserDtoSchema,
   type WsEventMap,
   type WsMethodMap,
 } from '../src/index.js';
@@ -243,5 +254,140 @@ describe('@bots/protocol routines contracts', () => {
       createdAt: '2026-12-22T09:00:00.000Z',
     });
     expect(msg.routineMeta).toEqual(meta);
+  });
+
+  it('validates routine_write approval category across approval, inbox, and machine schemas', () => {
+    expect(ExecutionApprovalCategorySchema.parse('routine_write')).toBe(
+      'routine_write',
+    );
+    expect(isSessionExemptibleApprovalCategory('file_write')).toBe(true);
+    expect(isSessionExemptibleApprovalCategory('shell')).toBe(true);
+    expect(isSessionExemptibleApprovalCategory('external_mcp')).toBe(true);
+    expect(isSessionExemptibleApprovalCategory('browser_action')).toBe(true);
+    expect(isSessionExemptibleApprovalCategory('human_handoff')).toBe(false);
+    expect(isSessionExemptibleApprovalCategory('routine_write')).toBe(false);
+
+    const metadata = ToolApprovalMetadataSchema.parse({
+      approvalId: 'apr-1',
+      category: 'routine_write',
+      machineId: 'routine:rt-1',
+      machineLabel: 'Routine: Morning Brief',
+      toolName: 'memory_save',
+      summary: 'Save user memory',
+      expiresAt: '2026-12-25T10:05:00.000Z',
+    });
+    expect(metadata.category).toBe('routine_write');
+
+    const chatPayload = ChatToolApprovalRequestedPayloadSchema.parse({
+      sessionId: 'bot-1',
+      runId: 'run-1',
+      toolCallId: 'tc-1',
+      approvalId: 'apr-1',
+      category: 'routine_write',
+      machineId: 'routine:rt-1',
+      machineLabel: 'Routine: Morning Brief',
+      toolName: 'memory_save',
+      summary: 'Save user memory',
+      expiresAt: '2026-12-25T10:05:00.000Z',
+    });
+    expect(chatPayload.category).toBe('routine_write');
+
+    const attentionItem = AttentionItemSchema.parse({
+      kind: 'execution_approval',
+      approvalId: 'apr-1',
+      sessionId: 'bot-1',
+      runId: 'run-1',
+      machineId: 'routine:rt-1',
+      machineLabel: 'Routine: Morning Brief',
+      toolName: 'memory_save',
+      category: 'routine_write',
+      summary: 'Save user memory',
+      expiresAt: '2026-12-25T10:05:00.000Z',
+      createdAt: '2026-12-25T10:00:00.000Z',
+    });
+    expect(attentionItem.category).toBe('routine_write');
+
+    const machineFrame = MachineApprovalRequestedFrameSchema.parse({
+      type: 'machine.approval.requested',
+      approvalId: 'apr-1',
+      sessionId: 'bot-1',
+      runId: 'run-1',
+      toolName: 'memory_save',
+      category: 'routine_write',
+      summary: 'Save user memory',
+      expiresAt: '2026-12-25T10:05:00.000Z',
+    });
+    expect(machineFrame.category).toBe('routine_write');
+  });
+
+  it('validates routine write guard schemas and backward-compatible optional fields', () => {
+    const sampleUser = {
+      id: 'user-1',
+      email: 'owner@example.com',
+      displayName: 'Owner',
+      createdAt: '2026-12-22T08:00:00.000Z',
+    };
+
+    // UserDto remains unchanged (no routineWriteGuardEnabled field)
+    expect(
+      'routineWriteGuardEnabled' in
+        UserDtoSchema.parse({ ...sampleUser, routineWriteGuardEnabled: false }),
+    ).toBe(false);
+
+    // connection.ready backward-compatible without and with routineWriteGuardEnabled
+    const readyWithoutGuard = ConnectionReadyPayloadSchema.parse({
+      user: sampleUser,
+      connectionId: 'conn-1',
+    });
+    expect(readyWithoutGuard.routineWriteGuardEnabled).toBeUndefined();
+
+    const readyWithGuard = ConnectionReadyPayloadSchema.parse({
+      user: sampleUser,
+      connectionId: 'conn-1',
+      routineWriteGuardEnabled: false,
+    });
+    expect(readyWithGuard.routineWriteGuardEnabled).toBe(false);
+
+    // routines.list backward-compatible without and with routineWriteGuardEnabled
+    const listWithoutGuard = RoutinesListResultSchema.parse({
+      routines: [sampleCronRoutine],
+    });
+    expect(listWithoutGuard.routineWriteGuardEnabled).toBeUndefined();
+
+    const listWithGuard = RoutinesListResultSchema.parse({
+      routines: [sampleCronRoutine],
+      routineWriteGuardEnabled: true,
+    });
+    expect(listWithGuard.routineWriteGuardEnabled).toBe(true);
+
+    // routines.writeGuard.set and routines.writeGuard.updated
+    expect(
+      RoutinesWriteGuardSetParamsSchema.parse({ enabled: false }),
+    ).toEqual({ enabled: false });
+    expect(RoutinesWriteGuardSetParamsSchema.safeParse({}).success).toBe(false);
+    expect(
+      RoutinesWriteGuardSetParamsSchema.safeParse({ enabled: 'true' }).success,
+    ).toBe(false);
+
+    expect(
+      RoutinesWriteGuardSetResultSchema.parse({ enabled: true }),
+    ).toEqual({ enabled: true });
+    expect(
+      RoutinesWriteGuardUpdatedPayloadSchema.parse({ enabled: false }),
+    ).toEqual({ enabled: false });
+
+    const guardMethodCheck: Pick<WsMethodMap, 'routines.writeGuard.set'> = {
+      'routines.writeGuard.set': {
+        params: { enabled: false },
+        result: { enabled: false },
+      },
+    };
+    const guardEventCheck: Pick<WsEventMap, 'routines.writeGuard.updated'> = {
+      'routines.writeGuard.updated': { enabled: false },
+    };
+    expect(guardMethodCheck['routines.writeGuard.set'].result.enabled).toBe(
+      false,
+    );
+    expect(guardEventCheck['routines.writeGuard.updated'].enabled).toBe(false);
   });
 });

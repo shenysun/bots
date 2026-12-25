@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type {
-  ActivityItem,
-  AttentionItem,
-  BotDto,
-  ConnectorsSetupRequestedPayload,
-  ExecutionApprovalDecision,
-  GroupDto,
-  PushCapability,
-  RoutineDigestDto,
+import {
+  isSessionExemptibleApprovalCategory,
+  type ActivityItem,
+  type AttentionItem,
+  type BotDto,
+  type ConnectorsSetupRequestedPayload,
+  type ExecutionApprovalDecision,
+  type GroupDto,
+  type PushCapability,
+  type RoutineDigestDto,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import ActivityDigestView from './ActivityDigestView.vue';
@@ -325,6 +326,7 @@ function handleSelectDigestWindow(hours: number): void {
                 仅本次允许
               </button>
               <button
+                v-if="isSessionExemptibleApprovalCategory(item.category)"
                 type="button"
                 :data-testid="`attention-allow-session-${item.approvalId}`"
                 :disabled="Boolean(props.pendingApprovalIds[item.approvalId])"

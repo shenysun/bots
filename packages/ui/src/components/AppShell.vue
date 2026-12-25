@@ -55,6 +55,7 @@ const emit = defineEmits<{
   updateDigestSettings: [params: DigestSettingsUpdateParams];
   sendDigestNow: [windowHours: number];
   togglePush: [enabled: boolean];
+  toggleRoutineWriteGuard: [enabled: boolean];
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
   rotateRoutineWebhook: [routineId: string];
@@ -571,6 +572,7 @@ const liveView = useBrowserLiveView({
       @delete-connector="(id) => emit('deleteConnector', id)"
       @delete-memory="(p) => emit('deleteMemory', p)"
       @delete-skill="(id) => emit('deleteSkill', id)"
+      @toggle-routine-write-guard="(enabled) => emit('toggleRoutineWriteGuard', enabled)"
       @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
       @run-routine-now="(id) => emit('runRoutineNow', id)"
       @refresh-digest="(hours) => emit('refreshDigest', hours)"

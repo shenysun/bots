@@ -36,8 +36,8 @@ const {
   handleDeleteChannel, handleCreatePairingCode, handleToggleBindingNotify, handleUnbindChannel,
 } = useChannelActions(() => props.client);
 const {
-  routineUi, handleRefreshRoutines, handleToggleRoutine,
-  handleRunRoutineNow, handleRotateRoutineWebhook, handleDeleteRoutine,
+  routineUi, handleRefreshRoutines, handleToggleRoutineWriteGuard,
+  handleToggleRoutine, handleRunRoutineNow, handleRotateRoutineWebhook, handleDeleteRoutine,
 } = useRoutineActions(() => props.client);
 const {
   digestUi, handleRefreshDigest, handleUpdateDigestSettings, handleSendDigestNow,
@@ -576,6 +576,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     @update-digest-settings="handleUpdateDigestSettings"
     @send-digest-now="handleSendDigestNow"
     @toggle-push="handleTogglePush"
+    @toggle-routine-write-guard="handleToggleRoutineWriteGuard"
     @toggle-routine="handleToggleRoutine"
     @run-routine-now="handleRunRoutineNow"
     @rotate-routine-webhook="handleRotateRoutineWebhook"

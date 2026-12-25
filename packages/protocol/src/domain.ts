@@ -185,10 +185,17 @@ export const ExecutionApprovalCategorySchema = z.enum([
   'external_mcp',
   'browser_action',
   'human_handoff',
+  'routine_write',
 ]);
 export type ExecutionApprovalCategory = z.infer<
   typeof ExecutionApprovalCategorySchema
 >;
+
+export function isSessionExemptibleApprovalCategory(
+  category: ExecutionApprovalCategory,
+): boolean {
+  return category !== 'human_handoff' && category !== 'routine_write';
+}
 
 export const ExecutionApprovalDecisionSchema = z.enum([
   'allow_once',

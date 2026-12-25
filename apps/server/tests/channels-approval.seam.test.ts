@@ -174,7 +174,13 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
       runId?: string;
       toolName?: string;
       machineLabel?: string;
-      category?: 'shell' | 'file_write' | 'browser_action' | 'external_mcp';
+      category?:
+        | 'shell'
+        | 'file_write'
+        | 'browser_action'
+        | 'external_mcp'
+        | 'human_handoff'
+        | 'routine_write';
       args?: Record<string, unknown>;
       expiresAtOverride?: string;
     } = {},
@@ -613,5 +619,78 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
       'cleanup',
     );
     await req3Rejected;
+  });
+
+  it('omits Allow for thread for routine_write and human_handoff cards and preserves active card on stale ap:s: callbacks', async () => {
+    const { rig, telegram, channel } = await setupRigWithTwoPairedChats();
+
+    for (const [idx, category] of (['routine_write', 'human_handoff'] as const).entries()) {
+      telegram.sentMessages = [];
+      telegram.editedMessages = [];
+      telegram.callbackAnswers = [];
+
+      const req = emitApprovalRequested(rig, {
+        toolName: category === 'routine_write' ? 'memory_save' : 'browser_request_handoff',
+        machineLabel: category === 'routine_write' ? 'Routine: Nightly Sync' : 'Cloud Sandbox',
+        category,
+        args:
+          category === 'routine_write'
+            ? { scope: 'user', content: 'Update user memory' }
+            : { reason: '2FA required' },
+      });
+
+      await waitFor(() => telegram.sentMessages.length === 2);
+      const dmCard = telegram.sentMessages.find((m) => m.chatId === '1001')!;
+      const buttons = inlineButtonsOf(dmCard.replyMarkup);
+      expect(buttons.map((b) => b.text)).toEqual(['Allow once', 'Deny']);
+      expect(
+        buttons.some((b) => b.callback_data.startsWith('ap:s:')),
+      ).toBe(false);
+
+      // Simulate stale ap:s: callback from paired owner
+      const staleSessionCallback = encodeApprovalCallbackData(
+        req.approvalId,
+        'allow_for_session',
+      );
+      await rig.server.channelBridge.handleTelegramUpdate(
+        channel.id,
+        telegram.validToken,
+        {
+          update_id: 100 + idx * 10,
+          callback_query: {
+            id: `cb-stale-session-${idx}`,
+            from: { id: 9001, is_bot: false },
+            data: staleSessionCallback,
+            message: { message_id: 10 + idx, chat: { id: 1001, type: 'private' } },
+          },
+        },
+      );
+
+      expect(telegram.callbackAnswers.at(-1)).toEqual({
+        callbackQueryId: `cb-stale-session-${idx}`,
+        text: 'Session-wide approval is not supported for this action.',
+        showAlert: true,
+      });
+      // Active card must NOT be edited to Expired!
+      expect(telegram.editedMessages).toHaveLength(0);
+      expect(rig.server.approvalCoordinator.pendingCount).toBe(1);
+
+      // Owner can still resolve with Allow once
+      await rig.server.channelBridge.handleTelegramUpdate(
+        channel.id,
+        telegram.validToken,
+        {
+          update_id: 101 + idx * 10,
+          callback_query: {
+            id: `cb-allow-once-${idx}`,
+            from: { id: 9001, is_bot: false },
+            data: buttons[0]!.callback_data,
+            message: { message_id: 10 + idx, chat: { id: 1001, type: 'private' } },
+          },
+        },
+      );
+      await expect(req.approvalPromise).resolves.toBeUndefined();
+      await waitFor(() => telegram.editedMessages.length === 2);
+    }
   });
 });
