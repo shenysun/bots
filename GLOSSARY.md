@@ -66,6 +66,10 @@ _Avoid_: 设置中心, 配置表单页
 归属于用户、绑定至特定 `Bot`（1v1 `Thread`）或 `Group` 的自动化任务定义；在满足 `Trigger` 条件时自动唤醒目标对话执行指定指令，并在配额与 `Execution Approval` 边界内运行。
 _Avoid_: 定时任务, Cron, Job, Workflow
 
+**Routine Write Guard（例程写入保护）**:
+归属于用户账号的默认开启安全开关，用于在后台 `Routine` 运行（含其 `Group` 接力与自动续跑回合）期间拦截对共享 `User Memory` 以及 `Bot` 人设指令（含重置与删除派生 Bot）的静默修改，强制通过 `Execution Approval` 显式放行，并抑制默认 `Bot` 例程回合后的静默 `User Memory` 自动提取。
+_Avoid_: 细粒度记忆审批矩阵, 单例程写入开关, 只读模式配置表
+
 **Trigger（触发器）**:
 唤醒 `Routine` 执行的触发条件，包含按时间触发的定时触发（一次性或周期）与按外部事件唤醒的 Webhook 触发。
 _Avoid_: 定时器, 调度规则, 回调地址
@@ -119,7 +123,7 @@ _Avoid_: 远程桌面, 人工审批表单, 永久挂起
 _Avoid_: 本地直连, 内网穿透
 
 **Execution Approval（执行审批）**:
-Bot 在已授权远程使用的 Desktop Host 上执行写文件、编辑文件或运行命令等副作用操作前，通过多端对话流向用户发起明确授权确认的受控关卡。
+Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件/命令/浏览器操作、受保护的外部 MCP 工具调用，以及开启 `Routine Write Guard` 时的后台 `Routine` 记忆或人设写入）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
 _Avoid_: 系统原生模态弹窗, 权限设置表单, 静态目录白名单
 
 **callId**:
