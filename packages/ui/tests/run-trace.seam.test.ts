@@ -372,6 +372,63 @@ describe('RunTraceCard & ChatStage UI Seam', () => {
     wrapper.unmount();
   });
 
+  it('shows per-step target pills when a turn mixes an execution-target tool with a non-target tool', async () => {
+    const messages: ChatMessageDto[] = [
+      {
+        id: 'msg-mixed-nontarget-1',
+        role: 'assistant',
+        content: 'Ran a shell check and updated Bot settings.',
+        toolCalls: [
+          {
+            id: 'tc-mn-1',
+            name: 'mcp__computer__shell',
+            status: 'completed',
+            summary: 'mcp__computer__shell: uname -a',
+            durationMs: 210,
+            executionTarget: { kind: 'cloud_sandbox', label: 'Cloud Sandbox' },
+          },
+          {
+            id: 'tc-mn-2',
+            name: 'mcp__self_config__update_bot',
+            status: 'completed',
+            summary: 'mcp__self_config__update_bot',
+            durationMs: 80,
+          },
+        ],
+        runTrace: {
+          executionTarget: { kind: 'cloud_sandbox', label: 'Cloud Sandbox' },
+          durationMs: 290,
+        },
+        createdAt: NOW_ISO,
+      },
+    ];
+
+    const wrapper = mount(AppShell, {
+      props: { state: buildState(messages) },
+      attachTo: document.body,
+    });
+
+    const card = wrapper.get('[data-testid="run-trace-card"]');
+    expect(card.get('[data-testid="run-trace-target"]').text()).toBe(
+      'Cloud Sandbox',
+    );
+
+    await card.get('[data-testid="run-trace-toggle"]').trigger('click');
+    await nextTick();
+
+    const steps = card.findAll('[data-testid="run-trace-step"]');
+    expect(steps).toHaveLength(2);
+    expect(steps[0]!.get('[data-testid="run-trace-step-target"]').text()).toBe(
+      'Cloud Sandbox',
+    );
+    expect(
+      steps[1]!.find('[data-testid="run-trace-step-target"]').exists(),
+    ).toBe(false);
+    expect(steps[1]!.text()).toContain('update_bot');
+
+    wrapper.unmount();
+  });
+
   it('renders tool-only cancelled assistant turns visibly with stopped badge and no misleading error dump', async () => {
     const messages: ChatMessageDto[] = [
       {

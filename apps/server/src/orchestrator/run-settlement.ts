@@ -1,10 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ChatMessageDto,
-  ChatRunStatus,
-  ToolCallProjection,
-  TurnRunTrace,
-} from '@bots/protocol';
+import type { ChatMessageDto, ChatRunStatus } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import type { BotsRepository } from '../repositories/types.js';
@@ -12,8 +7,7 @@ import type { BotsSessionStore } from '../transcript/session-store.js';
 import { buildTurnRunTrace } from '../transcript/tool-target.js';
 import {
   appendTurnTrace,
-  type TurnTraceRecord,
-  type TurnTraceToolEntry,
+  buildTurnTraceRecord,
 } from '../transcript/turn-traces.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import type { ChatRunEnvelope, RunEventLog } from './run-buffer.js';
@@ -52,37 +46,6 @@ export interface RunSettlementHost {
     status: TerminalRunStatus,
     failure?: RunFailure,
   ): Promise<void>;
-}
-
-function buildTurnTraceRecord(
-  runId: string,
-  toolCalls: readonly ToolCallProjection[],
-  runTrace: TurnRunTrace | undefined,
-): TurnTraceRecord {
-  const tools: Record<string, TurnTraceToolEntry> = {};
-  for (const tc of toolCalls) {
-    tools[tc.id] = {
-      ...(tc.startedAt !== undefined ? { startedAt: tc.startedAt } : {}),
-      ...(tc.completedAt !== undefined ? { completedAt: tc.completedAt } : {}),
-      ...(tc.durationMs !== undefined ? { durationMs: tc.durationMs } : {}),
-      ...(tc.executionTarget
-        ? { executionTarget: { ...tc.executionTarget } }
-        : {}),
-    };
-  }
-  return {
-    runId,
-    ...(runTrace?.startedAt !== undefined
-      ? { startedAt: runTrace.startedAt }
-      : {}),
-    ...(runTrace?.completedAt !== undefined
-      ? { completedAt: runTrace.completedAt }
-      : {}),
-    ...(runTrace?.durationMs !== undefined
-      ? { durationMs: runTrace.durationMs }
-      : {}),
-    tools,
-  };
 }
 
 /**

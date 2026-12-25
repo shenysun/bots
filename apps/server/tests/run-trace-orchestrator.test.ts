@@ -28,14 +28,14 @@ interface RecordedToolBlock {
   readonly input: Record<string, unknown>;
   readonly output: string;
   readonly isError: boolean;
+  readonly startedAt?: string;
+  readonly completedAt?: string;
 }
 
 const CLOUD_TARGET: ExecutionTargetRef = {
   kind: 'cloud_sandbox',
   label: 'Cloud Sandbox',
 };
-
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function createFakeOpenSocket(): WebSocket {
   return {
@@ -86,13 +86,17 @@ async function registerOnlineDesktopHost(
   };
 }
 
-function emitToolStart(turn: ControlledTurn, tool: Pick<RecordedToolBlock, 'id' | 'name' | 'summary' | 'input'>): void {
+function emitToolStart(
+  turn: ControlledTurn,
+  tool: Pick<RecordedToolBlock, 'id' | 'name' | 'summary' | 'input' | 'startedAt'>,
+): void {
   turn.emit({
     type: 'tool_started',
     toolCallId: tool.id,
     name: tool.name,
     summary: tool.summary,
     input: tool.input,
+    ...(tool.startedAt !== undefined ? { startedAt: tool.startedAt } : {}),
   });
 }
 
@@ -105,6 +109,7 @@ function emitToolComplete(turn: ControlledTurn, tool: RecordedToolBlock): void {
     input: tool.input,
     output: tool.output,
     isError: tool.isError,
+    ...(tool.completedAt !== undefined ? { completedAt: tool.completedAt } : {}),
   });
 }
 
@@ -225,6 +230,8 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       input: { command: 'ls -la' },
       output: 'README.md\npackage.json',
       isError: false,
+      startedAt: '2026-01-15T10:00:00.000Z',
+      completedAt: '2026-01-15T10:00:00.400Z',
     };
     const cloudTool2: RecordedToolBlock = {
       id: 'tc-cloud-2',
@@ -233,6 +240,8 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       input: { path: 'README.md' },
       output: '# Bots',
       isError: false,
+      startedAt: '2026-01-15T10:00:00.500Z',
+      completedAt: '2026-01-15T10:00:01.200Z',
     };
 
     const send1 = await client.ws.call('chat.send', {
@@ -244,9 +253,9 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
 
     emitToolStart(turn1, cloudTool1);
     await waitFor(() => toolStarted.length === 1);
-    await delay(20);
     emitToolComplete(turn1, cloudTool1);
     await waitFor(() => toolCompleted.length === 1);
+    expect(toolCompleted[0]!.durationMs).toBe(400);
 
     emitToolStart(turn1, cloudTool2);
     await waitFor(() => toolStarted.length === 2);
@@ -264,7 +273,7 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
         status: 'completed',
         startedAt: toolStarted[0]!.startedAt,
         completedAt: toolCompleted[0]!.completedAt,
-        durationMs: toolCompleted[0]!.durationMs,
+        durationMs: 400,
         executionTarget: CLOUD_TARGET,
       });
       expect(resumeSub.run.toolCalls[1]).toMatchObject({
@@ -275,9 +284,9 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       });
     }
 
-    await delay(20);
     emitToolComplete(turn1, cloudTool2);
     await waitFor(() => toolCompleted.length === 2);
+    expect(toolCompleted[1]!.durationMs).toBe(700);
     turn1.text('Checked repo in Cloud Sandbox.');
     completeTurnWithTools(rig, turn1, 'sdk-trace-1', [cloudTool1, cloudTool2]);
 
@@ -288,9 +297,9 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
     const completedMsg1 = runCompleted[0]!.message;
     expect(completedMsg1.runTrace).toEqual({
       executionTarget: CLOUD_TARGET,
-      startedAt: toolStarted[0]!.startedAt,
-      completedAt: toolCompleted[1]!.completedAt,
-      durationMs: expect.any(Number),
+      startedAt: cloudTool1.startedAt,
+      completedAt: cloudTool2.completedAt,
+      durationMs: 1200,
     });
 
     // Switch Bot to Desktop Host with an online machine BEFORE reloading Turn 1
@@ -354,9 +363,10 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       ]);
     }
 
-    await delay(20);
     emitToolComplete(turn2, deskTool);
     await waitFor(() => toolCompleted.length === 3);
+    expect(Number.isInteger(toolCompleted[2]!.durationMs)).toBe(true);
+    expect(toolCompleted[2]!.durationMs).toBeGreaterThanOrEqual(0);
     turn2.text('Checked Studio Mac workspace.');
     completeTurnWithTools(rig, turn2, 'sdk-trace-1', [deskTool]);
 
@@ -437,7 +447,6 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       input: { command: 'sleep 60' },
     });
     await waitFor(() => toolStarted.length === 1);
-    await delay(30);
 
     await client.stopRun(sessionId);
     await waitFor(() => runCancelled.length === 1);
@@ -453,7 +462,8 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       executionTarget: CLOUD_TARGET,
     });
     expect(typeof cancelledTool.completedAt).toBe('string');
-    expect(cancelledTool.durationMs).toBeGreaterThanOrEqual(20);
+    expect(Number.isInteger(cancelledTool.durationMs)).toBe(true);
+    expect(cancelledTool.durationMs).toBeGreaterThanOrEqual(0);
     expect(cancelledMsg.runTrace).toEqual({
       executionTarget: CLOUD_TARGET,
       startedAt: cancelledTool.startedAt,
@@ -486,8 +496,10 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       targetPreference: 'cloud_only',
     });
 
+    const toolStarted: WsEventMap['chat.tool.started'][] = [];
     const toolCompleted: WsEventMap['chat.tool.completed'][] = [];
     const runCompleted: WsEventMap['chat.run.completed'][] = [];
+    client.ws.onEvent('chat.tool.started', (p) => toolStarted.push(p));
     client.ws.onEvent('chat.tool.completed', (p) => toolCompleted.push(p));
     client.ws.onEvent('chat.run.completed', (p) => runCompleted.push(p));
 
@@ -498,6 +510,8 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       input: { command: 'pwd' },
       output: '/workspace',
       isError: false,
+      startedAt: '2026-01-15T10:01:00.000Z',
+      completedAt: '2026-01-15T10:01:00.150Z',
     };
     const errorOutput = 'ENOENT: no such file or directory, open missing.yaml';
     const errTool: RecordedToolBlock = {
@@ -507,6 +521,8 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       input: { path: 'missing.yaml' },
       output: errorOutput,
       isError: true,
+      startedAt: '2026-01-15T10:01:00.200Z',
+      completedAt: '2026-01-15T10:01:00.500Z',
     };
 
     const send = await client.ws.call('chat.send', {
@@ -517,10 +533,11 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
     turn.bindSession('sdk-error-1');
 
     emitToolStart(turn, okTool);
-    await delay(15);
+    await waitFor(() => toolStarted.length === 1);
     emitToolComplete(turn, okTool);
+    await waitFor(() => toolCompleted.length === 1);
     emitToolStart(turn, errTool);
-    await delay(15);
+    await waitFor(() => toolStarted.length === 2);
     emitToolComplete(turn, errTool);
     await waitFor(() => toolCompleted.length === 2);
 
@@ -598,9 +615,13 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       memberBotIds: [cloudBotId, desktopBotId],
     });
 
+    const toolStarted: WsEventMap['chat.tool.started'][] = [];
+    const toolCompleted: WsEventMap['chat.tool.completed'][] = [];
     const relaySteps: WsEventMap['chat.relay.step'][] = [];
     const runCompleted: WsEventMap['chat.run.completed'][] = [];
     const runCancelled: WsEventMap['chat.run.cancelled'][] = [];
+    client.ws.onEvent('chat.tool.started', (p) => toolStarted.push(p));
+    client.ws.onEvent('chat.tool.completed', (p) => toolCompleted.push(p));
     client.ws.onEvent('chat.relay.step', (p) => relaySteps.push(p));
     client.ws.onEvent('chat.run.completed', (p) => runCompleted.push(p));
     client.ws.onEvent('chat.run.cancelled', (p) => runCancelled.push(p));
@@ -622,10 +643,13 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       input: { command: 'pnpm build' },
       output: 'build ok',
       isError: false,
+      startedAt: '2026-01-15T10:02:00.000Z',
+      completedAt: '2026-01-15T10:02:00.350Z',
     };
     emitToolStart(turnA, grpCloudTool);
-    await delay(20);
+    await waitFor(() => toolStarted.length === 1);
     emitToolComplete(turnA, grpCloudTool);
+    await waitFor(() => toolCompleted.length === 1);
     turnA.text('Cloud build succeeded.');
     turnA.complete();
 
@@ -634,9 +658,9 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
     expect(stepMsgA.senderBotId).toBe(cloudBotId);
     expect(stepMsgA.runTrace).toEqual({
       executionTarget: CLOUD_TARGET,
-      startedAt: stepMsgA.toolCalls![0]!.startedAt,
-      completedAt: stepMsgA.toolCalls![0]!.completedAt,
-      durationMs: stepMsgA.toolCalls![0]!.durationMs,
+      startedAt: grpCloudTool.startedAt,
+      completedAt: grpCloudTool.completedAt,
+      durationMs: 350,
     });
 
     const turnB = await startedTurn(rig.runner, 1);
@@ -649,10 +673,13 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       input: { command: 'df -h' },
       output: '120Gi free',
       isError: false,
+      startedAt: '2026-01-15T10:02:01.000Z',
+      completedAt: '2026-01-15T10:02:01.250Z',
     };
     emitToolStart(turnB, grpDeskTool);
-    await delay(20);
+    await waitFor(() => toolStarted.length === 2);
     emitToolComplete(turnB, grpDeskTool);
+    await waitFor(() => toolCompleted.length === 2);
     turnB.text('Studio Mac has 120Gi free.');
     turnB.complete();
 
@@ -663,9 +690,9 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
     expect(finalMsgB.senderBotId).toBe(desktopBotId);
     expect(finalMsgB.runTrace).toEqual({
       executionTarget: desktopTarget,
-      startedAt: finalMsgB.toolCalls![0]!.startedAt,
-      completedAt: finalMsgB.toolCalls![0]!.completedAt,
-      durationMs: finalMsgB.toolCalls![0]!.durationMs,
+      startedAt: grpDeskTool.startedAt,
+      completedAt: grpDeskTool.completedAt,
+      durationMs: 250,
     });
 
     // Post-reload retains each responder's own Execution Target & timings
@@ -707,7 +734,7 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       summary: 'mcp__computer__shell: find /',
       input: { command: 'find /' },
     });
-    await delay(25);
+    await waitFor(() => toolStarted.length === 3);
 
     await client.stopRun(group.id);
     await waitFor(() => runCancelled.length === 1);
@@ -720,6 +747,10 @@ describe('Run Trace Orchestrator Integration (1v1 sidecar, cancellation, errors 
       status: 'cancelled',
       executionTarget: desktopTarget,
     });
+    expect(Number.isInteger(cancelledPartial.toolCalls![0]!.durationMs)).toBe(
+      true,
+    );
+    expect(cancelledPartial.toolCalls![0]!.durationMs).toBeGreaterThanOrEqual(0);
     expect(cancelledPartial.runTrace).toEqual({
       executionTarget: desktopTarget,
       startedAt: cancelledPartial.toolCalls![0]!.startedAt,

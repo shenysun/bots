@@ -1,4 +1,8 @@
-import { ExecutionTargetRefSchema } from '@bots/protocol';
+import {
+  ExecutionTargetRefSchema,
+  type ToolCallProjection,
+  type TurnRunTrace,
+} from '@bots/protocol';
 import { z } from 'zod';
 import type { BotsRepository } from '../repositories/types.js';
 
@@ -23,6 +27,38 @@ export const TurnTraceRecordSchema = z.object({
 });
 
 export type TurnTraceRecord = z.infer<typeof TurnTraceRecordSchema>;
+
+/** Builds a persisted sidecar `TurnTraceRecord` from settled tool projections. */
+export function buildTurnTraceRecord(
+  runId: string,
+  toolCalls: readonly ToolCallProjection[],
+  runTrace: TurnRunTrace | undefined,
+): TurnTraceRecord {
+  const tools: Record<string, TurnTraceToolEntry> = {};
+  for (const tc of toolCalls) {
+    tools[tc.id] = {
+      ...(tc.startedAt !== undefined ? { startedAt: tc.startedAt } : {}),
+      ...(tc.completedAt !== undefined ? { completedAt: tc.completedAt } : {}),
+      ...(tc.durationMs !== undefined ? { durationMs: tc.durationMs } : {}),
+      ...(tc.executionTarget
+        ? { executionTarget: { ...tc.executionTarget } }
+        : {}),
+    };
+  }
+  return {
+    runId,
+    ...(runTrace?.startedAt !== undefined
+      ? { startedAt: runTrace.startedAt }
+      : {}),
+    ...(runTrace?.completedAt !== undefined
+      ? { completedAt: runTrace.completedAt }
+      : {}),
+    ...(runTrace?.durationMs !== undefined
+      ? { durationMs: runTrace.durationMs }
+      : {}),
+    tools,
+  };
+}
 
 /**
  * Appends a single turn's Run Trace sidecar record under the isolated

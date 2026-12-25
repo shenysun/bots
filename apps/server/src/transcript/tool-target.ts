@@ -14,12 +14,18 @@ const EXECUTION_TOOL_NAME_SET: ReadonlySet<string> = new Set([
   ...COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS,
 ]);
 
-function parseValidIsoMs(timestamp: string | undefined): number | undefined {
+export function parseValidIsoMs(timestamp: unknown): number | undefined {
   if (typeof timestamp !== 'string' || timestamp.length === 0) {
     return undefined;
   }
   const parsed = Date.parse(timestamp);
   return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+export function parseValidIsoTimestamp(timestamp: unknown): string | undefined {
+  return parseValidIsoMs(timestamp) !== undefined
+    ? (timestamp as string)
+    : undefined;
 }
 
 function sameExecutionTarget(
@@ -131,15 +137,9 @@ export function buildTurnRunTrace(
   }
 
   const startedAt =
-    earliestStart?.iso ??
-    (parseValidIsoMs(fallbackStartedAt) !== undefined
-      ? fallbackStartedAt
-      : undefined);
+    earliestStart?.iso ?? parseValidIsoTimestamp(fallbackStartedAt);
   const completedAt =
-    latestEnd?.iso ??
-    (parseValidIsoMs(fallbackCompletedAt) !== undefined
-      ? fallbackCompletedAt
-      : undefined);
+    latestEnd?.iso ?? parseValidIsoTimestamp(fallbackCompletedAt);
   const durationMs = computeDurationMs(startedAt, completedAt);
   const executionTarget = deriveTurnExecutionTarget(toolCalls);
 

@@ -187,7 +187,7 @@ export function resolveRunTraceTargets(
 
   return {
     headerTarget: runTrace?.executionTarget ?? first,
-    showStepTargets: false,
+    showStepTargets: stepTargets.length < toolCalls.length,
   };
 }
 

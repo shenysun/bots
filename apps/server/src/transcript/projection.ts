@@ -8,7 +8,11 @@ import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
 import { isAutoContinuationPrompt } from '../orchestrator/auto-continuation.js';
 import { STOPPED_BY_USER_RESULT } from '../orchestrator/run-transcript.js';
 import { stripRoutineMeta } from '../routines/routine-prompt.js';
-import { buildTurnRunTrace, computeDurationMs } from './tool-target.js';
+import {
+  buildTurnRunTrace,
+  computeDurationMs,
+  parseValidIsoTimestamp,
+} from './tool-target.js';
 import type { TurnTraceToolEntry } from './turn-traces.js';
 
 export interface ProjectTranscriptOptions {
@@ -77,13 +81,6 @@ function resolveEntryTimestamp(entry: SessionStoreEntry, index: number): string 
     return entry.timestamp;
   }
   return new Date(index * 1000).toISOString();
-}
-
-function parseRealTimestamp(entry: SessionStoreEntry): string | undefined {
-  if (typeof entry.timestamp !== 'string' || entry.timestamp.length === 0) {
-    return undefined;
-  }
-  return Number.isNaN(Date.parse(entry.timestamp)) ? undefined : entry.timestamp;
 }
 
 function overlayToolTrace(
@@ -198,7 +195,7 @@ export function projectTranscriptToMessages(
       }
 
       if (Array.isArray(content)) {
-        const completedAt = parseRealTimestamp(entry);
+        const completedAt = parseValidIsoTimestamp(entry.timestamp);
         const textParts: string[] = [];
         for (const rawBlock of content) {
           if (!isRecord(rawBlock)) continue;
@@ -285,7 +282,7 @@ export function projectTranscriptToMessages(
 
     if (entry.type === 'assistant') {
       const content = rawMessage.content;
-      const startedAt = parseRealTimestamp(entry);
+      const startedAt = parseValidIsoTimestamp(entry.timestamp);
       let text = '';
       let thinking = '';
       const toolCalls: ToolCallProjection[] = [];
