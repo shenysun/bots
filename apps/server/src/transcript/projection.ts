@@ -6,7 +6,10 @@ import type {
 } from '@bots/protocol';
 import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
 import { isAutoContinuationPrompt } from '../orchestrator/auto-continuation.js';
+import { STOPPED_BY_USER_RESULT } from '../orchestrator/run-transcript.js';
 import { stripRoutineMeta } from '../routines/routine-prompt.js';
+import { buildTurnRunTrace, computeDurationMs } from './tool-target.js';
+import type { TurnTraceToolEntry } from './turn-traces.js';
 
 export interface ProjectTranscriptOptions {
   readonly attachmentsById?: ReadonlyMap<string, AttachmentDto>;
@@ -14,6 +17,7 @@ export interface ProjectTranscriptOptions {
     string,
     readonly AttachmentDto[]
   >;
+  readonly turnTracesByToolCallId?: ReadonlyMap<string, TurnTraceToolEntry>;
 }
 
 interface ContentBlockLike {
@@ -73,6 +77,33 @@ function resolveEntryTimestamp(entry: SessionStoreEntry, index: number): string 
     return entry.timestamp;
   }
   return new Date(index * 1000).toISOString();
+}
+
+function parseRealTimestamp(entry: SessionStoreEntry): string | undefined {
+  if (typeof entry.timestamp !== 'string' || entry.timestamp.length === 0) {
+    return undefined;
+  }
+  return Number.isNaN(Date.parse(entry.timestamp)) ? undefined : entry.timestamp;
+}
+
+function overlayToolTrace(
+  toolCall: ToolCallProjection,
+  trace: TurnTraceToolEntry | undefined,
+): ToolCallProjection {
+  const startedAt = trace?.startedAt ?? toolCall.startedAt;
+  const completedAt = trace?.completedAt ?? toolCall.completedAt;
+  const durationMs =
+    trace?.durationMs ??
+    computeDurationMs(startedAt, completedAt) ??
+    toolCall.durationMs;
+  const target = trace?.executionTarget ?? toolCall.executionTarget;
+  return {
+    ...toolCall,
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(completedAt !== undefined ? { completedAt } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(target ? { executionTarget: { ...target } } : {}),
+  };
 }
 
 function resolveEntryId(entry: SessionStoreEntry, index: number): string {
@@ -167,6 +198,7 @@ export function projectTranscriptToMessages(
       }
 
       if (Array.isArray(content)) {
+        const completedAt = parseRealTimestamp(entry);
         const textParts: string[] = [];
         for (const rawBlock of content) {
           if (!isRecord(rawBlock)) continue;
@@ -181,6 +213,12 @@ export function projectTranscriptToMessages(
             const targetId = block.tool_use_id;
             const isError = block.is_error === true;
             const output = extractToolResultText(block.content);
+            const isCancelled = isError && output === STOPPED_BY_USER_RESULT;
+            const status: ToolCallProjection['status'] = isCancelled
+              ? 'cancelled'
+              : isError
+                ? 'error'
+                : 'completed';
             // Attach tool result to the matching toolCall in the most recent assistant message
             for (let mIdx = messages.length - 1; mIdx >= 0; mIdx -= 1) {
               const candidate = messages[mIdx];
@@ -194,15 +232,19 @@ export function projectTranscriptToMessages(
                 );
                 if (toolIndex !== -1) {
                   const existingTool = candidate.toolCalls[toolIndex]!;
+                  const durationMs = computeDurationMs(
+                    existingTool.startedAt,
+                    completedAt,
+                  );
                   const updatedToolCalls = candidate.toolCalls.map((tc, idx) =>
                     idx === toolIndex
                       ? {
                           ...existingTool,
-                          status: (isError ? 'error' : 'completed') as
-                            | 'error'
-                            | 'completed',
+                          status,
                           output,
                           isError,
+                          ...(completedAt !== undefined ? { completedAt } : {}),
+                          ...(durationMs !== undefined ? { durationMs } : {}),
                         }
                       : tc,
                   );
@@ -243,6 +285,7 @@ export function projectTranscriptToMessages(
 
     if (entry.type === 'assistant') {
       const content = rawMessage.content;
+      const startedAt = parseRealTimestamp(entry);
       let text = '';
       let thinking = '';
       const toolCalls: ToolCallProjection[] = [];
@@ -271,6 +314,7 @@ export function projectTranscriptToMessages(
               status: 'running',
               summary: summarizeToolCall(block.name, block.input),
               ...(block.input !== undefined ? { input: block.input } : {}),
+              ...(startedAt !== undefined ? { startedAt } : {}),
             });
           }
         }
@@ -308,5 +352,22 @@ export function projectTranscriptToMessages(
     }
   }
 
-  return messages;
+  return messages.map((msg) => {
+    if (
+      msg.role !== 'assistant' ||
+      !msg.toolCalls ||
+      msg.toolCalls.length === 0
+    ) {
+      return msg;
+    }
+    const toolCalls = msg.toolCalls.map((tc) =>
+      overlayToolTrace(tc, options?.turnTracesByToolCallId?.get(tc.id)),
+    );
+    const runTrace = buildTurnRunTrace(toolCalls);
+    return {
+      ...msg,
+      toolCalls,
+      ...(runTrace ? { runTrace } : {}),
+    };
+  });
 }
