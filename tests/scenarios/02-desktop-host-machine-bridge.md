@@ -1,12 +1,13 @@
 # Scenario S2: `Desktop Host` Startup & `Machine Bridge` Online
 
-- **Fixed spec**: `tests/specs/desktop/smoke.spec.ts` (`@smoke`)
+- **Fixed specs**: `tests/specs/desktop/smoke.spec.ts` (`@smoke`), `tests/specs/desktop/remote-only-mode.spec.ts`
 - **Playwright project**: `desktop`
 
 ## 1. Sub-features
 
 - **`S2-1` Isolated Electron `Desktop Host` launch**: Boot the built `apps/desktop` Electron binary with a disposable `BOTS_USER_DATA_DIR` applied before `requestSingleInstanceLock()`, verifying the renderer loads cleanly against the E2E server.
 - **`S2-2` Live `Machine Bridge` registration & status**: Register a fresh user account inside the Electron app and observe the local `Desktop Host` automatically connect over `/ws/machine` and appear online (`在线`) with its remote-use authorization toggle in Account & Device Settings.
+- **`S2-3` `Remote-Only Mode` opt-in, live switching & restart persistence**: Opt into `Remote-Only Mode` on sign-in so cloud chat completes with zero registered `Desktop Host`, switch live to `desktop_host` (online) and back to `remote_only` (offline + tray status `Bots Desktop — Remote-Only` without `Allow Remote Use`), and confirm relaunching against the preserved `BOTS_USER_DATA_DIR` restores the authenticated session without connecting `/ws/machine`.
 
 ## 2. User-POV Entrypoints
 
@@ -29,6 +30,12 @@
    - Click `open-settings-drawer-btn` inside `desktop-sidebar` and observe `account-settings-drawer`.
    - Observe the first `machine-card-*` visible with online text (`在线`) and a visible `machine-remote-use-toggle-*` control.
    - Teardown gracefully closes Electron (falling back to `SIGTERM`/`SIGKILL` if hung) and deletes only the disposable `userData` directory.
+
+2. **`S2-3` (`tests/specs/desktop/remote-only-mode.spec.ts`)**:
+   - Launch Electron with a dedicated `BOTS_USER_DATA_DIR`, enable `auth-remote-only-toggle` before registration, and verify `profile-drawer-machines-empty` plus a completed cloud chat turn on the default `Bot`.
+   - Toggle `settings-host-mode-toggle` off (`desktop_host`) and confirm `machine-card-*` connects (`在线`) and `__botsTrayMenu` exposes `remote-use`.
+   - Toggle `settings-host-mode-toggle` back on (`remote_only`) and confirm the user remains authenticated, `machine-card-*` updates to `离线`, and `__botsTrayMenu` reports `Bots Desktop — Remote-Only` without `remote-use`.
+   - Close Electron with `preserveUserDataDir: true`, relaunch against the same `BOTS_USER_DATA_DIR`, and verify authenticated `remote_only` recovery with the machine still `离线`.
 
 ## 4. Gotchas
 

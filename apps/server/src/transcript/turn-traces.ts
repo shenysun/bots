@@ -63,7 +63,7 @@ export function buildTurnTraceRecord(
 /**
  * Appends a single turn's Run Trace sidecar record under the isolated
  * `(sessionId = botId, subpath = 'turn-traces', entryKey = record.runId)`
- * namespace (ADR-0018).
+ * namespace (ADR-0019).
  */
 export async function appendTurnTrace(
   repository: BotsRepository,

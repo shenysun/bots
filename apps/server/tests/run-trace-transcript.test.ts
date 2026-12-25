@@ -328,7 +328,7 @@ describe('turn-traces isolated sidecar store', () => {
       label: 'MacBook Pro',
       machineId: 'm-mac',
     });
-    // Does not pollute sdkSessionId subkeys (ADR-0018)
+    // Does not pollute sdkSessionId subkeys (ADR-0019)
     expect(await repo.listTranscriptSubkeys(sdkSessionId)).toEqual([]);
   });
 });

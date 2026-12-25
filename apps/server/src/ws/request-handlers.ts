@@ -47,6 +47,7 @@ import {
   captureRoutineBroadcastOnChange,
   type RoutineRuntimeConfig,
 } from '../routines/routine-broadcast.js';
+import { broadcastDigestSettingsIfChanged, type DigestRuntimeConfig } from '../routines/digest-wiring.js';
 import type { RoutineScheduler } from '../routines/routine-scheduler.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import {
@@ -83,6 +84,7 @@ import {
 import {
   handleMemoriesDelete,
   handleMemoriesList,
+  handleMemoriesUpdate,
 } from './memory-handlers.js';
 import {
   handleRoutinesDelete,
@@ -105,6 +107,7 @@ import {
 } from './listing-handlers.js';
 import { handleActivityList } from './handlers/activity.js';
 import { handleAttentionList } from './handlers/attention.js';
+import { digestRequestHandlers } from './handlers/digest.js';
 import {
   handlePushStatus,
   handlePushSubscribe,
@@ -140,6 +143,7 @@ export interface RequestDeps {
   readonly attachmentStorage?: AttachmentStorage;
   readonly routineScheduler?: RoutineScheduler;
   readonly routineRuntime?: RoutineRuntimeConfig;
+  readonly digestRuntime?: DigestRuntimeConfig;
   readonly pushService?: PushService;
   readonly buildArtifactShareUrlForToken?: (token: string) => string;
   readonly telegramClient?: TelegramClient;
@@ -252,6 +256,7 @@ const handlers: Record<string, RequestHandler> = {
       orchestrator,
       attachmentStorage,
       routineRuntime,
+      digestRuntime,
       reply,
     },
   ) {
@@ -282,6 +287,7 @@ const handlers: Record<string, RequestHandler> = {
       registry,
       conn.userId,
     );
+    const beforeDigest = await repository.digest.getByUserId(conn.userId);
     const deleted = await repository.deleteGroup(params.groupId, conn.userId);
     if (!deleted) {
       reply.error('NOT_FOUND', 'Group not found');
@@ -299,6 +305,7 @@ const handlers: Record<string, RequestHandler> = {
     });
     await notifyRoutinesIfChanged();
     await notifyChannelsIfChanged();
+    await broadcastDigestSettingsIfChanged({ repository, registry, schedulerEnabled: digestRuntime?.schedulerEnabled }, conn.userId, beforeDigest);
     reply.ok({ deleted: true as const, groupId: params.groupId });
   },
 
@@ -493,6 +500,7 @@ const handlers: Record<string, RequestHandler> = {
   'bots.setConnectors': (_req, ctx) => handleBotsSetConnectors(ctx),
   'memories.list': (_req, ctx) => handleMemoriesList(ctx),
   'memories.delete': (_req, ctx) => handleMemoriesDelete(ctx),
+  'memories.update': (_req, ctx) => handleMemoriesUpdate(ctx),
   'artifacts.list': (_req, ctx) => handleArtifactsList(ctx),
   'artifacts.get': (_req, ctx) => handleArtifactsGet(ctx),
   'artifacts.pin': (_req, ctx) => handleArtifactsPin(ctx),
@@ -529,6 +537,7 @@ const handlers: Record<string, RequestHandler> = {
   'channels.pairing.create': (_req, ctx) => handleChannelsPairingCreate(ctx),
   'channels.bindings.update': (_req, ctx) => handleChannelsBindingsUpdate(ctx),
   'channels.bindings.delete': (_req, ctx) => handleChannelsBindingsDelete(ctx),
+  ...digestRequestHandlers,
 };
 
 /**

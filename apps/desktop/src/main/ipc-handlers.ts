@@ -3,7 +3,9 @@ import {
   DesktopClipboardImageResultSchema,
   DesktopQuickCaptureInteractionStateSchema,
   DesktopScreenCaptureResultSchema,
+  SetDesktopHostModeInputSchema,
   type DesktopClipboardImageResult,
+  type DesktopHostMode,
   type DesktopQuickCaptureInteractionState,
   type DesktopScreenCaptureResult,
 } from '@bots/protocol';
@@ -83,22 +85,23 @@ function assertTrustedSender(
   }
 }
 
-function assertQuickCaptureSender(
+function assertBoundWindowSender(
   event: IpcMainInvokeEvent,
   trustedRendererFileUrl: string,
   allowedDevOrigin: string | null,
-  getQuickCaptureWebContentsId: (() => number | null) | undefined,
+  getExpectedWebContentsId: (() => number | null) | undefined,
+  windowLabel: string,
 ): void {
   assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
   if (event.sender.isDestroyed?.()) {
     throw new Error('Untrusted destroyed IPC sender');
   }
-  const quickCaptureWebContentsId = getQuickCaptureWebContentsId?.() ?? null;
+  const expectedWebContentsId = getExpectedWebContentsId?.() ?? null;
   if (
-    typeof quickCaptureWebContentsId !== 'number' ||
-    event.sender.id !== quickCaptureWebContentsId
+    typeof expectedWebContentsId !== 'number' ||
+    event.sender.id !== expectedWebContentsId
   ) {
-    throw new Error('Untrusted Quick Capture IPC sender');
+    throw new Error(`Untrusted ${windowLabel} IPC sender`);
   }
 }
 
@@ -115,6 +118,7 @@ export function registerDesktopIpcHandlers(
     async (event): Promise<DesktopRuntimeInfo> => {
       assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
       const machineId = await deps.credentialStore.getOrCreateMachineId();
+      const hostMode = await deps.credentialStore.getHostMode();
       const shouldConsumePendingNavigate = deps.getMainWindowWebContentsId
         ? (() => {
             const mainId = deps.getMainWindowWebContentsId();
@@ -123,6 +127,7 @@ export function registerDesktopIpcHandlers(
         : true;
       return {
         machineId,
+        hostMode,
         platform,
         arch,
         appVersion: deps.appVersion,
@@ -165,13 +170,30 @@ export function registerDesktopIpcHandlers(
   );
 
   deps.ipcMain.handle(
+    DESKTOP_IPC_CHANNELS.SET_HOST_MODE,
+    async (event, rawInput: unknown): Promise<DesktopHostMode> => {
+      assertBoundWindowSender(
+        event,
+        trustedRendererFileUrl,
+        allowedDevOrigin,
+        deps.getMainWindowWebContentsId,
+        'main window',
+      );
+      const { hostMode } = SetDesktopHostModeInputSchema.parse(rawInput);
+      await deps.credentialStore.setHostMode(hostMode);
+      return hostMode;
+    },
+  );
+
+  deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.HIDE_QUICK_CAPTURE,
     async (event): Promise<void> => {
-      assertQuickCaptureSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getQuickCaptureWebContentsId,
+        'Quick Capture',
       );
       await deps.hideQuickCapture?.();
     },
@@ -188,11 +210,12 @@ export function registerDesktopIpcHandlers(
   deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.READ_CLIPBOARD_IMAGE,
     async (event): Promise<DesktopClipboardImageResult> => {
-      assertQuickCaptureSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getQuickCaptureWebContentsId,
+        'Quick Capture',
       );
       const result = deps.readClipboardImage
         ? await deps.readClipboardImage()
@@ -204,11 +227,12 @@ export function registerDesktopIpcHandlers(
   deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.CAPTURE_SCREEN,
     async (event): Promise<DesktopScreenCaptureResult> => {
-      assertQuickCaptureSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getQuickCaptureWebContentsId,
+        'Quick Capture',
       );
       const result = deps.captureScreen
         ? await deps.captureScreen()
@@ -220,11 +244,12 @@ export function registerDesktopIpcHandlers(
   deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.SET_QUICK_CAPTURE_INTERACTION_STATE,
     async (event, rawState: unknown): Promise<void> => {
-      assertQuickCaptureSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getQuickCaptureWebContentsId,
+        'Quick Capture',
       );
       const state = DesktopQuickCaptureInteractionStateSchema.parse(rawState);
       await deps.setQuickCaptureInteractionState?.(state);
@@ -236,6 +261,7 @@ export function registerDesktopIpcHandlers(
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.GET_SESSION_TOKEN);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.SET_SESSION_TOKEN);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.CLEAR_SESSION_TOKEN);
+    deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.SET_HOST_MODE);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.HIDE_QUICK_CAPTURE);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.OPEN_MAIN_WINDOW);
     deps.ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.READ_CLIPBOARD_IMAGE);

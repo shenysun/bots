@@ -1,5 +1,6 @@
 import type {
   DesktopClipboardImageResult,
+  DesktopHostMode,
   DesktopQuickCaptureInteractionState,
   DesktopScreenCaptureResult,
 } from '@bots/protocol';
@@ -9,6 +10,8 @@ export const DESKTOP_IPC_CHANNELS = Object.freeze({
   GET_SESSION_TOKEN: 'bots:desktop:get-session-token',
   SET_SESSION_TOKEN: 'bots:desktop:set-session-token',
   CLEAR_SESSION_TOKEN: 'bots:desktop:clear-session-token',
+  SET_HOST_MODE: 'bots:desktop:set-host-mode',
+  HOST_MODE_UPDATED: 'bots:desktop:host-mode-updated',
   SESSION_CLEARED: 'bots:desktop:session-cleared',
   SESSION_UPDATED: 'bots:desktop:session-updated',
   NAVIGATE_SESSION: 'bots:desktop:navigate-session',
@@ -23,6 +26,7 @@ export const DESKTOP_IPC_CHANNELS = Object.freeze({
 
 export interface DesktopRuntimeInfo {
   readonly machineId: string;
+  readonly hostMode: DesktopHostMode;
   readonly platform: string;
   readonly arch: string;
   readonly appVersion: string;
@@ -37,6 +41,7 @@ export interface DesktopHostBridge {
   getSessionToken(): Promise<string | null>;
   setSessionToken(token: string): Promise<void>;
   clearSessionToken(): Promise<void>;
+  setHostMode(mode: DesktopHostMode): Promise<DesktopHostMode>;
   hideQuickCapture(): Promise<void>;
   openMainWindow(): Promise<void>;
   readClipboardImage(): Promise<DesktopClipboardImageResult>;
@@ -44,6 +49,7 @@ export interface DesktopHostBridge {
   setQuickCaptureInteractionState(
     state: DesktopQuickCaptureInteractionState,
   ): Promise<void>;
+  onHostModeUpdated(listener: (mode: DesktopHostMode) => void): () => void;
   onSessionCleared(listener: () => void): () => void;
   onSessionUpdated(listener: () => void): () => void;
   onNavigateSession(listener: (sessionId: string) => void): () => void;

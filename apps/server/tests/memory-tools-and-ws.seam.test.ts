@@ -1,9 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InMemoryMemoryProvider } from '../src/memory/in-memory-provider.js';
+import type { WebSocket } from 'ws';
+import {
+  DisabledMemoryProvider,
+  InMemoryMemoryProvider,
+} from '../src/memory/in-memory-provider.js';
 import { createSelfConfigToolDispatcher } from '../src/mcp/self-config-mcp.js';
+import type { SessionOrchestrator } from '../src/orchestrator/session-orchestrator.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { WsConnectionRegistry } from '../src/ws/connection.js';
-import { handleMemoriesDelete, handleMemoriesList } from '../src/ws/memory-handlers.js';
+import {
+  handleMemoriesDelete,
+  handleMemoriesList,
+  handleMemoriesUpdate,
+} from '../src/ws/memory-handlers.js';
+import { handleReqFrame } from '../src/ws/request-handlers.js';
 
 describe('Memory MCP tools & WS handlers', () => {
   async function setup() {
@@ -203,5 +213,264 @@ describe('Memory MCP tools & WS handlers', () => {
       memoryId: uMem!.id,
     });
     expect(delUser.okData).toEqual({ deleted: true, memoryId: uMem!.id });
+  });
+
+  it('handles memories.update with validation, ownership, NOT_FOUND, State-before-Broadcast, and router dispatch', async () => {
+    const { repository, user, derivedBot, registry, broadcasts, memoryProvider } =
+      await setup();
+    const otherAccount = await repository.createUserWithDefaultBot({
+      email: 'other-mem@example.com',
+      passwordHash: 'hash',
+      displayName: 'Other User',
+    });
+
+    const [uMem] = await memoryProvider.save(
+      { userId: user.id, scope: 'user' },
+      'Likes light theme',
+      { category: 'preference' },
+    );
+    const [bMem] = await memoryProvider.save(
+      { userId: user.id, scope: 'bot', botId: derivedBot.id },
+      'Uses Jest',
+      { category: 'tooling' },
+    );
+    const [otherMem] = await memoryProvider.save(
+      { userId: otherAccount.user.id, scope: 'user' },
+      'Other secret fact',
+    );
+
+    const runUpdate = async (
+      rawParams: unknown,
+      options?: {
+        provider?: typeof memoryProvider | DisabledMemoryProvider;
+        onOk?: () => void;
+      },
+    ): Promise<{
+      okData: unknown;
+      errRes: { code: string; message: string } | null;
+    }> => {
+      let okData: unknown = null;
+      let errRes: { code: string; message: string } | null = null;
+      await handleMemoriesUpdate({
+        conn: { userId: user.id },
+        repository,
+        registry,
+        memoryProvider: options?.provider ?? memoryProvider,
+        reply: {
+          ok: (d) => {
+            options?.onOk?.();
+            okData = d;
+          },
+          error: (code, message) => {
+            errRes = { code, message };
+          },
+          params: (schema, message) => {
+            const parsed = schema.safeParse(rawParams ?? {});
+            if (!parsed.success) {
+              errRes = { code: 'VALIDATION_ERROR', message };
+              return null;
+            }
+            return parsed.data;
+          },
+        },
+      });
+      return { okData, errRes };
+    };
+
+    // Validation errors: blank content, oversized content, missing botId for bot scope
+    expect(
+      (
+        await runUpdate({
+          scope: 'user',
+          memoryId: uMem!.id,
+          content: '   ',
+        })
+      ).errRes?.code,
+    ).toBe('VALIDATION_ERROR');
+    expect(
+      (
+        await runUpdate({
+          scope: 'user',
+          memoryId: uMem!.id,
+          content: 'x'.repeat(2_001),
+        })
+      ).errRes?.code,
+    ).toBe('VALIDATION_ERROR');
+    expect(
+      (
+        await runUpdate({
+          scope: 'bot',
+          memoryId: bMem!.id,
+          content: 'Uses Vitest',
+        })
+      ).errRes?.code,
+    ).toBe('VALIDATION_ERROR');
+
+    // Ownership & NOT_FOUND checks: other user's bot, disabled provider, missing/unowned memory
+    expect(
+      (
+        await runUpdate({
+          scope: 'bot',
+          botId: otherAccount.defaultBot.id,
+          memoryId: bMem!.id,
+          content: 'Hacked bot memory',
+        })
+      ).errRes?.code,
+    ).toBe('NOT_FOUND');
+    expect(
+      (
+        await runUpdate(
+          {
+            scope: 'user',
+            memoryId: uMem!.id,
+            content: 'Disabled update',
+          },
+          { provider: new DisabledMemoryProvider() },
+        )
+      ).errRes?.code,
+    ).toBe('NOT_FOUND');
+    expect(
+      (
+        await runUpdate({
+          scope: 'user',
+          memoryId: 'nonexistent',
+          content: 'Missing update',
+        })
+      ).errRes?.code,
+    ).toBe('NOT_FOUND');
+    expect(
+      (
+        await runUpdate({
+          scope: 'user',
+          memoryId: otherMem!.id,
+          content: 'IDOR attempt',
+        })
+      ).errRes?.code,
+    ).toBe('NOT_FOUND');
+    expect(broadcasts).toHaveLength(0);
+
+    // State-before-Broadcast ordering on user memory update
+    const timeline: string[] = [];
+    const origUpdate = memoryProvider.update.bind(memoryProvider);
+    const origList = memoryProvider.list.bind(memoryProvider);
+    vi.spyOn(memoryProvider, 'update').mockImplementationOnce(async (...args) => {
+      const res = await origUpdate(...args);
+      timeline.push('update');
+      return res;
+    });
+    vi.spyOn(memoryProvider, 'list').mockImplementationOnce(async (...args) => {
+      const res = await origList(...args);
+      timeline.push('list');
+      return res;
+    });
+    vi.spyOn(registry, 'broadcastToUser').mockImplementationOnce(
+      (_userId, event, payload) => {
+        timeline.push(`broadcast:${event}`);
+        broadcasts.push({ event, payload });
+        return 1;
+      },
+    );
+
+    const userUpdated = await runUpdate(
+      {
+        scope: 'user',
+        memoryId: uMem!.id,
+        content: '  Likes dark theme  ',
+      },
+      { onOk: () => timeline.push('reply.ok') },
+    );
+    expect(userUpdated.errRes).toBeNull();
+    expect(timeline).toEqual([
+      'update',
+      'list',
+      'broadcast:memories.updated',
+      'reply.ok',
+    ]);
+    expect(
+      (userUpdated.okData as { memory: { id: string; content: string } }).memory,
+    ).toMatchObject({
+      id: uMem!.id,
+      scope: 'user',
+      botId: null,
+      content: 'Likes dark theme',
+      categories: ['preference'],
+    });
+    expect(broadcasts.at(-1)).toEqual({
+      event: 'memories.updated',
+      payload: {
+        scope: 'user',
+        botId: null,
+        memories: [
+          expect.objectContaining({
+            id: uMem!.id,
+            content: 'Likes dark theme',
+          }),
+        ],
+      },
+    });
+
+    // Router registration check via handleReqFrame for bot scope
+    const sentFrames: Array<Record<string, unknown>> = [];
+    const fakeSocket = {
+      OPEN: 1,
+      readyState: 1,
+      send: (raw: string) => {
+        sentFrames.push(JSON.parse(raw) as Record<string, unknown>);
+      },
+    } as unknown as WebSocket;
+
+    await handleReqFrame(
+      {
+        type: 'req',
+        id: 'req-upd-bot',
+        method: 'memories.update',
+        params: {
+          scope: 'bot',
+          botId: derivedBot.id,
+          memoryId: bMem!.id,
+          content: 'Uses Vitest',
+        },
+      },
+      {
+        connectionId: 'conn-1',
+        userId: user.id,
+        sessionId: 'sess-1',
+        socket: fakeSocket,
+      },
+      {
+        repository,
+        registry,
+        orchestrator: {} as SessionOrchestrator,
+        memoryProvider,
+      },
+    );
+
+    expect(sentFrames).toHaveLength(1);
+    expect(sentFrames[0]).toMatchObject({
+      type: 'res',
+      id: 'req-upd-bot',
+      ok: true,
+      data: {
+        memory: {
+          id: bMem!.id,
+          scope: 'bot',
+          botId: derivedBot.id,
+          content: 'Uses Vitest',
+        },
+      },
+    });
+    expect(broadcasts.at(-1)).toEqual({
+      event: 'memories.updated',
+      payload: {
+        scope: 'bot',
+        botId: derivedBot.id,
+        memories: [
+          expect.objectContaining({
+            id: bMem!.id,
+            content: 'Uses Vitest',
+          }),
+        ],
+      },
+    });
   });
 });
