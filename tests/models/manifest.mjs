@@ -1,7 +1,7 @@
 export const TLC_TOOL = {
   version: '1.8.0',
   url: 'https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar',
-  sha256: '146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89',
+  sha256: '9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1',
   jarRelPath: 'tests/models/.tools/tla2tools.jar',
 };
 

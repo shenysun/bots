@@ -95,7 +95,8 @@ class FakeMachineWs implements MachineWebSocketLike {
 }
 
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 10; i += 1) {
+  // Drain enough microtask hops for async host-mode reads plus Node's Response.json() stream.
+  for (let i = 0; i < 30; i += 1) {
     await Promise.resolve();
   }
 }
@@ -768,9 +769,10 @@ describe('MachineBridgeClient', () => {
     // Recovery path A: subsequent successful getHostMode() retry on token arrival
     failRead = false;
     creds.emitToken('tok-retry-ok');
-    await flushMicrotasks();
-    expect(fetchCount).toBe(1);
-    expect(sockets).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(fetchCount).toBe(1);
+      expect(sockets).toHaveLength(1);
+    });
     client1.dispose();
 
     // Recovery path B: explicit setHostMode('desktop_host') after getHostMode() failure
@@ -786,9 +788,10 @@ describe('MachineBridgeClient', () => {
     expect(fetchCount).toBe(1);
 
     client2.setHostMode('desktop_host');
-    await flushMicrotasks();
-    expect(fetchCount).toBe(2);
-    expect(sockets).toHaveLength(2);
+    await vi.waitFor(() => {
+      expect(fetchCount).toBe(2);
+      expect(sockets).toHaveLength(2);
+    });
     client2.dispose();
   });
 });
