@@ -161,4 +161,125 @@ describe('DesktopCredentialStore', () => {
 
     await expect(store.getOrCreateMachineId()).rejects.toThrow(/Corrupted/);
   });
+
+  it('defaults hostMode to desktop_host for missing files and legacy files without hostMode', async () => {
+    const emptyDir = await makeTempDir();
+    const emptyStore = new DesktopCredentialStore({
+      storageDir: emptyDir,
+      safeStorage: createFakeSafeStorage({ available: true }),
+    });
+    expect(await emptyStore.getHostMode()).toBe('desktop_host');
+
+    const legacyDir = await makeTempDir();
+    const legacyMachineId = '11111111-2222-4333-8444-555555555555';
+    await writeFile(
+      join(legacyDir, 'desktop-auth-state.json'),
+      JSON.stringify({
+        version: 1,
+        machineId: legacyMachineId,
+        session: null,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      }),
+      'utf8',
+    );
+    const legacyStore = new DesktopCredentialStore({
+      storageDir: legacyDir,
+      safeStorage: createFakeSafeStorage({ available: true }),
+    });
+    expect(await legacyStore.getHostMode()).toBe('desktop_host');
+    expect(await legacyStore.getOrCreateMachineId()).toBe(legacyMachineId);
+  });
+
+  it('persists hostMode atomically (0600), notifies listeners, reloads across restarts, and preserves machineId and hostMode across clearSessionToken', async () => {
+    const dir = await makeTempDir();
+    const safeStorage = createFakeSafeStorage({ available: true });
+    const store1 = new DesktopCredentialStore({
+      storageDir: dir,
+      safeStorage,
+    });
+
+    const observedModes: string[] = [];
+    const unsubscribe = store1.onHostModeChange((mode) => {
+      observedModes.push(mode);
+    });
+
+    const machineId = await store1.getOrCreateMachineId();
+    await store1.setHostMode('remote_only');
+    expect(observedModes).toEqual(['remote_only']);
+
+    const stateFile = join(dir, 'desktop-auth-state.json');
+    if (process.platform !== 'win32') {
+      const fileStat = await stat(stateFile);
+      expect(fileStat.mode & 0o777).toBe(0o600);
+    }
+
+    // Reloaded store sees remote_only and same machineId
+    const store2 = new DesktopCredentialStore({
+      storageDir: dir,
+      safeStorage,
+    });
+    expect(await store2.getHostMode()).toBe('remote_only');
+    expect(await store2.getOrCreateMachineId()).toBe(machineId);
+
+    // setSessionToken and clearSessionToken both preserve machineId and hostMode
+    await store1.setSessionToken('tok-remote-only');
+    expect(await store1.getHostMode()).toBe('remote_only');
+    await store1.clearSessionToken();
+    expect(await store1.getSessionToken()).toBeNull();
+    expect(await store1.getHostMode()).toBe('remote_only');
+    expect(await store1.getOrCreateMachineId()).toBe(machineId);
+
+    const store3 = new DesktopCredentialStore({
+      storageDir: dir,
+      safeStorage,
+    });
+    expect(await store3.getHostMode()).toBe('remote_only');
+    expect(await store3.getOrCreateMachineId()).toBe(machineId);
+    expect(await store3.getSessionToken()).toBeNull();
+
+    // Switching back to desktop_host updates disk and notifies listeners
+    await store1.setHostMode('desktop_host');
+    expect(observedModes).toEqual(['remote_only', 'desktop_host']);
+    unsubscribe();
+    await store1.setHostMode('remote_only');
+    expect(observedModes).toEqual(['remote_only', 'desktop_host']);
+
+    await expect(
+      store1.setHostMode('invalid_mode' as never),
+    ).rejects.toThrow(/host mode/i);
+  });
+
+  it('serializes concurrent hostMode and sessionToken mutations without losing updates', async () => {
+    const dir = await makeTempDir();
+    const safeStorage = createFakeSafeStorage({ available: true });
+    const store = new DesktopCredentialStore({
+      storageDir: dir,
+      safeStorage,
+    });
+
+    const events: string[] = [];
+    store.onHostModeChange((mode) => events.push(`mode:${mode}`));
+    store.onTokenChange((tok) => events.push(`tok:${tok ?? 'null'}`));
+
+    await Promise.all([
+      store.setHostMode('remote_only'),
+      store.setSessionToken('tok-concurrent'),
+      store.setHostMode('desktop_host'),
+      store.setHostMode('remote_only'),
+    ]);
+
+    expect(events).toEqual([
+      'mode:remote_only',
+      'tok:tok-concurrent',
+      'mode:desktop_host',
+      'mode:remote_only',
+    ]);
+
+    const reloaded = new DesktopCredentialStore({
+      storageDir: dir,
+      safeStorage,
+    });
+    expect(await reloaded.getHostMode()).toBe('remote_only');
+    expect(await reloaded.getSessionToken()).toBe('tok-concurrent');
+  });
 });
