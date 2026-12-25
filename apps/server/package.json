@@ -19,7 +19,7 @@
     "test": "vitest run",
     "dev": "tsx watch src/index.ts",
     "dev:memory": "tsx watch scripts/dev-server.memory.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "tsx node_modules/drizzle-kit/bin.cjs generate"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.282",

@@ -18,4 +18,5 @@ export * from './listings.js';
 export * from './voice.js';
 export * from './browser-live.js';
 export * from './activity.js';
+export * from './digest.js';
 export * from './desktop-capture.js';
