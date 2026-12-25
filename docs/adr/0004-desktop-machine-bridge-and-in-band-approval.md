@@ -5,6 +5,7 @@
 1. **双通道进程解耦与快速失败机器桥**：Electron 渲染进程直接复用 `@bots/client-core` 与 `@bots/ui` 连接 `/ws`（与 Web 端零差异）；Electron 主进程独立维护一条到网关 `/ws/machine` 的 `Machine Bridge` 反向长连接，使关闭窗口驻留系统托盘时本机执行能力依然在线。连接以 `(userId, machineId)` 标识并分配单调递增的 `generation` 重连围栏与已结算 `callId` 幂等墓碑；单轮对话（Turn）起始时锁定目标，一旦执行中途桌面断线或关闭远程使用开关，立即中止本机子进程树并返回明确错误，绝不静默重试或中途漂移到 `Cloud Sandbox`。若极少数子进程通过 `setsid` 等方式脱离原进程组并持续占用标准输出管道（属操作系统级固有限制），强杀宽限期与硬截止兜底将主动销毁流句柄并结算调用，确保服务端与桌面端绝不永久挂起。
 2. **无假性目录沙箱 + 跨端内联 `Execution Approval`**：`Desktop Host` 默认以本机系统用户主目录为起始目录，不设假性路径白名单（因 `shell` 工具无法靠工作目录实现文件系统隔离），而是由「单机远程使用总开关 + 按风险分级的 `Execution Approval`」保障受控边界。只读工具免批直通；`write_file`、`edit_file` 与一般 `shell` 在下发本机前挂起，复用用户 `/ws` 会话事件流与 `ChatRunSnapshot` 向所有在线端广播内联审批请求（支持允许本次、本 `Thread` 内豁免同类、拒绝与独立超时自动拒绝），确保用户在手机或网页端远程操控书房电脑时也能直接完成审批。
    - **后续修订（减摩擦边界）**：为避免安全边界之外的重复点击，① 不写任何 `shell` 命令白名单或参数解析器（`shell` 仍按安全边界统一审批），而是让 `allow_for_session` 豁免跨短时断网/休眠重连保留（仅在关闭远程开关、移除设备、显式拒绝、服务重启或空闲 TTL 到期时失效），不做跨会话永久免批持久化；② 多台 `Desktop Host` 在线时由 Agent 经 `Self-Configuration` 指定偏好或目标机器并在 Turn 起始前锁定，单轮内仍严禁漂移。
+   - **后续修订（桌面端 `Remote-Only Mode` 边界）**：桌面端允许用户在登录前及账号设置中显式切换为 `Remote-Only Mode`（`remote_only`，默认 `desktop_host`），持久化于主进程本地状态并在发出会话凭据前落盘。处于 `remote_only` 时主进程完全不申请 `purpose: 'machine'` 票据、不连接 `/ws/machine`、不注册 `Desktop Host`；对已注册设备切换至 `remote_only` 时仅本地正常关闭 `/ws/machine`（1000）、向在途本地调用发出中止信号并异步关闭 `Browser Profile`，保留服务端历史离线设备记录（避免 `machines.remove` 触发 `4001` 登出或破坏 `preferredMachineId`），用户仍可在设置列表中显式移除。因 `/ws/machine` 关闭，依赖该通道的后台系统桌面通知（审批与例程异常提醒）在 `remote_only` 期间不触发，应用内 `/ws` 对话流与 `Attention Inbox` 正常可用。
 
 ## Considered Options
 
