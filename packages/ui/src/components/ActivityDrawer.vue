@@ -290,6 +290,10 @@ function activityMessage(item: ActivityItem): string | null {
                 仅本次允许
               </button>
               <button
+                v-if="
+                  item.category !== 'routine_write' &&
+                  item.category !== 'human_handoff'
+                "
                 type="button"
                 :data-testid="`attention-allow-session-${item.approvalId}`"
                 :disabled="Boolean(props.pendingApprovalIds[item.approvalId])"
