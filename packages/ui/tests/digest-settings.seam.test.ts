@@ -80,25 +80,14 @@ describe('useDigestActions seam', () => {
   });
 
   it('prefills timezone via detectClientTimezone for null or untouched defaults while preserving saved timezones', () => {
-    expect(resolveDigestFormTimezone(null, 'Asia/Shanghai')).toBe(
-      'Asia/Shanghai',
-    );
+    expect(resolveDigestFormTimezone(null, 'Asia/Shanghai')).toBe('Asia/Shanghai');
     expect(resolveDigestFormTimezone(null, null)).toBe('UTC');
-    expect(resolveDigestFormTimezone(makeSettings(), 'Asia/Shanghai')).toBe(
-      'Asia/Shanghai',
-    );
-    expect(
-      resolveDigestFormTimezone(
-        makeSettings({ timezone: 'America/New_York' }),
-        'Asia/Shanghai',
-      ),
-    ).toBe('America/New_York');
-    expect(
-      resolveDigestFormTimezone(
-        makeSettings({ timezone: 'UTC', channelBindingId: 'bind-dm-1' }),
-        'Asia/Shanghai',
-      ),
-    ).toBe('UTC');
+    expect(resolveDigestFormTimezone(makeSettings(), 'Asia/Shanghai')).toBe('Asia/Shanghai');
+    expect(resolveDigestFormTimezone(makeSettings({ timezone: 'America/New_York' }), 'Asia/Shanghai')).toBe('America/New_York');
+    expect(resolveDigestFormTimezone(makeSettings({ timezone: 'UTC', channelBindingId: 'bind-dm-1' }), 'Asia/Shanghai')).toBe('UTC');
+    expect(resolveDigestFormTimezone(makeSettings({ timezone: 'UTC', deliveryTimeLocal: '09:15' }), 'Asia/Shanghai')).toBe('UTC');
+    expect(resolveDigestFormTimezone(makeSettings({ timezone: 'UTC', lookbackHours: 12 }), 'Asia/Shanghai')).toBe('UTC');
+    expect(resolveDigestFormTimezone(makeSettings({ timezone: 'UTC', skipIfEmpty: false }), 'Asia/Shanghai')).toBe('UTC');
   });
 
   it('guards concurrent digest.sendNow calls via isSendingDigest and exposes delivered / error feedback', async () => {
@@ -336,6 +325,26 @@ describe('DigestSettingsPanel UI seam', () => {
         },
       ],
     ]);
+  });
+
+  it('preserves explicitly saved UTC timezone when non-scheduled preferences differ from defaults', () => {
+    const wrapper = mount(DigestSettingsPanel, {
+      props: {
+        settings: makeSettings({
+          enabled: false,
+          channelBindingId: null,
+          timezone: 'UTC',
+          deliveryTimeLocal: '09:15',
+          lookbackHours: 12,
+          skipIfEmpty: false,
+        }),
+        channels: makeSampleChannels(),
+        defaultTimezone: 'Asia/Tokyo',
+        defaultExpanded: true,
+      },
+    });
+    const tzInput = wrapper.get('[data-testid="digest-timezone-input"]');
+    expect((tzInput.element as HTMLInputElement).value).toBe('UTC');
   });
 
   it('shows server-disabled notice and disables enable switch when schedulerEnabled is false', async () => {

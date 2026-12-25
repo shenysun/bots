@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { detectClientTimezone } from '@bots/client-core';
-import type {
-  DigestSettingsDto,
-  DigestSettingsUpdateParams,
-  ExternalChannelDto,
+import {
+  DIGEST_DELIVERY_TIME_REGEX,
+  type DigestSettingsDto,
+  type DigestSettingsUpdateParams,
+  type ExternalChannelDto,
 } from '@bots/protocol';
 import { resolveDigestFormTimezone } from '../composables/useDigestActions.js';
 import {
@@ -14,7 +15,6 @@ import {
 } from '../utils/digestFormat.js';
 import { formatRoutineTimestamp } from '../utils/routineFormat.js';
 
-const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const COMMON_TIMEZONES = [
   'Asia/Shanghai',
   'Asia/Tokyo',
@@ -158,7 +158,7 @@ function handleSave(): void {
   validationError.value = null;
 
   const trimmedTime = draftTime.value.trim();
-  if (!HHMM_RE.test(trimmedTime)) {
+  if (!DIGEST_DELIVERY_TIME_REGEX.test(trimmedTime)) {
     validationError.value = '发送时间格式无效，请使用 24 小时制 HH:MM';
     return;
   }

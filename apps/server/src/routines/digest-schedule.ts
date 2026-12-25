@@ -1,9 +1,8 @@
+import { DIGEST_DELIVERY_TIME_REGEX } from '@bots/protocol';
 import { Cron } from 'croner';
 import { isValidIanaTimezone } from './schedule.js';
 
 export const DIGEST_GRACE_WINDOW_MS = 30 * 60 * 1000;
-
-const DELIVERY_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 export class InvalidDigestScheduleError extends Error {
   constructor(message: string) {
@@ -23,7 +22,7 @@ export type DueDigestEvaluation =
 function parseDeliveryTime(
   value: string,
 ): { readonly hour: number; readonly minute: number } | null {
-  const match = DELIVERY_TIME_RE.exec(value);
+  const match = DIGEST_DELIVERY_TIME_REGEX.exec(value);
   if (!match?.[1] || !match[2]) {
     return null;
   }

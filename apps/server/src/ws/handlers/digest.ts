@@ -9,7 +9,6 @@ import {
 import type { ZodTypeAny } from 'zod';
 import type { ChannelBridge } from '../../channels/channel-bridge.js';
 import type { ApprovalCoordinator } from '../../execution/approval-coordinator.js';
-import type { ExternalChannelRecord } from '../../repositories/channel-types.js';
 import {
   toDigestSettingsDto,
   truncateDigestError,
@@ -18,12 +17,13 @@ import type { BotsRepository } from '../../repositories/types.js';
 import { validateDigestSchedule } from '../../routines/digest-schedule.js';
 import type { DigestRuntimeConfig } from '../../routines/digest-wiring.js';
 import {
-  buildRoutineDigest,
+  computeUserRoutineDigest,
   formatRoutineDigestText,
+  resolveDigestDmDeliveryTarget,
+  type DigestDmTargetErrorKind,
 } from '../../routines/routine-digest.js';
 import type { WsConnectionRegistry } from '../connection.js';
 
-const HOUR_MS = 60 * 60 * 1000;
 export const DIGEST_SEND_NOW_COOLDOWN_MS = 10_000;
 const fallbackCooldownByRepo = new WeakMap<BotsRepository, Map<string, number>>();
 
@@ -71,22 +71,13 @@ export async function handleActivityDigest(
     (await ctx.repository.digest.getByUserId(ctx.conn.userId))?.lookbackHours ??
     DIGEST_SETTINGS_DEFAULTS.lookbackHours;
   const nowMs = ctx.digestRuntime?.nowMs ?? Date.now;
-  const windowEnd = new Date(nowMs());
-  const windowStart = new Date(windowEnd.getTime() - windowHours * HOUR_MS);
-  const runs = await ctx.repository.listRoutineRunsByUserInWindow(
+  const { digest } = await computeUserRoutineDigest(
+    ctx.repository,
+    ctx.approvalCoordinator,
     ctx.conn.userId,
-    windowStart,
-    windowEnd,
-  );
-  const attentionItems = ctx.approvalCoordinator
-    ? ctx.approvalCoordinator.listPendingByUser(ctx.conn.userId)
-    : [];
-  const digest = buildRoutineDigest(runs, attentionItems.length, {
-    windowStart,
-    windowEnd,
     windowHours,
-    generatedAt: windowEnd,
-  });
+    new Date(nowMs()),
+  );
   ctx.reply.ok(digest);
 }
 
@@ -105,66 +96,14 @@ export async function handleDigestSettingsGet(
   ctx.reply.ok(toDigestSettingsDto(record, schedulerEnabled));
 }
 
-type BindingValidationFailure = {
-  readonly ok: false;
-  readonly code: ErrorCode;
-  readonly message: string;
-};
-
-type BindingValidationSuccess = {
-  readonly ok: true;
-  readonly channel: ExternalChannelRecord;
-  readonly externalChatId: string;
-};
-
-async function validateDigestDmBinding(
-  repository: BotsRepository,
-  userId: string,
-  channelBindingId: string,
+function mapDigestTargetErrorCode(
+  reason: DigestDmTargetErrorKind,
   conflictOnAllErrors: boolean,
-): Promise<BindingValidationSuccess | BindingValidationFailure> {
-  const binding = await repository.channels.findBindingByIdForUser(
-    channelBindingId,
-    userId,
-  );
-  if (!binding) {
-    return {
-      ok: false,
-      code: conflictOnAllErrors ? 'CONFLICT' : 'NOT_FOUND',
-      message: 'Configured digest delivery channel binding was not found',
-    };
+): ErrorCode {
+  if (conflictOnAllErrors || reason === 'channel_disabled') {
+    return 'CONFLICT';
   }
-  if (binding.externalChatType !== 'dm') {
-    return {
-      ok: false,
-      code: conflictOnAllErrors ? 'CONFLICT' : 'VALIDATION_ERROR',
-      message:
-        'Routine Digest can only be delivered to a private DM channel binding',
-    };
-  }
-  const channel = await repository.channels.findChannelByIdForUser(
-    binding.channelId,
-    userId,
-  );
-  if (!channel || channel.deletedAt !== null) {
-    return {
-      ok: false,
-      code: conflictOnAllErrors ? 'CONFLICT' : 'NOT_FOUND',
-      message: 'Configured digest delivery channel was not found',
-    };
-  }
-  if (!channel.enabled) {
-    return {
-      ok: false,
-      code: 'CONFLICT',
-      message: 'Configured digest delivery channel is disabled',
-    };
-  }
-  return {
-    ok: true,
-    channel,
-    externalChatId: binding.externalChatId,
-  };
+  return reason === 'not_dm' ? 'VALIDATION_ERROR' : 'NOT_FOUND';
 }
 
 export async function handleDigestSettingsUpdate(
@@ -235,14 +174,16 @@ export async function handleDigestSettingsUpdate(
     channelBindingId !== null &&
     (enabled || params.channelBindingId !== undefined);
   if (shouldValidateBinding) {
-    const bindingCheck = await validateDigestDmBinding(
+    const bindingCheck = await resolveDigestDmDeliveryTarget(
       ctx.repository,
       ctx.conn.userId,
       channelBindingId,
-      false,
     );
     if (!bindingCheck.ok) {
-      ctx.reply.error(bindingCheck.code, bindingCheck.message);
+      ctx.reply.error(
+        mapDigestTargetErrorCode(bindingCheck.reason, false),
+        bindingCheck.message,
+      );
       return;
     }
   }
@@ -304,14 +245,16 @@ export async function handleDigestSendNow(
     return;
   }
 
-  const bindingCheck = await validateDigestDmBinding(
+  const bindingCheck = await resolveDigestDmDeliveryTarget(
     ctx.repository,
     ctx.conn.userId,
     existing.channelBindingId,
-    true,
   );
   if (!bindingCheck.ok) {
-    ctx.reply.error(bindingCheck.code, bindingCheck.message);
+    ctx.reply.error(
+      mapDigestTargetErrorCode(bindingCheck.reason, true),
+      bindingCheck.message,
+    );
     return;
   }
 
@@ -330,22 +273,13 @@ export async function handleDigestSendNow(
   cooldownMap.set(ctx.conn.userId, sendStartMs);
 
   const windowHours = params?.windowHours ?? existing.lookbackHours;
-  const windowEnd = new Date(sendStartMs);
-  const windowStart = new Date(windowEnd.getTime() - windowHours * HOUR_MS);
-  const runs = await ctx.repository.listRoutineRunsByUserInWindow(
+  const { digest, attentionItems } = await computeUserRoutineDigest(
+    ctx.repository,
+    ctx.approvalCoordinator,
     ctx.conn.userId,
-    windowStart,
-    windowEnd,
-  );
-  const attentionItems = ctx.approvalCoordinator
-    ? ctx.approvalCoordinator.listPendingByUser(ctx.conn.userId)
-    : [];
-  const digest = buildRoutineDigest(runs, attentionItems.length, {
-    windowStart,
-    windowEnd,
     windowHours,
-    generatedAt: windowEnd,
-  });
+    new Date(sendStartMs),
+  );
   const text = formatRoutineDigestText(digest, attentionItems, {
     timezone: existing.timezone,
     publicBaseUrl: ctx.digestRuntime?.publicBaseUrl,

@@ -25,9 +25,14 @@ export {
 } from './digest-wiring.js';
 export {
   buildRoutineDigest,
+  computeUserRoutineDigest,
   formatRoutineDigestText,
   MAX_DIGEST_FAILURES,
   MAX_DIGEST_HIGHLIGHTS,
+  resolveDigestDmDeliveryTarget,
+  type ComputedUserRoutineDigest,
+  type DigestDmTargetErrorKind,
+  type DigestDmTargetResult,
   type FormatRoutineDigestOptions,
   type RoutineDigestWindow,
 } from './routine-digest.js';

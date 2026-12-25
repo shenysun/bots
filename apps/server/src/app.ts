@@ -570,8 +570,8 @@ export async function buildServer(
     digestScheduler.beginStop();
     handoffTeardownUnsub();
     detachChannelBridge();
-    await channelManager.dispose();
     await digestScheduler.stop();
+    await channelManager.dispose();
     core.approvalCoordinator.dispose();
     core.handoffRegistry.dispose();
     await browserLiveSessionManager.dispose();

@@ -639,14 +639,16 @@ describe('Routine Digest WS handlers & server lifecycle', () => {
 
     const closePromise = rig.close();
     await waitFor(() => events.includes('digest.stop.start'));
+    expect(events).not.toContain('channelManager.dispose');
     expect(events).not.toContain('repository.close');
 
     releaseSend();
     await Promise.all([tickPromise, closePromise]);
 
     expect(events.indexOf('digest.beginStop')).toBeGreaterThanOrEqual(0);
-    expect(events.indexOf('digest.beginStop')).toBeLessThan(events.indexOf('channelManager.dispose'));
-    expect(events.indexOf('digest.stop.end')).toBeLessThan(events.indexOf('repository.close'));
+    expect(events.indexOf('digest.beginStop')).toBeLessThan(events.indexOf('digest.stop.start'));
+    expect(events.indexOf('digest.stop.end')).toBeLessThan(events.indexOf('channelManager.dispose'));
+    expect(events.indexOf('channelManager.dispose')).toBeLessThan(events.indexOf('repository.close'));
     expect(telegram.sentMessages).toHaveLength(1);
   });
 });

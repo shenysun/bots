@@ -1,9 +1,14 @@
 import { z } from 'zod';
 import { RoutineTargetTypeSchema } from './routines.js';
 
+export const DIGEST_DELIVERY_TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
 export const DigestDeliveryTimeSchema = z
   .string()
-  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM in 24-hour format (00:00..23:59)');
+  .regex(
+    DIGEST_DELIVERY_TIME_REGEX,
+    'Expected HH:MM in 24-hour format (00:00..23:59)',
+  );
 
 export const DigestTimezoneSchema = z.string().trim().min(1).max(100);
 

@@ -140,8 +140,8 @@ export class InMemoryBotsRepository implements BotsRepository {
         targetType === 'bot'
           ? isActiveBot(targetId, userId)
           : this.groups.hasActiveGroup(targetId, userId),
-      (userId, bindingIds, now) => {
-        void this.digest.clearBindingReferences(userId, bindingIds, now);
+      async (userId, bindingIds, now) => {
+        await this.digest.clearBindingReferences(userId, bindingIds, now);
       },
     );
     this.chatRuns = new InMemoryChatRunStore(async (sessionId, userId) => {

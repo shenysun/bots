@@ -7,16 +7,120 @@ import type {
   RoutineDigestFailureStatus,
   RoutineDigestHighlight,
 } from '@bots/protocol';
+import type { ExternalChannelRecord } from '../repositories/channel-types.js';
 import { MAX_ROUTINE_RUN_HISTORY_PER_USER } from '../repositories/routine-types.js';
+import type { BotsRepository } from '../repositories/types.js';
 import { isValidIanaTimezone } from './schedule.js';
 
 export const MAX_DIGEST_HIGHLIGHTS = 20;
 export const MAX_DIGEST_FAILURES = 20;
 
+const HOUR_MS = 60 * 60 * 1000;
 const DEFAULT_FORMAT_MAX_FAILURES = 5;
 const DEFAULT_FORMAT_MAX_HIGHLIGHTS = 5;
 const DEFAULT_FORMAT_MAX_ATTENTION = 5;
 const DEFAULT_FORMAT_MAX_ITEM_CHARS = 180;
+
+export interface DigestApprovalReader {
+  listPendingByUser(userId: string): readonly AttentionItem[];
+}
+
+export type DigestDmTargetErrorKind =
+  | 'binding_not_found'
+  | 'not_dm'
+  | 'channel_not_found'
+  | 'channel_disabled';
+
+export type DigestDmTargetResult =
+  | {
+      readonly ok: true;
+      readonly channel: ExternalChannelRecord;
+      readonly externalChatId: string;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: DigestDmTargetErrorKind;
+      readonly message: string;
+    };
+
+export interface ComputedUserRoutineDigest {
+  readonly digest: RoutineDigestDto;
+  readonly attentionItems: readonly AttentionItem[];
+}
+
+export async function resolveDigestDmDeliveryTarget(
+  repository: Pick<BotsRepository, 'channels'>,
+  userId: string,
+  channelBindingId: string,
+): Promise<DigestDmTargetResult> {
+  const binding = await repository.channels.findBindingByIdForUser(
+    channelBindingId,
+    userId,
+  );
+  if (!binding) {
+    return {
+      ok: false,
+      reason: 'binding_not_found',
+      message: 'Configured digest delivery channel binding was not found',
+    };
+  }
+  if (binding.externalChatType !== 'dm') {
+    return {
+      ok: false,
+      reason: 'not_dm',
+      message:
+        'Routine Digest can only be delivered to a private DM channel binding',
+    };
+  }
+  const channel = await repository.channels.findChannelByIdForUser(
+    binding.channelId,
+    userId,
+  );
+  if (!channel || channel.deletedAt !== null) {
+    return {
+      ok: false,
+      reason: 'channel_not_found',
+      message: 'Configured digest delivery channel was not found',
+    };
+  }
+  if (!channel.enabled) {
+    return {
+      ok: false,
+      reason: 'channel_disabled',
+      message: 'Configured digest delivery channel is disabled',
+    };
+  }
+  return {
+    ok: true,
+    channel,
+    externalChatId: binding.externalChatId,
+  };
+}
+
+export async function computeUserRoutineDigest(
+  repository: Pick<BotsRepository, 'listRoutineRunsByUserInWindow'>,
+  approvalCoordinator: DigestApprovalReader | undefined,
+  userId: string,
+  windowHours: number,
+  now: Date,
+): Promise<ComputedUserRoutineDigest> {
+  const windowStart = new Date(now.getTime() - windowHours * HOUR_MS);
+  const runs = await repository.listRoutineRunsByUserInWindow(
+    userId,
+    windowStart,
+    now,
+  );
+  const attentionItems = approvalCoordinator
+    ? approvalCoordinator.listPendingByUser(userId)
+    : [];
+  const digest = buildRoutineDigest(runs, attentionItems.length, {
+    windowStart,
+    windowEnd: now,
+    windowHours,
+    generatedAt: now,
+  });
+  return { digest, attentionItems };
+}
 
 export interface RoutineDigestWindow {
   readonly windowStart: Date | string;
