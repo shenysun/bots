@@ -7,6 +7,7 @@ import {
   ConnectionReadyPayloadSchema,
   ErrorCodeSchema,
   ExecutionApprovalCategorySchema,
+  isSessionExemptibleApprovalCategory,
   MachineApprovalRequestedFrameSchema,
   RoutineDtoSchema,
   RoutineLastRunStatusSchema,
@@ -259,6 +260,12 @@ describe('@bots/protocol routines contracts', () => {
     expect(ExecutionApprovalCategorySchema.parse('routine_write')).toBe(
       'routine_write',
     );
+    expect(isSessionExemptibleApprovalCategory('file_write')).toBe(true);
+    expect(isSessionExemptibleApprovalCategory('shell')).toBe(true);
+    expect(isSessionExemptibleApprovalCategory('external_mcp')).toBe(true);
+    expect(isSessionExemptibleApprovalCategory('browser_action')).toBe(true);
+    expect(isSessionExemptibleApprovalCategory('human_handoff')).toBe(false);
+    expect(isSessionExemptibleApprovalCategory('routine_write')).toBe(false);
 
     const metadata = ToolApprovalMetadataSchema.parse({
       approvalId: 'apr-1',

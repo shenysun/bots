@@ -1,5 +1,6 @@
 import {
   ExecutionApprovalCategorySchema,
+  isSessionExemptibleApprovalCategory,
   type ChannelBindingDto,
   type ExecutionApprovalCategory,
   type ExecutionApprovalDecision,
@@ -107,10 +108,6 @@ export function parseApprovalCallbackData(
   return { decision: CODE_TO_DECISION[match[1] as '1' | 's' | 'd'], approvalId: match[2] };
 }
 
-function isNonExemptibleCategory(category: ExecutionApprovalCategory): boolean {
-  return category === 'routine_write' || category === 'human_handoff';
-}
-
 function buildApprovalKeyboard(
   approvalId: string,
   category: ExecutionApprovalCategory,
@@ -119,15 +116,15 @@ function buildApprovalKeyboard(
     text: 'Allow once',
     callback_data: encodeApprovalCallbackData(approvalId, 'allow_once'),
   };
-  const allowRow = isNonExemptibleCategory(category)
-    ? [allowOnce]
-    : [
+  const allowRow = isSessionExemptibleApprovalCategory(category)
+    ? [
         allowOnce,
         {
           text: 'Allow for thread',
           callback_data: encodeApprovalCallbackData(approvalId, 'allow_for_session'),
         },
-      ];
+      ]
+    : [allowOnce];
   return {
     inline_keyboard: [
       allowRow,
@@ -403,7 +400,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
       return;
     }
 
-    if (isNonExemptibleCategory(tracked.category) && parsed.decision === 'allow_for_session') {
+    if (!isSessionExemptibleApprovalCategory(tracked.category) && parsed.decision === 'allow_for_session') {
       await this.answerSilently(botToken, update.callbackQueryId, 'Session-wide approval is not supported for this action.', true);
       return;
     }

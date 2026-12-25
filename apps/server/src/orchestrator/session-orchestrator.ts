@@ -85,6 +85,7 @@ export class SessionOrchestrator {
           info.sessionId,
           info.botId,
           info.routineMeta,
+          info.routineModelTier,
         ),
     };
     this.pending = new PendingMessageCoordinator({

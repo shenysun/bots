@@ -250,6 +250,7 @@ export function registerWsGateway(
 interface VerifiedTicketIdentity {
   readonly user: UserDto;
   readonly sessionId: string;
+  readonly routineWriteGuardEnabled?: boolean;
 }
 
 interface Admission {
@@ -284,6 +285,7 @@ async function verifyScopedTicket(
   return {
     user,
     sessionId: consumed.payload.sessionId,
+    routineWriteGuardEnabled: user.routineWriteGuardEnabled,
   };
 }
 
@@ -302,7 +304,9 @@ async function admit(
   }
   const { user, sessionId } = verified;
   const routineWriteGuardEnabled =
-    (await deps.repository.getRoutineWriteGuardEnabled(user.id)) ?? true;
+    verified.routineWriteGuardEnabled ??
+    (await deps.repository.getRoutineWriteGuardEnabled(user.id)) ??
+    true;
   if (deps.executionTargetRouter) {
     const { status, cloudSandboxStatus } =
       await deps.executionTargetRouter.getStatusForUser(user.id);

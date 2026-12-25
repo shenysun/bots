@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BROWSER_LIVE_HANDOFF_TTL_MS, EXECUTION_APPROVAL_TIMEOUT_MS,
+  isSessionExemptibleApprovalCategory,
   type AttentionItem, type ExecutionApprovalCategory,
   type ExecutionApprovalDecision, type ExecutionApprovalOutcome,
 } from '@bots/protocol';
@@ -21,12 +22,6 @@ const MAX_SETTLED_OUTCOMES = 2_000;
 const MAX_EXEMPTIONS = 5_000;
 export const DEFAULT_EXEMPTION_IDLE_TTL_MS = 30 * 60 * 1_000;
 export const HANDOFF_TIMEOUT_MS = BROWSER_LIVE_HANDOFF_TTL_MS;
-
-function isNonExemptibleCategory(
-  category: ExecutionApprovalCategory,
-): boolean {
-  return category === 'human_handoff' || category === 'routine_write';
-}
 
 export interface ApprovalCoordinatorOptions {
   readonly approvalTimeoutMs?: number;
@@ -202,7 +197,7 @@ export class ApprovalCoordinator {
     machineId: string,
     category: ExecutionApprovalCategory,
   ): boolean {
-    if (isNonExemptibleCategory(category)) {
+    if (!isSessionExemptibleApprovalCategory(category)) {
       return false;
     }
     const key = exemptionKey({ userId, sessionId, machineId, category });
@@ -271,7 +266,7 @@ export class ApprovalCoordinator {
     }
 
     if (
-      isNonExemptibleCategory(entry.category) &&
+      !isSessionExemptibleApprovalCategory(entry.category) &&
       input.decision === 'allow_for_session'
     ) {
       return { resolved: false, approvalId: input.approvalId };
@@ -461,7 +456,7 @@ export class ApprovalCoordinator {
   }
 
   private recordExemption(scope: ExemptionScope): void {
-    if (isNonExemptibleCategory(scope.category)) {
+    if (!isSessionExemptibleApprovalCategory(scope.category)) {
       return;
     }
     const key = exemptionKey(scope);
