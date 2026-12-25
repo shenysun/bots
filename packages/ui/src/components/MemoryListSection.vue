@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue';
 import type { MemoryDto } from '@bots/protocol';
 
 const props = withDefaults(
@@ -20,6 +21,27 @@ const props = withDefaults(
 const emit = defineEmits<{
   deleteMemory: [memoryId: string];
 }>();
+
+const LOADED_MEMORY_WINDOW_LIMIT = 100;
+
+const searchQuery = ref('');
+
+const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
+const hasActiveSearch = computed(() => normalizedQuery.value.length > 0);
+const showLoadedWindowHint = computed(
+  () => hasActiveSearch.value && props.memories.length >= LOADED_MEMORY_WINDOW_LIMIT,
+);
+
+// shortcut: client-side search only filters the server's 100-item default loaded window, upgrade to server-side search/pagination when users routinely store >100 memories per scope
+const filteredMemories = computed(() => {
+  const q = normalizedQuery.value;
+  if (!q) return props.memories;
+  return props.memories.filter(
+    (item) =>
+      item.content.toLowerCase().includes(q) ||
+      (item.categories?.some((cat) => cat.toLowerCase().includes(q)) ?? false),
+  );
+});
 </script>
 
 <template>
@@ -36,7 +58,7 @@ const emit = defineEmits<{
         :data-testid="`${props.testIdPrefix}-count`"
         class="rounded-pill bg-ink/[0.05] px-2 py-0.5 text-[10px] font-medium text-ink-secondary tabular-nums"
       >
-        {{ props.memories.length }}
+        {{ hasActiveSearch ? `${filteredMemories.length} / ${props.memories.length}` : props.memories.length }}
       </span>
     </div>
 
@@ -50,6 +72,24 @@ const emit = defineEmits<{
       {{ props.error }}
     </div>
 
+    <input
+      v-if="props.memories.length > 0"
+      v-model="searchQuery"
+      type="search"
+      :data-testid="`${props.testIdPrefix}-search`"
+      placeholder="搜索记忆内容或分类…"
+      :aria-label="`搜索${props.title}`"
+      class="w-full rounded-control bg-ink/[0.045] ring-1 ring-inset ring-hairline px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:ring-accent/40"
+    />
+
+    <p
+      v-if="showLoadedWindowHint"
+      :data-testid="`${props.testIdPrefix}-search-window-hint`"
+      class="text-[11px] text-ink-muted"
+    >
+      仅搜索已加载的 100 条记忆
+    </p>
+
     <div
       v-if="props.memories.length === 0"
       :data-testid="`${props.testIdPrefix}-empty`"
@@ -58,9 +98,17 @@ const emit = defineEmits<{
       {{ props.emptyText }}
     </div>
 
+    <div
+      v-else-if="filteredMemories.length === 0"
+      :data-testid="`${props.testIdPrefix}-search-empty`"
+      class="rounded-item border border-hairline bg-code p-3 text-xs text-ink-muted italic leading-relaxed"
+    >
+      未找到匹配的记忆
+    </div>
+
     <ul v-else class="space-y-1.5" :data-testid="`${props.testIdPrefix}-list`">
       <li
-        v-for="item in props.memories"
+        v-for="item in filteredMemories"
         :key="item.id"
         :data-testid="`${props.testIdPrefix}-item-${item.id}`"
         class="group rounded-item border border-hairline bg-code px-3 py-2.5 flex items-start justify-between gap-2 transition-colors duration-150 ease-liquid hover:border-ink/15"
