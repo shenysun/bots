@@ -131,6 +131,10 @@ export interface SelfConfigToolContext {
     sessionId: string;
     botId: string;
   }) => void;
+  readonly guardRoutineWrite?: (
+    tool: string,
+    args: Record<string, unknown>,
+  ) => Promise<SelfConfigToolResult | null>;
 }
 
 export interface SelfConfigToolResult {

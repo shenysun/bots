@@ -44,6 +44,8 @@ export interface ActiveRun {
   readonly continuationDepth?: number;
   /** Server-internal Routine model tier override (never exposed on public chat.send). */
   readonly routineModelTier?: ModelTier | null;
+  /** Routine provenance for background/manual Routine runs and their continuations. */
+  readonly routineMeta?: RoutineTriggerMeta;
   /** Bound attachments for this turn, if any. */
   readonly attachments?: readonly AttachmentRecord[];
   readonly userMessage: ChatMessageDto;
@@ -109,6 +111,7 @@ export function createActiveRun(
       : escapeUserRoutineTag(seed.prompt);
   return {
     ...rest,
+    ...(routineMeta ? { routineMeta } : {}),
     prompt: modelPrompt,
     userMessage: {
       id: userMessageId ?? randomUUID(),
