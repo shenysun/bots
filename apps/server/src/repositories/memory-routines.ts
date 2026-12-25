@@ -481,6 +481,34 @@ export class InMemoryRoutineStore implements RoutineStore {
       .map((item) => this.toActivityItem(item));
   }
 
+  async listRoutineRunsByUserInWindow(
+    userId: string,
+    start: Date,
+    end: Date,
+    limit = MAX_ROUTINE_RUN_HISTORY_PER_USER,
+  ): Promise<ActivityItem[]> {
+    const startMs = start.getTime();
+    const endMs = end.getTime();
+    if (startMs > endMs) {
+      return [];
+    }
+    const boundedLimit = Math.max(
+      1,
+      Math.min(limit, MAX_ROUTINE_RUN_HISTORY_PER_USER),
+    );
+    const runs = this.runsByUser.get(userId) ?? [];
+    return runs
+      .filter(
+        (item) => item.triggeredAtMs >= startMs && item.triggeredAtMs <= endMs,
+      )
+      .sort(
+        (a, b) =>
+          b.triggeredAtMs - a.triggeredAtMs || b.id.localeCompare(a.id),
+      )
+      .slice(0, boundedLimit)
+      .map((item) => this.toActivityItem(item));
+  }
+
   private appendAndPruneRun(
     userId: string,
     row: StoredRoutineRun,

@@ -45,6 +45,11 @@ export class InMemoryChannelStore implements ChannelStore {
       targetId: string,
       userId: string,
     ) => boolean,
+    private readonly onBindingsDeleted?: (
+      userId: string,
+      bindingIds: readonly string[],
+      now: Date,
+    ) => void,
   ) {}
 
   async listChannelsByUserId(userId: string): Promise<ExternalChannelDto[]> {
@@ -156,11 +161,18 @@ export class InMemoryChannelStore implements ChannelStore {
       deletedAt: now.toISOString(),
       updatedAt: now.toISOString(),
     });
+    const deletedBindingIds: string[] = [];
     for (const [id, b] of this.bindingsById.entries()) {
-      if (b.channelId === channelId) this.bindingsById.delete(id);
+      if (b.channelId === channelId) {
+        this.bindingsById.delete(id);
+        deletedBindingIds.push(id);
+      }
     }
     for (const [hash, p] of this.pairingByHash.entries()) {
       if (p.channelId === channelId) this.pairingByHash.delete(hash);
+    }
+    if (deletedBindingIds.length > 0) {
+      this.onBindingsDeleted?.(userId, deletedBindingIds, now);
     }
     return true;
   }
@@ -268,6 +280,7 @@ export class InMemoryChannelStore implements ChannelStore {
     const existing = this.bindingsById.get(bindingId);
     if (!existing || existing.userId !== userId) return null;
     this.bindingsById.delete(bindingId);
+    this.onBindingsDeleted?.(userId, [bindingId], new Date());
     return { ...existing };
   }
 
@@ -423,6 +436,13 @@ export class InMemoryChannelStore implements ChannelStore {
         this.bindingsById.delete(id);
         removed.push({ ...b });
       }
+    }
+    if (removed.length > 0) {
+      this.onBindingsDeleted?.(
+        userId,
+        removed.map((b) => b.id),
+        new Date(),
+      );
     }
     return removed;
   }
