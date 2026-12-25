@@ -1,114 +1,33 @@
-import {
-  ServerToMachineFrameSchema,
-  type DesktopHostDto,
-  type DesktopPlatform,
-  type MachineActivityNotifiedFrame,
-  type MachineApprovalRequestedFrame,
-  type MachineToServerFrame,
-  type ServerToMachineFrame,
+import type {
+  DesktopHostMode,
+  DesktopPlatform,
+  MachineToServerFrame,
+  ServerToMachineFrame,
 } from '@bots/protocol';
+import { MachineCallDispatcher } from './machine-call-dispatcher.js';
 import {
-  MachineCallDispatcher,
-  type MachineToolCallHandler,
-} from './machine-call-dispatcher.js';
+  createDefaultWebSocket,
+  normalizeDesktopPlatform,
+  parseServerFrame,
+  type MachineBridgeClientOptions,
+  type MachineBridgeSnapshot,
+  type MachineBridgeStatus,
+  type MachineCredentialSource,
+  type MachineWebSocketLike,
+} from './machine-bridge-types.js';
+
+export {
+  normalizeDesktopPlatform,
+  type MachineBridgeClientOptions,
+  type MachineBridgeSnapshot,
+  type MachineBridgeStatus,
+  type MachineCredentialSource,
+  type MachineWebSocketLike,
+};
 
 const WS_OPEN = 1;
 const DEFAULT_BASE_RECONNECT_DELAY_MS = 1_000;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000;
-
-export type MachineBridgeStatus =
-  | 'stopped'
-  | 'connecting'
-  | 'connected'
-  | 'reconnecting';
-
-export interface MachineBridgeSnapshot {
-  readonly status: MachineBridgeStatus;
-  readonly remoteUseEnabled: boolean;
-  readonly machine: DesktopHostDto | null;
-}
-
-export interface MachineCredentialSource {
-  getSessionToken(): Promise<string | null>;
-  getOrCreateMachineId(): Promise<string>;
-  clearSessionToken(): Promise<void>;
-  onTokenChange(listener: (token: string | null) => void): () => void;
-}
-
-export interface MachineWebSocketLike {
-  readonly readyState: number;
-  onopen: ((event: unknown) => void) | null;
-  onmessage: ((event: { data: unknown }) => void) | null;
-  onclose: ((event: { code?: number; reason?: string }) => void) | null;
-  onerror: ((event: unknown) => void) | null;
-  send(data: string): void;
-  close(code?: number, reason?: string): void;
-}
-
-export interface MachineBridgeClientOptions {
-  readonly serverBaseUrl: string;
-  readonly serverMachineWsUrl: string;
-  readonly credentialStore: MachineCredentialSource;
-  readonly appVersion: string;
-  readonly label?: string;
-  readonly platform?: DesktopPlatform;
-  readonly arch?: string;
-  readonly defaultCwd?: string;
-  readonly fetchFn?: typeof fetch;
-  readonly createWebSocket?: (url: string) => MachineWebSocketLike;
-  readonly baseReconnectDelayMs?: number;
-  readonly maxReconnectDelayMs?: number;
-  readonly random?: () => number;
-  readonly toolHandler?: MachineToolCallHandler;
-  readonly tombstoneMaxEntries?: number;
-  readonly tombstoneTtlMs?: number;
-  readonly onApprovalRequested?: (frame: MachineApprovalRequestedFrame) => void;
-  readonly onActivityNotified?: (frame: MachineActivityNotifiedFrame) => void;
-}
-
-export function normalizeDesktopPlatform(raw: string): DesktopPlatform {
-  if (raw === 'darwin' || raw === 'win32' || raw === 'linux') {
-    return raw;
-  }
-  return 'linux';
-}
-
-function createDefaultWebSocket(url: string): MachineWebSocketLike {
-  const ws = new globalThis.WebSocket(url);
-  const adapter: MachineWebSocketLike = {
-    get readyState() {
-      return ws.readyState;
-    },
-    onopen: null,
-    onmessage: null,
-    onclose: null,
-    onerror: null,
-    send: (data: string) => ws.send(data),
-    close: (code?: number, reason?: string) => ws.close(code, reason),
-  };
-  ws.addEventListener('open', (ev) => adapter.onopen?.(ev));
-  ws.addEventListener('message', (ev) => adapter.onmessage?.({ data: ev.data }));
-  ws.addEventListener('close', (ev) =>
-    adapter.onclose?.({ code: ev.code, reason: ev.reason }),
-  );
-  ws.addEventListener('error', (ev) => adapter.onerror?.(ev));
-  return adapter;
-}
-
-function parseServerFrame(raw: unknown): ServerToMachineFrame | null {
-  const text =
-    typeof raw === 'string'
-      ? raw
-      : raw instanceof ArrayBuffer
-        ? new TextDecoder().decode(raw)
-        : String(raw);
-  try {
-    const parsed = ServerToMachineFrameSchema.safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Platform-agnostic persistent reverse machine-bridge client.
@@ -131,6 +50,7 @@ export class MachineBridgeClient {
   private readonly dispatcher: MachineCallDispatcher;
   private snapshot: MachineBridgeSnapshot = {
     status: 'stopped',
+    hostMode: 'desktop_host',
     remoteUseEnabled: false,
     machine: null,
   };
@@ -140,11 +60,16 @@ export class MachineBridgeClient {
   private unsubscribeToken: (() => void) | null = null;
   private reconnectAttempt = 0;
   private connectGen = 0;
+  private hostMode: DesktopHostMode = 'desktop_host';
+  private hostModeLoaded: boolean;
+  private hostModeLoadPromise: Promise<boolean> | null = null;
+  private hostModeEpoch = 0;
   private started = false;
   private disposed = false;
 
   constructor(options: MachineBridgeClientOptions) {
     this.options = options;
+    this.hostModeLoaded = options.credentialStore.getHostMode === undefined;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
     this.createWebSocket = options.createWebSocket ?? createDefaultWebSocket;
     this.baseDelayMs =
@@ -186,16 +111,45 @@ export class MachineBridgeClient {
     this.unsubscribeToken = this.options.credentialStore.onTokenChange(
       (token) => this.handleTokenChange(token),
     );
+    const gen = this.connectGen;
+    if (this.hostModeLoaded) {
+      this.connectFromStoredToken(gen);
+      return;
+    }
+    void this.ensureHostModeLoaded().then((loaded) => {
+      if (loaded) {
+        this.connectFromStoredToken(gen);
+      }
+    });
+  }
 
-    void this.options.credentialStore
-      .getSessionToken()
-      .then((token) => {
-        if (this.disposed || !this.started || !token) {
-          return;
-        }
-        void this.connectWithToken(token);
-      })
-      .catch(() => undefined);
+  setHostMode(mode: DesktopHostMode): void {
+    if (this.disposed) {
+      return;
+    }
+    const prevMode = this.hostMode;
+    const wasLoaded = this.hostModeLoaded;
+    this.hostModeEpoch += 1;
+    this.hostMode = mode;
+    this.hostModeLoaded = true;
+
+    if (mode === 'remote_only') {
+      this.stopConnection();
+      return;
+    }
+
+    this.updateSnapshot({ ...this.snapshot, hostMode: 'desktop_host' });
+    if (
+      this.started &&
+      (prevMode === 'remote_only' ||
+        !wasLoaded ||
+        (this.snapshot.status === 'stopped' && !this.socket))
+    ) {
+      const gen = ++this.connectGen;
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
+      this.connectFromStoredToken(gen);
+    }
   }
 
   setRemoteUseEnabled(enabled: boolean): boolean {
@@ -224,6 +178,63 @@ export class MachineBridgeClient {
     this.listeners.clear();
   }
 
+  private isConnectBlocked(gen: number): boolean {
+    return (
+      this.disposed ||
+      !this.started ||
+      gen !== this.connectGen ||
+      !this.hostModeLoaded ||
+      this.hostMode === 'remote_only'
+    );
+  }
+
+  private ensureHostModeLoaded(): Promise<boolean> {
+    if (this.hostModeLoaded) {
+      return Promise.resolve(true);
+    }
+    if (this.hostModeLoadPromise) {
+      return this.hostModeLoadPromise;
+    }
+    if (!this.options.credentialStore.getHostMode) {
+      this.hostModeLoaded = true;
+      return Promise.resolve(true);
+    }
+    const epoch = this.hostModeEpoch;
+    this.hostModeLoadPromise = this.options.credentialStore.getHostMode().then(
+      (mode) => {
+        this.hostModeLoadPromise = null;
+        if (!this.disposed && epoch === this.hostModeEpoch) {
+          this.hostMode = mode;
+          this.hostModeLoaded = true;
+          if (this.snapshot.hostMode !== mode) {
+            this.updateSnapshot({ ...this.snapshot, hostMode: mode });
+          }
+        }
+        return this.hostModeLoaded;
+      },
+      () => {
+        this.hostModeLoadPromise = null;
+        return false;
+      },
+    );
+    return this.hostModeLoadPromise;
+  }
+
+  private connectFromStoredToken(gen: number): void {
+    if (this.isConnectBlocked(gen)) {
+      return;
+    }
+    void this.options.credentialStore
+      .getSessionToken()
+      .then((token) => {
+        if (this.isConnectBlocked(gen) || !token) {
+          return;
+        }
+        void this.connectWithToken(token);
+      })
+      .catch(() => undefined);
+  }
+
   private handleTokenChange(token: string | null): void {
     if (this.disposed) {
       return;
@@ -232,8 +243,20 @@ export class MachineBridgeClient {
       this.stopConnection();
       return;
     }
+    if (this.hostModeLoaded && this.hostMode === 'remote_only') {
+      return;
+    }
+    const gen = ++this.connectGen;
     this.reconnectAttempt = 0;
     this.clearReconnectTimer();
+    if (!this.hostModeLoaded) {
+      void this.ensureHostModeLoaded().then((loaded) => {
+        if (loaded && !this.isConnectBlocked(gen)) {
+          void this.connectWithToken(token);
+        }
+      });
+      return;
+    }
     void this.connectWithToken(token);
   }
 
@@ -245,6 +268,7 @@ export class MachineBridgeClient {
     this.closeActiveSocket(1000, 'Bridge stopped');
     this.updateSnapshot({
       status: 'stopped',
+      hostMode: this.hostMode,
       remoteUseEnabled: false,
       machine: null,
     });
@@ -269,7 +293,12 @@ export class MachineBridgeClient {
   }
 
   private async connectWithToken(token: string): Promise<void> {
-    if (this.disposed || !this.started) {
+    if (
+      this.disposed ||
+      !this.started ||
+      !this.hostModeLoaded ||
+      this.hostMode === 'remote_only'
+    ) {
       return;
     }
     const gen = ++this.connectGen;
@@ -283,12 +312,12 @@ export class MachineBridgeClient {
     try {
       const machineId =
         await this.options.credentialStore.getOrCreateMachineId();
-      if (this.disposed || gen !== this.connectGen) {
+      if (this.isConnectBlocked(gen)) {
         return;
       }
 
       const ticket = await this.fetchMachineTicket(token);
-      if (this.disposed || gen !== this.connectGen) {
+      if (this.isConnectBlocked(gen)) {
         return;
       }
       if (ticket.kind === 'unauthorized') {
@@ -303,7 +332,7 @@ export class MachineBridgeClient {
 
       this.openSocket(ticket.ticket, machineId, gen);
     } catch {
-      if (!this.disposed && gen === this.connectGen) {
+      if (!this.isConnectBlocked(gen)) {
         this.scheduleReconnect(gen);
       }
     }
@@ -346,6 +375,9 @@ export class MachineBridgeClient {
   }
 
   private openSocket(ticket: string, machineId: string, gen: number): void {
+    if (this.isConnectBlocked(gen)) {
+      return;
+    }
     const sep = this.options.serverMachineWsUrl.includes('?') ? '&' : '?';
     const url = `${this.options.serverMachineWsUrl}${sep}ticket=${encodeURIComponent(ticket)}`;
     const ws = this.createWebSocket(url);
@@ -418,6 +450,7 @@ export class MachineBridgeClient {
       this.dispatcher.setRemoteUseEnabled(frame.machine.remoteUseEnabled);
       this.updateSnapshot({
         status: 'connected',
+        hostMode: this.hostMode,
         remoteUseEnabled: frame.machine.remoteUseEnabled,
         machine: frame.machine,
       });
@@ -456,7 +489,7 @@ export class MachineBridgeClient {
   }
 
   private scheduleReconnect(gen: number): void {
-    if (this.disposed || gen !== this.connectGen) {
+    if (this.isConnectBlocked(gen)) {
       return;
     }
     this.clearReconnectTimer();
@@ -479,13 +512,13 @@ export class MachineBridgeClient {
   }
 
   private attemptReconnect(gen: number): void {
-    if (this.disposed || gen !== this.connectGen) {
+    if (this.isConnectBlocked(gen)) {
       return;
     }
     void this.options.credentialStore
       .getSessionToken()
       .then((token) => {
-        if (this.disposed || gen !== this.connectGen) {
+        if (this.isConnectBlocked(gen)) {
           return;
         }
         if (!token) {
@@ -495,7 +528,7 @@ export class MachineBridgeClient {
         void this.connectWithToken(token);
       })
       .catch(() => {
-        if (!this.disposed && gen === this.connectGen) {
+        if (!this.isConnectBlocked(gen)) {
           this.scheduleReconnect(gen);
         }
       });

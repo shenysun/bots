@@ -45,13 +45,14 @@ export interface ElectronAppLike {
 export interface CloseDesktopOptions {
   readonly closeTimeoutMs?: number;
   readonly killGraceMs?: number;
+  readonly preserveUserDataDir?: boolean;
 }
 
 export interface LaunchedDesktopApp {
   readonly app: ElectronApplication;
   readonly window: Page;
   readonly userDataDir: string;
-  close(): Promise<void>;
+  close(options?: CloseDesktopOptions): Promise<void>;
 }
 
 export function resolveDesktopElectronBinary(desktopRoot: string): string {
@@ -193,7 +194,9 @@ export async function closeDesktopAppSafely(
       await forceTerminateProcess(appLike.process(), killGraceMs);
     }
   } finally {
-    rmSync(userDataDir, { recursive: true, force: true });
+    if (!options.preserveUserDataDir) {
+      rmSync(userDataDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -224,12 +227,12 @@ export async function launchDesktopApp(
     await window.waitForLoadState('domcontentloaded');
 
     let closed = false;
-    const close = async (): Promise<void> => {
+    const close = async (closeOptions?: CloseDesktopOptions): Promise<void> => {
       if (closed) {
         return;
       }
       closed = true;
-      await closeDesktopAppSafely(electronApp!, spec.userDataDir);
+      await closeDesktopAppSafely(electronApp!, spec.userDataDir, closeOptions);
     };
 
     return {
@@ -239,9 +242,12 @@ export async function launchDesktopApp(
       close,
     };
   } catch (error) {
+    const preserveUserDataDir = options.userDataDir !== undefined;
     if (electronApp) {
-      await closeDesktopAppSafely(electronApp, spec.userDataDir);
-    } else {
+      await closeDesktopAppSafely(electronApp, spec.userDataDir, {
+        preserveUserDataDir,
+      });
+    } else if (!preserveUserDataDir) {
       rmSync(spec.userDataDir, { recursive: true, force: true });
     }
     throw error;
