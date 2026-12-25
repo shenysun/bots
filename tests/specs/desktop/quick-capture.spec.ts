@@ -110,7 +110,7 @@ test.describe('Desktop Quick Capture', () => {
     await expect(mainWin.locator('header').first()).toHaveText(
       initialHeaderText ?? '',
     );
-    await expect(mainWin.getByText(messageText)).toBeVisible({
+    await expect(mainWin.getByText(messageText, { exact: true })).toBeVisible({
       timeout: 15_000,
     });
   });
