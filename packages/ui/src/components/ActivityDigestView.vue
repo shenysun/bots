@@ -3,6 +3,13 @@ export interface DigestUiState {
   readonly windowHours: number;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly defaultTimezone?: string;
+  readonly savingSettings?: boolean;
+  readonly settingsError?: string | null;
+  readonly settingsFeedback?: string | null;
+  readonly isSendingDigest?: boolean;
+  readonly sendError?: string | null;
+  readonly sendFeedback?: string | null;
 }
 </script>
 
