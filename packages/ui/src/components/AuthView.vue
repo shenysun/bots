@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue';
-import { DESKTOP_HOST_MODE_KEY } from '../composables/useDesktopHostMode.js';
+import { computed, ref } from 'vue';
+import { useDesktopHostMode } from '../composables/useDesktopHostMode.js';
 import { useTheme } from '../composables/useTheme.js';
 
 const props = defineProps<{
@@ -18,12 +18,11 @@ const emit = defineEmits<{
 
 useTheme();
 
-const desktopHostMode = inject(DESKTOP_HOST_MODE_KEY, null);
-const isRemoteOnly = computed(() => desktopHostMode?.mode.value === 'remote_only');
-const isHostModeBusy = computed(() => Boolean(desktopHostMode?.busy.value));
+const { desktopHostMode, isRemoteOnly, isHostModeBusy, toggleHostMode } =
+  useDesktopHostMode();
 const isAuthActionDisabled = computed(() => props.isLoading || isHostModeBusy.value);
 const displayError = computed(
-  () => localError.value || desktopHostMode?.error.value || props.error,
+  () => localError.value || props.error || desktopHostMode?.error.value,
 );
 
 const mode = ref<'login' | 'register'>('login');
@@ -39,12 +38,10 @@ function switchMode(next: 'login' | 'register'): void {
 }
 
 function handleToggleRemoteOnly(): void {
-  if (!desktopHostMode || desktopHostMode.busy.value) {
+  if (isAuthActionDisabled.value) {
     return;
   }
-  void desktopHostMode.setMode(
-    isRemoteOnly.value ? 'desktop_host' : 'remote_only',
-  );
+  toggleHostMode();
 }
 
 function handleSubmit(): void {
@@ -226,7 +223,7 @@ function handleSubmit(): void {
                 :aria-checked="isRemoteOnly"
                 aria-label="仅远程控制（不将本机注册为桌面宿主）"
                 data-testid="auth-remote-only-toggle"
-                :disabled="isHostModeBusy"
+                :disabled="isAuthActionDisabled"
                 class="relative inline-flex h-6 w-10 shrink-0 cursor-pointer rounded-pill border-2 border-transparent transition-colors duration-200 ease-liquid disabled:opacity-50 disabled:cursor-not-allowed"
                 :class="isRemoteOnly ? 'bg-accent' : 'bg-ink/20'"
                 @click="handleToggleRemoteOnly"

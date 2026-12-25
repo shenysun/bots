@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type {
   BotDto,
   ChannelPairingCodeDto,
@@ -17,7 +17,7 @@ import type {
   TestChannelResult,
   WsConnectionStatus,
 } from '@bots/client-core';
-import { DESKTOP_HOST_MODE_KEY } from '../composables/useDesktopHostMode.js';
+import { useDesktopHostMode } from '../composables/useDesktopHostMode.js';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import ChannelsSection from './ChannelsSection.vue';
 import MemoryListSection from './MemoryListSection.vue';
@@ -84,8 +84,8 @@ const emit = defineEmits<{
 }>();
 
 const { mode, variant, setMode, setVariant } = useTheme();
-const desktopHostMode = inject(DESKTOP_HOST_MODE_KEY, null);
-const isRemoteOnly = computed(() => desktopHostMode?.mode.value === 'remote_only');
+const { desktopHostMode, isRemoteOnly, isHostModeBusy, toggleHostMode } =
+  useDesktopHostMode();
 const drawerRef = ref<HTMLElement | null>(null);
 const isDrawerOpen = computed(() => props.open);
 const confirmingRemoveMachineId = ref<string | null>(null);
@@ -124,15 +124,6 @@ function handleRemoveMachineClick(machine: DesktopHostDto): void {
 function confirmRemoveMachine(machineId: string): void {
   confirmingRemoveMachineId.value = null;
   emit('removeMachine', machineId);
-}
-
-function handleToggleDesktopHostMode(): void {
-  if (!desktopHostMode || desktopHostMode.busy.value) {
-    return;
-  }
-  void desktopHostMode.setMode(
-    isRemoteOnly.value ? 'desktop_host' : 'remote_only',
-  );
 }
 
 useDialogFocusTrap({
@@ -297,10 +288,10 @@ const wsStatusDotClass = computed(() => {
               :aria-checked="isRemoteOnly"
               aria-label="仅远程模式"
               data-testid="settings-host-mode-toggle"
-              :disabled="desktopHostMode.busy.value"
+              :disabled="isHostModeBusy"
               class="relative inline-flex h-6 w-10 shrink-0 cursor-pointer rounded-pill border-2 border-transparent transition-colors duration-200 ease-liquid disabled:opacity-50 disabled:cursor-not-allowed"
               :class="isRemoteOnly ? 'bg-accent' : 'bg-ink/20'"
-              @click="handleToggleDesktopHostMode"
+              @click="toggleHostMode"
             >
               <span
                 class="pointer-events-none inline-block h-5 w-5 transform rounded-pill bg-white shadow-xs transition-transform duration-200 ease-out-expo"

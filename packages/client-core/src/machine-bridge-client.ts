@@ -62,7 +62,7 @@ export class MachineBridgeClient {
   private connectGen = 0;
   private hostMode: DesktopHostMode = 'desktop_host';
   private hostModeLoaded: boolean;
-  private hostModeLoadPromise: Promise<DesktopHostMode> | null = null;
+  private hostModeLoadPromise: Promise<boolean> | null = null;
   private hostModeEpoch = 0;
   private started = false;
   private disposed = false;
@@ -116,8 +116,10 @@ export class MachineBridgeClient {
       this.connectFromStoredToken(gen);
       return;
     }
-    void this.ensureHostModeLoaded().then(() => {
-      this.connectFromStoredToken(gen);
+    void this.ensureHostModeLoaded().then((loaded) => {
+      if (loaded) {
+        this.connectFromStoredToken(gen);
+      }
     });
   }
 
@@ -181,25 +183,26 @@ export class MachineBridgeClient {
       this.disposed ||
       !this.started ||
       gen !== this.connectGen ||
+      !this.hostModeLoaded ||
       this.hostMode === 'remote_only'
     );
   }
 
-  private ensureHostModeLoaded(): Promise<DesktopHostMode> {
+  private ensureHostModeLoaded(): Promise<boolean> {
     if (this.hostModeLoaded) {
-      return Promise.resolve(this.hostMode);
+      return Promise.resolve(true);
     }
     if (this.hostModeLoadPromise) {
       return this.hostModeLoadPromise;
     }
     if (!this.options.credentialStore.getHostMode) {
       this.hostModeLoaded = true;
-      return Promise.resolve(this.hostMode);
+      return Promise.resolve(true);
     }
     const epoch = this.hostModeEpoch;
-    this.hostModeLoadPromise = this.options.credentialStore
-      .getHostMode()
-      .then((mode) => {
+    this.hostModeLoadPromise = this.options.credentialStore.getHostMode().then(
+      (mode) => {
+        this.hostModeLoadPromise = null;
         if (!this.disposed && epoch === this.hostModeEpoch) {
           this.hostMode = mode;
           this.hostModeLoaded = true;
@@ -207,17 +210,13 @@ export class MachineBridgeClient {
             this.updateSnapshot({ ...this.snapshot, hostMode: mode });
           }
         }
-        return this.hostMode;
-      })
-      .catch(() => {
-        if (!this.disposed && epoch === this.hostModeEpoch) {
-          this.hostModeLoaded = true;
-        }
-        return this.hostMode;
-      })
-      .finally(() => {
+        return this.hostModeLoaded;
+      },
+      () => {
         this.hostModeLoadPromise = null;
-      });
+        return false;
+      },
+    );
     return this.hostModeLoadPromise;
   }
 
@@ -251,8 +250,8 @@ export class MachineBridgeClient {
     this.reconnectAttempt = 0;
     this.clearReconnectTimer();
     if (!this.hostModeLoaded) {
-      void this.ensureHostModeLoaded().then(() => {
-        if (!this.isConnectBlocked(gen)) {
+      void this.ensureHostModeLoaded().then((loaded) => {
+        if (loaded && !this.isConnectBlocked(gen)) {
           void this.connectWithToken(token);
         }
       });
@@ -294,7 +293,12 @@ export class MachineBridgeClient {
   }
 
   private async connectWithToken(token: string): Promise<void> {
-    if (this.disposed || !this.started || this.hostMode === 'remote_only') {
+    if (
+      this.disposed ||
+      !this.started ||
+      !this.hostModeLoaded ||
+      this.hostMode === 'remote_only'
+    ) {
       return;
     }
     const gen = ++this.connectGen;

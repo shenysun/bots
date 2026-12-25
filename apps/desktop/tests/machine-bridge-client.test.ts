@@ -727,4 +727,68 @@ describe('MachineBridgeClient', () => {
 
     client.dispose();
   });
+
+  it('fails closed when getHostMode rejects and recovers via retry or setHostMode', async () => {
+    let failRead = true;
+    const creds = createMemoryCredentialSource('tok-fail-closed', {
+      getHostMode: async () => {
+        if (failRead) throw new Error('disk unavailable');
+        return 'desktop_host';
+      },
+    });
+    let fetchCount = 0;
+    const sockets: FakeMachineWs[] = [];
+    const makeClient = (source: MachineCredentialSource) =>
+      new MachineBridgeClient({
+        serverBaseUrl: 'http://127.0.0.1:3000',
+        serverMachineWsUrl: 'ws://127.0.0.1:3000/ws/machine',
+        credentialStore: source,
+        appVersion: '0.1.0',
+        fetchFn: (async () => {
+          fetchCount += 1;
+          return new Response(JSON.stringify({ ticket: `t-${fetchCount}` }), { status: 200 });
+        }) as typeof fetch,
+        createWebSocket: (url) => {
+          const ws = new FakeMachineWs(url);
+          sockets.push(ws);
+          return ws;
+        },
+      });
+
+    // Reject during start() and token arrival -> zero token reads, ticket fetches, or WS opens
+    const client1 = makeClient(creds.source);
+    client1.start();
+    await flushMicrotasks();
+    creds.emitToken('tok-fail-closed');
+    await flushMicrotasks();
+    expect(creds.getSessionTokenCalls()).toBe(0);
+    expect(fetchCount).toBe(0);
+    expect(sockets).toHaveLength(0);
+
+    // Recovery path A: subsequent successful getHostMode() retry on token arrival
+    failRead = false;
+    creds.emitToken('tok-retry-ok');
+    await flushMicrotasks();
+    expect(fetchCount).toBe(1);
+    expect(sockets).toHaveLength(1);
+    client1.dispose();
+
+    // Recovery path B: explicit setHostMode('desktop_host') after getHostMode() failure
+    const creds2 = createMemoryCredentialSource('tok-setmode', {
+      getHostMode: async () => {
+        throw new Error('disk unavailable');
+      },
+    });
+    const client2 = makeClient(creds2.source);
+    client2.start();
+    await flushMicrotasks();
+    expect(creds2.getSessionTokenCalls()).toBe(0);
+    expect(fetchCount).toBe(1);
+
+    client2.setHostMode('desktop_host');
+    await flushMicrotasks();
+    expect(fetchCount).toBe(2);
+    expect(sockets).toHaveLength(2);
+    client2.dispose();
+  });
 });

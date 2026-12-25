@@ -85,41 +85,23 @@ function assertTrustedSender(
   }
 }
 
-function assertMainWindowSender(
+function assertBoundWindowSender(
   event: IpcMainInvokeEvent,
   trustedRendererFileUrl: string,
   allowedDevOrigin: string | null,
-  getMainWindowWebContentsId: (() => number | null) | undefined,
+  getExpectedWebContentsId: (() => number | null) | undefined,
+  windowLabel: string,
 ): void {
   assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
   if (event.sender.isDestroyed?.()) {
     throw new Error('Untrusted destroyed IPC sender');
   }
-  const mainWindowWebContentsId = getMainWindowWebContentsId?.() ?? null;
+  const expectedWebContentsId = getExpectedWebContentsId?.() ?? null;
   if (
-    typeof mainWindowWebContentsId !== 'number' ||
-    event.sender.id !== mainWindowWebContentsId
+    typeof expectedWebContentsId !== 'number' ||
+    event.sender.id !== expectedWebContentsId
   ) {
-    throw new Error('Untrusted main window IPC sender');
-  }
-}
-
-function assertQuickCaptureSender(
-  event: IpcMainInvokeEvent,
-  trustedRendererFileUrl: string,
-  allowedDevOrigin: string | null,
-  getQuickCaptureWebContentsId: (() => number | null) | undefined,
-): void {
-  assertTrustedSender(event, trustedRendererFileUrl, allowedDevOrigin);
-  if (event.sender.isDestroyed?.()) {
-    throw new Error('Untrusted destroyed IPC sender');
-  }
-  const quickCaptureWebContentsId = getQuickCaptureWebContentsId?.() ?? null;
-  if (
-    typeof quickCaptureWebContentsId !== 'number' ||
-    event.sender.id !== quickCaptureWebContentsId
-  ) {
-    throw new Error('Untrusted Quick Capture IPC sender');
+    throw new Error(`Untrusted ${windowLabel} IPC sender`);
   }
 }
 
@@ -190,11 +172,12 @@ export function registerDesktopIpcHandlers(
   deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.SET_HOST_MODE,
     async (event, rawInput: unknown): Promise<DesktopHostMode> => {
-      assertMainWindowSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getMainWindowWebContentsId,
+        'main window',
       );
       const { hostMode } = SetDesktopHostModeInputSchema.parse(rawInput);
       await deps.credentialStore.setHostMode(hostMode);
@@ -205,11 +188,12 @@ export function registerDesktopIpcHandlers(
   deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.HIDE_QUICK_CAPTURE,
     async (event): Promise<void> => {
-      assertQuickCaptureSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getQuickCaptureWebContentsId,
+        'Quick Capture',
       );
       await deps.hideQuickCapture?.();
     },
@@ -226,11 +210,12 @@ export function registerDesktopIpcHandlers(
   deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.READ_CLIPBOARD_IMAGE,
     async (event): Promise<DesktopClipboardImageResult> => {
-      assertQuickCaptureSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getQuickCaptureWebContentsId,
+        'Quick Capture',
       );
       const result = deps.readClipboardImage
         ? await deps.readClipboardImage()
@@ -242,11 +227,12 @@ export function registerDesktopIpcHandlers(
   deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.CAPTURE_SCREEN,
     async (event): Promise<DesktopScreenCaptureResult> => {
-      assertQuickCaptureSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getQuickCaptureWebContentsId,
+        'Quick Capture',
       );
       const result = deps.captureScreen
         ? await deps.captureScreen()
@@ -258,11 +244,12 @@ export function registerDesktopIpcHandlers(
   deps.ipcMain.handle(
     DESKTOP_IPC_CHANNELS.SET_QUICK_CAPTURE_INTERACTION_STATE,
     async (event, rawState: unknown): Promise<void> => {
-      assertQuickCaptureSender(
+      assertBoundWindowSender(
         event,
         trustedRendererFileUrl,
         allowedDevOrigin,
         deps.getQuickCaptureWebContentsId,
+        'Quick Capture',
       );
       const state = DesktopQuickCaptureInteractionStateSchema.parse(rawState);
       await deps.setQuickCaptureInteractionState?.(state);

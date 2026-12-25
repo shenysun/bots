@@ -41,6 +41,7 @@ const desktopHostBridge: DesktopHostBridge = Object.freeze({
     listener: (mode: DesktopHostMode) => void,
   ): (() => void) => {
     const wrapped = (_event: unknown, mode: unknown) => {
+      // Preload stays zero-dependency (`import type` only) so the sandboxed CJS bundle only requires `electron`.
       if (mode === 'desktop_host' || mode === 'remote_only') {
         listener(mode);
       }
