@@ -138,6 +138,8 @@ function parseDirective(message: string): {
     | 'artifact-state-get'
     | 'artifact-state-patch'
     | 'routine-webhook'
+    | 'memory-save-user'
+    | 'update-bot-persona'
     | 'default';
   readonly arg: string;
 } {
@@ -175,6 +177,24 @@ function parseDirective(message: string): {
   const routineMatch = /^\[e2e:routine-webhook\]\s*(.*)$/is.exec(trimmed);
   if (routineMatch) {
     return { kind: 'routine-webhook', arg: (routineMatch[1] ?? '').trim() };
+  }
+  const memorySaveUserMatch = /^\[e2e:memory-save-user\]\s+(.+)$/is.exec(
+    trimmed,
+  );
+  if (memorySaveUserMatch?.[1]) {
+    return {
+      kind: 'memory-save-user',
+      arg: memorySaveUserMatch[1].trim(),
+    };
+  }
+  const updateBotPersonaMatch = /^\[e2e:update-bot-persona\]\s+(.+)$/is.exec(
+    trimmed,
+  );
+  if (updateBotPersonaMatch?.[1]) {
+    return {
+      kind: 'update-bot-persona',
+      arg: updateBotPersonaMatch[1].trim(),
+    };
   }
   return { kind: 'default', arg: trimmed };
 }
@@ -348,6 +368,34 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       replyText = executed.result.ok
         ? `Created webhook routine "${name}".`
         : `Routine creation failed: ${executed.result.message}`;
+    } else if (directive.kind === 'memory-save-user') {
+      const input = { scope: 'user' as const, content: directive.arg };
+      const executed = yield* executeScriptedTool({
+        name: 'mcp__self_config__memory_save',
+        summary: `memory_save: ${directive.arg}`,
+        input,
+        invoke: () => request.selfConfigTools.invoke('memory_save', input),
+        formatOutputText: (r) =>
+          JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Saved user memory: ${directive.arg}`
+        : `User memory save failed (${executed.result.code}): ${executed.result.message}`;
+    } else if (directive.kind === 'update-bot-persona') {
+      const input = { systemPrompt: directive.arg };
+      const executed = yield* executeScriptedTool({
+        name: 'mcp__self_config__update_self_bot',
+        summary: `update_self_bot: ${directive.arg}`,
+        input,
+        invoke: () => request.selfConfigTools.invoke('update_self_bot', input),
+        formatOutputText: (r) =>
+          JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
+      });
+      persistedTool = executed.persistedTool;
+      replyText = executed.result.ok
+        ? `Updated bot persona: ${directive.arg}`
+        : `Bot persona update failed (${executed.result.code}): ${executed.result.message}`;
     } else {
       yield { type: 'thinking_delta', delta: 'Preparing deterministic reply…' };
       await sleep(this.chunkDelayMs, request.signal);
