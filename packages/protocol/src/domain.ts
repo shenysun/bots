@@ -38,6 +38,23 @@ export const ExecutionTargetKindSchema = z.enum([
 
 export type ExecutionTargetKind = z.infer<typeof ExecutionTargetKindSchema>;
 
+export const ExecutionTargetRefSchema = z.object({
+  kind: ExecutionTargetKindSchema,
+  label: z.string().min(1),
+  machineId: z.string().min(1).optional(),
+});
+
+export type ExecutionTargetRef = z.infer<typeof ExecutionTargetRefSchema>;
+
+export const TurnRunTraceSchema = z.object({
+  executionTarget: ExecutionTargetRefSchema.optional(),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+});
+
+export type TurnRunTrace = z.infer<typeof TurnRunTraceSchema>;
+
 export const DesktopPlatformSchema = z.enum(['darwin', 'win32', 'linux']);
 
 export type DesktopPlatform = z.infer<typeof DesktopPlatformSchema>;
@@ -234,6 +251,10 @@ export const ToolCallProjectionSchema = z.object({
   output: z.unknown().optional(),
   isError: z.boolean().optional(),
   approval: ToolApprovalMetadataSchema.optional(),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  executionTarget: ExecutionTargetRefSchema.optional(),
 });
 
 export type ToolCallProjection = z.infer<typeof ToolCallProjectionSchema>;
@@ -284,6 +305,7 @@ export const ChatMessageDtoSchema = z.object({
   toolCalls: z.array(ToolCallProjectionSchema).optional(),
   attachments: z.array(AttachmentDtoSchema).optional(),
   routineMeta: RoutineTriggerMetaSchema.optional(),
+  runTrace: TurnRunTraceSchema.optional(),
   createdAt: z.string(),
 });
 

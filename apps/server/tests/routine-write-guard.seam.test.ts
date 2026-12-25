@@ -160,6 +160,8 @@ class StubCloudMemoryProvider implements MemoryProvider {
     return this.save(target, `extracted:${target.scope}`);
   }
 
+  async update(): Promise<MemoryDto | null> { return null; }
+
   async delete(_target: MemoryScopeTarget, memoryId: string): Promise<boolean> {
     const idx = this.items.findIndex((m) => m.id === memoryId);
     if (idx < 0) return false;

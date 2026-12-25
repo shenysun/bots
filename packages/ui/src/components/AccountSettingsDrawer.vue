@@ -17,6 +17,7 @@ import type {
   TestChannelResult,
   WsConnectionStatus,
 } from '@bots/client-core';
+import { useDesktopHostMode } from '../composables/useDesktopHostMode.js';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import ChannelsSection from './ChannelsSection.vue';
 import MemoryListSection from './MemoryListSection.vue';
@@ -40,6 +41,7 @@ const props = withDefaults(
     userMemories?: readonly MemoryDto[];
     memoryError?: string | null;
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
+    updateUserMemory?: (memoryId: string, content: string) => Promise<boolean>;
     skills?: readonly SkillDto[];
     bots?: readonly BotDto[];
     groups?: readonly GroupDto[];
@@ -83,8 +85,12 @@ const emit = defineEmits<{
 }>();
 
 const { mode, variant, setMode, setVariant } = useTheme();
+const { desktopHostMode, isRemoteOnly, isHostModeBusy, toggleHostMode } =
+  useDesktopHostMode();
 const drawerRef = ref<HTMLElement | null>(null);
+const memorySectionRef = ref<InstanceType<typeof MemoryListSection> | null>(null);
 const isDrawerOpen = computed(() => props.open);
+const isEditingMemory = computed(() => Boolean(memorySectionRef.value?.isEditing));
 const confirmingRemoveMachineId = ref<string | null>(null);
 const previewSkillId = ref<string | null>(null);
 
@@ -127,6 +133,7 @@ useDialogFocusTrap({
   containerRef: drawerRef,
   isOpen: isDrawerOpen,
   onClose: () => emit('close'),
+  closeDisabled: isEditingMemory,
   paused: isPreviewOpen,
 });
 
@@ -239,6 +246,87 @@ const wsStatusDotClass = computed(() => {
         >
           退出登录
         </button>
+      </section>
+
+      <!-- Local Desktop Operating Mode (Desktop only) -->
+      <section
+        v-if="desktopHostMode"
+        data-testid="settings-host-mode-card"
+        class="space-y-2.5 pt-2 border-t border-hairline"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+            本机运行模式
+          </div>
+          <span
+            data-testid="settings-host-mode-badge"
+            class="inline-flex items-center gap-1.5 rounded-pill px-2 py-0.5 text-[11px] font-medium"
+            :class="
+              isRemoteOnly
+                ? 'bg-accent-soft text-accent'
+                : 'bg-ink/[0.06] text-ink-secondary'
+            "
+          >
+            <span
+              class="w-1.5 h-1.5 rounded-pill"
+              :class="isRemoteOnly ? 'bg-accent' : 'bg-ok'"
+            />
+            {{ isRemoteOnly ? '仅远程模式' : '桌面宿主' }}
+          </span>
+        </div>
+        <div
+          v-if="desktopHostMode.error.value"
+          data-testid="settings-host-mode-error"
+          role="alert"
+          aria-live="assertive"
+          class="rounded-item bg-danger-soft px-3 py-2 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25"
+        >
+          {{ desktopHostMode.error.value }}
+        </div>
+        <div class="rounded-item border border-hairline bg-code p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-ink">仅远程模式</span>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="isRemoteOnly"
+              aria-label="仅远程模式"
+              data-testid="settings-host-mode-toggle"
+              :disabled="isHostModeBusy"
+              class="relative inline-flex h-6 w-10 shrink-0 cursor-pointer rounded-pill border-2 border-transparent transition-colors duration-200 ease-liquid disabled:opacity-50 disabled:cursor-not-allowed"
+              :class="isRemoteOnly ? 'bg-accent' : 'bg-ink/20'"
+              @click="toggleHostMode"
+            >
+              <span
+                class="pointer-events-none inline-block h-5 w-5 transform rounded-pill bg-white shadow-xs transition-transform duration-200 ease-out-expo"
+                :class="isRemoteOnly ? 'translate-x-4' : 'translate-x-0'"
+              />
+            </button>
+          </div>
+          <p class="text-[11px] leading-relaxed text-ink-secondary">
+            {{
+              isRemoteOnly
+                ? '已关闭本机机器桥，仅通过云端与其他在线桌面宿主协作。'
+                : '本机可注册为桌面宿主，并在下方管理远程调用授权。'
+            }}
+          </p>
+          <p
+            v-if="desktopHostMode.busy.value"
+            data-testid="settings-host-mode-busy"
+            role="status"
+            aria-live="polite"
+            class="text-[11px] text-ink-muted"
+          >
+            正在切换本机运行模式…
+          </p>
+          <p
+            v-if="isRemoteOnly"
+            data-testid="settings-host-mode-offline-note"
+            class="text-[11px] leading-relaxed text-ink-muted pt-1.5 border-t border-hairline"
+          >
+            若本机此前已注册为桌面宿主，其离线记录仍保留在下方列表中，可按需手动移除。
+          </p>
+        </div>
       </section>
 
       <!-- Desktop Machines -->
@@ -371,10 +459,12 @@ const wsStatusDotClass = computed(() => {
       <!-- User Memory (Shared across all Bots) -->
       <div class="pt-2 border-t border-hairline">
         <MemoryListSection
+          ref="memorySectionRef"
           title="用户记忆（跨 Bot 共享）"
           empty-text="暂无用户记忆，在对话中告诉任意 Bot 你的偏好或背景即可自动沉淀。"
           :memories="props.userMemories"
           :deleting-ids="props.deletingMemoryIds"
+          :update-memory="props.updateUserMemory"
           :error="props.memoryError"
           test-id-prefix="user-memory"
           @delete-memory="(id) => emit('deleteUserMemory', id)"

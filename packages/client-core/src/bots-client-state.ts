@@ -10,12 +10,14 @@ import {
   type ConnectorsOAuthCompletedPayload,
   type ConnectorsSetupRequestedPayload,
   type DesktopHostDto,
+  type DigestSettingsDto,
   type ExecutionTargetStatus,
   type ExternalChannelDto,
   type GroupDto,
   type McpConnectorDto,
   type MemoryDto,
   type PushCapability,
+  type RoutineDigestDto,
   type RoutineDto,
   type SkillDto,
   type UserDto,
@@ -50,6 +52,8 @@ export interface ClientState extends RunSyncState {
   rotatedRoutineWebhook: RotatedRoutineWebhookSecret | null;
   attentionItems: AttentionItem[];
   activityItems: ActivityItem[];
+  routineDigest: RoutineDigestDto | null;
+  digestSettings: DigestSettingsDto | null;
   pushCapability: PushCapability;
   userMemories: MemoryDto[];
   botMemoriesByBotId: Record<string, MemoryDto[]>;
@@ -110,6 +114,8 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   rotatedRoutineWebhook: null,
   attentionItems: [],
   activityItems: [],
+  routineDigest: null,
+  digestSettings: null,
   pushCapability: DEFAULT_PUSH_CAPABILITY,
   userMemories: [],
   botMemoriesByBotId: {},
@@ -419,6 +425,8 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     rotatedRoutineWebhook: null,
     attentionItems: [],
     activityItems: [],
+    routineDigest: null,
+    digestSettings: null,
     pushCapability: DEFAULT_PUSH_CAPABILITY,
     userMemories: [],
     botMemoriesByBotId: {},

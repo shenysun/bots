@@ -374,10 +374,15 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
           }
         } else if (msg.type === 'assistant' && isRecord(msg.message)) {
           const content = msg.message.content;
-          if (Array.isArray(content) && !streamedTextInCurrentMessage) {
+          if (Array.isArray(content)) {
             for (const block of content) {
               if (!isRecord(block)) continue;
-              if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 0) {
+              if (
+                !streamedTextInCurrentMessage &&
+                block.type === 'text' &&
+                typeof block.text === 'string' &&
+                block.text.length > 0
+              ) {
                 const separator =
                   accumulatedText.length > 0 && !accumulatedText.endsWith('\n')
                     ? '\n\n'
@@ -385,6 +390,47 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
                 const delta = separator + block.text;
                 accumulatedText += delta;
                 yield { type: 'text_delta', delta };
+              } else if (
+                block.type === 'tool_use' &&
+                typeof block.id === 'string' &&
+                typeof block.name === 'string'
+              ) {
+                const input = block.input;
+                const summary = summarizeToolCall(block.name, input);
+                const idx = toolCalls.findIndex((tc) => tc.id === block.id);
+                if (idx !== -1) {
+                  const existing = toolCalls[idx]!;
+                  const summaryChanged = summary !== existing.summary;
+                  toolCalls[idx] = {
+                    ...existing,
+                    summary,
+                    ...(input !== undefined ? { input } : {}),
+                  };
+                  if (summaryChanged) {
+                    yield {
+                      type: 'tool_started',
+                      toolCallId: existing.id,
+                      name: existing.name,
+                      summary,
+                      ...(input !== undefined ? { input } : {}),
+                    };
+                  }
+                } else {
+                  toolCalls.push({
+                    id: block.id,
+                    name: block.name,
+                    status: 'running',
+                    summary,
+                    ...(input !== undefined ? { input } : {}),
+                  });
+                  yield {
+                    type: 'tool_started',
+                    toolCallId: block.id,
+                    name: block.name,
+                    summary,
+                    ...(input !== undefined ? { input } : {}),
+                  };
+                }
               }
             }
           }
@@ -430,6 +476,7 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
                 toolCallId: existing.id,
                 name: existing.name,
                 summary: existing.summary,
+                ...(existing.input !== undefined ? { input: existing.input } : {}),
                 output,
                 isError,
               };

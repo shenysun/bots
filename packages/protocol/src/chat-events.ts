@@ -3,6 +3,7 @@ import {
   ChatMessageDtoSchema,
   ExecutionApprovalCategorySchema,
   ExecutionApprovalOutcomeSchema,
+  ExecutionTargetRefSchema,
   SubagentTaskProjectionSchema,
 } from './domain.js';
 import { ProtocolErrorSchema } from './errors.js';
@@ -45,6 +46,8 @@ export const ChatToolStartedPayloadSchema = z.object({
   name: z.string().min(1),
   summary: z.string(),
   input: z.unknown().optional(),
+  startedAt: z.string().optional(),
+  executionTarget: ExecutionTargetRefSchema.optional(),
 });
 
 export const ChatToolCompletedPayloadSchema = z.object({
@@ -53,8 +56,12 @@ export const ChatToolCompletedPayloadSchema = z.object({
   toolCallId: z.string().min(1),
   name: z.string().min(1),
   summary: z.string(),
+  input: z.unknown().optional(),
   output: z.unknown().optional(),
   isError: z.boolean().optional(),
+  completedAt: z.string().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  executionTarget: ExecutionTargetRefSchema.optional(),
 });
 
 export const ChatToolApprovalRequestedPayloadSchema = z.object({

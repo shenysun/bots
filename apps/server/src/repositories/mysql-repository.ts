@@ -34,6 +34,7 @@ import { MysqlAttachmentStore } from './mysql-attachments.js';
 import { MySqlBotHelpers } from './mysql-bots.js';
 import { MysqlChannelStore } from './mysql-channels.js';
 import { MysqlConnectorStore } from './mysql-connectors.js';
+import { MysqlDigestSettingsStore } from './mysql-digest.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
 import { MysqlListingStore } from './mysql-listings.js';
 import { MysqlRoutineStore } from './mysql-routines.js';
@@ -107,6 +108,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly artifacts: MysqlArtifactStore;
   private readonly routines: MysqlRoutineStore;
   readonly channels: MysqlChannelStore;
+  readonly digest: MysqlDigestSettingsStore;
   private readonly listings: MysqlListingStore;
   private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
@@ -124,6 +126,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.artifacts = new MysqlArtifactStore(this.db);
     this.routines = new MysqlRoutineStore(this.db);
     this.channels = new MysqlChannelStore(this.db);
+    this.digest = new MysqlDigestSettingsStore(this.db);
     this.listings = new MysqlListingStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
@@ -387,6 +390,7 @@ export class MySqlBotsRepository implements BotsRepository {
   recordRoutineRun(input: RecordRoutineRunInput): Promise<ActivityItem> { return this.routines.recordRoutineRun(input); }
   finishRoutineRun(routineRunId: string, input: FinishRoutineRunInput): Promise<ActivityItem | null> { return this.routines.finishRoutineRun(routineRunId, input); }
   listRecentRoutineRunsByUser(userId: string, limit?: number, status?: ActivityItemStatus): Promise<ActivityItem[]> { return this.routines.listRecentRoutineRunsByUser(userId, limit, status); }
+  listRoutineRunsByUserInWindow(userId: string, start: Date, end: Date, limit?: number): Promise<ActivityItem[]> { return this.routines.listRoutineRunsByUserInWindow(userId, start, end, limit); }
 
   listListings(): Promise<BotListingSummaryDto[]> { return this.listings.listListings(); }
   getListingById(listingId: string): Promise<BotListingDetailDto | null> { return this.listings.getListingById(listingId); }

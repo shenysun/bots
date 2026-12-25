@@ -3,6 +3,7 @@ import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import { captureChannelBroadcastOnChange } from '../channels/channel-broadcast.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import { InvalidGroupMembersError } from '../repositories/types.js';
+import { broadcastDigestSettingsIfChanged } from '../routines/digest-wiring.js';
 import { captureRoutineBroadcastOnChange } from '../routines/routine-broadcast.js';
 import type {
   SelfConfigToolContext,
@@ -197,6 +198,7 @@ export async function handleDeleteGroup(
     ctx.registry,
     ctx.userId,
   );
+  const beforeDigest = await ctx.repository.digest.getByUserId(ctx.userId);
   const deleted = await ctx.repository.deleteGroup(existing.id, ctx.userId);
   if (!deleted) {
     return {
@@ -218,6 +220,15 @@ export async function handleDeleteGroup(
   });
   await notifyRoutinesIfChanged();
   await notifyChannelsIfChanged();
+  await broadcastDigestSettingsIfChanged(
+    {
+      repository: ctx.repository,
+      registry: ctx.registry,
+      schedulerEnabled: ctx.routineRuntime?.digestSchedulerEnabled,
+    },
+    ctx.userId,
+    beforeDigest,
+  );
   return {
     ok: true,
     code: 'GROUP_DELETED',

@@ -1,11 +1,15 @@
 import type {
+  DesktopHostMode,
   MachineActivityNotifiedFrame,
   MachineApprovalRequestedFrame,
 } from '@bots/protocol';
-import type {
-  MachineBridgeSnapshot,
-  MachineBridgeStatus,
-} from './machine-bridge-client.js';
+import {
+  buildTrayMenuItems,
+  formatActivityNotificationTitle,
+  formatApprovalNotificationTitle,
+  sanitizeNotificationBody,
+} from './lifecycle-helpers.js';
+import type { MachineBridgeSnapshot } from './machine-bridge-client.js';
 
 export interface DesktopWindowAdapter {
   isDestroyed(): boolean;
@@ -23,6 +27,7 @@ export interface DesktopWindowAdapter {
   sendQuickCaptureHidden?(): void;
   sendSessionCleared?(): void;
   sendSessionUpdated?(): void;
+  sendHostModeUpdated?(mode: DesktopHostMode): void;
   sendNavigateSession?(sessionId: string): void;
   repositionToCursorDisplay?(): void;
 }
@@ -92,66 +97,7 @@ export interface DesktopLifecycleControllerOptions {
 }
 
 const DEFAULT_QUICK_CAPTURE_ACCELERATOR = 'CommandOrControl+Shift+Space';
-
-const MAX_NOTIFICATION_BODY_CHARS = 120;
 const MAX_SEEN_ALERT_IDS = 200;
-const NOTIFICATION_CONTROL_AND_BIDI_RE =
-  // eslint-disable-next-line no-control-regex
-  /[\u0000-\u001F\u007F‎‏‪-‮⁦-⁩]/g;
-
-function sanitizeNotificationBody(raw: string): string {
-  const cleaned = raw
-    .replace(NOTIFICATION_CONTROL_AND_BIDI_RE, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (cleaned.length <= MAX_NOTIFICATION_BODY_CHARS) {
-    return cleaned;
-  }
-  return `${cleaned.slice(0, MAX_NOTIFICATION_BODY_CHARS - 3)}...`;
-}
-
-function formatApprovalNotificationTitle(
-  category: MachineApprovalRequestedFrame['category'],
-): string {
-  switch (category) {
-    case 'shell':
-      return 'Approval required: Shell command';
-    case 'file_write':
-      return 'Approval required: File write';
-    case 'external_mcp':
-      return 'Approval required: External tool';
-    case 'browser_action':
-      return 'Approval required: Browser action';
-    case 'human_handoff':
-      return 'Human handoff required';
-    case 'routine_write':
-      return 'Approval required: Routine write';
-  }
-}
-
-function formatActivityNotificationTitle(
-  frame: Pick<MachineActivityNotifiedFrame, 'kind' | 'routineName'>,
-): string {
-  switch (frame.kind) {
-    case 'routine_failed':
-      return `Routine failed: ${frame.routineName}`;
-    case 'routine_auto_paused':
-      return `Routine paused: ${frame.routineName}`;
-  }
-}
-
-function formatBridgeStatusLabel(status: MachineBridgeStatus): string {
-  switch (status) {
-    case 'connected':
-      return 'Bots Desktop — Connected';
-    case 'connecting':
-      return 'Bots Desktop — Connecting…';
-    case 'reconnecting':
-      return 'Bots Desktop — Reconnecting…';
-    case 'stopped':
-      return 'Bots Desktop — Sign in required';
-  }
-}
 
 export class DesktopLifecycleController {
   private readonly app: DesktopAppAdapter;
@@ -175,6 +121,7 @@ export class DesktopLifecycleController {
   private tray: DesktopTrayAdapter | null = null;
   private unsubscribeBridge: (() => void) | null = null;
   private lastRemoteUseEnabled: boolean | null = null;
+  private lastHostMode: DesktopHostMode | null = null;
   private isQuitting = false;
   private pendingNavigateSessionId: string | null = null;
   private readonly notifiedAlertKeys = new Set<string>();
@@ -271,6 +218,12 @@ export class DesktopLifecycleController {
   notifySessionUpdated(): void {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.sendSessionUpdated?.();
     this.getQuickCaptureWindow()?.sendSessionUpdated?.();
+  }
+
+  notifyHostModeUpdated(mode: DesktopHostMode): void {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.sendHostModeUpdated?.(mode);
+    }
   }
 
   getQuickCaptureWindow(): DesktopWindowAdapter | null {
@@ -427,13 +380,21 @@ export class DesktopLifecycleController {
     this.tray = tray;
     this.updateTrayMenu();
     if (this.machineBridge) {
-      this.lastRemoteUseEnabled =
-        this.machineBridge.getSnapshot().remoteUseEnabled;
+      const initialSnapshot = this.machineBridge.getSnapshot();
+      this.lastRemoteUseEnabled = initialSnapshot.remoteUseEnabled;
+      this.lastHostMode = initialSnapshot.hostMode;
       this.unsubscribeBridge = this.machineBridge.subscribe((snapshot) => {
-        if (this.lastRemoteUseEnabled && !snapshot.remoteUseEnabled) {
+        const remoteUseDisabled =
+          this.lastRemoteUseEnabled === true && !snapshot.remoteUseEnabled;
+        const switchedToRemoteOnly =
+          this.lastHostMode !== null &&
+          this.lastHostMode !== 'remote_only' &&
+          snapshot.hostMode === 'remote_only';
+        if (remoteUseDisabled || switchedToRemoteOnly) {
           void this.browserController?.close();
         }
         this.lastRemoteUseEnabled = snapshot.remoteUseEnabled;
+        this.lastHostMode = snapshot.hostMode;
         this.updateTrayMenu();
       });
     }
@@ -447,45 +408,36 @@ export class DesktopLifecycleController {
   private updateTrayMenu(): void {
     if (!this.tray) return;
     const snapshot = this.machineBridge?.getSnapshot();
-    const statusLabel = snapshot ? formatBridgeStatusLabel(snapshot.status) : 'Bots Desktop — Running';
-    const items: DesktopTrayMenuItem[] = [
-      { id: 'status', label: statusLabel, enabled: false },
-      ...(this.machineBridge && snapshot
-        ? [{
-            id: 'remote-use',
-            label: 'Allow Remote Use',
-            type: 'checkbox' as const,
-            checked: snapshot.remoteUseEnabled,
-            enabled: snapshot.status === 'connected',
-            onSelect: () => {
-              const latest = this.machineBridge?.getSnapshot();
-              if (latest) this.machineBridge?.setRemoteUseEnabled(!latest.remoteUseEnabled);
-            },
-          }]
-        : []),
-      { id: 'separator-main', type: 'separator' },
-      {
-        id: 'show-window',
-        label: 'Open Bots',
-        onSelect: () => {
-          void this.showOrCreateMainWindow().catch((error) => {
-            console.error('Failed to open main window from tray menu:', error);
-          });
-        },
+    const items = buildTrayMenuItems({
+      snapshot,
+      onToggleRemoteUse: this.machineBridge
+        ? () => {
+            const latest = this.machineBridge?.getSnapshot();
+            if (latest) {
+              this.machineBridge?.setRemoteUseEnabled(!latest.remoteUseEnabled);
+            }
+          }
+        : undefined,
+      onOpenMainWindow: () => {
+        void this.showOrCreateMainWindow().catch((error) => {
+          console.error('Failed to open main window from tray menu:', error);
+        });
       },
-      ...(this.createQuickCaptureWindow
-        ? [{
-            id: 'quick-capture',
-            label: this.formatQuickCaptureMenuLabel(),
-            onSelect: () => {
-              void this.toggleQuickCapture().catch((error) => {
-                console.error('Failed to toggle Quick Capture from tray menu:', error);
-              });
-            },
-          }]
-        : []),
-      { id: 'quit-app', label: 'Quit Bots', onSelect: () => this.requestQuit() },
-    ];
+      quickCaptureLabel: this.createQuickCaptureWindow
+        ? this.formatQuickCaptureMenuLabel()
+        : undefined,
+      onToggleQuickCapture: this.createQuickCaptureWindow
+        ? () => {
+            void this.toggleQuickCapture().catch((error) => {
+              console.error(
+                'Failed to toggle Quick Capture from tray menu:',
+                error,
+              );
+            });
+          }
+        : undefined,
+      onQuit: () => this.requestQuit(),
+    });
     this.tray.setContextMenu(items);
   }
 

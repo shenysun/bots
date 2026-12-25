@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, count, desc, eq, gte, inArray, lt } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, lt, lte } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import type {
   ActivityItem,
@@ -254,6 +254,40 @@ export async function listRecentRoutineRunsByUserMysql(
     .from(botsRoutineRuns)
     .leftJoin(botsRoutines, eq(botsRoutineRuns.routineId, botsRoutines.id))
     .where(and(...conditions))
+    .orderBy(desc(botsRoutineRuns.triggeredAt), desc(botsRoutineRuns.id))
+    .limit(boundedLimit);
+
+  return rows.map(({ run, routineName }) => mapActivityItem(run, routineName));
+}
+
+export async function listRoutineRunsByUserInWindowMysql(
+  db: MySql2Database,
+  userId: string,
+  start: Date,
+  end: Date,
+  limit = MAX_ROUTINE_RUN_HISTORY_PER_USER,
+): Promise<ActivityItem[]> {
+  if (start.getTime() > end.getTime()) {
+    return [];
+  }
+  const boundedLimit = Math.max(
+    1,
+    Math.min(limit, MAX_ROUTINE_RUN_HISTORY_PER_USER),
+  );
+  const rows = await db
+    .select({
+      run: botsRoutineRuns,
+      routineName: botsRoutines.name,
+    })
+    .from(botsRoutineRuns)
+    .leftJoin(botsRoutines, eq(botsRoutineRuns.routineId, botsRoutines.id))
+    .where(
+      and(
+        eq(botsRoutineRuns.userId, userId),
+        gte(botsRoutineRuns.triggeredAt, start),
+        lte(botsRoutineRuns.triggeredAt, end),
+      ),
+    )
     .orderBy(desc(botsRoutineRuns.triggeredAt), desc(botsRoutineRuns.id))
     .limit(boundedLimit);
 

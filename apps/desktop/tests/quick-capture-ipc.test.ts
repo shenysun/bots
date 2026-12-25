@@ -61,10 +61,17 @@ function createEvent(options: {
   } as unknown as IpcMainInvokeEvent;
 }
 
-function createFakeCredentialStore(): DesktopCredentialStore {
+function createFakeCredentialStore(
+  initialHostMode: 'desktop_host' | 'remote_only' = 'desktop_host',
+): DesktopCredentialStore {
+  let hostMode = initialHostMode;
   return {
     getOrCreateMachineId: vi.fn().mockResolvedValue('machine-1'),
     isEncryptionAvailable: vi.fn().mockReturnValue(true),
+    getHostMode: vi.fn().mockImplementation(async () => hostMode),
+    setHostMode: vi.fn().mockImplementation(async (next: 'desktop_host' | 'remote_only') => {
+      hostMode = next;
+    }),
     getSessionToken: vi.fn().mockResolvedValue('tok-1'),
     setSessionToken: vi.fn().mockResolvedValue(undefined),
     clearSessionToken: vi.fn().mockResolvedValue(undefined),
@@ -118,6 +125,12 @@ describe('Quick Capture IPC trust boundary', () => {
     );
     expect(DESKTOP_IPC_CHANNELS.SESSION_UPDATED).toBe(
       'bots:desktop:session-updated',
+    );
+    expect(DESKTOP_IPC_CHANNELS.SET_HOST_MODE).toBe(
+      'bots:desktop:set-host-mode',
+    );
+    expect(DESKTOP_IPC_CHANNELS.HOST_MODE_UPDATED).toBe(
+      'bots:desktop:host-mode-updated',
     );
   });
 
@@ -309,6 +322,159 @@ describe('Quick Capture IPC trust boundary', () => {
 
     dispose();
     expect(fake.handlers.size).toBe(0);
+  });
+
+  it('returns persisted hostMode from GET_RUNTIME_INFO', async () => {
+    const fake = createFakeIpcMain();
+    const credentialStore = createFakeCredentialStore('remote_only');
+
+    registerDesktopIpcHandlers({
+      ipcMain: fake.ipcMain,
+      credentialStore,
+      endpoints: {
+        serverBaseUrl: 'http://127.0.0.1:3000',
+        serverWsUrl: 'ws://127.0.0.1:3000/ws',
+      },
+      appVersion: '0.1.0',
+      trustedRendererFileUrl: TRUSTED_FILE_URL,
+      getMainWindowWebContentsId: () => 10,
+    });
+
+    const info = (await fake.invoke(
+      DESKTOP_IPC_CHANNELS.GET_RUNTIME_INFO,
+      createEvent({ id: 10 }),
+    )) as { hostMode?: string };
+    expect(info.hostMode).toBe('remote_only');
+  });
+
+  it('strictly binds SET_HOST_MODE to main window webContents.id, validates payloads, and awaits durable persistence', async () => {
+    const fake = createFakeIpcMain();
+    let resolvePersist: (() => void) | null = null;
+    const setHostMode = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePersist = resolve;
+        }),
+    );
+    const credentialStore = {
+      ...createFakeCredentialStore(),
+      setHostMode,
+    } as unknown as DesktopCredentialStore;
+
+    const dispose = registerDesktopIpcHandlers({
+      ipcMain: fake.ipcMain,
+      credentialStore,
+      endpoints: {
+        serverBaseUrl: 'http://127.0.0.1:3000',
+        serverWsUrl: 'ws://127.0.0.1:3000/ws',
+      },
+      appVersion: '0.1.0',
+      trustedRendererFileUrl: TRUSTED_FILE_URL,
+      getMainWindowWebContentsId: () => 10,
+      getQuickCaptureWebContentsId: () => 20,
+    });
+
+    const rejectedEvents = [
+      createEvent({ id: 20, url: QUICK_CAPTURE_URL }), // Quick Capture window
+      createEvent({ id: 99, url: TRUSTED_FILE_URL }), // other trusted window
+      createEvent({ id: 10, url: TRUSTED_FILE_URL, isSubFrame: true }), // sub-frame
+      createEvent({ id: 10, url: TRUSTED_FILE_URL, isDestroyed: true }), // destroyed
+      createEvent({ id: 10, url: 'https://evil.example.com/' }), // untrusted origin
+    ];
+
+    for (const badEvent of rejectedEvents) {
+      await expect(
+        fake.invoke(DESKTOP_IPC_CHANNELS.SET_HOST_MODE, badEvent, {
+          hostMode: 'remote_only',
+        }),
+      ).rejects.toThrow();
+    }
+
+    const validMainEvent = createEvent({ id: 10, url: TRUSTED_FILE_URL });
+    const invalidPayloads: unknown[] = [
+      null,
+      undefined,
+      'remote_only',
+      {},
+      { hostMode: 'cloud_only' },
+      { hostMode: 'remote_only', extra: true },
+    ];
+
+    for (const payload of invalidPayloads) {
+      await expect(
+        fake.invoke(
+          DESKTOP_IPC_CHANNELS.SET_HOST_MODE,
+          validMainEvent,
+          payload,
+        ),
+      ).rejects.toThrow();
+    }
+    expect(setHostMode).not.toHaveBeenCalled();
+
+    let settled = false;
+    const pending = fake
+      .invoke(DESKTOP_IPC_CHANNELS.SET_HOST_MODE, validMainEvent, {
+        hostMode: 'remote_only',
+      })
+      .then((result) => {
+        settled = true;
+        return result;
+      });
+
+    await Promise.resolve();
+    expect(setHostMode).toHaveBeenCalledTimes(1);
+    expect(setHostMode).toHaveBeenCalledWith('remote_only');
+    expect(settled).toBe(false);
+
+    resolvePersist!();
+    await expect(pending).resolves.toBe('remote_only');
+    expect(settled).toBe(true);
+
+    dispose();
+    expect(fake.handlers.has(DESKTOP_IPC_CHANNELS.SET_HOST_MODE)).toBe(false);
+  });
+
+  it('rejects SET_HOST_MODE when getMainWindowWebContentsId is missing or returns null', async () => {
+    const fakeMissing = createFakeIpcMain();
+    registerDesktopIpcHandlers({
+      ipcMain: fakeMissing.ipcMain,
+      credentialStore: createFakeCredentialStore(),
+      endpoints: {
+        serverBaseUrl: 'http://127.0.0.1:3000',
+        serverWsUrl: 'ws://127.0.0.1:3000/ws',
+      },
+      appVersion: '0.1.0',
+      trustedRendererFileUrl: TRUSTED_FILE_URL,
+    });
+
+    await expect(
+      fakeMissing.invoke(
+        DESKTOP_IPC_CHANNELS.SET_HOST_MODE,
+        createEvent({ id: 10 }),
+        { hostMode: 'remote_only' },
+      ),
+    ).rejects.toThrow();
+
+    const fakeNull = createFakeIpcMain();
+    registerDesktopIpcHandlers({
+      ipcMain: fakeNull.ipcMain,
+      credentialStore: createFakeCredentialStore(),
+      endpoints: {
+        serverBaseUrl: 'http://127.0.0.1:3000',
+        serverWsUrl: 'ws://127.0.0.1:3000/ws',
+      },
+      appVersion: '0.1.0',
+      trustedRendererFileUrl: TRUSTED_FILE_URL,
+      getMainWindowWebContentsId: () => null,
+    });
+
+    await expect(
+      fakeNull.invoke(
+        DESKTOP_IPC_CHANNELS.SET_HOST_MODE,
+        createEvent({ id: 10 }),
+        { hostMode: 'remote_only' },
+      ),
+    ).rejects.toThrow();
   });
 });
 

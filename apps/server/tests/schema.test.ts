@@ -14,6 +14,7 @@ import {
   botsChatRuns,
   botsCloudSandboxes,
   botsDesktopHosts,
+  botsDigestSettings,
   botsGroupMembers,
   botsGroups,
   botsMcpConnectors,
@@ -38,6 +39,7 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsAttachments,
       botsRoutines,
       botsRoutineRuns,
+      botsDigestSettings,
       botsPushSubscriptions,
       botsTranscriptEntries,
       botsCloudSandboxes,
@@ -88,6 +90,15 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(getTableConfig(botsBotSkills).name).toBe('bots_bot_skills');
     expect(getTableConfig(botsRoutines).name).toBe('bots_routines');
     expect(getTableConfig(botsRoutineRuns).name).toBe('bots_routine_runs');
+    const digestCfg = getTableConfig(botsDigestSettings);
+    expect(digestCfg.name).toBe('bots_digest_settings');
+    expect(digestCfg.foreignKeys).toHaveLength(0);
+    expect(digestCfg.columns.find((c) => c.name === 'user_id')?.primary).toBe(
+      true,
+    );
+    expect(
+      digestCfg.indexes.map((idx) => idx.config.name),
+    ).toContain('idx_bots_digest_settings_due');
     expect(getTableConfig(botsPushSubscriptions).name).toBe(
       'bots_push_subscriptions',
     );

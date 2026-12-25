@@ -22,6 +22,7 @@ import { parseModelTier } from './mappers.js';
 import {
   finishRoutineRunMysql,
   listRecentRoutineRunsByUserMysql,
+  listRoutineRunsByUserInWindowMysql,
   recordRoutineRunMysql,
   tryConsumeAutomaticRunQuotaMysql,
 } from './mysql-routine-runs.js';
@@ -554,5 +555,14 @@ export class MysqlRoutineStore implements RoutineStore {
     status?: ActivityItemStatus,
   ): Promise<ActivityItem[]> {
     return listRecentRoutineRunsByUserMysql(this.db, userId, limit, status);
+  }
+
+  listRoutineRunsByUserInWindow(
+    userId: string,
+    start: Date,
+    end: Date,
+    limit?: number,
+  ): Promise<ActivityItem[]> {
+    return listRoutineRunsByUserInWindowMysql(this.db, userId, start, end, limit);
   }
 }

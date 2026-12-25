@@ -384,6 +384,7 @@ describe('DesktopLifecycleController', () => {
 
     const makeSnapshot = (enabled: boolean): MachineBridgeSnapshot => ({
       status: 'connected',
+      hostMode: 'desktop_host',
       remoteUseEnabled: enabled,
       machine: null,
     });

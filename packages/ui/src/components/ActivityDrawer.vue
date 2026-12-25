@@ -9,8 +9,10 @@ import {
   type ExecutionApprovalDecision,
   type GroupDto,
   type PushCapability,
+  type RoutineDigestDto,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import ActivityDigestView from './ActivityDigestView.vue';
 import {
   APPROVAL_CATEGORY_LABELS,
   detectBrowserPushSupport,
@@ -28,6 +30,10 @@ const props = withDefaults(
     open: boolean;
     attentionItems: readonly AttentionItem[];
     activityItems: readonly ActivityItem[];
+    routineDigest?: RoutineDigestDto | null;
+    digestWindowHours?: number;
+    digestLoading?: boolean;
+    digestError?: string | null;
     pendingConnectorSetup?: ConnectorsSetupRequestedPayload | null;
     pushCapability: PushCapability;
     pushSupported?: boolean;
@@ -43,6 +49,10 @@ const props = withDefaults(
     nowMs?: number;
   }>(),
   {
+    routineDigest: null,
+    digestWindowHours: 24,
+    digestLoading: false,
+    digestError: null,
     pendingConnectorSetup: null,
     pushSupported: undefined,
     pushBusy: false,
@@ -70,10 +80,15 @@ const emit = defineEmits<{
   ];
   jumpToSession: [sessionId: string];
   runRoutineNow: [routineId: string];
+  refreshDigest: [windowHours: number];
   togglePush: [enabled: boolean];
 }>();
 
+type ActivityDrawerTab = 'feed' | 'digest';
+
 const drawerRef = ref<HTMLElement | null>(null);
+const activeTab = ref<ActivityDrawerTab>('feed');
+const selectedDigestWindow = ref<number>(props.digestWindowHours);
 const liveNowMs = ref<number>(props.nowMs ?? Date.now());
 let expiryTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -149,6 +164,26 @@ function handleTogglePush(): void {
 
 function activityMessage(item: ActivityItem): string | null {
   return truncateActivityText(item.errorMessage ?? item.summary);
+}
+
+watch(
+  () => props.digestWindowHours,
+  (hours) => {
+    selectedDigestWindow.value = hours;
+  },
+);
+
+function selectTab(tab: ActivityDrawerTab): void {
+  if (activeTab.value === tab) return;
+  activeTab.value = tab;
+  if (tab === 'digest') {
+    emit('refreshDigest', selectedDigestWindow.value);
+  }
+}
+
+function handleSelectDigestWindow(hours: number): void {
+  selectedDigestWindow.value = hours;
+  emit('refreshDigest', hours);
 }
 </script>
 
@@ -343,8 +378,48 @@ function activityMessage(item: ActivityItem): string | null {
           </article>
         </section>
 
+        <!-- Segmented Tab Switcher (动态 | 摘要) -->
+        <div
+          role="tablist"
+          aria-label="动态视图切换"
+          data-testid="activity-drawer-tabs"
+          class="grid grid-cols-2 rounded-pill border border-hairline bg-ink/[0.04] p-0.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            data-testid="activity-tab-feed"
+            :aria-selected="activeTab === 'feed'"
+            class="rounded-pill px-3 py-1.5 text-xs font-medium transition-colors duration-150"
+            :class="
+              activeTab === 'feed'
+                ? 'bg-accent text-accent-foreground shadow-2xs'
+                : 'text-ink-secondary hover:text-ink'
+            "
+            @click="selectTab('feed')"
+          >
+            动态
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="activity-tab-digest"
+            :aria-selected="activeTab === 'digest'"
+            class="rounded-pill px-3 py-1.5 text-xs font-medium transition-colors duration-150"
+            :class="
+              activeTab === 'digest'
+                ? 'bg-accent text-accent-foreground shadow-2xs'
+                : 'text-ink-secondary hover:text-ink'
+            "
+            @click="selectTab('digest')"
+          >
+            摘要
+          </button>
+        </div>
+
         <!-- Activity Feed -->
         <section
+          v-if="activeTab === 'feed'"
           data-testid="activity-feed-section"
           class="space-y-2.5"
         >
@@ -437,6 +512,29 @@ function activityMessage(item: ActivityItem): string | null {
             </article>
           </div>
         </section>
+
+        <!-- Routine Digest View -->
+        <ActivityDigestView
+          v-else
+          :digest="props.routineDigest"
+          :window-hours="selectedDigestWindow"
+          :loading="props.digestLoading"
+          :error="props.digestError"
+          :attention-count="props.attentionItems.length"
+          :bots="props.bots"
+          :groups="props.groups"
+          :routine-busy-ids="props.routineBusyIds"
+          :routine-run-feedback-by-id="props.routineRunFeedbackById"
+          :routine-error="props.routineError"
+          @select-window="handleSelectDigestWindow"
+          @refresh="emit('refreshDigest', selectedDigestWindow)"
+          @jump-to-session="(sessionId) => emit('jumpToSession', sessionId)"
+          @run-routine-now="(id) => emit('runRoutineNow', id)"
+        >
+          <template #settings>
+            <slot name="digest-settings" />
+          </template>
+        </ActivityDigestView>
       </div>
 
       <!-- Footer: Web Push Toggle bound directly to pushCapability -->

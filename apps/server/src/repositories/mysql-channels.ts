@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, count, eq, gt, isNull } from 'drizzle-orm';
+import { and, asc, count, eq, gt, inArray, isNull } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import type {
   ChannelBindingDto,
@@ -32,6 +32,7 @@ import {
   type ExternalChannelRecord,
   type UpdateChannelPatch,
 } from './channel-types.js';
+import { clearDigestBindingReferencesTx } from './mysql-digest.js';
 
 type DbOrTx = Parameters<Parameters<MySql2Database['transaction']>[0]>[0] | MySql2Database;
 
@@ -80,13 +81,24 @@ export async function cascadeDeleteChannelBindingsByTargetTx(
   targetId: string,
   userId: string,
 ): Promise<number> {
-  const [result] = await dbOrTx.delete(botsChannelBindings).where(
-    and(
-      eq(botsChannelBindings.userId, userId),
-      eq(botsChannelBindings.targetType, targetType),
-      eq(botsChannelBindings.targetId, targetId),
-    ),
-  );
+  const rows = await dbOrTx
+    .select({ id: botsChannelBindings.id })
+    .from(botsChannelBindings)
+    .where(
+      and(
+        eq(botsChannelBindings.userId, userId),
+        eq(botsChannelBindings.targetType, targetType),
+        eq(botsChannelBindings.targetId, targetId),
+      ),
+    );
+  if (rows.length === 0) {
+    return 0;
+  }
+  const bindingIds = rows.map((row) => row.id);
+  const [result] = await dbOrTx
+    .delete(botsChannelBindings)
+    .where(inArray(botsChannelBindings.id, bindingIds));
+  await clearDigestBindingReferencesTx(dbOrTx, userId, bindingIds, new Date());
   return result.affectedRows;
 }
 
@@ -174,8 +186,20 @@ export class MysqlChannelStore implements ChannelStore {
         .set({ enabled: false, status: 'disconnected', deletedAt: now, updatedAt: now })
         .where(and(eq(botsChannels.id, channelId), eq(botsChannels.userId, userId), isNull(botsChannels.deletedAt)));
       if (res.affectedRows === 0) return false;
+      const bindingRows = await tx
+        .select({ id: botsChannelBindings.id })
+        .from(botsChannelBindings)
+        .where(eq(botsChannelBindings.channelId, channelId));
       await tx.delete(botsChannelBindings).where(eq(botsChannelBindings.channelId, channelId));
       await tx.delete(botsChannelPairingCodes).where(eq(botsChannelPairingCodes.channelId, channelId));
+      if (bindingRows.length > 0) {
+        await clearDigestBindingReferencesTx(
+          tx,
+          userId,
+          bindingRows.map((row) => row.id),
+          now,
+        );
+      }
       return true;
     });
   }
@@ -237,6 +261,7 @@ export class MysqlChannelStore implements ChannelStore {
         .where(and(eq(botsChannelBindings.id, bindingId), eq(botsChannelBindings.userId, userId))).limit(1);
       if (!rows[0]) return null;
       await tx.delete(botsChannelBindings).where(eq(botsChannelBindings.id, bindingId));
+      await clearDigestBindingReferencesTx(tx, userId, [bindingId], new Date());
       return toBindingDto(rows[0]);
     });
   }

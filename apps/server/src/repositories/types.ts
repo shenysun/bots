@@ -40,6 +40,13 @@ import type {
 import type { ChatRunStore } from './chat-runs-store.js';
 import type { ChannelStore } from './channel-types.js';
 import type {
+  ClaimDueDigestInput,
+  DigestSettingsRecord,
+  DigestSettingsStore,
+  RecordDigestDeliveryOutcomeInput,
+  UpsertDigestSettingsInput,
+} from './digest-types.js';
+import type {
   ClaimScheduledRoutineInput,
   ConsumeAutomaticRunQuotaInput,
   ConsumeAutomaticRunQuotaResult,
@@ -69,6 +76,7 @@ export type {
   BindAttachmentsInput,
   BotUpdatePatch,
   ChannelStore,
+  ClaimDueDigestInput,
   ClaimScheduledRoutineInput,
   ConsumeAutomaticRunQuotaInput,
   ConsumeAutomaticRunQuotaResult,
@@ -81,6 +89,8 @@ export type {
   CreateRoutineInput,
   CreateSkillInput,
   DeleteSkillResult,
+  DigestSettingsRecord,
+  DigestSettingsStore,
   FinishRoutineRunInput,
   GetArtifactResult,
   GetShareResult,
@@ -89,6 +99,7 @@ export type {
   ListingStore,
   PatchArtifactStateInput,
   PatchArtifactStateResult,
+  RecordDigestDeliveryOutcomeInput,
   RecordRoutineOutcomeInput,
   RecordRoutineRunInput,
   ResolvedArtifactShare,
@@ -100,7 +111,13 @@ export type {
   UpdateArtifactInput,
   UpdateRoutinePatch,
   UpdateSkillPatch,
+  UpsertDigestSettingsInput,
 };
+export {
+  DIGEST_ERROR_MAX_LENGTH,
+  toDigestSettingsDto,
+  truncateDigestError,
+} from './digest-types.js';
 export {
   ArtifactContentTooLargeError,
   assertArtifactContentWithinLimit,
@@ -286,6 +303,7 @@ export interface BotsRepository
     RoutineStore,
     ListingStore {
   readonly channels: ChannelStore;
+  readonly digest: DigestSettingsStore;
   createUserWithDefaultBot(
     input: CreateUserWithDefaultBotInput,
   ): Promise<CreateUserWithDefaultBotResult>;

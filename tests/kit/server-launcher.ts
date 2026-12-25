@@ -13,6 +13,7 @@ import {
   DEFAULT_E2E_SERVER_PORT,
   getWorktreeHeadCommit,
 } from './config.js';
+import { ScriptedGroupResponderRouter } from './scripted-group.js';
 import { ScriptedInferenceRunner } from './scripted-inference.js';
 
 export interface E2eServerLauncherOptions {
@@ -124,8 +125,13 @@ export function createE2eServerOptions(
     storageMode: 'memory',
     ...(buildCommit ? { buildCommit } : {}),
     sandboxDriver: createE2eSandboxDriver(),
-    // When E2E_LIVE=1, omit inferenceRunner so buildServer instantiates the real ClaudeSdkInferenceRunner.
-    ...(isLive ? {} : { inferenceRunner: new ScriptedInferenceRunner() }),
+    // When E2E_LIVE=1, omit inferenceRunner and groupResponderRouter so buildServer uses live defaults.
+    ...(isLive
+      ? {}
+      : {
+          inferenceRunner: new ScriptedInferenceRunner(),
+          groupResponderRouter: new ScriptedGroupResponderRouter(),
+        }),
   };
 
   return {

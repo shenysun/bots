@@ -121,6 +121,32 @@ describe('desktop Electron launcher & teardown', () => {
     expect(existsSync(userDataDir)).toBe(false);
   });
 
+  it('preserves userDataDir across close when preserveUserDataDir is true', async () => {
+    const userDataDir = makeTempDir('bots-userdata-preserve-');
+    const statePath = join(userDataDir, 'desktop-auth-state.json');
+    writeFileSync(statePath, '{"hostMode":"remote_only"}');
+
+    const close = vi.fn(async () => undefined);
+    const fakeApp: ElectronAppLike = {
+      close,
+      process: () => ({
+        exitCode: 0,
+        killed: false,
+        kill: vi.fn(() => true),
+        once: vi.fn(),
+      }),
+    };
+
+    await closeDesktopAppSafely(fakeApp, userDataDir, {
+      closeTimeoutMs: 200,
+      preserveUserDataDir: true,
+    });
+
+    expect(close).toHaveBeenCalledOnce();
+    expect(existsSync(userDataDir)).toBe(true);
+    expect(existsSync(statePath)).toBe(true);
+  });
+
   it('force-kills a hung tray-resident Electron process on close timeout and still cleans userDataDir', async () => {
     const userDataDir = makeTempDir('bots-userdata-hung-');
     writeFileSync(join(userDataDir, 'desktop-auth-state.json'), '{}');

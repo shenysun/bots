@@ -33,6 +33,7 @@ import { InMemoryAttachmentStore } from './memory-attachments.js';
 import { InMemoryChannelStore } from './memory-channels.js';
 import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
+import { InMemoryDigestSettingsStore } from './memory-digest.js';
 import { InMemoryListingStore } from './memory-listings.js';
 import { InMemoryRoutineStore } from './memory-routines.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
@@ -119,6 +120,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly artifacts = new InMemoryArtifactStore();
   private readonly routines = new InMemoryRoutineStore();
   readonly channels: InMemoryChannelStore;
+  readonly digest = new InMemoryDigestSettingsStore();
   private readonly listings: InMemoryListingStore;
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
@@ -133,10 +135,14 @@ export class InMemoryBotsRepository implements BotsRepository {
     };
     this.skills = new InMemorySkillStore(isActiveBot);
     this.groups = new InMemoryGroupsStore(isActiveBot);
-    this.channels = new InMemoryChannelStore((targetType, targetId, userId) =>
-      targetType === 'bot'
-        ? isActiveBot(targetId, userId)
-        : this.groups.hasActiveGroup(targetId, userId),
+    this.channels = new InMemoryChannelStore(
+      (targetType, targetId, userId) =>
+        targetType === 'bot'
+          ? isActiveBot(targetId, userId)
+          : this.groups.hasActiveGroup(targetId, userId),
+      async (userId, bindingIds, now) => {
+        await this.digest.clearBindingReferences(userId, bindingIds, now);
+      },
     );
     this.chatRuns = new InMemoryChatRunStore(async (sessionId, userId) => {
       if (isActiveBot(sessionId, userId)) {
@@ -563,6 +569,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   recordRoutineRun(input: RecordRoutineRunInput): Promise<ActivityItem> { return this.routines.recordRoutineRun(input); }
   finishRoutineRun(routineRunId: string, input: FinishRoutineRunInput): Promise<ActivityItem | null> { return this.routines.finishRoutineRun(routineRunId, input); }
   listRecentRoutineRunsByUser(userId: string, limit?: number, status?: ActivityItemStatus): Promise<ActivityItem[]> { return this.routines.listRecentRoutineRunsByUser(userId, limit, status); }
+  listRoutineRunsByUserInWindow(userId: string, start: Date, end: Date, limit?: number): Promise<ActivityItem[]> { return this.routines.listRoutineRunsByUserInWindow(userId, start, end, limit); }
 
   async listListings(): Promise<BotListingSummaryDto[]> { return this.listings.listListings(); }
   async getListingById(listingId: string): Promise<BotListingDetailDto | null> { return this.listings.getListingById(listingId); }

@@ -7,6 +7,12 @@ import {
   type InferenceStreamEvent,
   type SessionStoreEntry,
 } from '@bots/server/testing';
+import { unwrapGroupTurnPrompt } from './scripted-group.js';
+import {
+  parseSkillDirective,
+  prepareSkillDirective,
+  splitFirstPipe,
+} from './scripted-self-config.js';
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) {
@@ -53,20 +59,19 @@ async function persistTurn(
   request: InferenceRunRequest,
   sdkSessionId: string,
   replyText: string,
-  toolCall?: PersistedToolCall,
+  toolCalls: readonly PersistedToolCall[] = [],
 ): Promise<ChatMessageDto> {
   const timestamp = new Date().toISOString();
   const messageId = randomUUID();
 
-  const assistantBlocks: Array<Record<string, unknown>> = [];
-  if (toolCall) {
-    assistantBlocks.push({
+  const assistantBlocks: Array<Record<string, unknown>> = toolCalls.map(
+    (toolCall) => ({
       type: 'tool_use',
       id: toolCall.id,
       name: toolCall.name,
       input: toolCall.input,
-    });
-  }
+    }),
+  );
   assistantBlocks.push({ type: 'text', text: replyText });
 
   const entries: SessionStoreEntry[] = [
@@ -84,21 +89,19 @@ async function persistTurn(
     },
   ];
 
-  if (toolCall) {
+  if (toolCalls.length > 0) {
     entries.push({
       type: 'user',
       uuid: randomUUID(),
       timestamp,
       message: {
         role: 'user',
-        content: [
-          {
-            type: 'tool_result',
-            tool_use_id: toolCall.id,
-            content: toolCall.outputText,
-            is_error: toolCall.isError,
-          },
-        ],
+        content: toolCalls.map((toolCall) => ({
+          type: 'tool_result',
+          tool_use_id: toolCall.id,
+          content: toolCall.outputText,
+          is_error: toolCall.isError,
+        })),
       },
     });
   }
@@ -116,14 +119,6 @@ async function persistTurn(
   };
 }
 
-function splitFirstPipe(raw: string): readonly [string, string] {
-  const idx = raw.indexOf('|');
-  if (idx === -1) {
-    return [raw.trim(), ''];
-  }
-  return [raw.slice(0, idx).trim(), raw.slice(idx + 1).trim()];
-}
-
 const ROUTINE_META_PREFIX_RE = /^<bots_routine\s+meta="[^"]+"\s*\/>\r?\n?/;
 
 function stripRoutineTagForReply(message: string): string {
@@ -133,6 +128,7 @@ function stripRoutineTagForReply(message: string): string {
 function parseDirective(message: string): {
   readonly kind:
     | 'shell'
+    | 'run-trace'
     | 'handoff'
     | 'artifact'
     | 'artifact-state-get'
@@ -140,6 +136,8 @@ function parseDirective(message: string): {
     | 'routine-webhook'
     | 'memory-save-user'
     | 'update-bot-persona'
+    | 'memory-save'
+    | 'create-bot'
     | 'default';
   readonly arg: string;
 } {
@@ -147,6 +145,10 @@ function parseDirective(message: string): {
   const shellMatch = /^\[e2e:shell\]\s+(.+)$/is.exec(trimmed);
   if (shellMatch?.[1]) {
     return { kind: 'shell', arg: shellMatch[1].trim() };
+  }
+  const runTraceMatch = /^\[e2e:run-trace\]\s*(.*)$/is.exec(trimmed);
+  if (runTraceMatch) {
+    return { kind: 'run-trace', arg: (runTraceMatch[1] ?? '').trim() };
   }
   const handoffMatch = /^\[e2e:handoff\]\s*(.*)$/is.exec(trimmed);
   if (handoffMatch) {
@@ -196,7 +198,31 @@ function parseDirective(message: string): {
       arg: updateBotPersonaMatch[1].trim(),
     };
   }
+  const memorySaveMatch = /^\[e2e:memory-save\]\s*(.+)$/is.exec(trimmed);
+  if (memorySaveMatch?.[1]) {
+    return { kind: 'memory-save', arg: memorySaveMatch[1].trim() };
+  }
+  const createBotMatch = /^\[e2e:create-bot\]\s*(.*)$/is.exec(trimmed);
+  if (createBotMatch) {
+    return { kind: 'create-bot', arg: (createBotMatch[1] ?? '').trim() };
+  }
   return { kind: 'default', arg: trimmed };
+}
+
+function extractSavedMemoryId(data: unknown): string | null {
+  if (!data || typeof data !== 'object' || !('memories' in data)) {
+    return null;
+  }
+  const memories = (data as { readonly memories?: unknown }).memories;
+  if (!Array.isArray(memories) || memories.length === 0) {
+    return null;
+  }
+  const first: unknown = memories[0];
+  if (!first || typeof first !== 'object' || !('id' in first)) {
+    return null;
+  }
+  const id = (first as { readonly id?: unknown }).id;
+  return typeof id === 'string' && id.length > 0 ? id : null;
 }
 
 async function* executeScriptedTool<
@@ -258,11 +284,35 @@ export class ScriptedInferenceRunner implements InferenceRunner {
     const sdkSessionId = request.resumeSessionId ?? randomUUID();
     yield { type: 'session_id', sessionId: sdkSessionId };
 
-    const directive = parseDirective(request.userMessage);
+    const unwrapped = unwrapGroupTurnPrompt(
+      request.userMessage,
+      request.bot.name,
+    );
+    const skillDirective = parseSkillDirective(
+      stripRoutineTagForReply(unwrapped.latestMessage),
+    );
+    const directive = parseDirective(unwrapped.latestMessage);
     let replyText: string;
-    let persistedTool: PersistedToolCall | undefined;
+    let persistedTools: PersistedToolCall[] = [];
 
-    if (directive.kind === 'shell') {
+    if (skillDirective) {
+      const prepared = await prepareSkillDirective(skillDirective, request);
+      if (prepared.kind === 'reply') {
+        replyText = prepared.replyText;
+      } else {
+        const executed = yield* executeScriptedTool({
+          name: prepared.name,
+          summary: prepared.summary,
+          input: prepared.input,
+          invoke: () =>
+            request.selfConfigTools.invoke(prepared.name, prepared.input),
+          formatOutputText: (r) =>
+            JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
+        });
+        persistedTools = [executed.persistedTool];
+        replyText = prepared.formatReply(executed.result);
+      }
+    } else if (directive.kind === 'shell') {
       const input = { command: directive.arg };
       const executed = yield* executeScriptedTool({
         name: 'shell',
@@ -271,10 +321,34 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         invoke: () => request.computerTools.invoke('shell', input),
         rawCompletedOutput: true,
       });
-      persistedTool = executed.persistedTool;
+      persistedTools = [executed.persistedTool];
       replyText = executed.result.ok
         ? `Shell executed: ${JSON.stringify(executed.result.data ?? {})}`
         : `Shell failed (${executed.result.code}): ${executed.result.message}`;
+    } else if (directive.kind === 'run-trace') {
+      const shellCommand = 'echo run-trace-ok';
+      const shellInput = { command: shellCommand };
+      const shellExecuted = yield* executeScriptedTool({
+        name: 'shell',
+        summary: `shell: ${shellCommand}`,
+        input: shellInput,
+        invoke: () => request.computerTools.invoke('shell', shellInput),
+        rawCompletedOutput: true,
+      });
+      const missingPath = directive.arg || 'missing-run-trace-file.txt';
+      const readInput = { path: missingPath };
+      const readExecuted = yield* executeScriptedTool({
+        name: 'read_file',
+        summary: `read_file: ${missingPath}`,
+        input: readInput,
+        invoke: () => request.computerTools.invoke('read_file', readInput),
+        rawCompletedOutput: true,
+      });
+      persistedTools = [
+        shellExecuted.persistedTool,
+        readExecuted.persistedTool,
+      ];
+      replyText = `Run trace complete: shell=${shellExecuted.result.code}, read_file=${readExecuted.result.code}`;
     } else if (directive.kind === 'handoff') {
       const [rawReason, rawPrompt] = splitFirstPipe(directive.arg);
       const reason = rawReason || 'Login required';
@@ -289,7 +363,7 @@ export class ScriptedInferenceRunner implements InferenceRunner {
           request.computerTools.invoke('browser_request_handoff', input),
         rawCompletedOutput: true,
       });
-      persistedTool = executed.persistedTool;
+      persistedTools = [executed.persistedTool];
       replyText = executed.result.ok
         ? `Handoff resumed: ${JSON.stringify(executed.result.data ?? {})}`
         : `Handoff ended (${executed.result.code}): ${executed.result.message}`;
@@ -306,7 +380,7 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         input,
         invoke: () => artifactTools.invoke('artifact_state_get', input),
       });
-      persistedTool = executed.persistedTool;
+      persistedTools = [executed.persistedTool];
       replyText = executed.result.ok
         ? `Artifact state: ${JSON.stringify(executed.result.data)}`
         : `Artifact state read failed: ${executed.result.message}`;
@@ -329,7 +403,7 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         input,
         invoke: () => artifactTools.invoke('artifact_state_patch', input),
       });
-      persistedTool = executed.persistedTool;
+      persistedTools = [executed.persistedTool];
       replyText = executed.result.ok
         ? `Patched artifact state: ${JSON.stringify(executed.result.data)}`
         : `Artifact state patch failed (${executed.result.code}): ${executed.result.message}`;
@@ -347,7 +421,7 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         input,
         invoke: () => artifactTools.invoke('artifact_create', input),
       });
-      persistedTool = executed.persistedTool;
+      persistedTools = [executed.persistedTool];
       replyText = executed.result.ok
         ? `Created artifact "${title}".`
         : `Artifact creation failed: ${executed.result.message}`;
@@ -364,7 +438,7 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         formatOutputText: (r) =>
           JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
       });
-      persistedTool = executed.persistedTool;
+      persistedTools = [executed.persistedTool];
       replyText = executed.result.ok
         ? `Created webhook routine "${name}".`
         : `Routine creation failed: ${executed.result.message}`;
@@ -378,7 +452,7 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         formatOutputText: (r) =>
           JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
       });
-      persistedTool = executed.persistedTool;
+      persistedTools = [executed.persistedTool];
       replyText = executed.result.ok
         ? `Saved user memory: ${directive.arg}`
         : `User memory save failed (${executed.result.code}): ${executed.result.message}`;
@@ -392,14 +466,72 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         formatOutputText: (r) =>
           JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
       });
-      persistedTool = executed.persistedTool;
+      persistedTools = [executed.persistedTool];
       replyText = executed.result.ok
         ? `Updated bot persona: ${directive.arg}`
         : `Bot persona update failed (${executed.result.code}): ${executed.result.message}`;
+    } else if (directive.kind === 'memory-save') {
+      const [rawScope = '', rawContent = '', rawCategory = ''] = directive.arg
+        .split('|')
+        .map((part) => part.trim());
+      const scope = rawScope === 'bot' ? 'bot' : 'user';
+      const content = rawContent;
+      const category = rawCategory || undefined;
+      const input = {
+        scope,
+        content,
+        ...(category ? { category } : {}),
+      };
+      const executed = yield* executeScriptedTool({
+        name: 'memory_save',
+        summary: `memory_save (${scope}): ${content.slice(0, 48)}`,
+        input,
+        invoke: () => request.selfConfigTools.invoke('memory_save', input),
+      });
+      persistedTools = [executed.persistedTool];
+      const savedId = executed.result.ok
+        ? extractSavedMemoryId(executed.result.data)
+        : null;
+      replyText =
+        executed.result.ok && savedId
+          ? `Saved ${scope} memory (${savedId}): ${content}`
+          : `Memory save failed: ${executed.result.message}`;
+    } else if (directive.kind === 'create-bot') {
+      const [rawName, rest] = splitFirstPipe(directive.arg);
+      const [rawDescription, rawSystemPrompt] = splitFirstPipe(rest);
+      const name = rawName || 'Derived Bot';
+      const description = rawDescription;
+      const systemPrompt =
+        rawSystemPrompt ||
+        `You are ${name}${description ? `, ${description}` : ''}.`;
+      const input = {
+        name,
+        ...(description ? { description } : {}),
+        systemPrompt,
+      };
+      const executed = yield* executeScriptedTool({
+        name: 'create_bot',
+        summary: `create_bot: ${name}`,
+        input,
+        invoke: () => request.selfConfigTools.invoke('create_bot', input),
+        formatOutputText: (r) =>
+          JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
+      });
+      persistedTools = [executed.persistedTool];
+      replyText = executed.result.ok
+        ? `Created derived Bot "${name}".`
+        : `Bot creation failed (${executed.result.code}): ${executed.result.message}`;
     } else {
       yield { type: 'thinking_delta', delta: 'Preparing deterministic reply…' };
       await sleep(this.chunkDelayMs, request.signal);
-      replyText = `Scripted reply to: ${directive.arg}`;
+      const isGroupSession = request.sessionId !== request.bot.id;
+      const sawSuffix =
+        unwrapped.priorSpeakers.length > 0
+          ? ` (saw: ${unwrapped.priorSpeakers.join(', ')})`
+          : '';
+      replyText = isGroupSession
+        ? `[${request.bot.name}] Scripted reply to: ${directive.arg}${sawSuffix}`
+        : `Scripted reply to: ${directive.arg}`;
     }
 
     for (const chunk of splitIntoChunks(replyText, 3)) {
@@ -411,7 +543,7 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       request,
       sdkSessionId,
       replyText,
-      persistedTool,
+      persistedTools,
     );
     yield { type: 'completed', message };
   }

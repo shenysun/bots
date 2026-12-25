@@ -9,6 +9,7 @@ import { captureChannelBroadcastOnChange } from '../channels/channel-broadcast.j
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import type { ModelTierMap } from '../orchestrator/model-tiers.js';
 import { DefaultBotProtectedError } from '../repositories/types.js';
+import { broadcastDigestSettingsIfChanged } from '../routines/digest-wiring.js';
 import { captureRoutineBroadcastOnChange } from '../routines/routine-broadcast.js';
 import type {
   SelfConfigToolContext,
@@ -325,6 +326,7 @@ export async function handleDeleteBot(
     ctx.registry,
     ctx.userId,
   );
+  const beforeDigest = await ctx.repository.digest.getByUserId(ctx.userId);
   try {
     const deleted = await ctx.repository.deleteBot(target.id, ctx.userId);
     if (!deleted) {
@@ -388,6 +390,15 @@ export async function handleDeleteBot(
   }
   await notifyRoutinesIfChanged();
   await notifyChannelsIfChanged();
+  await broadcastDigestSettingsIfChanged(
+    {
+      repository: ctx.repository,
+      registry: ctx.registry,
+      schedulerEnabled: ctx.routineRuntime?.digestSchedulerEnabled,
+    },
+    ctx.userId,
+    beforeDigest,
+  );
   return {
     ok: true,
     code: 'BOT_DELETED',

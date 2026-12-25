@@ -9,6 +9,7 @@ import type {
   ChatMessageDto,
   ExecutionApprovalCategory,
   ExecutionApprovalOutcome,
+  ExecutionTargetRef,
   SubagentTaskProjection,
 } from '@bots/protocol';
 import type { ArtifactToolDispatcher } from '../mcp/artifact-mcp.js';
@@ -28,6 +29,8 @@ export type InferenceStreamEvent =
       name: string;
       summary: string;
       input?: unknown;
+      startedAt?: string;
+      executionTarget?: ExecutionTargetRef;
     }
   | {
       type: 'tool_approval_requested';
@@ -52,8 +55,12 @@ export type InferenceStreamEvent =
       toolCallId: string;
       name: string;
       summary: string;
+      input?: unknown;
       output?: unknown;
       isError?: boolean;
+      completedAt?: string;
+      durationMs?: number;
+      executionTarget?: ExecutionTargetRef;
     }
   | { type: 'completed'; message: ChatMessageDto };
 

@@ -4,6 +4,7 @@ import {
   BotDtoSchema,
   ConnectionReadyPayloadSchema,
   DesktopHostDtoSchema,
+  DesktopHostModeSchema,
   ExecutionApprovalCategorySchema,
   ExecutionErrorCodeSchema,
   ExecutionStatusGetParamsSchema,
@@ -16,8 +17,11 @@ import {
   MachineToServerFrameSchema,
   MachinesRemoveParamsSchema,
   MachinesToggleRemoteUseParamsSchema,
+  MemoriesUpdateParamsSchema,
+  MemoriesUpdateResultSchema,
   RegisterRequestSchema,
   ServerToMachineFrameSchema,
+  SetDesktopHostModeInputSchema,
   SKILL_CONTENT_MAX_BYTES,
   SkillDtoSchema,
   SkillsDeleteParamsSchema,
@@ -484,6 +488,106 @@ describe('@bots/protocol', () => {
         service: 'bots-server',
         devLoginEnabled: true,
         buildCommit: '',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates MemoriesUpdateParamsSchema, MemoriesUpdateResultSchema, and memories.update WS contract', () => {
+    const validParams: WsMethodMap['memories.update']['params'] =
+      MemoriesUpdateParamsSchema.parse({
+        memoryId: 'mem-1',
+        scope: 'user',
+        content: '  Prefers concise Chinese replies  ',
+      });
+    expect(validParams).toEqual({
+      memoryId: 'mem-1',
+      scope: 'user',
+      content: 'Prefers concise Chinese replies',
+    });
+
+    const botParams = MemoriesUpdateParamsSchema.parse({
+      memoryId: 'm'.repeat(128),
+      scope: 'bot',
+      botId: 'bot-1',
+      content: 'a'.repeat(2_000),
+    });
+    expect(botParams.memoryId).toHaveLength(128);
+    expect(botParams.content).toHaveLength(2_000);
+
+    // Reject empty/whitespace content, >2000-char content, and empty/>128-char memoryId
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: 'mem-1',
+        scope: 'user',
+        content: '',
+      }).success,
+    ).toBe(false);
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: 'mem-1',
+        scope: 'user',
+        content: '   \n\t  ',
+      }).success,
+    ).toBe(false);
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: 'mem-1',
+        scope: 'user',
+        content: 'a'.repeat(2_001),
+      }).success,
+    ).toBe(false);
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: '',
+        scope: 'user',
+        content: 'Valid content',
+      }).success,
+    ).toBe(false);
+    expect(
+      MemoriesUpdateParamsSchema.safeParse({
+        memoryId: 'm'.repeat(129),
+        scope: 'user',
+        content: 'Valid content',
+      }).success,
+    ).toBe(false);
+
+    const validResult: WsMethodMap['memories.update']['result'] =
+      MemoriesUpdateResultSchema.parse({
+        memory: {
+          id: 'mem-1',
+          scope: 'user',
+          botId: null,
+          content: 'Prefers concise Chinese replies',
+          categories: ['preference'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-02T00:00:00.000Z',
+        },
+      });
+    expect(validResult.memory.id).toBe('mem-1');
+  });
+
+  it('validates DesktopHostModeSchema and strict SetDesktopHostModeInputSchema', () => {
+    expect(DesktopHostModeSchema.parse('desktop_host')).toBe('desktop_host');
+    expect(DesktopHostModeSchema.parse('remote_only')).toBe('remote_only');
+    expect(DesktopHostModeSchema.safeParse('cloud_only').success).toBe(false);
+    expect(DesktopHostModeSchema.safeParse('').success).toBe(false);
+    expect(DesktopHostModeSchema.safeParse(123).success).toBe(false);
+
+    expect(
+      SetDesktopHostModeInputSchema.parse({ hostMode: 'desktop_host' }),
+    ).toEqual({ hostMode: 'desktop_host' });
+    expect(
+      SetDesktopHostModeInputSchema.parse({ hostMode: 'remote_only' }),
+    ).toEqual({ hostMode: 'remote_only' });
+
+    expect(SetDesktopHostModeInputSchema.safeParse({}).success).toBe(false);
+    expect(
+      SetDesktopHostModeInputSchema.safeParse({ hostMode: 'invalid' }).success,
+    ).toBe(false);
+    expect(
+      SetDesktopHostModeInputSchema.safeParse({
+        hostMode: 'remote_only',
+        extra: true,
       }).success,
     ).toBe(false);
   });

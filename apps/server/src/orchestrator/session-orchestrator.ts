@@ -10,7 +10,7 @@ import {
   type RunFailure, type RunSettlementHost, type TerminalRunStatus,
 } from './run-settlement.js';
 import {
-  applyRunEvent, createActiveRun, toRunEnvelope,
+  applyRunEvent, createActiveRun, enrichRunEvent, toRunEnvelope,
   type ActiveRun, type OpenedRun,
 } from './run-state.js';
 import { deliverRunSubscription, type RunDelivery, type RunSubscriptionSource } from './run-subscription.js';
@@ -488,12 +488,13 @@ export class SessionOrchestrator {
     run: OpenedRun,
     event: InferenceStreamEvent,
   ): OpenedRun {
+    const enriched = enrichRunEvent(run, event);
     const next: OpenedRun = {
       ...run,
-      projection: applyRunEvent(run.projection, event),
+      projection: applyRunEvent(run.projection, enriched),
     };
     this.track(next);
-    const envelope = toRunEnvelope(event, run);
+    const envelope = toRunEnvelope(enriched, run);
     if (envelope) {
       this.publish(next, envelope);
     }
