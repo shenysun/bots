@@ -1,9 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto, ChatRunStatus } from '@bots/protocol';
+import type {
+  ChatMessageDto,
+  ChatRunStatus,
+  ToolCallProjection,
+  TurnRunTrace,
+} from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import type { BotsRepository } from '../repositories/types.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
+import { buildTurnRunTrace } from '../transcript/tool-target.js';
+import {
+  appendTurnTrace,
+  type TurnTraceRecord,
+  type TurnTraceToolEntry,
+} from '../transcript/turn-traces.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import type { ChatRunEnvelope, RunEventLog } from './run-buffer.js';
 import {
@@ -43,9 +54,41 @@ export interface RunSettlementHost {
   ): Promise<void>;
 }
 
+function buildTurnTraceRecord(
+  runId: string,
+  toolCalls: readonly ToolCallProjection[],
+  runTrace: TurnRunTrace | undefined,
+): TurnTraceRecord {
+  const tools: Record<string, TurnTraceToolEntry> = {};
+  for (const tc of toolCalls) {
+    tools[tc.id] = {
+      ...(tc.startedAt !== undefined ? { startedAt: tc.startedAt } : {}),
+      ...(tc.completedAt !== undefined ? { completedAt: tc.completedAt } : {}),
+      ...(tc.durationMs !== undefined ? { durationMs: tc.durationMs } : {}),
+      ...(tc.executionTarget
+        ? { executionTarget: { ...tc.executionTarget } }
+        : {}),
+    };
+  }
+  return {
+    runId,
+    ...(runTrace?.startedAt !== undefined
+      ? { startedAt: runTrace.startedAt }
+      : {}),
+    ...(runTrace?.completedAt !== undefined
+      ? { completedAt: runTrace.completedAt }
+      : {}),
+    ...(runTrace?.durationMs !== undefined
+      ? { durationMs: runTrace.durationMs }
+      : {}),
+    tools,
+  };
+}
+
 /**
- * Finalizes a completed turn: flushes transcripts, drops any mutated Bot
- * leases, publishes `chat.run.completed`, and records finish.
+ * Finalizes a completed turn: flushes transcripts, persists sidecar Run Trace
+ * if the turn invoked tools, drops any mutated Bot leases, records finish, and
+ * publishes `chat.run.completed`.
  */
 export async function settleCompletedRun(
   host: RunSettlementHost,
@@ -53,16 +96,37 @@ export async function settleCompletedRun(
   message: ChatMessageDto,
   mutatedBotIds: ReadonlySet<string>,
 ): Promise<void> {
-  // "Completed" tells clients the transcript is final, so its last flush
-  // must land first, and any mutated Bot lease must drop before broadcast.
+  // "Completed" tells clients the transcript is final, so its last flush and
+  // sidecar trace must land first, and any mutated Bot lease must drop before broadcast.
+  const completedAt = message.createdAt || new Date().toISOString();
+  const toolCalls = message.toolCalls;
+  const runTrace =
+    toolCalls && toolCalls.length > 0
+      ? buildTurnRunTrace(toolCalls, run.userMessage.createdAt, completedAt)
+      : undefined;
+  const settledMessage: ChatMessageDto = runTrace
+    ? { ...message, runTrace }
+    : message;
+
   await host.sessionStore.settle();
+  if (toolCalls && toolCalls.length > 0) {
+    await appendTurnTrace(
+      host.repository,
+      run.sessionId,
+      buildTurnTraceRecord(run.runId, toolCalls, runTrace),
+    );
+  }
   await releaseOrDropLeases(host.leases, run.sessionId, mutatedBotIds);
   await host.finish(run, 'completed');
   host.publishOutcome(run, 'completed', {
     event: 'chat.run.completed',
-    payload: { sessionId: run.sessionId, runId: run.runId, message },
+    payload: {
+      sessionId: run.sessionId,
+      runId: run.runId,
+      message: settledMessage,
+    },
   });
-  schedulePostTurnMemoryExtraction(host, run, message);
+  schedulePostTurnMemoryExtraction(host, run, settledMessage);
 }
 
 function schedulePostTurnMemoryExtraction(
@@ -123,17 +187,33 @@ export async function settleCancelledRun(
     await host.finish(run, 'cancelled');
     return;
   }
+  let message: ChatMessageDto;
   try {
     await persistInterruptedTurn(run, bot.sdkSessionId, host.runDeps);
+    const stoppedAt = new Date().toISOString();
+    const toolCalls = stopRunningToolCalls(run.projection.toolCalls, stoppedAt);
+    const runTrace = buildTurnRunTrace(
+      toolCalls,
+      run.userMessage.createdAt,
+      stoppedAt,
+    );
+    const baseMessage = toAssistantMessage(
+      { ...run.projection, toolCalls },
+      randomUUID(),
+    );
+    message = runTrace ? { ...baseMessage, runTrace } : baseMessage;
+    if (toolCalls.length > 0) {
+      await appendTurnTrace(
+        host.repository,
+        run.sessionId,
+        buildTurnTraceRecord(run.runId, toolCalls, runTrace),
+      );
+    }
   } catch (err) {
     await settleFailedRun(host, run, err, new Set());
     return;
   }
 
-  const projection = {
-    ...run.projection,
-    toolCalls: stopRunningToolCalls(run.projection.toolCalls),
-  };
   // Dropped rather than released: the next turn starts from a clean context.
   await host.leases.drop(run.sessionId);
   await host.finish(run, 'cancelled');
@@ -142,7 +222,7 @@ export async function settleCancelledRun(
     payload: {
       sessionId: run.sessionId,
       runId: run.runId,
-      message: toAssistantMessage(projection, randomUUID()),
+      message,
     },
   });
 }

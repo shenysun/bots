@@ -13,6 +13,7 @@ import {
   type AttachmentRecord,
 } from '../repositories/attachment-types.js';
 import type { BotsRepository } from '../repositories/types.js';
+import { buildTurnRunTrace } from '../transcript/tool-target.js';
 import {
   appendGroupMessage,
   buildGroupSystemPromptAddon,
@@ -30,6 +31,7 @@ import {
 } from './run-settlement.js';
 import {
   EMPTY_RUN_PROJECTION,
+  mergeProjectionToolCalls,
   stopRunningToolCalls,
   toAssistantMessage,
   type ActiveRun,
@@ -232,6 +234,7 @@ export async function executeGroupRelayRun(
 
     for (let i = 0; i < responders.length; i += 1) {
       const bot = responders[i]!;
+      const stepStartedAt = new Date().toISOString();
       const stepRun =
         i === 0
           ? currentRun
@@ -252,13 +255,20 @@ export async function executeGroupRelayRun(
       });
 
       if (result.kind === 'cancelled') {
+        const stoppedAt = new Date().toISOString();
+        const toolCalls = stopRunningToolCalls(
+          result.run.projection.toolCalls,
+          stoppedAt,
+        );
+        const runTrace = buildTurnRunTrace(toolCalls, stepStartedAt, stoppedAt);
         const projection = {
           ...result.run.projection,
-          toolCalls: stopRunningToolCalls(result.run.projection.toolCalls),
+          toolCalls,
         };
         const partialMessage: ChatMessageDto = {
           ...toAssistantMessage(projection, randomUUID()),
           senderBotId: bot.id,
+          ...(runTrace ? { runTrace } : {}),
         };
         if (
           partialMessage.content.length > 0 ||
@@ -293,9 +303,23 @@ export async function executeGroupRelayRun(
         continuationBotId = bot.id;
       }
 
+      const completedAt = result.message.createdAt || new Date().toISOString();
+      const mergedMessage = mergeProjectionToolCalls(
+        result.message,
+        result.run.projection.toolCalls,
+      );
+      const runTrace =
+        mergedMessage.toolCalls && mergedMessage.toolCalls.length > 0
+          ? buildTurnRunTrace(
+              mergedMessage.toolCalls,
+              stepStartedAt,
+              completedAt,
+            )
+          : undefined;
       const completedMessage: ChatMessageDto = {
-        ...result.message,
+        ...mergedMessage,
         senderBotId: bot.id,
+        ...(runTrace ? { runTrace } : {}),
       };
       await appendGroupMessage(host.repository, group.id, completedMessage);
       history.push(completedMessage);
