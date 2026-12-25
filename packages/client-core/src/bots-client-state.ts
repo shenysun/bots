@@ -46,6 +46,7 @@ export interface ClientState extends RunSyncState {
   connectors: McpConnectorDto[];
   skills: SkillDto[];
   routines: RoutineDto[];
+  routineWriteGuardEnabled: boolean;
   rotatedRoutineWebhook: RotatedRoutineWebhookSecret | null;
   attentionItems: AttentionItem[];
   activityItems: ActivityItem[];
@@ -105,6 +106,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   connectors: [],
   skills: [],
   routines: [],
+  routineWriteGuardEnabled: true,
   rotatedRoutineWebhook: null,
   attentionItems: [],
   activityItems: [],
@@ -413,6 +415,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     connectors: [],
     skills: [],
     routines: [],
+    routineWriteGuardEnabled: true,
     rotatedRoutineWebhook: null,
     attentionItems: [],
     activityItems: [],

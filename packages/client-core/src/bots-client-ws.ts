@@ -16,6 +16,7 @@ import { reduceSkillsUpdated } from './bots-client-skills.js';
 import {
   reduceRoutineNoticePosted,
   reduceRoutinesUpdated,
+  reduceRoutineWriteGuardUpdated,
 } from './bots-client-routines.js';
 import {
   reduceBotCreated,
@@ -89,6 +90,9 @@ export function bindBotsClientWsEvents(
       updateState({
         ...(execPatch ?? {}),
         voiceSttEnabled: Boolean(payload.voiceSttEnabled),
+        ...(payload.routineWriteGuardEnabled !== undefined
+          ? { routineWriteGuardEnabled: payload.routineWriteGuardEnabled }
+          : {}),
       });
       bindings.onConnectionReady?.();
     }),
@@ -145,6 +149,9 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('routines.notice.posted', (payload) => {
       updateState(reduceRoutineNoticePosted(getState(), payload));
+    }),
+    ws.onEvent('routines.writeGuard.updated', (payload) => {
+      updateState(reduceRoutineWriteGuardUpdated(payload.enabled));
     }),
     ws.onEvent('bots.created', (payload) => {
       updateState(reduceBotCreated(getState(), payload));

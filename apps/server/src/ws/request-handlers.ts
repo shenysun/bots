@@ -90,6 +90,7 @@ import {
   handleRoutinesRotateWebhookToken,
   handleRoutinesRunNow,
   handleRoutinesToggle,
+  handleRoutinesWriteGuardSet,
 } from './routine-handlers.js';
 import {
   handleSkillsDelete,
@@ -516,6 +517,7 @@ const handlers: Record<string, RequestHandler> = {
   'routines.rotateWebhookToken': (_req, ctx) =>
     handleRoutinesRotateWebhookToken(ctx),
   'routines.delete': (_req, ctx) => handleRoutinesDelete(ctx),
+  'routines.writeGuard.set': (_req, ctx) => handleRoutinesWriteGuardSet(ctx),
   'attention.list': async (_req, ctx) => { handleAttentionList(ctx); },
   'activity.list': (_req, ctx) => handleActivityList(ctx),
   'push.status': (_req, ctx) => handlePushStatus(ctx),

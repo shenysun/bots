@@ -200,6 +200,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       email: normalizedEmail,
       passwordHash: input.passwordHash,
       displayName: input.displayName,
+      routineWriteGuardEnabled: true,
       createdAt: nowIso,
     };
 
@@ -235,6 +236,21 @@ export class InMemoryBotsRepository implements BotsRepository {
   async findUserById(userId: string): Promise<UserRecord | null> {
     const user = this.usersById.get(userId);
     return user ? { ...user } : null;
+  }
+
+  async getRoutineWriteGuardEnabled(userId: string): Promise<boolean | null> {
+    const user = this.usersById.get(userId);
+    return user ? user.routineWriteGuardEnabled : null;
+  }
+
+  async setRoutineWriteGuardEnabled(
+    userId: string,
+    enabled: boolean,
+  ): Promise<boolean | null> {
+    const user = this.usersById.get(userId);
+    if (!user) return null;
+    this.usersById.set(userId, { ...user, routineWriteGuardEnabled: enabled });
+    return enabled;
   }
 
   async createSession(input: {

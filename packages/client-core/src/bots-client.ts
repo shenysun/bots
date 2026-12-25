@@ -53,7 +53,8 @@ import {
 } from './bots-client-listings.js';
 import {
   clearRotatedRoutineWebhookInClient, deleteRoutineInClient, refreshRoutinesInClient,
-  rotateRoutineWebhookTokenInClient, runRoutineNowInClient, toggleRoutineInClient,
+  rotateRoutineWebhookTokenInClient, runRoutineNowInClient,
+  setRoutineWriteGuardInClient, toggleRoutineInClient,
   type RotatedRoutineWebhookSecret,
 } from './bots-client-routines.js';
 import { deleteSkillInClient, refreshSkillsInClient } from './bots-client-skills.js';
@@ -268,6 +269,7 @@ export class BotsClient {
   rotateRoutineWebhookToken(routineId: string): Promise<WsMethodMap['routines.rotateWebhookToken']['result']> { return rotateRoutineWebhookTokenInClient(this.sessionContext(), routineId); }
   clearRotatedRoutineWebhook(): void { clearRotatedRoutineWebhookInClient(this.sessionContext()); }
   deleteRoutine(routineId: string): Promise<void> { return deleteRoutineInClient(this.sessionContext(), routineId); }
+  setRoutineWriteGuard(enabled: boolean): Promise<boolean> { return setRoutineWriteGuardInClient(this.sessionContext(), enabled); }
   refreshAttention(): Promise<AttentionItem[]> { return refreshAttentionInClient(this.sessionContext()); }
   refreshActivity(params?: { limit?: number; status?: ActivityItemStatus }): Promise<ActivityItem[]> { return refreshActivityInClient(this.sessionContext(), params); }
   refreshPushStatus(): Promise<PushCapability> { return refreshPushStatusInClient(this.sessionContext()); }

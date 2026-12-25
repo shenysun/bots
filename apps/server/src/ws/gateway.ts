@@ -301,6 +301,8 @@ async function admit(
     return null;
   }
   const { user, sessionId } = verified;
+  const routineWriteGuardEnabled =
+    (await deps.repository.getRoutineWriteGuardEnabled(user.id)) ?? true;
   if (deps.executionTargetRouter) {
     const { status, cloudSandboxStatus } =
       await deps.executionTargetRouter.getStatusForUser(user.id);
@@ -311,6 +313,7 @@ async function admit(
       status,
       cloudSandboxStatus,
       Boolean(deps.voiceSttEnabled),
+      routineWriteGuardEnabled,
     );
   }
   const executionTargetStatus = deps.cloudSandboxManager
@@ -323,6 +326,7 @@ async function admit(
     executionTargetStatus,
     executionTargetStatus,
     Boolean(deps.voiceSttEnabled),
+    routineWriteGuardEnabled,
   );
 }
 
@@ -334,6 +338,7 @@ function toAdmission(
   executionTargetStatus?: ExecutionTargetStatus,
   cloudSandboxStatus?: ExecutionTargetStatus,
   voiceSttEnabled?: boolean,
+  routineWriteGuardEnabled = true,
 ): Admission {
   const connectionId = randomUUID();
   return {
@@ -357,6 +362,7 @@ function toAdmission(
         ...(executionTargetStatus ? { executionTargetStatus } : {}),
         ...(cloudSandboxStatus ? { cloudSandboxStatus } : {}),
         ...(voiceSttEnabled !== undefined ? { voiceSttEnabled } : {}),
+        routineWriteGuardEnabled,
       },
     },
   };
