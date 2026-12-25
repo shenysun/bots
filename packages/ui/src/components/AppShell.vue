@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import type {
   BotDto,
+  DigestSettingsUpdateParams,
   ExecutionApprovalDecision,
   McpConnectorApprovalMode,
   McpConnectorTransport,
@@ -62,6 +63,8 @@ const emit = defineEmits<{
   refreshRoutines: [];
   refreshActivity: [];
   refreshDigest: [windowHours: number];
+  updateDigestSettings: [params: DigestSettingsUpdateParams];
+  sendDigestNow: [windowHours: number];
   togglePush: [enabled: boolean];
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
@@ -566,6 +569,8 @@ const liveView = useBrowserLiveView({
       @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
       @run-routine-now="(id) => emit('runRoutineNow', id)"
       @refresh-digest="(hours) => emit('refreshDigest', hours)"
+      @update-digest-settings="(params) => emit('updateDigestSettings', params)"
+      @send-digest-now="(hours) => emit('sendDigestNow', hours)"
       @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
       @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
       @delete-routine="(id) => emit('deleteRoutine', id)"
