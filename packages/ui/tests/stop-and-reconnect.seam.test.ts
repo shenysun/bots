@@ -121,7 +121,9 @@ describe('Stop and Reconnect Seam: Real Vue 3 UI + Real client-core over an in-m
     expect(textOf(workspace, 'streaming-thinking')).toBe('Small primes only');
     expect(textOf(workspace, 'streaming-text')).toBe('Three, five');
     expect(countOf(workspace, 'tool-capsule')).toBe(0);
-    expect(textOf(workspace, 'streaming-turn')).not.toContain('Sieve to 15');
+    expect(countOf(workspace, 'run-trace-card')).toBe(1);
+    expect(countOf(workspace, 'run-trace-list')).toBe(0);
+    expect(textOf(workspace, 'run-trace-card')).toContain('Sieve to 15');
   });
 
   it('keeps composer and attachment picker enabled during an active run, queues into the pending bar, and supports one-click Interrupt & Send', async () => {
