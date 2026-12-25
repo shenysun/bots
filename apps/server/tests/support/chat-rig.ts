@@ -34,6 +34,8 @@ export interface ChatRigOptions {
   readonly groupRouterFetchFn?: typeof globalThis.fetch;
   readonly channelFetchFn?: typeof globalThis.fetch;
   readonly disableChannelStartup?: boolean;
+  readonly disableDigestStartup?: boolean;
+  readonly digestNowMs?: () => number;
   readonly telegramPollTimeoutSec?: number;
   readonly telegramBackoffBaseMs?: number;
   /** Optional env overrides for server configuration. */
@@ -96,6 +98,8 @@ export async function startChatRig(
     groupRouterFetchFn: options.groupRouterFetchFn,
     channelFetchFn: options.channelFetchFn,
     disableChannelStartup: options.disableChannelStartup,
+    disableDigestStartup: options.disableDigestStartup ?? true,
+    digestNowMs: options.digestNowMs,
     telegramPollTimeoutSec: options.telegramPollTimeoutSec,
     telegramBackoffBaseMs: options.telegramBackoffBaseMs,
   });

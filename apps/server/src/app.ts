@@ -47,7 +47,7 @@ import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
 import { registerRoutineWebhookRoutes } from './routes/routine-webhooks.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { createSttProviderFromEnv, type SttProvider } from './voice/stt-provider.js';
-import { buildWebhookUrl, RoutineDispatcher, RoutineScheduler, type RoutineRuntimeConfig } from './routines/index.js';
+import { buildWebhookUrl, createDigestWiring, DigestScheduler, RoutineDispatcher, RoutineScheduler, type DigestRuntimeConfig, type RoutineRuntimeConfig } from './routines/index.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
 import { registerWsGateway } from './ws/gateway.js';
@@ -91,6 +91,8 @@ export interface BuildServerOptions {
   pushSender?: PushSenderFn;
   channelFetchFn?: typeof globalThis.fetch;
   disableChannelStartup?: boolean;
+  disableDigestStartup?: boolean;
+  digestNowMs?: () => number;
   telegramPollTimeoutSec?: number;
   telegramBackoffBaseMs?: number;
 }
@@ -117,6 +119,7 @@ export interface BotsServerContext {
   sttProvider?: SttProvider;
   routineDispatcher: RoutineDispatcher;
   routineScheduler: RoutineScheduler;
+  digestScheduler: DigestScheduler;
   pushService: PushService;
   telegramClient: TelegramClient;
   channelBridge: ChannelBridge;
@@ -171,6 +174,7 @@ async function registerPluginsAndRoutes(
   ctx: Omit<BotsServerContext, 'app'>,
   options: BuildServerOptions,
   routineRuntime: RoutineRuntimeConfig,
+  digestRuntime: DigestRuntimeConfig,
 ): Promise<void> {
   const { env, repository } = options;
   await app.register(fastifyCookie);
@@ -252,6 +256,7 @@ async function registerPluginsAndRoutes(
     attachmentStorage: ctx.attachmentStorage,
     routineScheduler: ctx.routineScheduler,
     routineRuntime,
+    digestRuntime,
     pushService: ctx.pushService,
     buildArtifactShareUrlForToken: (token: string) =>
       buildArtifactShareUrl(token, {
@@ -455,6 +460,7 @@ export async function buildServer(
         fallbackPort: options.env.PORT,
       }),
     nowMs: options.routineNowMs,
+    digestSchedulerEnabled: options.env.CHANNELS_ENABLED,
   };
   const orchestrator = createServerOrchestrator(options, {
     ...core,
@@ -522,6 +528,7 @@ export async function buildServer(
     pollTimeoutSec: options.telegramPollTimeoutSec,
     backoffBaseMs: options.telegramBackoffBaseMs,
   });
+  const { digestScheduler, digestRuntime } = createDigestWiring({ env: options.env, repository: options.repository, registry: core.registry, approvalCoordinator: core.approvalCoordinator, channelBridge, nowMs: options.digestNowMs, logger: core.app.log });
   // Subscribe outbound channel event tap before orchestrator.start() so zero
   // events emitted during recovery or turns are missed.
   const detachChannelBridge = channelBridge.attach();
@@ -531,6 +538,7 @@ export async function buildServer(
   attachmentCleanupSweeper.start();
   routineScheduler.start();
   await channelManager.startEnabledChannels();
+  if (options.env.CHANNELS_ENABLED && !options.disableDigestStartup) digestScheduler.start();
 
   const context: BotsServerContext = {
     ...core,
@@ -547,20 +555,23 @@ export async function buildServer(
     sttProvider,
     routineDispatcher,
     routineScheduler,
+    digestScheduler,
     pushService,
     telegramClient,
     channelBridge,
     channelManager,
   };
-  await registerPluginsAndRoutes(core.app, context, options, routineRuntime);
+  await registerPluginsAndRoutes(core.app, context, options, routineRuntime, digestRuntime);
 
   core.app.addHook('onClose', async () => {
     // Phase 1: stop scheduling new ticks and abort retry sleeps before
     // aborting active turns so routineScheduler.stop() never stalls.
     routineScheduler.beginStop();
+    digestScheduler.beginStop();
     handoffTeardownUnsub();
     detachChannelBridge();
     await channelManager.dispose();
+    await digestScheduler.stop();
     core.approvalCoordinator.dispose();
     core.handoffRegistry.dispose();
     await browserLiveSessionManager.dispose();

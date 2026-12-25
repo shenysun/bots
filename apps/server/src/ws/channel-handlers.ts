@@ -24,6 +24,10 @@ import {
   maskChannelCredential,
 } from '../repositories/channel-types.js';
 import type { BotsRepository } from '../repositories/types.js';
+import {
+  broadcastDigestSettingsIfChanged,
+  type DigestRuntimeConfig,
+} from '../routines/digest-wiring.js';
 import type { WsConnectionRegistry } from './connection.js';
 
 export interface ChannelHandlerContext {
@@ -34,6 +38,7 @@ export interface ChannelHandlerContext {
   readonly telegramClient?: TelegramClient;
   readonly channelManager?: ChannelManager;
   readonly channelBridge?: ChannelBridge;
+  readonly digestRuntime?: DigestRuntimeConfig;
   readonly reply: {
     ok(data: unknown): void;
     error(code: ErrorCode, message: string, details?: unknown): void;
@@ -221,6 +226,7 @@ export async function handleChannelsDelete(
   if (ctx.channelManager) {
     await ctx.channelManager.stopChannel(existing.id);
   }
+  const beforeDigest = await ctx.repository.digest.getByUserId(ctx.conn.userId);
   const deleted = await ctx.repository.channels.deleteChannel(
     existing.id,
     ctx.conn.userId,
@@ -235,6 +241,15 @@ export async function handleChannelsDelete(
       ?.onBindingsRemoved?.(bindings, botToken ? { botToken } : undefined);
   }
   await broadcastUserChannels(ctx.repository, ctx.registry, ctx.conn.userId);
+  await broadcastDigestSettingsIfChanged(
+    {
+      repository: ctx.repository,
+      registry: ctx.registry,
+      schedulerEnabled: ctx.digestRuntime?.schedulerEnabled,
+    },
+    ctx.conn.userId,
+    beforeDigest,
+  );
   ctx.reply.ok({ deleted: true as const, channelId: existing.id });
 }
 
@@ -382,6 +397,7 @@ export async function handleChannelsBindingsDelete(
   if (!params) {
     return;
   }
+  const beforeDigest = await ctx.repository.digest.getByUserId(ctx.conn.userId);
   const deleted = await ctx.repository.channels.deleteBinding(
     params.bindingId,
     ctx.conn.userId,
@@ -392,5 +408,14 @@ export async function handleChannelsBindingsDelete(
   }
   await ctx.channelBridge?.getApprovalHook()?.onBindingsRemoved?.([deleted]);
   await broadcastUserChannels(ctx.repository, ctx.registry, ctx.conn.userId);
+  await broadcastDigestSettingsIfChanged(
+    {
+      repository: ctx.repository,
+      registry: ctx.registry,
+      schedulerEnabled: ctx.digestRuntime?.schedulerEnabled,
+    },
+    ctx.conn.userId,
+    beforeDigest,
+  );
   ctx.reply.ok({ deleted: true as const, bindingId: deleted.id });
 }
