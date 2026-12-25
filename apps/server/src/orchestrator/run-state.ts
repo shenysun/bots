@@ -16,6 +16,10 @@ import {
   escapeUserRoutineTag,
   wrapPromptWithRoutineMeta,
 } from '../routines/routine-prompt.js';
+import {
+  computeDurationMs,
+  resolveToolExecutionTarget,
+} from '../transcript/tool-target.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import type { InferenceStreamEvent } from './types.js';
 
@@ -140,6 +144,54 @@ function upsertSubagent(
 }
 
 /**
+ * Enriches live `tool_started` and `tool_completed` events with timestamps,
+ * wall-clock duration, and canonical `ExecutionTargetRef` before folding or
+ * publishing. Preserves existing `startedAt` and `executionTarget` on upsert
+ * refreshes.
+ */
+export function enrichRunEvent(
+  run: OpenedRun,
+  event: InferenceStreamEvent,
+  nowIso?: string,
+): InferenceStreamEvent {
+  if (event.type === 'tool_started') {
+    const existing = run.projection.toolCalls.find(
+      (tc) => tc.id === event.toolCallId,
+    );
+    const startedAt =
+      existing?.startedAt ?? event.startedAt ?? nowIso ?? new Date().toISOString();
+    const executionTarget =
+      existing?.executionTarget ??
+      event.executionTarget ??
+      resolveToolExecutionTarget(event.name, run.resolvedExecutionTarget);
+    return {
+      ...event,
+      startedAt,
+      ...(executionTarget ? { executionTarget: { ...executionTarget } } : {}),
+    };
+  }
+  if (event.type === 'tool_completed') {
+    const existing = run.projection.toolCalls.find(
+      (tc) => tc.id === event.toolCallId,
+    );
+    const completedAt = event.completedAt ?? nowIso ?? new Date().toISOString();
+    const durationMs =
+      event.durationMs ?? computeDurationMs(existing?.startedAt, completedAt);
+    const executionTarget =
+      existing?.executionTarget ??
+      event.executionTarget ??
+      resolveToolExecutionTarget(event.name, run.resolvedExecutionTarget);
+    return {
+      ...event,
+      completedAt,
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(executionTarget ? { executionTarget: { ...executionTarget } } : {}),
+    };
+  }
+  return event;
+}
+
+/**
  * Folds one stream event into the run's state; `session_id` and `completed`
  * change nothing.
  */
@@ -164,7 +216,7 @@ export function applyRunEvent(
     case 'tool_started':
       return {
         ...projection,
-        toolCalls: [...projection.toolCalls, toRunningToolCall(event)],
+        toolCalls: upsertRunningToolCall(projection.toolCalls, event),
       };
     case 'tool_approval_requested':
       return {
@@ -234,6 +286,10 @@ export function toRunEnvelope(
           name: event.name,
           summary: event.summary,
           ...(event.input !== undefined ? { input: event.input } : {}),
+          ...(event.startedAt !== undefined ? { startedAt: event.startedAt } : {}),
+          ...(event.executionTarget
+            ? { executionTarget: { ...event.executionTarget } }
+            : {}),
         },
       };
     case 'tool_approval_requested':
@@ -273,8 +329,18 @@ export function toRunEnvelope(
           toolCallId: event.toolCallId,
           name: event.name,
           summary: event.summary,
+          ...(event.input !== undefined ? { input: event.input } : {}),
           ...(event.output !== undefined ? { output: event.output } : {}),
           ...(event.isError !== undefined ? { isError: event.isError } : {}),
+          ...(event.completedAt !== undefined
+            ? { completedAt: event.completedAt }
+            : {}),
+          ...(event.durationMs !== undefined
+            ? { durationMs: event.durationMs }
+            : {}),
+          ...(event.executionTarget
+            ? { executionTarget: { ...event.executionTarget } }
+            : {}),
         },
       };
   }
@@ -283,14 +349,18 @@ export function toRunEnvelope(
 /** Marks the tool calls that were still running or awaiting approval when stopped. */
 export function stopRunningToolCalls(
   toolCalls: readonly ToolCallProjection[],
+  stoppedAt: string = new Date().toISOString(),
 ): ToolCallProjection[] {
   return toolCalls.map((toolCall) => {
     if (toolCall.status !== 'running' && toolCall.status !== 'awaiting_approval') {
       return toolCall;
     }
+    const durationMs = computeDurationMs(toolCall.startedAt, stoppedAt);
     return {
       ...toolCall,
       status: 'cancelled',
+      completedAt: stoppedAt,
+      ...(durationMs !== undefined ? { durationMs } : {}),
       ...(toolCall.approval && !toolCall.approval.outcome
         ? { approval: { ...toolCall.approval, outcome: 'cancelled' } }
         : {}),
@@ -313,6 +383,64 @@ export function toAssistantMessage(
       ? { toolCalls: [...projection.toolCalls] }
       : {}),
     createdAt: new Date().toISOString(),
+  };
+}
+
+function cloneToolCallProjection(tc: ToolCallProjection): ToolCallProjection {
+  return {
+    ...tc,
+    ...(tc.executionTarget
+      ? { executionTarget: { ...tc.executionTarget } }
+      : {}),
+    ...(tc.approval ? { approval: { ...tc.approval } } : {}),
+  };
+}
+
+/**
+ * Merges enriched trace fields (`startedAt`, `completedAt`, `durationMs`,
+ * `executionTarget`, `approval`, fallback `input`) from `projectionToolCalls`
+ * onto `completed.toolCalls` by `id`, or populates `toolCalls` when omitted.
+ */
+export function mergeProjectionToolCalls(
+  completed: ChatMessageDto,
+  projectionToolCalls: readonly ToolCallProjection[],
+): ChatMessageDto {
+  if (projectionToolCalls.length === 0) {
+    return completed;
+  }
+  if (!completed.toolCalls || completed.toolCalls.length === 0) {
+    return {
+      ...completed,
+      toolCalls: projectionToolCalls.map(cloneToolCallProjection),
+    };
+  }
+  const byId = new Map(projectionToolCalls.map((tc) => [tc.id, tc]));
+  return {
+    ...completed,
+    toolCalls: completed.toolCalls.map((tc) => {
+      const projected = byId.get(tc.id);
+      if (!projected) {
+        return cloneToolCallProjection(tc);
+      }
+      const startedAt = tc.startedAt ?? projected.startedAt;
+      const completedAt = tc.completedAt ?? projected.completedAt;
+      const durationMs =
+        tc.durationMs ??
+        projected.durationMs ??
+        computeDurationMs(startedAt, completedAt);
+      const target = tc.executionTarget ?? projected.executionTarget;
+      const approval = tc.approval ?? projected.approval;
+      const input = tc.input !== undefined ? tc.input : projected.input;
+      return {
+        ...tc,
+        ...(input !== undefined ? { input } : {}),
+        ...(startedAt !== undefined ? { startedAt } : {}),
+        ...(completedAt !== undefined ? { completedAt } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(target ? { executionTarget: { ...target } } : {}),
+        ...(approval ? { approval: { ...approval } } : {}),
+      };
+    }),
   };
 }
 
@@ -394,14 +522,36 @@ function applyApprovalResolved(
   };
 }
 
-function toRunningToolCall(event: ToolStartedEvent): ToolCallProjection {
+function toRunningToolCall(
+  event: ToolStartedEvent,
+  existing?: ToolCallProjection,
+): ToolCallProjection {
+  const startedAt = existing?.startedAt ?? event.startedAt;
+  const target = existing?.executionTarget ?? event.executionTarget;
   return {
-    id: event.toolCallId,
-    name: event.name,
-    status: 'running',
+    ...(existing ?? {
+      id: event.toolCallId,
+      name: event.name,
+      status: 'running' as const,
+    }),
     summary: event.summary,
     ...(event.input !== undefined ? { input: event.input } : {}),
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(target ? { executionTarget: { ...target } } : {}),
   };
+}
+
+function upsertRunningToolCall(
+  toolCalls: readonly ToolCallProjection[],
+  event: ToolStartedEvent,
+): ToolCallProjection[] {
+  const exists = toolCalls.some((tc) => tc.id === event.toolCallId);
+  if (exists) {
+    return toolCalls.map((tc) =>
+      tc.id === event.toolCallId ? toRunningToolCall(event, tc) : tc,
+    );
+  }
+  return [...toolCalls, toRunningToolCall(event)];
 }
 
 /**
@@ -415,11 +565,16 @@ function settleToolCall(
   if (toolCall.id !== event.toolCallId) {
     return toolCall;
   }
+  const target = event.executionTarget ?? toolCall.executionTarget;
   return {
     ...toolCall,
     status: event.isError === true ? 'error' : 'completed',
     summary: event.summary,
+    ...(event.input !== undefined ? { input: event.input } : {}),
     ...(event.output !== undefined ? { output: event.output } : {}),
     ...(event.isError !== undefined ? { isError: event.isError } : {}),
+    ...(event.completedAt !== undefined ? { completedAt: event.completedAt } : {}),
+    ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+    ...(target ? { executionTarget: { ...target } } : {}),
   };
 }

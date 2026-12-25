@@ -34,6 +34,7 @@ import {
   computeDisallowedTools,
 } from './claude-sdk-runner.js';
 import {
+  mergeProjectionToolCalls,
   toAssistantMessage,
   type ActiveRun,
   type OpenedRun,
@@ -463,10 +464,7 @@ async function pumpTurn(
   const finalMessage: ChatMessageDto =
     completedMessage === null
       ? fallback
-      : run.projection.toolCalls.length > 0 &&
-          (!completedMessage.toolCalls || completedMessage.toolCalls.length === 0)
-        ? { ...completedMessage, toolCalls: [...run.projection.toolCalls] }
-        : completedMessage;
+      : mergeProjectionToolCalls(completedMessage, run.projection.toolCalls);
   return {
     kind: 'completed',
     run,
