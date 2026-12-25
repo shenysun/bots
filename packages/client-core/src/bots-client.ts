@@ -1,13 +1,14 @@
 import type {
-  ActivityItem, ActivityItemStatus, ArtifactDetailDto, ArtifactShareDto,
-  ArtifactStateDto, ArtifactSummaryDto, AttachmentDto, AttentionItem, BotDto,
-  BotListingDetailDto, BotListingSnapshot, BotListingSummaryDto,
-  ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
+  ActivityDigestParams, ActivityItem, ActivityItemStatus, ArtifactDetailDto,
+  ArtifactShareDto, ArtifactStateDto, ArtifactSummaryDto, AttachmentDto,
+  AttentionItem, BotDto, BotListingDetailDto, BotListingSnapshot,
+  BotListingSummaryDto, ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
   ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
-  DesktopHostDto, ExecutionApprovalDecision, ExternalChannelDto, GroupDto,
-  JsonObject, LoginRequest, McpConnectorDto, MemoryDto, MemoryScope,
-  PushCapability, RegisterRequest, RoutineDto, SkillDto, UserDto,
-  VoiceTranscribeResult, WsMethodMap,
+  DesktopHostDto, DigestSendNowParams, DigestSendNowResult, DigestSettingsDto,
+  DigestSettingsUpdateParams, ExecutionApprovalDecision, ExternalChannelDto,
+  GroupDto, JsonObject, LoginRequest, McpConnectorDto, MemoryDto, MemoryScope,
+  PushCapability, RegisterRequest, RoutineDigestDto, RoutineDto, SkillDto,
+  UserDto, VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import { refreshActivityInClient, refreshAttentionInClient, refreshPushStatusInClient, subscribeToWebPush, unsubscribeFromWebPush, type PushRegistrationLike, type PushSubscriptionOptions } from './bots-client-activity.js';
@@ -40,6 +41,7 @@ import {
   testConnectorInClient, updateConnectorInClient,
   type CreateConnectorInput, type TestConnectorInput, type UpdateConnectorInput,
 } from './bots-client-connectors.js';
+import { refreshDigestInClient, refreshDigestSettingsInClient, sendDigestNowInClient, updateDigestSettingsInClient } from './bots-client-digest.js';
 import { deleteMemoryInClient, refreshMemoriesInClient } from './bots-client-memories.js';
 import {
   createGroupInClient, deleteGroupInClient, refreshGroupsInClient,
@@ -136,6 +138,7 @@ export class BotsClient {
           void this.refreshAttention().catch(() => undefined);
           void this.refreshActivity().catch(() => undefined);
           void this.refreshPushStatus().catch(() => undefined);
+          void this.refreshDigestSettings().catch(() => undefined);
         },
       }),
     );
@@ -270,6 +273,10 @@ export class BotsClient {
   deleteRoutine(routineId: string): Promise<void> { return deleteRoutineInClient(this.sessionContext(), routineId); }
   refreshAttention(): Promise<AttentionItem[]> { return refreshAttentionInClient(this.sessionContext()); }
   refreshActivity(params?: { limit?: number; status?: ActivityItemStatus }): Promise<ActivityItem[]> { return refreshActivityInClient(this.sessionContext(), params); }
+  refreshDigest(params?: ActivityDigestParams): Promise<RoutineDigestDto> { return refreshDigestInClient(this.sessionContext(), params); }
+  refreshDigestSettings(): Promise<DigestSettingsDto> { return refreshDigestSettingsInClient(this.sessionContext()); }
+  updateDigestSettings(params: DigestSettingsUpdateParams): Promise<DigestSettingsDto> { return updateDigestSettingsInClient(this.sessionContext(), params); }
+  sendDigestNow(params?: DigestSendNowParams): Promise<DigestSendNowResult> { return sendDigestNowInClient(this.sessionContext(), params); }
   refreshPushStatus(): Promise<PushCapability> { return refreshPushStatusInClient(this.sessionContext()); }
   subscribePush(options?: PushSubscriptionOptions) { return subscribeToWebPush(this.sessionContext(), options); }
   unsubscribePush(options?: { registration?: PushRegistrationLike }) { return unsubscribeFromWebPush(this.sessionContext(), options); }
