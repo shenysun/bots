@@ -8,6 +8,10 @@ import {
   type SessionStoreEntry,
 } from '@bots/server/testing';
 import { unwrapGroupTurnPrompt } from './scripted-group.js';
+import {
+  parseSkillDirective,
+  prepareSkillDirective,
+} from './scripted-self-config.js';
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) {
@@ -248,11 +252,31 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       request.userMessage,
       request.bot.name,
     );
+    const skillDirective = parseSkillDirective(
+      stripRoutineTagForReply(unwrapped.latestMessage),
+    );
     const directive = parseDirective(unwrapped.latestMessage);
     let replyText: string;
     let persistedTool: PersistedToolCall | undefined;
 
-    if (directive.kind === 'shell') {
+    if (skillDirective) {
+      const prepared = await prepareSkillDirective(skillDirective, request);
+      if (prepared.kind === 'reply') {
+        replyText = prepared.replyText;
+      } else {
+        const executed = yield* executeScriptedTool({
+          name: prepared.name,
+          summary: prepared.summary,
+          input: prepared.input,
+          invoke: () =>
+            request.selfConfigTools.invoke(prepared.name, prepared.input),
+          formatOutputText: (r) =>
+            JSON.stringify({ ok: r.ok, code: r.code, message: r.message }),
+        });
+        persistedTool = executed.persistedTool;
+        replyText = prepared.formatReply(executed.result);
+      }
+    } else if (directive.kind === 'shell') {
       const input = { command: directive.arg };
       const executed = yield* executeScriptedTool({
         name: 'shell',
