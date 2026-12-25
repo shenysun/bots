@@ -8,6 +8,7 @@ export type WebhookUrlBuilder = (routineId: string) => string;
 export interface RoutineRuntimeConfig {
   readonly buildWebhookUrlForId?: WebhookUrlBuilder;
   readonly nowMs?: () => number;
+  readonly digestSchedulerEnabled?: boolean;
 }
 
 /**

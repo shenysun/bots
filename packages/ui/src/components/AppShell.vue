@@ -1,11 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type {
-  BotDto,
-  ExecutionApprovalDecision,
-  McpConnectorApprovalMode,
-  McpConnectorTransport,
-  MemoryScope,
+  BotDto, DigestSettingsUpdateParams, ExecutionApprovalDecision,
+  McpConnectorApprovalMode, McpConnectorTransport, MemoryScope,
 } from '@bots/protocol';
 import { useAppShellOverlays } from '../composables/useAppShellOverlays.js';
 import { useArtifactPreview } from '../composables/useArtifactPreview.js';
@@ -13,10 +10,8 @@ import { useBrowserLiveView } from '../composables/useBrowserLiveView.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
 import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
 import {
-  buildActiveBotIdBySessionId,
-  buildSessionVisualStates,
-  resolveRunVisualState,
-  type BotVisualState,
+  buildActiveBotIdBySessionId, buildSessionVisualStates,
+  resolveRunVisualState, type BotVisualState,
 } from '../utils/botVisualState.js';
 import type { AppShellProps } from './app-shell-types.js';
 import AppShellArtifactPanel from './AppShellArtifactPanel.vue';
@@ -26,13 +21,8 @@ import AppTopBar from './AppTopBar.vue';
 import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
 import ArtifactShareDialog from './ArtifactShareDialog.vue';
 import BrowserLiveViewPanel from './BrowserLiveViewPanel.vue';
-import ChatStage, {
-  type ChatActionError,
-  type SendMessagePayload,
-} from './ChatStage.vue';
-import ConnectorSetupCard, {
-  type InlineConnectorSavePayload,
-} from './ConnectorSetupCard.vue';
+import ChatStage, { type ChatActionError, type SendMessagePayload } from './ChatStage.vue';
+import ConnectorSetupCard, { type InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
 import ProfileDrawer from './ProfileDrawer.vue';
 
 const props = defineProps<AppShellProps>();
@@ -61,6 +51,9 @@ const emit = defineEmits<{
   clearPendingConnectorSetup: [];
   refreshRoutines: [];
   refreshActivity: [];
+  refreshDigest: [windowHours: number];
+  updateDigestSettings: [params: DigestSettingsUpdateParams];
+  sendDigestNow: [windowHours: number];
   togglePush: [enabled: boolean];
   toggleRoutine: [routineId: string, enabled: boolean];
   runRoutineNow: [routineId: string];
@@ -542,6 +535,7 @@ const liveView = useBrowserLiveView({
       :skill-error="props.skillError"
       :deleting-skill-ids="props.deletingSkillIds"
       :routine-ui="props.routineUi"
+      :digest-ui="props.digestUi"
       :pending-approval-ids="props.pendingApprovalIds"
       :approval-errors="props.approvalErrors"
       :push-busy="props.pushBusy"
@@ -579,6 +573,9 @@ const liveView = useBrowserLiveView({
       @delete-skill="(id) => emit('deleteSkill', id)"
       @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"
       @run-routine-now="(id) => emit('runRoutineNow', id)"
+      @refresh-digest="(hours) => emit('refreshDigest', hours)"
+      @update-digest-settings="(params) => emit('updateDigestSettings', params)"
+      @send-digest-now="(hours) => emit('sendDigestNow', hours)"
       @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
       @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
       @delete-routine="(id) => emit('deleteRoutine', id)"

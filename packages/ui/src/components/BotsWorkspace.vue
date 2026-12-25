@@ -9,6 +9,7 @@ import type {
 import { useBotsClient } from '../composables/useBotsClient.js';
 import { DESKTOP_HOST_MODE_KEY, type DesktopHostModeControl } from '../composables/useDesktopHostMode.js';
 import { useChannelActions } from '../composables/useChannelActions.js';
+import { useDigestActions } from '../composables/useDigestActions.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useTheme } from '../composables/useTheme.js';
 import AppShell from './AppShell.vue';
@@ -38,6 +39,9 @@ const {
   routineUi, handleRefreshRoutines, handleToggleRoutine,
   handleRunRoutineNow, handleRotateRoutineWebhook, handleDeleteRoutine,
 } = useRoutineActions(() => props.client);
+const {
+  digestUi, handleRefreshDigest, handleUpdateDigestSettings, handleSendDigestNow,
+} = useDigestActions(() => props.client);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -52,14 +56,8 @@ function clearSessionActionError(sessionId: string): void {
   actionErrorBySessionId.value = rest;
 }
 
-function setSessionActionError(
-  sessionId: string,
-  error: StoredChatActionError,
-): void {
-  actionErrorBySessionId.value = {
-    ...actionErrorBySessionId.value,
-    [sessionId]: error,
-  };
+function setSessionActionError(sessionId: string, error: StoredChatActionError): void {
+  actionErrorBySessionId.value = { ...actionErrorBySessionId.value, [sessionId]: error };
 }
 
 function clearApprovalError(approvalId: string): void {
@@ -68,18 +66,11 @@ function clearApprovalError(approvalId: string): void {
   approvalErrorById.value = rest;
 }
 
-async function handleLogin(payload: {
-  email: string;
-  password: string;
-}): Promise<void> {
+async function handleLogin(payload: { email: string; password: string }): Promise<void> {
   await props.client.login(payload).catch(() => undefined);
 }
 
-async function handleRegister(payload: {
-  email: string;
-  password: string;
-  displayName?: string;
-}): Promise<void> {
+async function handleRegister(payload: { email: string; password: string; displayName?: string }): Promise<void> {
   await props.client.register(payload).catch(() => undefined);
 }
 
@@ -398,11 +389,7 @@ async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
 }
 
 async function handleRefreshActivity(): Promise<void> {
-  await Promise.allSettled([
-    props.client.refreshAttention(),
-    props.client.refreshActivity(),
-    props.client.refreshPushStatus(),
-  ]);
+  await Promise.allSettled([props.client.refreshAttention(), props.client.refreshActivity(), props.client.refreshPushStatus(), handleRefreshDigest()]);
 }
 
 async function handleTogglePush(enabled: boolean): Promise<void> {
@@ -530,6 +517,7 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :skill-error="skillError"
     :deleting-skill-ids="deletingSkillIds"
     :routine-ui="routineUi"
+    :digest-ui="digestUi"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
@@ -584,6 +572,9 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     @clear-pending-connector-setup="props.client.clearPendingConnectorSetup()"
     @refresh-routines="handleRefreshRoutines"
     @refresh-activity="handleRefreshActivity"
+    @refresh-digest="handleRefreshDigest"
+    @update-digest-settings="handleUpdateDigestSettings"
+    @send-digest-now="handleSendDigestNow"
     @toggle-push="handleTogglePush"
     @toggle-routine="handleToggleRoutine"
     @run-routine-now="handleRunRoutineNow"

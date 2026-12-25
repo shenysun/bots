@@ -87,6 +87,7 @@ import type { RoutinesWsEventMap, RoutinesWsMethodMap } from './routines.js';
 import type { ListingsWsMethodMap } from './listings.js';
 import type { BrowserLiveWsMethodMap } from './browser-live.js';
 import type { ActivityWsEventMap, ActivityWsMethodMap } from './activity.js';
+import type { DigestWsEventMap, DigestWsMethodMap } from './digest.js';
 
 export * from './channels.js';
 export * from './chat-events.js';
@@ -96,6 +97,7 @@ export * from './routines.js';
 export * from './listings.js';
 export * from './browser-live.js';
 export * from './activity.js';
+export * from './digest.js';
 
 export const WsReqFrameSchema = z.object({
   type: z.literal('req'),
@@ -407,7 +409,7 @@ export const MachinesUpdatedPayloadSchema = z.object({
   machines: z.array(DesktopHostDtoSchema),
 });
 
-export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, ListingsWsMethodMap, ArtifactStateWsMethodMap, ArtifactSharesWsMethodMap, ActivityWsMethodMap, BrowserLiveWsMethodMap {
+export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, ListingsWsMethodMap, ArtifactStateWsMethodMap, ArtifactSharesWsMethodMap, ActivityWsMethodMap, DigestWsMethodMap, BrowserLiveWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;
@@ -544,7 +546,7 @@ export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, L
 
 export type WsMethodName = keyof WsMethodMap;
 
-export interface WsEventMap extends RoutinesWsEventMap, ArtifactStateWsEventMap, ChannelsWsEventMap, ActivityWsEventMap {
+export interface WsEventMap extends RoutinesWsEventMap, ArtifactStateWsEventMap, ChannelsWsEventMap, ActivityWsEventMap, DigestWsEventMap {
   'connection.ready': z.infer<typeof ConnectionReadyPayloadSchema>;
   'execution.target.updated': z.infer<typeof ExecutionTargetUpdatedPayloadSchema>;
   'bots.created': z.infer<typeof BotsCreatedPayloadSchema>;

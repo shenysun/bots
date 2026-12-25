@@ -25,6 +25,10 @@ import {
   type WebhookUrlBuilder,
 } from './routine-broadcast.js';
 import { postRoutineAutoPauseNotice } from './routine-notice.js';
+import {
+  createRoutineSummaryCapture,
+  type RoutineSummaryCapture,
+} from './routine-summary-capture.js';
 
 export const DEFAULT_BUSY_RETRY_INTERVAL_MS = 15_000;
 export const DEFAULT_BUSY_MAX_WINDOW_MS = 120_000;
@@ -250,26 +254,36 @@ export class RoutineDispatcher {
       };
 
       try {
-        const started = await this.options.orchestrator.startRoutineTurn({
-          userId: fresh.userId,
-          sessionId: fresh.target.id,
-          content: effectivePrompt,
-          ...(fresh.target.type === 'group' &&
-          fresh.target.mentionBotIds &&
-          fresh.target.mentionBotIds.length > 0
-            ? { mentionBotIds: [...fresh.target.mentionBotIds] }
-            : {}),
-          routineMeta,
-          routineModelTier: fresh.modelTier,
-        });
-        return await this.settleStartedRun(
-          fresh.id,
+        const summaryCapture = createRoutineSummaryCapture(
+          this.options.registry,
           fresh.userId,
-          started.runId,
-          started.done,
-          manual,
-          activeRoutineRunId,
+          fresh.target.id,
         );
+        try {
+          const started = await this.options.orchestrator.startRoutineTurn({
+            userId: fresh.userId,
+            sessionId: fresh.target.id,
+            content: effectivePrompt,
+            ...(fresh.target.type === 'group' &&
+            fresh.target.mentionBotIds &&
+            fresh.target.mentionBotIds.length > 0
+              ? { mentionBotIds: [...fresh.target.mentionBotIds] }
+              : {}),
+            routineMeta,
+            routineModelTier: fresh.modelTier,
+          });
+          return await this.settleStartedRun(
+            fresh.id,
+            fresh.userId,
+            started.runId,
+            started.done,
+            summaryCapture,
+            manual,
+            activeRoutineRunId,
+          );
+        } finally {
+          summaryCapture.detach();
+        }
       } catch (err) {
         if (err instanceof SessionBusyError) {
           const elapsedMs = Math.max(
@@ -364,6 +378,7 @@ export class RoutineDispatcher {
     userId: string,
     runId: string,
     done: Promise<void>,
+    summaryCapture: RoutineSummaryCapture,
     manual?: boolean,
     routineRunId?: string,
   ): Promise<RoutineDispatchResult> {
@@ -395,6 +410,7 @@ export class RoutineDispatcher {
       await this.finalizeRun(latest.userId, routineRunId, {
         status: 'succeeded',
         chatRunId: runId,
+        summary: summaryCapture.resolve(runId),
         errorMessage: null,
         finishedAt,
       });

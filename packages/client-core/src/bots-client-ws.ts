@@ -11,6 +11,7 @@ import {
   reduceArtifactUpdated,
 } from './bots-client-artifacts.js';
 import { reduceChannelsUpdated } from './bots-client-channels.js';
+import { reduceDigestSettings } from './bots-client-digest.js';
 import { handleMemoriesUpdatedBroadcast } from './bots-client-memories.js';
 import { reduceSkillsUpdated } from './bots-client-skills.js';
 import {
@@ -102,6 +103,9 @@ export function bindBotsClientWsEvents(
       const state = getState();
       updateState(reduceActivityUpdated(state, payload.item));
       notifyFailedActivityItem(state.activityItems, payload.item);
+    }),
+    ws.onEvent('digest.settings.updated', (payload) => {
+      updateState(reduceDigestSettings(payload.settings));
     }),
     ws.onEvent('execution.target.updated', (payload) => {
       updateState(reduceExecutionTargetUpdated(getState(), payload));
