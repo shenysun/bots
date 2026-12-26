@@ -24,6 +24,7 @@ import {
 } from '../utils/botVisualState.js';
 import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
 import { useVoiceSpeech } from '../composables/useVoiceSpeech.js';
+import ArchivedSessionBanner from './ArchivedSessionBanner.vue';
 import ArtifactInlineCard from './ArtifactInlineCard.vue';
 import BotAvatar from './BotAvatar.vue';
 import ChatComposer, { type ComposerSendPayload } from './ChatComposer.vue';
@@ -91,6 +92,7 @@ const emit = defineEmits<{
   stopRun: [];
   interruptAndSend: [];
   selectSession: [sessionId: string];
+  archiveSession: [sessionId: string, archived: boolean];
   resolveApproval: [
     payload: {
       runId: string;
@@ -120,6 +122,9 @@ const lightboxState = ref<{
 const isGroupSession = computed(() => Boolean(props.group));
 const activeSessionId = computed(
   () => props.group?.id ?? props.bot?.id ?? null,
+);
+const isSessionArchived = computed(() =>
+  Boolean(props.group?.archivedAt ?? props.bot?.archivedAt),
 );
 const voiceSpeech = useVoiceSpeech(activeSessionId);
 
@@ -227,6 +232,10 @@ watch(
 
     <!-- Active Session Stream + Floating Composer -->
     <template v-else>
+      <ArchivedSessionBanner
+        v-if="isSessionArchived && activeSessionId"
+        @unarchive="emit('archiveSession', activeSessionId, false)"
+      />
       <div class="relative flex-1 min-h-0 flex flex-col">
         <div
           data-testid="stage-fade-top"

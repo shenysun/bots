@@ -71,6 +71,7 @@ import {
   detectClientTimezone, followSessionRun, readSessionMessagesFromServer,
   showSessionInClient, type BotsClientSessionContext,
 } from './bots-client-sessions.js';
+import { archiveSessionInClient } from './bots-client-session-search-archive.js';
 import { bindBotsClientWsEvents } from './bots-client-ws.js';
 import { createBrowserPlatformBridge, type PlatformBridge } from './platform-bridge.js';
 import { SessionResynchronizer } from './session-sync.js';
@@ -283,30 +284,14 @@ export class BotsClient {
   subscribePush(options?: PushSubscriptionOptions) { return subscribeToWebPush(this.sessionContext(), options); }
   unsubscribePush(options?: { registration?: PushRegistrationLike }) { return unsubscribeFromWebPush(this.sessionContext(), options); }
 
-  refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> {
-    return refreshMemoriesInClient(this.sessionContext(), params);
-  }
-  updateMemory(input: MemoriesUpdateParams): Promise<MemoryDto> {
-    return updateMemoryInClient(this.sessionContext(), input);
-  }
-  deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> {
-    return deleteMemoryInClient(this.sessionContext(), input);
-  }
-  refreshSkills(): Promise<SkillDto[]> {
-    return refreshSkillsInClient(this.sessionContext());
-  }
-  deleteSkill(skillId: string): Promise<void> {
-    return deleteSkillInClient(this.sessionContext(), skillId);
-  }
-  uploadAttachment(file: Blob, options?: UploadAttachmentOptions): Promise<AttachmentDto> {
-    return uploadAttachmentViaBridge(this.baseUrl, this.bridge, file, options);
-  }
-  fetchAttachmentBlob(urlOrId: string, options?: { signal?: AbortSignal }): Promise<FetchAttachmentBlobResult> {
-    return fetchAttachmentBlobViaBridge(this.baseUrl, this.bridge, urlOrId, options);
-  }
-  transcribeAudio(audio: Blob, options?: TranscribeAudioOptions): Promise<VoiceTranscribeResult> {
-    return transcribeAudioViaBridge(this.baseUrl, this.bridge, audio, options);
-  }
+  refreshMemories(params?: { scope?: MemoryScope; botId?: string }): Promise<MemoryDto[]> { return refreshMemoriesInClient(this.sessionContext(), params); }
+  updateMemory(input: MemoriesUpdateParams): Promise<MemoryDto> { return updateMemoryInClient(this.sessionContext(), input); }
+  deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> { return deleteMemoryInClient(this.sessionContext(), input); }
+  refreshSkills(): Promise<SkillDto[]> { return refreshSkillsInClient(this.sessionContext()); }
+  deleteSkill(skillId: string): Promise<void> { return deleteSkillInClient(this.sessionContext(), skillId); }
+  uploadAttachment(file: Blob, options?: UploadAttachmentOptions): Promise<AttachmentDto> { return uploadAttachmentViaBridge(this.baseUrl, this.bridge, file, options); }
+  fetchAttachmentBlob(urlOrId: string, options?: { signal?: AbortSignal }): Promise<FetchAttachmentBlobResult> { return fetchAttachmentBlobViaBridge(this.baseUrl, this.bridge, urlOrId, options); }
+  transcribeAudio(audio: Blob, options?: TranscribeAudioOptions): Promise<VoiceTranscribeResult> { return transcribeAudioViaBridge(this.baseUrl, this.bridge, audio, options); }
 
   async selectSession(sessionId: string): Promise<void> {
     if (this.state.selectedSessionId === sessionId) {
@@ -315,6 +300,7 @@ export class BotsClient {
     this.updateState({ selectedSessionId: sessionId });
     await showSessionInClient(this.sessionContext(), sessionId, false);
   }
+  archiveSession(sessionId: string, archived: boolean): Promise<WsMethodMap['sessions.archive']['result']> { return archiveSessionInClient(this.sessionContext(), sessionId, archived); }
 
   /** The Session's messages, once it is known whether its run is still going. */
   async loadSessionMessages(sessionId: string): Promise<ChatMessageDto[]> {

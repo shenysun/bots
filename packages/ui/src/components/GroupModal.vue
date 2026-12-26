@@ -34,6 +34,11 @@ const confirmingDelete = ref(false);
 const isEditing = computed(() => Boolean(props.editingGroup));
 const isOpenRef = computed(() => props.open);
 const isCloseDisabled = computed(() => Boolean(props.submitting));
+const activeBots = computed(() => props.bots.filter((bot) => !bot.archivedAt));
+const visibleBots = computed(() => {
+  const attached = new Set(props.editingGroup?.memberBotIds ?? []);
+  return props.bots.filter((bot) => !bot.archivedAt || attached.has(bot.id));
+});
 
 const defaultGroupName = computed(() => {
   const botById = new Map(props.bots.map((b) => [b.id, b.name]));
@@ -67,7 +72,9 @@ watch(
     } else {
       name.value = '';
       description.value = '';
-      selectedIds.value = props.bots.slice(0, Math.min(2, props.bots.length)).map((b) => b.id);
+      selectedIds.value = activeBots.value
+        .slice(0, Math.min(2, activeBots.value.length))
+        .map((b) => b.id);
     }
   },
   { immediate: true },
@@ -188,7 +195,7 @@ function handleConfirmDelete(): void {
             </div>
             <div class="max-h-52 overflow-y-auto space-y-1.5 pr-1">
               <button
-                v-for="bot in props.bots"
+                v-for="bot in visibleBots"
                 :key="bot.id"
                 type="button"
                 data-testid="group-member-option"
@@ -204,8 +211,17 @@ function handleConfirmDelete(): void {
                 <div class="flex items-center gap-2.5 min-w-0">
                   <BotAvatar :bot-id="bot.id" :name="bot.name" size="sm" />
                   <div class="min-w-0">
-                    <div class="text-xs font-medium text-ink truncate">
-                      {{ bot.name }}
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-xs font-medium text-ink truncate">
+                        {{ bot.name }}
+                      </span>
+                      <span
+                        v-if="bot.archivedAt"
+                        data-testid="group-member-archived-badge"
+                        class="rounded-pill bg-ink/[0.08] px-1.5 py-0.5 text-[10px] font-medium text-ink-muted shrink-0"
+                      >
+                        已归档
+                      </span>
                     </div>
                     <div
                       v-if="bot.description"

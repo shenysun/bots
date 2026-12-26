@@ -138,6 +138,21 @@ export function reduceBotCreated(
   return { bots: nextBots };
 }
 
+export function pickPreferredSessionId(
+  bots: readonly BotDto[],
+  groups: readonly GroupDto[],
+): string | null {
+  return (
+    bots.find((b) => b.isDefault && !b.archivedAt)?.id ??
+    bots.find((b) => !b.archivedAt)?.id ??
+    groups.find((g) => !g.archivedAt)?.id ??
+    bots.find((b) => b.isDefault)?.id ??
+    bots[0]?.id ??
+    groups[0]?.id ??
+    null
+  );
+}
+
 export function reduceBotDeleted(
   state: ClientState,
   botId: string,
@@ -148,7 +163,7 @@ export function reduceBotDeleted(
   const nextBots = state.bots.filter((b) => b.id !== botId);
   const wasSelected = state.selectedSessionId === botId;
   const nextSelectedSessionId = wasSelected
-    ? (nextBots.find((b) => b.isDefault)?.id ?? nextBots[0]?.id ?? null)
+    ? pickPreferredSessionId(nextBots, state.groups)
     : state.selectedSessionId;
 
   return {
@@ -186,10 +201,7 @@ export function reduceBotsList(
       state.groups.some((g) => g.id === currentSelected));
   const nextSelectedSessionId = stillExists
     ? currentSelected
-    : (bots.find((b) => b.isDefault)?.id ??
-      bots[0]?.id ??
-      state.groups[0]?.id ??
-      null);
+    : pickPreferredSessionId(bots, state.groups);
   return {
     bots,
     selectedSessionId: nextSelectedSessionId,
@@ -235,10 +247,7 @@ export function reduceGroupsList(
       groups.some((g) => g.id === currentSelected));
   const nextSelectedSessionId = stillExists
     ? currentSelected
-    : (state.bots.find((b) => b.isDefault)?.id ??
-      state.bots[0]?.id ??
-      groups[0]?.id ??
-      null);
+    : pickPreferredSessionId(state.bots, groups);
   return {
     groups,
     selectedSessionId: nextSelectedSessionId,
@@ -266,10 +275,7 @@ export function reduceGroupDeleted(
   const nextGroups = state.groups.filter((g) => g.id !== groupId);
   const wasSelected = state.selectedSessionId === groupId;
   const nextSelectedSessionId = wasSelected
-    ? (state.bots.find((b) => b.isDefault)?.id ??
-      state.bots[0]?.id ??
-      nextGroups[0]?.id ??
-      null)
+    ? pickPreferredSessionId(state.bots, nextGroups)
     : state.selectedSessionId;
 
   return {
