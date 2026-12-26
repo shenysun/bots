@@ -27,6 +27,11 @@ export const MODELS = [
         cfgFile: 'tests/models/specs/ExecutionApproval_exemption_ttl_negative.cfg',
         expectedInvariant: 'NoExecutionUnderExpiredExemption',
       },
+      {
+        name: 'ExecutionApproval_taint_negative',
+        cfgFile: 'tests/models/specs/ExecutionApproval_taint_negative.cfg',
+        expectedInvariant: 'NoExemptionBypassWhileTainted',
+      },
     ],
     anchors: [
       {
@@ -48,6 +53,12 @@ export const MODELS = [
       },
       {
         file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Tainted turn bypasses session exemption in requestApproval',
+        pattern:
+          'if (input.taintSource) {\n      return this.awaitInteractiveApproval(input, category, input.taintSource);\n    }',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
         description: 'Session exemption check and TTL refresh in requestApproval',
         pattern:
           'if (\n      this.hasSessionExemption(\n        input.userId,\n        input.sessionId,\n        input.machineId,\n        category,\n      )\n    ) {\n      this.recordExemption({\n        userId: input.userId,\n        sessionId: input.sessionId,\n        machineId: input.machineId,\n        category,\n      });\n      return;\n    }',
@@ -62,6 +73,12 @@ export const MODELS = [
         description: 'Non-exemptible category rejection in resolveApproval',
         pattern:
           "if (\n      !isSessionExemptibleApprovalCategory(entry.category) &&\n      input.decision === 'allow_for_session'\n    ) {\n      return { resolved: false, approvalId: input.approvalId };\n    }",
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Tainted pending approval rejects allow_for_session in resolveApproval',
+        pattern:
+          "if (entry.taintSource && input.decision === 'allow_for_session') {\n      return { resolved: false, approvalId: input.approvalId };\n    }",
       },
       {
         file: 'apps/server/src/execution/approval-coordinator.ts',
