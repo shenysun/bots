@@ -75,8 +75,16 @@ _Avoid_: 审计日志, 调试控制台, 完整快照历史
 _Avoid_: 定时任务, Cron, Job, Workflow
 
 **Routine Write Guard（例程写入保护）**:
-归属于用户账号的默认开启安全开关，用于在后台 `Routine` 运行（含其 `Group` 接力与自动续跑回合）期间拦截对共享 `User Memory` 以及 `Bot` 人设指令（含重置与删除派生 Bot）的静默修改，强制通过 `Execution Approval` 显式放行，并抑制默认 `Bot` 例程回合后的静默 `User Memory` 自动提取。
+归属于用户账号的默认开启安全开关，用于在后台 `Routine` 运行（含其 `Group` 接力与自动续跑回合）期间拦截对共享 `User Memory`、任意 `Bot` 人设指令（含重置与删除派生 Bot）的静默修改以及调高或清除 `Run Budget` 上限，强制通过 `Execution Approval` 显式放行，并抑制默认 `Bot` 例程回合后的静默 `User Memory` 自动提取。
 _Avoid_: 细粒度记忆审批矩阵, 单例程写入开关, 只读模式配置表
+
+**Run Budget（运行预算）**:
+归属于 `Bot` 或在 `Routine` 上覆盖的单轮执行上限配置（包含最大工具调用步数 `maxSteps` 与最大估算费用 `maxSpendUsd`），未显式配置时回退至服务端按交互式对话与后台 `Routine` 区分的默认上限，用于防止多步自主推理失控消耗。
+_Avoid_: 账号月度账单, 令牌计费表, 静态配额表单
+
+**Loop Circuit Breaker（循环熔断器）**:
+单轮执行中的确定性保护机制，在检测到同一执行通道内连续重复相同工具调用或连续工具执行报错达到阈值时自动暂停执行，经 `Execution Approval` 交由用户决定继续或中止。
+_Avoid_: 提示词反思规则, 重试策略表, 意图拦截器
 
 **Trigger（触发器）**:
 唤醒 `Routine` 执行的触发条件，包含按时间触发的定时触发（一次性或周期）与按外部事件唤醒的 Webhook 触发。
@@ -139,7 +147,7 @@ _Avoid_: 远程桌面, 人工审批表单, 永久挂起
 _Avoid_: 本地直连, 内网穿透
 
 **Execution Approval（执行审批）**:
-Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件/命令/浏览器操作、受保护的外部 MCP 工具调用，以及开启 `Routine Write Guard` 时的后台 `Routine` 记忆或人设写入）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
+Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件/命令/浏览器操作、受保护的外部 MCP 工具调用、开启 `Routine Write Guard` 时的后台 `Routine` 记忆/人设或预算提权写入，以及触及 `Run Budget` 步数上限或 `Loop Circuit Breaker` 阈值时的续跑确认）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
 _Avoid_: 系统原生模态弹窗, 权限设置表单, 静态目录白名单
 
 **callId**:
