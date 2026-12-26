@@ -189,24 +189,13 @@ export class DesktopBrowserEgressGuard {
     signal: AbortSignal | undefined,
     op: () => Promise<unknown>,
   ): Promise<void> {
-    this.clearBlocked(page);
-    try {
-      await op();
-    } catch (err) {
-      assertAborted(signal);
-      await this.flushPendingRouteChecks();
-      const recorded = this.consumeBlocked(page);
-      if (recorded || isBlockedByClientError(err)) {
-        await this.resetPageIfUnsafe(page);
-        throw new DesktopToolError(
-          'NETWORK_BLOCKED',
-          recorded ?? DEFAULT_BLOCKED_REASON,
-        );
-      }
-      throw normalizeBrowserError(err, `Browser navigation "${action}" failed.`);
-    }
-    await this.flushPendingRouteChecks();
-    await this.assertPostOperationAllowed(page, true);
+    await this.runGuarded(
+      page,
+      `Browser navigation "${action}" failed.`,
+      signal,
+      () => true,
+      op,
+    );
   }
 
   async runGuardedAction<T>(
@@ -216,6 +205,22 @@ export class DesktopBrowserEgressGuard {
     op: () => Promise<T>,
   ): Promise<T> {
     const beforeUrl = page.url();
+    return this.runGuarded(
+      page,
+      `Browser action "${action}" failed.`,
+      signal,
+      () => page.url() !== beforeUrl,
+      op,
+    );
+  }
+
+  private async runGuarded<T>(
+    page: BrowserPageLike,
+    failureMessage: string,
+    signal: AbortSignal | undefined,
+    shouldRunDnsLookup: () => boolean,
+    op: () => Promise<T>,
+  ): Promise<T> {
     this.clearBlocked(page);
     let result: T;
     try {
@@ -231,11 +236,10 @@ export class DesktopBrowserEgressGuard {
           recorded ?? DEFAULT_BLOCKED_REASON,
         );
       }
-      throw normalizeBrowserError(err, `Browser action "${action}" failed.`);
+      throw normalizeBrowserError(err, failureMessage);
     }
     await this.flushPendingRouteChecks();
-    const urlChanged = page.url() !== beforeUrl;
-    await this.assertPostOperationAllowed(page, urlChanged);
+    await this.assertPostOperationAllowed(page, shouldRunDnsLookup());
     return result;
   }
 

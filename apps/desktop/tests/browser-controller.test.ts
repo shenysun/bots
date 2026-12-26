@@ -13,6 +13,8 @@ import {
   type FakePage,
 } from './helpers/fake-browser.js';
 
+const PUBLIC_DNS_LOOKUP = async () => [{ address: '93.184.216.34', family: 4 }];
+
 describe('BrowserController', () => {
   it('probes chrome -> msedge -> BOTS_BROWSER_EXECUTABLE_PATH and launches persistent headed context', async () => {
     const calls: Array<{ profileDir: string; options: BrowserLaunchOptions }> = [];
@@ -206,55 +208,27 @@ describe('BrowserController', () => {
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
       launcher: { launchPersistentContext: vi.fn(async () => context) },
+      dnsLookup: PUBLIC_DNS_LOOKUP,
     });
 
-    const t1 = await controller.navigate({
-      url: 'https://one.example.com',
-      threadId: 'thread-1',
-    });
-    const t2 = await controller.navigate({
-      url: 'https://two.example.com',
-      threadId: 'thread-2',
-    });
+    const t1 = await controller.navigate({ url: 'https://one.example.com', threadId: 'thread-1' });
+    const t2 = await controller.navigate({ url: 'https://two.example.com', threadId: 'thread-2' });
     expect(t1.activeTabId).not.toBe(t2.activeTabId);
     expect(t2.tabs).toHaveLength(2);
 
-    // Reusing thread-1 stays on thread-1's tab
-    const t1Again = await controller.navigate({
-      action: 'list_tabs',
-      threadId: 'thread-1',
-    });
+    const t1Again = await controller.navigate({ action: 'list_tabs', threadId: 'thread-1' });
     expect(t1Again.activeTabId).toBe(t1.activeTabId);
 
-    // Fill up to 10 tabs total
     for (let i = 3; i <= 10; i += 1) {
-      await controller.navigate({
-        url: `https://site-${i}.example.com`,
-        threadId: `thread-${i}`,
-      });
+      await controller.navigate({ url: `https://site-${i}.example.com`, threadId: `thread-${i}` });
     }
 
-    // 11th tab must fail cleanly
-    await expect(
-      controller.navigate({ action: 'new_tab', threadId: 'thread-1' }),
-    ).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof DesktopToolError &&
-        err.code === 'VALIDATION_ERROR' &&
-        /10/.test(err.message),
+    await expect(controller.navigate({ action: 'new_tab', threadId: 'thread-1' })).rejects.toSatisfy(
+      (err: unknown) => err instanceof DesktopToolError && err.code === 'VALIDATION_ERROR' && /10/.test(err.message),
     );
 
-    // Closing one tab frees capacity
-    await controller.navigate({
-      action: 'close_tab',
-      tabId: t2.activeTabId,
-      threadId: 'thread-2',
-    });
-    const reopened = await controller.navigate({
-      action: 'new_tab',
-      url: 'https://reopened.example.com',
-      threadId: 'thread-2',
-    });
+    await controller.navigate({ action: 'close_tab', tabId: t2.activeTabId, threadId: 'thread-2' });
+    const reopened = await controller.navigate({ action: 'new_tab', url: 'https://reopened.example.com', threadId: 'thread-2' });
     expect(reopened.tabs).toHaveLength(10);
     await controller.close();
   });
@@ -495,6 +469,66 @@ describe('BrowserController', () => {
       (err: unknown) =>
         err instanceof DesktopToolError && err.code === 'EXECUTION_ERROR',
     );
+  });
+
+  it('tracks close() in releasing when called while attachToContext is pending and does not leak or race context', async () => {
+    let resolveRoute!: () => void;
+    let routeCalled = false;
+    let resolveClose!: () => void;
+    let closeStarted = false;
+
+    const ctx1 = new FakeContext();
+    const origRoute = ctx1.route.bind(ctx1);
+    ctx1.route = async (url, handler) => {
+      routeCalled = true;
+      await new Promise<void>((resolve) => { resolveRoute = resolve; });
+      await origRoute(url, handler);
+    };
+    ctx1.closeHandler = () => {
+      closeStarted = true;
+      return new Promise<void>((resolve) => { resolveClose = resolve; });
+    };
+
+    const ctx2 = new FakeContext();
+    const launchSpy = vi
+      .fn<BrowserLauncherLike['launchPersistentContext']>()
+      .mockResolvedValueOnce(ctx1)
+      .mockResolvedValueOnce(ctx2);
+    const controller = new BrowserController({
+      profileDir: '/tmp/test-browser-profile',
+      launcher: { launchPersistentContext: launchSpy },
+      dnsLookup: PUBLIC_DNS_LOOKUP,
+    });
+
+    const nav1 = controller.navigate({ url: 'https://attach-race.example.com' });
+    await vi.waitFor(() => { expect(routeCalled).toBe(true); });
+
+    let closeSettled = false;
+    const closePromise = controller.close().then(() => { closeSettled = true; });
+    expect(controller.isRunning()).toBe(false);
+    const nav2 = controller.navigate({ url: 'https://after-race.example.com' });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(closeSettled).toBe(false);
+    expect(launchSpy).toHaveBeenCalledTimes(1);
+
+    resolveRoute();
+    await vi.waitFor(() => { expect(closeStarted).toBe(true); });
+    expect(closeSettled).toBe(false);
+    expect(launchSpy).toHaveBeenCalledTimes(1);
+
+    resolveClose();
+    await closePromise;
+    expect(closeSettled).toBe(true);
+    expect(ctx1.closed).toBe(true);
+    await expect(nav1).rejects.toSatisfy(
+      (err: unknown) => err instanceof DesktopToolError && err.code === 'EXECUTION_ERROR',
+    );
+    const nav2Res = await nav2;
+    expect(launchSpy).toHaveBeenCalledTimes(2);
+    expect(nav2Res.url).toBe('https://after-race.example.com/');
+    await controller.close();
   });
 
   it('normalizes timeout and execution errors during new_tab navigation', async () => {

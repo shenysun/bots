@@ -2,6 +2,7 @@ import { lookup as defaultDnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import tls from 'node:tls';
 import { assertHttpUrl, BrowserDaemonError } from './browser-helpers.mjs';
 
 export const EGRESS_BLOCKED_HEADER = 'X-Bots-Egress-Blocked';
@@ -697,8 +698,9 @@ export async function createEgressGuardProxy(options = {}) {
   const policy = options.policy ?? 'cloud_sandbox';
   assertValidPolicy(policy);
 
-  /** @type {Array<{ host: string; target: string; method: string; reason: string; timestampMs: number }>} */
+  /** @type {Array<{ seq: number; host: string; target: string; method: string; reason: string; timestampMs: number }>} */
   const recentBlocks = [];
+  let blockSeq = 0;
   /** @type {Set<net.Socket>} */
   const activeSockets = new Set();
   let closePromise = null;
@@ -711,6 +713,39 @@ export async function createEgressGuardProxy(options = {}) {
     return socket;
   }
 
+  function createUpstreamConnection({ ip, port, hostname, isHttps }) {
+    const rawSocket = trackSocket(dial({ host: ip, port }));
+    if (!isHttps) {
+      return rawSocket;
+    }
+    const normalizedHost = normalizeHostOrIp(hostname);
+    const isIpLiteral = net.isIP(normalizedHost) !== 0;
+    const tlsSocket = trackSocket(
+      tls.connect({
+        socket: rawSocket,
+        ...(isIpLiteral
+          ? { host: normalizedHost }
+          : { servername: normalizedHost }),
+      }),
+    );
+    rawSocket.on('error', (err) => {
+      if (!tlsSocket.destroyed) {
+        tlsSocket.destroy(err);
+      }
+    });
+    rawSocket.on('close', () => {
+      if (!tlsSocket.destroyed) {
+        tlsSocket.destroy();
+      }
+    });
+    tlsSocket.on('close', () => {
+      if (!rawSocket.destroyed) {
+        rawSocket.destroy();
+      }
+    });
+    return tlsSocket;
+  }
+
   function pruneRecentBlocks(now = Date.now()) {
     while (
       recentBlocks.length > 0 &&
@@ -720,28 +755,51 @@ export async function createEgressGuardProxy(options = {}) {
     }
   }
 
+  function getBlockSeq() {
+    return blockSeq;
+  }
+
   function recordBlock({ host, target, method, reason }) {
+    blockSeq += 1;
     const now = Date.now();
     pruneRecentBlocks(now);
-    recentBlocks.push({ host, target, method, reason, timestampMs: now });
+    recentBlocks.push({
+      seq: blockSeq,
+      host,
+      target,
+      method,
+      reason,
+      timestampMs: now,
+    });
     while (recentBlocks.length > MAX_RECENT_BLOCKS) {
       recentBlocks.shift();
     }
   }
 
-  function consumeRecentBlock(hint) {
+  function consumeRecentBlock(hint, options = {}) {
     pruneRecentBlocks();
     if (recentBlocks.length === 0) {
       return null;
     }
+    const sinceSeq =
+      typeof options?.sinceSeq === 'number' && Number.isFinite(options.sinceSeq)
+        ? options.sinceSeq
+        : 0;
     const rawHint = typeof hint === 'string' ? hint.trim() : '';
     if (!rawHint) {
+      const latest = recentBlocks[recentBlocks.length - 1];
+      if (!latest || latest.seq <= sinceSeq) {
+        return null;
+      }
       return recentBlocks.pop() ?? null;
     }
     const hintLower = rawHint.toLowerCase();
     const hintHost = extractHintHost(rawHint);
     for (let i = recentBlocks.length - 1; i >= 0; i -= 1) {
       const entry = recentBlocks[i];
+      if (entry.seq <= sinceSeq) {
+        break;
+      }
       if (
         (hintHost && entry.host === hintHost) ||
         entry.target.toLowerCase().includes(hintLower) ||
@@ -754,43 +812,94 @@ export async function createEgressGuardProxy(options = {}) {
     return null;
   }
 
+  async function resolveProxyRequestTarget(
+    req,
+    { allowWebSocketSchemes, method },
+  ) {
+    const parsed = parseProxyTargetUrl(req, allowWebSocketSchemes);
+    if (parsed.error) {
+      return {
+        ok: false,
+        statusCode: 400,
+        statusText: 'Bad Request',
+        code: 'VALIDATION_ERROR',
+        message: parsed.error,
+        blocked: false,
+      };
+    }
+    if (parsed.blocked) {
+      recordBlock({
+        host: parsed.host,
+        target: parsed.target,
+        method,
+        reason: parsed.reason,
+      });
+      return {
+        ok: false,
+        statusCode: 403,
+        statusText: 'Forbidden',
+        code: 'NETWORK_BLOCKED',
+        message: parsed.reason,
+        blocked: true,
+      };
+    }
+
+    const targetUrl = parsed.url;
+    const resolution = await resolveAndValidateHost(targetUrl.hostname, {
+      lookup,
+      policy,
+    });
+
+    if (!resolution.allowed) {
+      if (resolution.dnsError) {
+        return {
+          ok: false,
+          statusCode: 502,
+          statusText: 'Bad Gateway',
+          code: 'EXECUTION_ERROR',
+          message: resolution.reason,
+          blocked: false,
+        };
+      }
+      recordBlock({
+        host: resolution.host,
+        target: targetUrl.href,
+        method,
+        reason: resolution.reason,
+      });
+      return {
+        ok: false,
+        statusCode: 403,
+        statusText: 'Forbidden',
+        code: 'NETWORK_BLOCKED',
+        message: resolution.reason,
+        blocked: true,
+      };
+    }
+
+    return {
+      ok: true,
+      targetUrl,
+      validatedIp: resolution.addresses[0].address,
+      port: resolveTargetPort(targetUrl),
+    };
+  }
+
   const server = http.createServer((req, res) => {
     void (async () => {
       try {
-        const parsed = parseProxyTargetUrl(req, false);
-        if (parsed.error) {
-          writeJsonResponse(res, 400, 'VALIDATION_ERROR', parsed.error);
-          return;
-        }
-        if (parsed.blocked) {
-          recordBlock({
-            host: parsed.host,
-            target: parsed.target,
-            method: req.method || 'GET',
-            reason: parsed.reason,
-          });
-          writeJsonResponse(res, 403, 'NETWORK_BLOCKED', parsed.reason, true);
-          return;
-        }
-
-        const targetUrl = parsed.url;
-        const resolution = await resolveAndValidateHost(targetUrl.hostname, {
-          lookup,
-          policy,
+        const target = await resolveProxyRequestTarget(req, {
+          allowWebSocketSchemes: false,
+          method: req.method || 'GET',
         });
-
-        if (!resolution.allowed) {
-          if (resolution.dnsError) {
-            writeJsonResponse(res, 502, 'EXECUTION_ERROR', resolution.reason);
-            return;
-          }
-          recordBlock({
-            host: resolution.host,
-            target: targetUrl.href,
-            method: req.method || 'GET',
-            reason: resolution.reason,
-          });
-          writeJsonResponse(res, 403, 'NETWORK_BLOCKED', resolution.reason, true);
+        if (!target.ok) {
+          writeJsonResponse(
+            res,
+            target.statusCode,
+            target.code,
+            target.message,
+            target.blocked,
+          );
           return;
         }
 
@@ -798,8 +907,7 @@ export async function createEgressGuardProxy(options = {}) {
           return;
         }
 
-        const validatedIp = resolution.addresses[0].address;
-        const port = resolveTargetPort(targetUrl);
+        const { targetUrl, validatedIp, port } = target;
         const isHttps = targetUrl.protocol === 'https:';
         const transport = isHttps ? https : http;
         const forwardedHeaders = {
@@ -814,11 +922,15 @@ export async function createEgressGuardProxy(options = {}) {
             port,
             path: `${targetUrl.pathname}${targetUrl.search}`,
             headers: forwardedHeaders,
-            ...(isHttps ? { servername: targetUrl.hostname } : {}),
             // Omit `agent`: Node bypasses globalAgent when createConnection is provided,
             // whereas `agent: false` creates a default Agent that ignores createConnection.
             createConnection: () =>
-              trackSocket(dial({ host: validatedIp, port })),
+              createUpstreamConnection({
+                ip: validatedIp,
+                port,
+                hostname: targetUrl.hostname,
+                isHttps,
+              }),
           },
           (upstreamRes) => {
             if (res.destroyed) {
@@ -949,62 +1061,23 @@ export async function createEgressGuardProxy(options = {}) {
 
     void (async () => {
       try {
-        const parsed = parseProxyTargetUrl(req, true);
-        if (parsed.error) {
-          writeRawHttpResponse(clientSocket, 400, 'Bad Request', {
-            contentType: 'application/json; charset=utf-8',
-            body: JSON.stringify({
-              error: { code: 'VALIDATION_ERROR', message: parsed.error },
-            }),
-          });
-          return;
-        }
-        if (parsed.blocked) {
-          recordBlock({
-            host: parsed.host,
-            target: parsed.target,
-            method: 'UPGRADE',
-            reason: parsed.reason,
-          });
-          writeRawHttpResponse(clientSocket, 403, 'Forbidden', {
-            blocked: true,
-            contentType: 'application/json; charset=utf-8',
-            body: JSON.stringify({
-              error: { code: 'NETWORK_BLOCKED', message: parsed.reason },
-            }),
-          });
-          return;
-        }
-
-        const targetUrl = parsed.url;
-        const resolution = await resolveAndValidateHost(targetUrl.hostname, {
-          lookup,
-          policy,
+        const target = await resolveProxyRequestTarget(req, {
+          allowWebSocketSchemes: true,
+          method: 'UPGRADE',
         });
-
-        if (!resolution.allowed) {
-          if (resolution.dnsError) {
-            writeRawHttpResponse(clientSocket, 502, 'Bad Gateway', {
+        if (!target.ok) {
+          writeRawHttpResponse(
+            clientSocket,
+            target.statusCode,
+            target.statusText,
+            {
+              blocked: target.blocked,
               contentType: 'application/json; charset=utf-8',
               body: JSON.stringify({
-                error: { code: 'EXECUTION_ERROR', message: resolution.reason },
+                error: { code: target.code, message: target.message },
               }),
-            });
-            return;
-          }
-          recordBlock({
-            host: resolution.host,
-            target: targetUrl.href,
-            method: 'UPGRADE',
-            reason: resolution.reason,
-          });
-          writeRawHttpResponse(clientSocket, 403, 'Forbidden', {
-            blocked: true,
-            contentType: 'application/json; charset=utf-8',
-            body: JSON.stringify({
-              error: { code: 'NETWORK_BLOCKED', message: resolution.reason },
-            }),
-          });
+            },
+          );
           return;
         }
 
@@ -1012,8 +1085,7 @@ export async function createEgressGuardProxy(options = {}) {
           return;
         }
 
-        const validatedIp = resolution.addresses[0].address;
-        const port = resolveTargetPort(targetUrl);
+        const { targetUrl, validatedIp, port } = target;
         const upstreamSocket = trackSocket(dial({ host: validatedIp, port }));
         attachUpstreamTunnel(
           clientSocket,
@@ -1095,6 +1167,7 @@ export async function createEgressGuardProxy(options = {}) {
   return {
     url,
     port,
+    getBlockSeq,
     consumeRecentBlock,
     close,
   };

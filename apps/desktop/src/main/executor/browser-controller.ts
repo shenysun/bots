@@ -81,7 +81,7 @@ export class BrowserController {
   private readonly egressGuard: DesktopBrowserEgressGuard;
 
   private context: BrowserContextLike | null = null;
-  private launching: Promise<BrowserContextLike> | null = null;
+  private launching: Promise<BrowserContextLike | null> | null = null;
   private releasing: Promise<void> | null = null;
   private closeGeneration = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -377,50 +377,58 @@ export class BrowserController {
     await this.assertNotClosedDuringLaunch(launchGen);
     assertAborted(signal);
 
-    const launchPromise = launchBrowserWithFallback(
-      this.launcher,
-      this.profileDir,
-      this.env,
-    );
+    const isCancelled = () =>
+      this.closeGeneration !== launchGen ||
+      this.releasing !== null ||
+      Boolean(signal?.aborted);
+    const launchPromise = (async (): Promise<BrowserContextLike | null> => {
+      const launchedCtx = await launchBrowserWithFallback(
+        this.launcher,
+        this.profileDir,
+        this.env,
+      );
+      if (isCancelled()) {
+        await launchedCtx.close().catch(() => undefined);
+        return null;
+      }
+      try {
+        await this.egressGuard.attachToContext(launchedCtx);
+      } catch (err) {
+        await launchedCtx.close().catch(() => undefined);
+        throw err;
+      }
+      if (isCancelled()) {
+        await launchedCtx.close().catch(() => undefined);
+        return null;
+      }
+      return launchedCtx;
+    })();
     this.launching = launchPromise;
-    let ctx: BrowserContextLike;
+    let ctx: BrowserContextLike | null;
     try {
       ctx = await launchPromise;
     } finally {
-      if (this.launching === launchPromise) {
-        this.launching = null;
-      }
+      if (this.launching === launchPromise) this.launching = null;
     }
 
-    // If close() was called while launch was in flight, close() owns closing ctx.
-    await this.assertNotClosedDuringLaunch(launchGen);
-    if (signal?.aborted) {
-      await ctx.close().catch(() => undefined);
-      assertAborted(signal);
-    }
-
-    try {
-      await this.egressGuard.attachToContext(ctx);
-    } catch (err) {
-      await ctx.close().catch(() => undefined);
-      throw err;
-    }
-
-    if (this.closeGeneration !== launchGen || this.releasing || signal?.aborted) {
-      await ctx.close().catch(() => undefined);
+    // Check synchronously so there is no microtask gap between clearing launching and setting context.
+    if (this.closeGeneration !== launchGen || this.releasing) {
+      await ctx?.close().catch(() => undefined);
       await this.assertNotClosedDuringLaunch(launchGen);
+    }
+    if (signal?.aborted) {
+      await ctx?.close().catch(() => undefined);
       assertAborted(signal);
+    }
+    if (!ctx) {
+      throw new DesktopToolError('EXECUTION_ERROR', 'Browser was closed during launch.');
     }
 
     this.context = ctx;
     this.resetTabState();
-
     for (const existingPage of ctx.pages()) {
-      if (!existingPage.isClosed()) {
-        this.registerPage(existingPage, null);
-      }
+      if (!existingPage.isClosed()) this.registerPage(existingPage, null);
     }
-
     ctx.on('close', () => {
       if (this.context === ctx) {
         this.context = null;
@@ -428,19 +436,13 @@ export class BrowserController {
         this.resetTabState();
       }
     });
-
     return ctx;
   }
 
   private async assertNotClosedDuringLaunch(launchGen: number): Promise<void> {
     if (this.closeGeneration !== launchGen || this.releasing) {
-      if (this.releasing) {
-        await this.releasing;
-      }
-      throw new DesktopToolError(
-        'EXECUTION_ERROR',
-        'Browser was closed during launch.',
-      );
+      if (this.releasing) await this.releasing;
+      throw new DesktopToolError('EXECUTION_ERROR', 'Browser was closed during launch.');
     }
   }
 

@@ -1,78 +1,15 @@
-import http from 'node:http';
 import net from 'node:net';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../..',
-);
-const EGRESS_GUARD_PATH = path.join(
-  REPO_ROOT,
-  'infra/e2b-browser/egress-guard.mjs',
-);
-const BROWSER_HELPERS_PATH = path.join(
-  REPO_ROOT,
-  'infra/e2b-browser/browser-helpers.mjs',
-);
-
-interface LookupRecord {
-  address: string;
-  family: number;
-}
-
-type LookupFn = (
-  hostname: string,
-  options?: { all?: boolean; verbatim?: boolean },
-) => Promise<LookupRecord[]>;
-
-type DialFn = (options: { host: string; port: number }) => net.Socket;
-
-interface RecentBlockRecord {
-  host: string;
-  target: string;
-  method: string;
-  reason: string;
-  timestampMs: number;
-}
-
-interface EgressGuardProxy {
-  readonly url: string;
-  readonly port: number;
-  consumeRecentBlock(hint?: string): RecentBlockRecord | null;
-  close(): Promise<void>;
-}
-
-interface EgressGuardModule {
-  assertSafeNavigationUrl(
-    rawUrl: string,
-    options?: { lookup?: LookupFn; policy?: 'cloud_sandbox' | 'desktop_metadata_only' },
-  ): Promise<void>;
-  createEgressGuardProxy(options?: {
-    lookup?: LookupFn;
-    dial?: DialFn;
-    policy?: 'cloud_sandbox' | 'desktop_metadata_only';
-  }): Promise<EgressGuardProxy>;
-}
-
-interface BrowserHelpersModule {
-  BrowserDaemonError: new (code: string, message: string) => Error & {
-    code: string;
-  };
-}
-
-async function loadEgressGuard(): Promise<EgressGuardModule> {
-  return (await import(
-    pathToFileURL(EGRESS_GUARD_PATH).href
-  )) as EgressGuardModule;
-}
-
-async function loadBrowserHelpers(): Promise<BrowserHelpersModule> {
-  return (await import(
-    pathToFileURL(BROWSER_HELPERS_PATH).href
-  )) as BrowserHelpersModule;
-}
+import {
+  loadBrowserHelpers,
+  loadEgressGuard,
+  sendRawToProxy,
+  sendViaHttpProxy,
+  startFixtureServers,
+  type DialFn,
+  type LookupFn,
+  type LookupRecord,
+} from './support/sandbox-egress-proxy-fixtures.js';
 
 describe('assertSafeNavigationUrl', () => {
   it('throws VALIDATION_ERROR for malformed URLs and non-http(s) schemes', async () => {
@@ -177,169 +114,6 @@ describe('assertSafeNavigationUrl', () => {
     expect(lookup).toHaveBeenCalledTimes(1);
   });
 });
-
-interface ProxyHttpResponse {
-  statusCode: number;
-  headers: http.IncomingHttpHeaders;
-  body: string;
-}
-
-function sendViaHttpProxy(
-  proxyPort: number,
-  options: {
-    method?: string;
-    targetUrl: string;
-    headers?: Record<string, string>;
-    body?: string;
-  },
-): Promise<ProxyHttpResponse> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      {
-        host: '127.0.0.1',
-        port: proxyPort,
-        method: options.method ?? 'GET',
-        path: options.targetUrl,
-        headers: options.headers,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
-          resolve({
-            statusCode: res.statusCode ?? 0,
-            headers: res.headers,
-            body: Buffer.concat(chunks).toString('utf8'),
-          });
-        });
-      },
-    );
-    req.on('error', reject);
-    if (options.body !== undefined) {
-      req.write(options.body);
-    }
-    req.end();
-  });
-}
-
-function sendRawToProxy(
-  proxyPort: number,
-  rawRequest: string,
-): Promise<{ statusLine: string; headers: Record<string, string>; body: string }> {
-  return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: '127.0.0.1', port: proxyPort }, () => {
-      socket.write(rawRequest);
-    });
-    const chunks: Buffer[] = [];
-    socket.on('data', (chunk: Buffer) => chunks.push(chunk));
-    socket.on('error', reject);
-    socket.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8');
-      const sepIdx = raw.indexOf('\r\n\r\n');
-      const head = sepIdx === -1 ? raw : raw.slice(0, sepIdx);
-      const body = sepIdx === -1 ? '' : raw.slice(sepIdx + 4);
-      const lines = head.split('\r\n');
-      const statusLine = lines[0] ?? '';
-      const headers: Record<string, string> = {};
-      for (const line of lines.slice(1)) {
-        const colon = line.indexOf(':');
-        if (colon !== -1) {
-          headers[line.slice(0, colon).trim().toLowerCase()] = line
-            .slice(colon + 1)
-            .trim();
-        }
-      }
-      resolve({ statusLine, headers, body });
-    });
-  });
-}
-
-async function startFixtureServers(): Promise<{
-  httpPort: number;
-  tcpPort: number;
-  close(): Promise<void>;
-}> {
-  const openSockets = new Set<net.Socket>();
-  const track = (socket: net.Socket) => {
-    openSockets.add(socket);
-    socket.on('close', () => openSockets.delete(socket));
-    socket.on('error', () => {
-      if (!socket.destroyed) socket.destroy();
-    });
-  };
-
-  const httpServer = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      const payload = {
-        method: req.method,
-        url: req.url,
-        host: req.headers.host,
-        headers: req.headers,
-        body: Buffer.concat(chunks).toString('utf8'),
-      };
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'X-Fixture-Seen': 'yes',
-      });
-      res.end(JSON.stringify(payload));
-    });
-  });
-
-  httpServer.on('connection', track);
-  httpServer.on('upgrade', (req, socket) => {
-    track(socket as net.Socket);
-    const hasProxyAuth = 'proxy-authorization' in req.headers;
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\n' +
-        'Upgrade: websocket\r\n' +
-        'Connection: Upgrade\r\n' +
-        `X-Fixture-Proxy-Auth-Seen: ${hasProxyAuth ? 'yes' : 'no'}\r\n` +
-        `X-Fixture-Host: ${req.headers.host ?? ''}\r\n` +
-        '\r\n',
-    );
-    socket.on('data', (chunk) => {
-      socket.write(Buffer.concat([Buffer.from('ws-echo:'), chunk]));
-    });
-  });
-
-  const tcpServer = net.createServer((socket) => {
-    track(socket);
-    socket.on('data', (chunk) => {
-      socket.write(Buffer.concat([Buffer.from('tunnel-echo:'), chunk]));
-    });
-  });
-
-  await new Promise<void>((resolve) =>
-    httpServer.listen(0, '127.0.0.1', () => resolve()),
-  );
-  await new Promise<void>((resolve) =>
-    tcpServer.listen(0, '127.0.0.1', () => resolve()),
-  );
-
-  const httpAddr = httpServer.address();
-  const tcpAddr = tcpServer.address();
-  if (!httpAddr || typeof httpAddr === 'string' || !tcpAddr || typeof tcpAddr === 'string') {
-    throw new Error('Failed to bind local fixture servers');
-  }
-
-  return {
-    httpPort: httpAddr.port,
-    tcpPort: tcpAddr.port,
-    async close() {
-      for (const s of openSockets) {
-        if (!s.destroyed) s.destroy();
-      }
-      openSockets.clear();
-      httpServer.closeAllConnections?.();
-      await Promise.all([
-        new Promise<void>((resolve) => httpServer.close(() => resolve())),
-        new Promise<void>((resolve) => tcpServer.close(() => resolve())),
-      ]);
-    },
-  };
-}
 
 describe('createEgressGuardProxy', () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -748,5 +522,128 @@ describe('createEgressGuardProxy', () => {
 
     await proxy.close();
     await closedEvent;
+  });
+
+  it('tracks monotonic block sequence numbers and respects sinceSeq when consuming recent blocks', async () => {
+    const guard = await loadEgressGuard();
+    const proxy = await guard.createEgressGuardProxy({
+      lookup: vi.fn<LookupFn>(),
+      dial: vi.fn<DialFn>(),
+    });
+    cleanups.push(() => proxy.close());
+
+    expect(proxy.getBlockSeq()).toBe(0);
+
+    const firstRes = await sendViaHttpProxy(proxy.port, {
+      targetUrl: 'http://169.254.169.254/latest/meta-data/',
+    });
+    expect(firstRes.statusCode).toBe(403);
+    const seqAfterFirst = proxy.getBlockSeq();
+    expect(seqAfterFirst).toBe(1);
+
+    // Capturing watermark after first block must ignore stale record (both hinted and unhinted)
+    expect(
+      proxy.consumeRecentBlock(undefined, { sinceSeq: seqAfterFirst }),
+    ).toBeNull();
+    expect(
+      proxy.consumeRecentBlock('169.254.169.254', { sinceSeq: seqAfterFirst }),
+    ).toBeNull();
+
+    // Second block increments sequence monotonically
+    const secondRes = await sendViaHttpProxy(proxy.port, {
+      targetUrl: 'http://127.0.0.1:8080/admin',
+    });
+    expect(secondRes.statusCode).toBe(403);
+    expect(proxy.getBlockSeq()).toBe(2);
+
+    // Hinted lookup for older host with sinceSeq = seqAfterFirst still returns null
+    expect(
+      proxy.consumeRecentBlock('169.254.169.254', { sinceSeq: seqAfterFirst }),
+    ).toBeNull();
+
+    // Unhinted lookup with sinceSeq = seqAfterFirst consumes only the newer block
+    const consumedSecond = proxy.consumeRecentBlock(undefined, {
+      sinceSeq: seqAfterFirst,
+    });
+    expect(consumedSecond).toMatchObject({
+      seq: 2,
+      host: '127.0.0.1',
+    });
+    expect(
+      proxy.consumeRecentBlock(undefined, { sinceSeq: seqAfterFirst }),
+    ).toBeNull();
+
+    // Older record is still available when queried with sinceSeq: 0
+    const consumedFirst = proxy.consumeRecentBlock('169.254.169.254', {
+      sinceSeq: 0,
+    });
+    expect(consumedFirst).toMatchObject({
+      seq: 1,
+      host: '169.254.169.254',
+    });
+  });
+
+  it('initiates TLS (never cleartext HTTP) for direct https:// proxy requests and omits SNI for IP literals', async () => {
+    const guard = await loadEgressGuard();
+    const receivedChunks: Buffer[] = [];
+    const inspectServer = net.createServer((socket) => {
+      socket.once('data', (chunk) => {
+        receivedChunks.push(chunk);
+        // Abort handshake so upstream fails TLS cleanly
+        socket.destroy();
+      });
+      socket.on('error', () => {
+        if (!socket.destroyed) socket.destroy();
+      });
+    });
+
+    await new Promise<void>((resolve) =>
+      inspectServer.listen(0, '127.0.0.1', () => resolve()),
+    );
+    cleanups.push(
+      () => new Promise<void>((resolve) => inspectServer.close(() => resolve())),
+    );
+    const addr = inspectServer.address();
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Failed to bind TLS inspection listener');
+    }
+
+    const dialedTargets: Array<{ host: string; port: number }> = [];
+    const lookup = vi.fn<LookupFn>(async () => [
+      { address: '93.184.216.34', family: 4 },
+    ]);
+    const dial = vi.fn<DialFn>((opts) => {
+      dialedTargets.push(opts);
+      return net.connect({ host: '127.0.0.1', port: addr.port });
+    });
+
+    const proxy = await guard.createEgressGuardProxy({ lookup, dial });
+    cleanups.push(() => proxy.close());
+
+    // Hostname https:// request must send TLS ClientHello with SNI, never cleartext GET
+    const hostRes = await sendViaHttpProxy(proxy.port, {
+      targetUrl: 'https://tls-check.example/secret',
+    });
+    expect(hostRes.statusCode).toBe(502);
+    expect(dialedTargets[0]).toEqual({ host: '93.184.216.34', port: 443 });
+    expect(receivedChunks).toHaveLength(1);
+    const hostClientHello = receivedChunks[0]!;
+    expect(hostClientHello[0]).toBe(0x16); // TLS Handshake record
+    expect(hostClientHello[1]).toBe(0x03); // TLS major version 3
+    expect(hostClientHello.toString('latin1')).toContain('tls-check.example');
+    expect(hostClientHello.toString('latin1')).not.toContain('GET /secret');
+
+    // IP literal https:// request must also initiate TLS and omit SNI per RFC 6066
+    const ipRes = await sendViaHttpProxy(proxy.port, {
+      targetUrl: 'https://93.184.216.34/ip-secret',
+    });
+    expect(ipRes.statusCode).toBe(502);
+    expect(dialedTargets[1]).toEqual({ host: '93.184.216.34', port: 443 });
+    expect(receivedChunks).toHaveLength(2);
+    const ipClientHello = receivedChunks[1]!;
+    expect(ipClientHello[0]).toBe(0x16);
+    expect(ipClientHello[1]).toBe(0x03);
+    expect(ipClientHello.toString('latin1')).not.toContain('93.184.216.34');
+    expect(ipClientHello.toString('latin1')).not.toContain('GET /ip-secret');
   });
 });

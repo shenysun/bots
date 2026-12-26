@@ -81,6 +81,7 @@ export async function extractBlockedResponseReason(
   response,
   guardProxy,
   hintUrl,
+  sinceSeq = 0,
 ) {
   let reason = '';
   if (response && typeof response.text === 'function') {
@@ -99,8 +100,8 @@ export async function extractBlockedResponseReason(
   }
   const resUrl = typeof response?.url === 'function' ? response.url() : '';
   const block =
-    guardProxy?.consumeRecentBlock(resUrl || hintUrl) ??
-    guardProxy?.consumeRecentBlock() ??
+    guardProxy?.consumeRecentBlock(resUrl || hintUrl, { sinceSeq }) ??
+    guardProxy?.consumeRecentBlock(undefined, { sinceSeq }) ??
     null;
   return (
     reason ||

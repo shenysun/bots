@@ -293,11 +293,24 @@ export function createBrowserDaemonHandler(options) {
     if (typeof launched.on === 'function') {
       launched.on('close', () => {
         if (context === launched) {
+          clearIdleTimer();
           resetContextState();
           const staleProxy = guardProxy;
           guardProxy = null;
           if (staleProxy) {
-            void staleProxy.close().catch(() => undefined);
+            const prevReleasing = releasing;
+            const proxyRelease = (async () => {
+              if (prevReleasing) {
+                await prevReleasing.catch(() => undefined);
+              }
+              await staleProxy.close().catch(() => undefined);
+            })();
+            releasing = proxyRelease;
+            void proxyRelease.finally(() => {
+              if (releasing === proxyRelease) {
+                releasing = null;
+              }
+            });
           }
         }
       });
@@ -388,7 +401,7 @@ export function createBrowserDaemonHandler(options) {
     return summaries;
   }
 
-  async function assertPostNavPageAllowed(page, hintUrl) {
+  async function assertPostNavPageAllowed(page, hintUrl, sinceSeq = 0) {
     const currentUrl = page.url?.() || '';
     if (currentUrl.startsWith('http://') || currentUrl.startsWith('https://')) {
       const urlCheck = checkBrowserEgressUrl(currentUrl, egressPolicy);
@@ -400,8 +413,8 @@ export function createBrowserDaemonHandler(options) {
     }
     if (currentUrl.startsWith('chrome-error://')) {
       const block =
-        guardProxy?.consumeRecentBlock(hintUrl) ??
-        guardProxy?.consumeRecentBlock() ??
+        guardProxy?.consumeRecentBlock(hintUrl, { sinceSeq }) ??
+        guardProxy?.consumeRecentBlock(undefined, { sinceSeq }) ??
         null;
       if (block) {
         await resetTabToBlank(page);
@@ -411,6 +424,7 @@ export function createBrowserDaemonHandler(options) {
   }
 
   async function runGuardedNavigation(page, hintUrl, navFn) {
+    const blockSeq = guardProxy?.getBlockSeq?.() ?? 0;
     let failedNavUrl = '';
     const canListen =
       typeof page.on === 'function' && typeof page.off === 'function';
@@ -438,9 +452,11 @@ export function createBrowserDaemonHandler(options) {
       }
       if (isProxyBlockError(err) || failedNavUrl) {
         const block =
-          (failedNavUrl ? guardProxy?.consumeRecentBlock(failedNavUrl) : null) ??
-          guardProxy?.consumeRecentBlock(hintUrl) ??
-          guardProxy?.consumeRecentBlock() ??
+          (failedNavUrl
+            ? guardProxy?.consumeRecentBlock(failedNavUrl, { sinceSeq: blockSeq })
+            : null) ??
+          guardProxy?.consumeRecentBlock(hintUrl, { sinceSeq: blockSeq }) ??
+          guardProxy?.consumeRecentBlock(undefined, { sinceSeq: blockSeq }) ??
           null;
         if (block) {
           await resetTabToBlank(page, { waitForErrorCommit: true });
@@ -459,11 +475,12 @@ export function createBrowserDaemonHandler(options) {
         response,
         guardProxy,
         hintUrl,
+        blockSeq,
       );
       await resetTabToBlank(page);
       throw new BrowserDaemonError('NETWORK_BLOCKED', reason);
     }
-    await assertPostNavPageAllowed(page, hintUrl);
+    await assertPostNavPageAllowed(page, hintUrl, blockSeq);
     return response;
   }
 
@@ -615,6 +632,7 @@ export function createBrowserDaemonHandler(options) {
     );
 
     const page = entry.page;
+    const blockSeq = guardProxy?.getBlockSeq?.() ?? 0;
     const canListen =
       typeof page.on === 'function' && typeof page.off === 'function';
     let activeNavRequests = 0;
@@ -676,14 +694,17 @@ export function createBrowserDaemonHandler(options) {
           blockedNav.response,
           guardProxy,
           blockedNav.url,
+          blockSeq,
         );
         await resetTabToBlank(page);
         throw new BrowserDaemonError('NETWORK_BLOCKED', reason);
       }
       if (blockedNav.failedUrl) {
         const block =
-          guardProxy?.consumeRecentBlock(blockedNav.failedUrl) ??
-          guardProxy?.consumeRecentBlock() ??
+          guardProxy?.consumeRecentBlock(blockedNav.failedUrl, {
+            sinceSeq: blockSeq,
+          }) ??
+          guardProxy?.consumeRecentBlock(undefined, { sinceSeq: blockSeq }) ??
           null;
         if (block) {
           await resetTabToBlank(page, { waitForErrorCommit: true });
@@ -700,8 +721,10 @@ export function createBrowserDaemonHandler(options) {
         await resolveBlockedNav();
         if (isProxyBlockError(err)) {
           const block =
-            guardProxy?.consumeRecentBlock(page.url?.()) ??
-            guardProxy?.consumeRecentBlock() ??
+            guardProxy?.consumeRecentBlock(page.url?.(), {
+              sinceSeq: blockSeq,
+            }) ??
+            guardProxy?.consumeRecentBlock(undefined, { sinceSeq: blockSeq }) ??
             null;
           if (block) {
             await resetTabToBlank(page);
@@ -730,7 +753,7 @@ export function createBrowserDaemonHandler(options) {
       }
 
       await resolveBlockedNav();
-      await assertPostNavPageAllowed(page, page.url?.());
+      await assertPostNavPageAllowed(page, page.url?.(), blockSeq);
     } finally {
       if (canListen) {
         page.off('request', onRequest);
