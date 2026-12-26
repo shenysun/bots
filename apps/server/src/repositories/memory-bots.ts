@@ -73,16 +73,9 @@ export class InMemoryBotsStore {
   }
 
   listByUserId(userId: string): BotDto[] {
-    const result: BotDto[] = [];
-    for (const bot of this.botsById.values()) {
-      if (bot.userId === userId && bot.deletedAt === null) {
-        result.push(this.hydrateDto(bot));
-      }
-    }
-    return result.sort((a, b) => {
-      if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
-      return a.createdAt.localeCompare(b.createdAt);
-    });
+    return this.listRecordsByUserId(userId).map(
+      ({ sdkSessionId: _sdk, ...dto }) => dto,
+    );
   }
 
   listRecordsByUserId(userId: string): BotRecord[] {

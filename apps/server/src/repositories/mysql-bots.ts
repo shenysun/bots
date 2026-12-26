@@ -49,19 +49,8 @@ export class MySqlBotHelpers {
   }
 
   async listByUserId(userId: string): Promise<BotDto[]> {
-    const rows = await this.db
-      .select()
-      .from(botsBots)
-      .where(and(eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
-      .orderBy(desc(botsBots.isDefault), asc(botsBots.createdAt));
-    const botIds = rows.map((r) => r.id);
-    const [connectorMap, skillMap] = await Promise.all([
-      this.connectors.loadBotConnectorIdsMap(botIds),
-      this.skills.loadBotSkillIdsMap(botIds),
-    ]);
-    return rows.map((r) =>
-      toBotDto(r, connectorMap.get(r.id) ?? [], skillMap.get(r.id) ?? []),
-    );
+    const records = await this.listRecordsByUserId(userId);
+    return records.map(({ sdkSessionId: _sdk, ...dto }) => dto);
   }
 
   async listRecordsByUserId(userId: string): Promise<BotRecord[]> {

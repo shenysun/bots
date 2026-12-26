@@ -5,7 +5,10 @@ import type {
   SessionsSearchResult,
 } from '@bots/protocol';
 import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
-import { loadGroupMessages } from '../orchestrator/group-history.js';
+import {
+  GROUP_MESSAGES_SUBPATH,
+  loadGroupMessages,
+} from '../orchestrator/group-history.js';
 import type {
   BotRecord,
   BotsRepository,
@@ -13,7 +16,6 @@ import type {
 } from '../repositories/types.js';
 import { projectTranscriptToMessages } from './projection.js';
 
-const GROUP_MESSAGES_SUBPATH = 'group-messages';
 const MAX_CANDIDATE_SESSIONS = 100;
 const MAX_HITS_PER_SESSION = 3;
 const MAX_TOTAL_HITS = 20;

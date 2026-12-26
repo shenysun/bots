@@ -157,6 +157,15 @@ const activeGroups = computed(() => props.groups.filter((group) => !group.archiv
 const archivedGroups = computed(() => props.groups.filter((group) => Boolean(group.archivedAt)));
 const archivedCount = computed(() => archivedBots.value.length + archivedGroups.value.length);
 
+watch(
+  () => activeGroups.value.length,
+  (count) => {
+    if (count === 0 && activeFilter.value === 'groups') {
+      activeFilter.value = 'all';
+    }
+  },
+);
+
 const showFilterStrip = computed(
   () => activeGroups.value.length > 0 || archivedCount.value > 0 || activeFilter.value === 'archived',
 );

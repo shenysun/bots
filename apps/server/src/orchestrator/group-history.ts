@@ -8,7 +8,7 @@ import { formatAttachmentsSummary } from '../attachments/multimodal-prompt.js';
 import type { BotsRepository } from '../repositories/types.js';
 
 const GROUP_PROJECT_KEY = 'group-chat';
-const GROUP_MESSAGES_SUBPATH = 'group-messages';
+export const GROUP_MESSAGES_SUBPATH = 'group-messages';
 const MAX_HISTORY_MESSAGES_IN_PROMPT = 16;
 
 export async function loadGroupMessages(

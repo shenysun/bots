@@ -1,8 +1,13 @@
 import {
   SessionsArchiveParamsSchema,
   type ErrorCode,
+  type SessionsArchiveResult,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
+import {
+  setBotArchivedAndBroadcast,
+  setGroupArchivedAndBroadcast,
+} from '../../orchestrator/session-unarchive.js';
 import {
   DefaultBotProtectedError,
   type BotsRepository,
@@ -36,7 +41,9 @@ export async function handleSessionsArchive(
 
   let updatedBot = null;
   try {
-    updatedBot = await ctx.repository.setBotArchived(
+    updatedBot = await setBotArchivedAndBroadcast(
+      ctx.repository,
+      ctx.registry,
       params.sessionId,
       ctx.conn.userId,
       params.archived,
@@ -50,30 +57,27 @@ export async function handleSessionsArchive(
   }
 
   if (updatedBot) {
-    const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
-    ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots });
     ctx.reply.ok({
       sessionId: updatedBot.id,
-      kind: 'bot' as const,
+      kind: 'bot',
       archivedAt: updatedBot.archivedAt ?? null,
-    });
+    } satisfies SessionsArchiveResult);
     return;
   }
 
-  const updatedGroup = await ctx.repository.setGroupArchived(
+  const updatedGroup = await setGroupArchivedAndBroadcast(
+    ctx.repository,
+    ctx.registry,
     params.sessionId,
     ctx.conn.userId,
     params.archived,
   );
   if (updatedGroup) {
-    ctx.registry.broadcastToUser(ctx.conn.userId, 'groups.updated', {
-      group: updatedGroup,
-    });
     ctx.reply.ok({
       sessionId: updatedGroup.id,
-      kind: 'group' as const,
+      kind: 'group',
       archivedAt: updatedGroup.archivedAt ?? null,
-    });
+    } satisfies SessionsArchiveResult);
     return;
   }
 

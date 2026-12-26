@@ -279,6 +279,48 @@ describe('ProfileDrawer archive action and ChatStage archived banner', () => {
 
     wrapper.unmount();
   });
+
+  it('resets activeFilter from 群组 to 全部 when the last active Group is archived', async () => {
+    const prime = makeBot({ id: 'bot-prime', name: 'Prime', isDefault: true, archivedAt: null });
+    const onlyGroup = makeGroup({ id: 'group-only', name: '唯一群组', archivedAt: null });
+
+    const wrapper = mount(AppShell, {
+      props: {
+        state: createTestClientState({
+          user: TEST_USER,
+          bots: [prime],
+          groups: [onlyGroup],
+          selectedSessionId: 'bot-prime',
+        }),
+      },
+    });
+
+    const sidebar = wrapper.get('[data-testid="desktop-sidebar"]');
+    await sidebar.get('[data-testid="filter-groups-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(sidebar.findAll('[data-testid="group-item"]')).toHaveLength(1);
+    expect(sidebar.findAll('[data-testid="bot-item"]')).toHaveLength(0);
+
+    // Archive the last active Group: 群组 pill disappears and filter resets to 全部
+    await wrapper.setProps({
+      state: createTestClientState({
+        user: TEST_USER,
+        bots: [prime],
+        groups: [{ ...onlyGroup, archivedAt: NOW }],
+        selectedSessionId: 'bot-prime',
+      }),
+    });
+    await flushPromises();
+
+    expect(sidebar.find('[data-testid="filter-groups-btn"]').exists()).toBe(false);
+    expect(sidebar.find('[data-testid="sidebar-empty-state"]').exists()).toBe(false);
+    expect(sidebar.findAll('[data-testid="bot-item"]')).toHaveLength(1);
+    expect(sidebar.get('[data-testid="bot-item"]').text()).toContain('Prime');
+    expect(sidebar.get('[data-testid="filter-archived-btn"]').text()).toContain('1');
+
+    wrapper.unmount();
+  });
 });
 
 describe('GroupModal archived Bot filtering and member badge', () => {
