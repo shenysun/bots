@@ -67,7 +67,12 @@ async function invokeMachineTool<T>(
   tool: MachineToolName,
   args: Record<string, unknown>,
   resultSchema: z.ZodType<T>,
-  opts?: { timeoutMs?: number; signal?: AbortSignal; onDispatched?: () => void },
+  opts?: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    onDispatched?: () => void;
+    resolveSecretEnv?: () => Promise<Record<string, string> | undefined>;
+  },
 ): Promise<T> {
   assertToolArgsBudget(args);
   const combinedSignal = combineSignals(options.signal, opts?.signal);
@@ -81,6 +86,9 @@ async function invokeMachineTool<T>(
     timeoutMs: opts?.timeoutMs,
     signal: combinedSignal,
     ...(opts?.onDispatched ? { onDispatched: opts.onDispatched } : {}),
+    ...(opts?.resolveSecretEnv
+      ? { resolveSecretEnv: opts.resolveSecretEnv }
+      : {}),
   });
 
   const parsed = resultSchema.safeParse(rawResult);
@@ -142,6 +150,9 @@ function buildShellToolArgs(input: ShellExecInput): {
     args: {
       command: input.command,
       ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+      ...(input.secrets && input.secrets.length > 0
+        ? { secrets: [...input.secrets] }
+        : {}),
       timeoutMs,
     },
   };
@@ -225,6 +236,9 @@ export function createDesktopHostExecutionTarget(
       return invokeMachineTool(options, 'shell', args, MachineToolResultSchemas.shell, {
         timeoutMs,
         signal: input.signal,
+        ...(input.resolveSecretEnv
+          ? { resolveSecretEnv: input.resolveSecretEnv }
+          : {}),
       });
     },
     readFile: (input: ReadFileInput): Promise<ReadFileResult> =>
