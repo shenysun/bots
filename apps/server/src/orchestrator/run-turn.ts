@@ -144,7 +144,7 @@ export interface RunTurnSinks {
    * Called once the run's lease is open, before anything of the turn is
    * written.
    */
-  onOpen(run: OpenedRun): void;
+  onOpen(run: OpenedRun, approvalSink: LiveApprovalSink): void;
   /** Called per model event, and returns the run as that event changed it. */
   onEvent(run: OpenedRun, event: InferenceStreamEvent): OpenedRun;
 }
@@ -172,7 +172,7 @@ export async function streamRunTurn(
   try {
     const opened = await openRun(run, deps, liveSink);
     latestRun = opened;
-    sinks.onOpen(opened);
+    sinks.onOpen(opened, liveSink);
     return await pumpTurn(
       opened,
       deps,

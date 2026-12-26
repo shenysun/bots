@@ -6,6 +6,7 @@ import type {
   GroupDto,
   ModelTier,
   RoutineTriggerMeta,
+  RunBudgetStopInfo,
   TurnOverrides,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
@@ -29,6 +30,14 @@ import {
 import type { RoutineBudgetOverride } from './pending-messages.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import {
+  buildBudgetStopInfo,
+  resolveEffectiveGroupRunBudget,
+  RunBudgetGuard,
+  type RunBudgetApprovalDecision,
+  type RunBudgetApprovalRequest,
+} from './run-budget-guard.js';
+import {
+  budgetStopToRunFailure,
   settleFailedRun,
   type RunSettlementHost,
 } from './run-settlement.js';
@@ -40,6 +49,10 @@ import {
   type ActiveRun,
   type OpenedRun,
 } from './run-state.js';
+import {
+  buildRunBudgetApprovalGate,
+  stripSyntheticBudgetApprovalToolCalls,
+} from './run-turn-approvals.js';
 import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
 import type { TrackedRun } from './session-orchestrator-types.js';
@@ -232,6 +245,41 @@ function buildStepRun(
   };
 }
 
+async function dropRelayLeases(
+  host: GroupRelayHost,
+  sessionId: string,
+  mutatedBotIds: ReadonlySet<string>,
+): Promise<void> {
+  await host.leases.drop(sessionId);
+  if (mutatedBotIds.size > 0) {
+    await Promise.all(
+      [...mutatedBotIds].map((id) => host.leases.dropByBotId(id, sessionId)),
+    );
+  }
+}
+
+async function finishCancelledGroupRelay(input: {
+  readonly host: GroupRelayHost;
+  readonly run: OpenedRun;
+  readonly message: ChatMessageDto;
+  readonly budgetStop?: RunBudgetStopInfo;
+  readonly mutatedBotIds: ReadonlySet<string>;
+}): Promise<void> {
+  const { host, run, message, budgetStop, mutatedBotIds } = input;
+  await dropRelayLeases(host, run.sessionId, mutatedBotIds);
+  const failure = budgetStop ? budgetStopToRunFailure(budgetStop) : undefined;
+  await host.finish(run, 'cancelled', failure);
+  host.publishOutcome(run, 'cancelled', {
+    event: 'chat.run.cancelled',
+    payload: {
+      sessionId: run.sessionId,
+      runId: run.runId,
+      message,
+      ...(budgetStop ? { budgetStop } : {}),
+    },
+  });
+}
+
 /**
  * Executes a multi-Bot serial relay within one group run. Each responder sees
  * the shared group history including earlier responders' replies from this same
@@ -242,7 +290,30 @@ export async function executeGroupRelayRun(
 ): Promise<{ readonly continuationBotId?: string }> {
   const { group, members, responders, runDeps, host } = input;
   const history: ChatMessageDto[] = [...input.initialHistory];
-  let currentRun = input.initialRun;
+  let stepApprovalGate:
+    | ((request: RunBudgetApprovalRequest) => Promise<RunBudgetApprovalDecision>)
+    | undefined;
+  const effectiveBudget = resolveEffectiveGroupRunBudget({
+    isRoutine: input.initialRun.routineMeta !== undefined,
+    responders: responders.map((bot) => ({
+      maxSteps: bot.maxSteps ?? null,
+      maxSpendUsd: bot.maxSpendUsd ?? null,
+    })),
+    routine: input.initialRun.routineBudget ?? null,
+    defaults: runDeps.runBudgetDefaults,
+  });
+  const budgetGuard = new RunBudgetGuard({
+    maxSteps: effectiveBudget.maxSteps,
+    maxSpendUsd: effectiveBudget.maxSpendUsd,
+    loopThresholds: runDeps.loopThresholds,
+    requestApproval: runDeps.approvalCoordinator
+      ? async (request) => (stepApprovalGate ? stepApprovalGate(request) : 'stop')
+      : undefined,
+  });
+  let currentRun: ActiveRun = {
+    ...input.initialRun,
+    runBudgetGuard: budgetGuard,
+  };
   let continuationBotId: string | undefined;
 
   try {
@@ -261,56 +332,69 @@ export async function executeGroupRelayRun(
     for (let i = 0; i < responders.length; i += 1) {
       const bot = responders[i]!;
       const stepStartedAt = new Date().toISOString();
-      const stepRun =
+      currentRun =
         i === 0
           ? currentRun
           : buildStepRun(currentRun, group, members, bot, history);
-      currentRun = stepRun;
       host.track(currentRun);
 
-      const result = await streamRunTurn(currentRun, runDeps, {
-        onOpen: (opened) => {
-          currentRun = opened;
-          host.track(opened);
-        },
-        onEvent: (streamed, event) => {
-          const next = host.publishRunEvent(streamed, event);
-          currentRun = next;
-          return next;
-        },
-      });
+      let result;
+      try {
+        result = await streamRunTurn(currentRun, runDeps, {
+          onOpen: (opened, approvalSink) => {
+            currentRun = opened;
+            host.track(opened);
+            stepApprovalGate = buildRunBudgetApprovalGate(
+              opened,
+              runDeps,
+              approvalSink,
+            );
+          },
+          onEvent: (streamed, event) => {
+            const next = host.publishRunEvent(streamed, event);
+            currentRun = next;
+            return next;
+          },
+        });
+      } finally {
+        stepApprovalGate = undefined;
+      }
 
       if (result.kind === 'cancelled') {
+        if (result.estimatedCostUsd !== undefined) {
+          budgetGuard.recordStepSpendUsd(result.estimatedCostUsd);
+        }
+        const budgetStop =
+          result.budgetStop ?? budgetGuard.getBudgetStop() ?? undefined;
         const stoppedAt = new Date().toISOString();
         const toolCalls = stopRunningToolCalls(
-          result.run.projection.toolCalls,
+          stripSyntheticBudgetApprovalToolCalls(result.run.projection.toolCalls),
           stoppedAt,
         );
-        const runTrace = buildTurnRunTrace(toolCalls, stepStartedAt, stoppedAt);
-        const projection = {
-          ...result.run.projection,
+        const runTrace = buildTurnRunTrace(
           toolCalls,
-        };
+          stepStartedAt,
+          stoppedAt,
+          budgetStop,
+        );
         const partialMessage: ChatMessageDto = {
-          ...toAssistantMessage(projection, randomUUID()),
+          ...toAssistantMessage({ ...result.run.projection, toolCalls }, randomUUID()),
           senderBotId: bot.id,
           ...(runTrace ? { runTrace } : {}),
         };
         if (
           partialMessage.content.length > 0 ||
-          (partialMessage.toolCalls && partialMessage.toolCalls.length > 0)
+          (partialMessage.toolCalls && partialMessage.toolCalls.length > 0) ||
+          budgetStop !== undefined
         ) {
           await appendGroupMessage(host.repository, group.id, partialMessage);
         }
-        await host.leases.drop(currentRun.sessionId);
-        await host.finish(result.run, 'cancelled');
-        host.publishOutcome(result.run, 'cancelled', {
-          event: 'chat.run.cancelled',
-          payload: {
-            sessionId: currentRun.sessionId,
-            runId: currentRun.runId,
-            message: partialMessage,
-          },
+        await finishCancelledGroupRelay({
+          host,
+          run: result.run,
+          message: partialMessage,
+          budgetStop,
+          mutatedBotIds: result.mutatedBotIds,
         });
         return {};
       }
@@ -325,6 +409,9 @@ export async function executeGroupRelayRun(
         return {};
       }
 
+      if (result.estimatedCostUsd !== undefined) {
+        budgetGuard.recordStepSpendUsd(result.estimatedCostUsd);
+      }
       if (result.continuationRequested) {
         continuationBotId = bot.id;
       }
@@ -332,16 +419,29 @@ export async function executeGroupRelayRun(
       const completedAt = result.message.createdAt || new Date().toISOString();
       const mergedMessage = mergeProjectionToolCalls(
         result.message,
-        result.run.projection.toolCalls,
+        stripSyntheticBudgetApprovalToolCalls(result.run.projection.toolCalls),
       );
-      const runTrace =
-        mergedMessage.toolCalls && mergedMessage.toolCalls.length > 0
-          ? buildTurnRunTrace(
-              mergedMessage.toolCalls,
-              stepStartedAt,
-              completedAt,
+      const nextBot = responders[i + 1];
+      const spendStop =
+        nextBot !== undefined &&
+        !currentRun.controller.signal.aborted &&
+        budgetGuard.isSpendExhausted()
+          ? budgetGuard.latchBudgetStop(
+              buildBudgetStopInfo({
+                reason: 'spend_cap',
+                stepsUsed: budgetGuard.stepsUsed,
+                stepCap: budgetGuard.effectiveMaxSteps,
+                spendCapUsd: budgetGuard.maxSpendUsd,
+                estimatedCostUsd: budgetGuard.getSpentUsd(),
+              }),
             )
           : undefined;
+      const runTrace = buildTurnRunTrace(
+        mergedMessage.toolCalls ?? [],
+        stepStartedAt,
+        completedAt,
+        spendStop,
+      );
       const completedMessage: ChatMessageDto = {
         ...mergedMessage,
         senderBotId: bot.id,
@@ -350,26 +450,22 @@ export async function executeGroupRelayRun(
       await appendGroupMessage(host.repository, group.id, completedMessage);
       history.push(completedMessage);
 
-      // Drop this responder's temporary lease so the next responder starts clean.
-      await host.leases.drop(currentRun.sessionId);
-      if (result.mutatedBotIds.size > 0) {
-        await Promise.all(
-          [...result.mutatedBotIds].map((id) =>
-            host.leases.dropByBotId(id, currentRun.sessionId),
-          ),
-        );
+      if (spendStop) {
+        await finishCancelledGroupRelay({
+          host,
+          run: result.run,
+          message: completedMessage,
+          budgetStop: spendStop,
+          mutatedBotIds: result.mutatedBotIds,
+        });
+        return {};
       }
 
-      const nextBot = responders[i + 1];
+      // Drop this responder's temporary lease so the next responder starts clean.
+      await dropRelayLeases(host, currentRun.sessionId, result.mutatedBotIds);
+
       if (nextBot && !currentRun.controller.signal.aborted) {
-        const nextRun = buildStepRun(
-          currentRun,
-          group,
-          members,
-          nextBot,
-          history,
-        );
-        currentRun = nextRun;
+        currentRun = buildStepRun(currentRun, group, members, nextBot, history);
         host.track(currentRun);
         host.publish(currentRun, {
           event: 'chat.relay.step',

@@ -493,12 +493,19 @@ export function resolveSdkResultBudgetStop(input: {
   ) {
     return null;
   }
+  const priorSpentUsd = input.guard?.getSpentUsd() ?? 0;
+  const estimatedCostUsd =
+    input.queryLocalCostUsd !== undefined
+      ? roundUsd(priorSpentUsd + input.queryLocalCostUsd)
+      : priorSpentUsd > 0
+        ? priorSpentUsd
+        : undefined;
   const info = buildBudgetStopInfo({
     reason: input.msg.subtype === 'error_max_budget_usd' ? 'spend_cap' : 'turn_cap',
     stepsUsed: input.guard?.stepsUsed ?? input.observedToolCalls,
     stepCap: input.guard?.effectiveMaxSteps,
-    spendCapUsd: input.maxBudgetUsd ?? input.guard?.maxSpendUsd,
-    estimatedCostUsd: input.queryLocalCostUsd,
+    spendCapUsd: input.guard?.maxSpendUsd ?? input.maxBudgetUsd,
+    estimatedCostUsd,
   });
   return input.guard ? input.guard.latchBudgetStop(info) : info;
 }
