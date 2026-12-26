@@ -7,9 +7,14 @@ import type {
   ModelTier,
   RoutineTriggerMeta,
   RunBudgetStopInfo,
+  TaintSource,
   TurnOverrides,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
+import {
+  resolveInitialTaintSource,
+  TurnTaintTracker,
+} from '../execution/turn-taint.js';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -149,6 +154,7 @@ export interface CreateInitialGroupRunInput {
   readonly routineBudget?: RoutineBudgetOverride;
   readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
+  readonly initialTaintSource?: TaintSource;
   readonly buffer: RunBuffer;
 }
 
@@ -210,6 +216,9 @@ export function createInitialGroupRun(
     sdkSessionId: null,
     userMessage,
     controller: new AbortController(),
+    taintTracker: new TurnTaintTracker(
+      resolveInitialTaintSource(input.routineMeta, input.initialTaintSource),
+    ),
     buffer: input.buffer,
     projection: EMPTY_RUN_PROJECTION,
   };
@@ -241,6 +250,7 @@ function buildStepRun(
       userContent: baseRun.userMessage.content,
     }),
     sdkSessionId: null,
+    isGroupRelayStep: true,
     projection: EMPTY_RUN_PROJECTION,
   };
 }
@@ -252,9 +262,7 @@ async function dropRelayLeases(
 ): Promise<void> {
   await host.leases.drop(sessionId);
   if (mutatedBotIds.size > 0) {
-    await Promise.all(
-      [...mutatedBotIds].map((id) => host.leases.dropByBotId(id, sessionId)),
-    );
+    await Promise.all([...mutatedBotIds].map((id) => host.leases.dropByBotId(id, sessionId)));
   }
 }
 
@@ -271,12 +279,7 @@ async function finishCancelledGroupRelay(input: {
   await host.finish(run, 'cancelled', failure);
   host.publishOutcome(run, 'cancelled', {
     event: 'chat.run.cancelled',
-    payload: {
-      sessionId: run.sessionId,
-      runId: run.runId,
-      message,
-      ...(budgetStop ? { budgetStop } : {}),
-    },
+    payload: { sessionId: run.sessionId, runId: run.runId, message, ...(budgetStop ? { budgetStop } : {}) },
   });
 }
 
@@ -290,15 +293,10 @@ export async function executeGroupRelayRun(
 ): Promise<{ readonly continuationBotId?: string }> {
   const { group, members, responders, runDeps, host } = input;
   const history: ChatMessageDto[] = [...input.initialHistory];
-  let stepApprovalGate:
-    | ((request: RunBudgetApprovalRequest) => Promise<RunBudgetApprovalDecision>)
-    | undefined;
+  let stepApprovalGate: ((request: RunBudgetApprovalRequest) => Promise<RunBudgetApprovalDecision>) | undefined;
   const effectiveBudget = resolveEffectiveGroupRunBudget({
     isRoutine: input.initialRun.routineMeta !== undefined,
-    responders: responders.map((bot) => ({
-      maxSteps: bot.maxSteps ?? null,
-      maxSpendUsd: bot.maxSpendUsd ?? null,
-    })),
+    responders: responders.map((bot) => ({ maxSteps: bot.maxSteps ?? null, maxSpendUsd: bot.maxSpendUsd ?? null })),
     routine: input.initialRun.routineBudget ?? null,
     defaults: runDeps.runBudgetDefaults,
   });
@@ -310,22 +308,12 @@ export async function executeGroupRelayRun(
       ? async (request) => (stepApprovalGate ? stepApprovalGate(request) : 'stop')
       : undefined,
   });
-  let currentRun: ActiveRun = {
-    ...input.initialRun,
-    runBudgetGuard: budgetGuard,
-  };
+  let currentRun: ActiveRun = { ...input.initialRun, runBudgetGuard: budgetGuard };
   let continuationBotId: string | undefined;
 
   try {
-    if (
-      currentRun.userMessage.content.length > 0 ||
-      (currentRun.userMessage.attachments?.length ?? 0) > 0
-    ) {
-      await appendGroupMessage(
-        host.repository,
-        group.id,
-        currentRun.userMessage,
-      );
+    if (currentRun.userMessage.content.length > 0 || (currentRun.userMessage.attachments?.length ?? 0) > 0) {
+      await appendGroupMessage(host.repository, group.id, currentRun.userMessage);
       history.push(currentRun.userMessage);
     }
 
@@ -333,10 +321,7 @@ export async function executeGroupRelayRun(
       const bot = responders[i]!;
       const stepStartedAt = new Date().toISOString();
       budgetGuard.resetLoopStreaks();
-      currentRun =
-        i === 0
-          ? currentRun
-          : buildStepRun(currentRun, group, members, bot, history);
+      currentRun = i === 0 ? currentRun : buildStepRun(currentRun, group, members, bot, history);
       host.track(currentRun);
 
       let result;
@@ -514,6 +499,7 @@ export async function launchGroupChatTurn(input: {
   readonly routineBudget?: RoutineBudgetOverride;
   readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
+  readonly initialTaintSource?: TaintSource;
   readonly runDeps: RunTurnDeps;
   readonly host: GroupRelayHost;
   readonly onSettled: (
@@ -525,7 +511,9 @@ export async function launchGroupChatTurn(input: {
       readonly routineModelTier?: ModelTier | null;
       readonly routineBudget?: RoutineBudgetOverride;
       readonly routineMeta?: RoutineTriggerMeta;
+      readonly taintSource?: TaintSource;
     },
+    taintSource?: TaintSource,
   ) => void;
 }): Promise<TrackedRun> {
   const { firstBot, responders, history } = input.prepared;
@@ -556,6 +544,7 @@ export async function launchGroupChatTurn(input: {
     routineBudget: input.routineBudget,
     turnOverrides: input.turnOverrides,
     clientTimezone: input.clientTimezone,
+    initialTaintSource: input.initialTaintSource,
     buffer,
   });
   let continuationBotId: string | undefined;
@@ -574,7 +563,8 @@ export async function launchGroupChatTurn(input: {
     .catch((err: unknown) => {
       input.host.logger.error({ err, runId: run.runId }, 'Group chat run crashed');
     })
-    .finally(() =>
+    .finally(() => {
+      const taintSource = run.taintTracker.getSource();
       input.onSettled(
         input.sessionId,
         run.runId,
@@ -587,9 +577,11 @@ export async function launchGroupChatTurn(input: {
                 : {}),
               ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
               ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
+              ...(taintSource ? { taintSource } : {}),
             }
           : undefined,
-      ),
-    );
+        taintSource,
+      );
+    });
   return { run, done, groupBaselineCount: history.length };
 }

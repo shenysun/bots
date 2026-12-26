@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import {
   BROWSER_LIVE_HANDOFF_TTL_MS, EXECUTION_APPROVAL_TIMEOUT_MS,
-  isSessionExemptibleApprovalCategory,
-  type AttentionItem, type ExecutionApprovalCategory,
+  cloneDestructiveActionPreview, isSessionExemptibleApprovalCategory,
+  type AttentionItem, type DestructiveActionPreview, type ExecutionApprovalCategory,
   type ExecutionApprovalDecision, type ExecutionApprovalOutcome,
+  type TaintSource,
 } from '@bots/protocol';
 import {
+  freezeDestructiveActionPreview,
   sanitizeApprovalInputPreview,
   sanitizeApprovalSummaryText,
+  sanitizeDestructiveActionPreview,
   summarizeApprovalToolCall,
 } from './approval-summary.js';
 import { ExecutionTargetError } from './types.js';
@@ -34,6 +37,8 @@ export interface ApprovalRequestedNotice {
   readonly runId: string; readonly machineId: string; readonly machineLabel: string;
   readonly tool: string; readonly category: ExecutionApprovalCategory;
   readonly summary: string; readonly input: Record<string, unknown>; readonly expiresAt: string;
+  readonly taintSource?: TaintSource;
+  readonly destructivePreview?: DestructiveActionPreview;
 }
 
 export interface ApprovalResolvedNotice {
@@ -51,6 +56,8 @@ export interface RequestApprovalInput {
   readonly tool: string;
   readonly category?: ExecutionApprovalCategory;
   readonly timeoutMs?: number;
+  readonly taintSource?: TaintSource;
+  readonly destructivePreview?: DestructiveActionPreview;
   readonly args: Record<string, unknown>;
   readonly signal?: AbortSignal;
   readonly onRequested?: (notice: ApprovalRequestedNotice) => void;
@@ -83,6 +90,8 @@ interface PendingApproval {
   readonly summary: string;
   readonly expiresAt: string;
   readonly createdAt: string;
+  readonly taintSource?: TaintSource;
+  readonly destructivePreview?: DestructiveActionPreview;
   readonly timer: ReturnType<typeof setTimeout>;
   readonly cleanupSignal: () => void;
   readonly onResolved?: (notice: ApprovalResolvedNotice) => void;
@@ -121,6 +130,8 @@ export function classifyToolApprovalCategory(
     case 'write_file':
     case 'edit_file':
       return 'file_write';
+    case 'delete_path':
+      return 'file_delete';
     case 'browser_act':
       return 'browser_action';
     case 'browser_request_handoff':
@@ -132,9 +143,13 @@ export function classifyToolApprovalCategory(
     case 'browser_navigate':
     case 'browser_snapshot':
     case 'browser_screenshot':
+    case 'preview_delete':
       return null;
     default:
-      return null;
+      throw new ExecutionTargetError(
+        'VALIDATION_ERROR',
+        `Unknown tool "${tool}" is not classified for execution approval.`,
+      );
   }
 }
 
@@ -188,6 +203,14 @@ export class ApprovalCoordinator {
           summary: entry.summary,
           expiresAt: entry.expiresAt,
           createdAt: entry.createdAt,
+          ...(entry.taintSource ? { taintSource: entry.taintSource } : {}),
+          ...(entry.destructivePreview
+            ? {
+                destructivePreview: freezeDestructiveActionPreview(
+                  entry.destructivePreview,
+                ),
+              }
+            : {}),
         }),
       );
     }
@@ -223,6 +246,9 @@ export class ApprovalCoordinator {
     const category = input.category ?? classifyToolApprovalCategory(input.tool);
     if (category === null) {
       return;
+    }
+    if (input.taintSource) {
+      return this.awaitInteractiveApproval(input, category, input.taintSource);
     }
     if (
       this.hasSessionExemption(
@@ -273,6 +299,9 @@ export class ApprovalCoordinator {
       !isSessionExemptibleApprovalCategory(entry.category) &&
       input.decision === 'allow_for_session'
     ) {
+      return { resolved: false, approvalId: input.approvalId };
+    }
+    if (entry.taintSource && input.decision === 'allow_for_session') {
       return { resolved: false, approvalId: input.approvalId };
     }
 
@@ -350,6 +379,7 @@ export class ApprovalCoordinator {
   private awaitInteractiveApproval(
     input: RequestApprovalInput,
     category: ExecutionApprovalCategory,
+    taintSource?: TaintSource,
   ): Promise<void> {
     const approvalId = randomUUID();
     const createdAtMs = this.now();
@@ -358,8 +388,18 @@ export class ApprovalCoordinator {
       input.timeoutMs ??
       (category === 'human_handoff' ? HANDOFF_TIMEOUT_MS : this.approvalTimeoutMs);
     const expiresAt = new Date(createdAtMs + timeoutMs).toISOString();
-    const summary = summarizeApprovalToolCall(input.tool, input.args);
-    const inputPreview = sanitizeApprovalInputPreview(input.args);
+    const destructivePreview = input.destructivePreview
+      ? freezeDestructiveActionPreview(
+          sanitizeDestructiveActionPreview(input.destructivePreview),
+        )
+      : undefined;
+    const summary = summarizeApprovalToolCall(
+      input.tool,
+      input.args,
+      category,
+      destructivePreview,
+    );
+    const inputPreview = sanitizeApprovalInputPreview(input.args, input.tool);
 
     return new Promise<void>((resolve, reject) => {
       const onAbort = () =>
@@ -397,6 +437,8 @@ export class ApprovalCoordinator {
         summary,
         expiresAt,
         createdAt,
+        ...(taintSource ? { taintSource } : {}),
+        ...(destructivePreview ? { destructivePreview } : {}),
         timer,
         cleanupSignal,
         onResolved: input.onResolved,
@@ -417,6 +459,10 @@ export class ApprovalCoordinator {
           summary,
           input: inputPreview,
           expiresAt,
+          ...(taintSource ? { taintSource } : {}),
+          ...(destructivePreview
+            ? { destructivePreview: cloneDestructiveActionPreview(destructivePreview) }
+            : {}),
         });
       } catch (err) {
         this.pending.delete(approvalId);

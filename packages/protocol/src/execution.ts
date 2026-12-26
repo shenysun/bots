@@ -18,6 +18,12 @@ export const MAX_LIST_ENTRIES = 200;
 export const MAX_FIND_FILES = 200;
 export const MAX_SEARCH_MATCHES = 100;
 export const MAX_SEARCH_LINE_LENGTH = 500;
+export const MAX_DELETE_PATHS = 50;
+export const MAX_DELETE_PREVIEW_SCAN_ENTRIES = 5_000;
+export const MAX_DELETE_PREVIEW_TIME_MS = 5_000;
+export const MAX_DELETE_PREVIEW_SAMPLE_PATHS = 20;
+export const MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS = 256;
+export const MAX_DELETE_PREVIEW_JSON_BYTES = 16 * 1024;
 export const TRUNCATION_MARKER = '\n[output truncated]';
 
 export const IGNORED_WALK_DIRS = new Set([
@@ -44,6 +50,7 @@ export const ExecutionErrorCodeSchema = z.enum([
   'BROWSER_TAKEOVER_ACTIVE',
   'APPROVAL_DENIED',
   'APPROVAL_TIMEOUT',
+  'TRASH_UNAVAILABLE',
   'NETWORK_BLOCKED',
   'EXECUTION_ERROR',
 ]);
@@ -127,6 +134,35 @@ function utf8SequenceLength(leadByte: number): number {
   if ((leadByte & 0xe0) === 0xc0) return 2;
   if ((leadByte & 0xf0) === 0xe0) return 3;
   return 4;
+}
+
+// eslint-disable-next-line no-control-regex
+export const CONTROL_AND_BIDI_RE =
+  /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/**
+ * Strips C0/C1 control and Unicode BiDi override/isolate characters, collapses
+ * whitespace to single spaces, and caps output to `maxChars`.
+ */
+export function sanitizeControlAndBidiText(
+  raw: string,
+  maxChars: number = MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS,
+): string {
+  const limit = Math.max(0, Math.floor(maxChars));
+  if (limit === 0) {
+    return '';
+  }
+  const cleaned = raw
+    .replace(CONTROL_AND_BIDI_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= limit) {
+    return cleaned;
+  }
+  if (limit <= 3) {
+    return cleaned.slice(0, limit);
+  }
+  return `${cleaned.slice(0, limit - 3)}...`;
 }
 
 export function globToRegExp(pattern: string): RegExp {

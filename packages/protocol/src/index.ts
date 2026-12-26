@@ -21,6 +21,7 @@ export * from './channels.js';
 export * from './listings.js';
 export * from './voice.js';
 export * from './browser-live.js';
+export * from './browser-challenge.js';
 export * from './activity.js';
 export * from './digest.js';
 export * from './sessions.js';

@@ -10,6 +10,7 @@ export interface RegisteredMachineConnection {
   readonly connectionId: string;
   readonly generation: number;
   readonly defaultCwd: string;
+  readonly capabilities: ReadonlySet<string>;
   readonly lastActivityAt: number;
   readonly socket: WebSocket;
 }
@@ -92,6 +93,7 @@ export class MachineRegistry {
     connectionId: string;
     socket: WebSocket;
     defaultCwd?: string;
+    capabilities?: readonly string[];
     now?: number;
   }): {
     connection: RegisteredMachineConnection;
@@ -109,6 +111,7 @@ export class MachineRegistry {
       connectionId: input.connectionId,
       generation,
       defaultCwd: input.defaultCwd ?? '~',
+      capabilities: new Set(input.capabilities ?? []),
       lastActivityAt: input.now ?? Date.now(),
       socket: input.socket,
     };

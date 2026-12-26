@@ -1,11 +1,12 @@
-import type {
-  ChatMessageDto,
-  ChatRunEventName,
-  ChatRunSnapshot,
-  PendingChatMessage,
-  SubagentTaskProjection,
-  ToolCallProjection,
-  WsEventMap,
+import {
+  cloneDestructiveActionPreview,
+  type ChatMessageDto,
+  type ChatRunEventName,
+  type ChatRunSnapshot,
+  type PendingChatMessage,
+  type SubagentTaskProjection,
+  type ToolCallProjection,
+  type WsEventMap,
 } from '@bots/protocol';
 
 /** A run in progress, as this client has received it so far. */
@@ -149,24 +150,23 @@ export function activeRunFromSnapshot(
     lastSeq: snapshot.seq,
     status: snapshot.status,
     thinking: snapshot.thinking,
-    ...(snapshot.statusText !== undefined
-      ? { statusText: snapshot.statusText }
-      : {}),
+    ...(snapshot.statusText !== undefined ? { statusText: snapshot.statusText } : {}),
     content: snapshot.content,
     toolCalls: snapshot.toolCalls.map((tool) => ({
       ...tool,
       ...(tool.executionTarget ? { executionTarget: { ...tool.executionTarget } } : {}),
-      ...(tool.approval ? { approval: { ...tool.approval } } : {}),
+      ...(tool.approval ? {
+        approval: {
+          ...tool.approval,
+          ...(tool.approval.destructivePreview ? { destructivePreview: cloneDestructiveActionPreview(tool.approval.destructivePreview) } : {}),
+        },
+      } : {}),
     })),
     subagents: (snapshot.subagents ?? []).map((task) => ({ ...task })),
   };
 }
 
-function withEntry<T>(
-  record: Record<string, T>,
-  key: string,
-  value: T,
-): Record<string, T> {
+function withEntry<T>(record: Record<string, T>, key: string, value: T): Record<string, T> {
   return { ...record, [key]: value };
 }
 
@@ -396,6 +396,8 @@ export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> =
       toolName: payload.toolName,
       summary: payload.summary,
       expiresAt: payload.expiresAt,
+      ...(payload.taintSource ? { taintSource: payload.taintSource } : {}),
+      ...(payload.destructivePreview ? { destructivePreview: cloneDestructiveActionPreview(payload.destructivePreview) } : {}),
     };
     const exists = run.toolCalls.some((tool) => tool.id === payload.toolCallId);
     const toolCalls = exists

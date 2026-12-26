@@ -49,6 +49,7 @@ export interface MachineBridgeClientOptions {
   readonly platform?: DesktopPlatform;
   readonly arch?: string;
   readonly defaultCwd?: string;
+  readonly capabilities?: readonly string[];
   readonly fetchFn?: typeof fetch;
   readonly createWebSocket?: (url: string) => MachineWebSocketLike;
   readonly baseReconnectDelayMs?: number;

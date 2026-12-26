@@ -10,6 +10,7 @@ import type {
   ConnectorsSetupRequestedPayload,
   GroupDto,
   PushCapability,
+  TaintSource,
   UserDto,
 } from '@bots/protocol';
 import ActivityDrawer from '../src/components/ActivityDrawer.vue';
@@ -388,6 +389,88 @@ describe('ActivityDrawer & Attention Inbox UI Seam', () => {
     });
     expect(wrapper.find('[data-testid="sidebar-attention-count"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="topbar-attention-count"]').exists()).toBe(false);
+
+    wrapper.unmount();
+  });
+
+  it('renders localized taint banner and hides allow_for_session on tainted Attention Inbox cards while keeping untainted cards unchanged', async () => {
+    const cleanItem: AttentionItem = {
+      ...ATTENTION_ITEM,
+      approvalId: 'appr-clean',
+    };
+    const taintedItems: AttentionItem[] = (
+      [
+        ['browser', 'appr-browser'],
+        ['webhook', 'appr-webhook'],
+        ['web', 'appr-web'],
+        ['external_mcp', 'appr-mcp'],
+      ] as ReadonlyArray<readonly [TaintSource, string]>
+    ).map(([taintSource, approvalId]) => ({
+      ...ATTENTION_ITEM,
+      approvalId,
+      taintSource,
+    }));
+
+    const wrapper = mount(ActivityDrawer, {
+      props: {
+        open: true,
+        attentionItems: [cleanItem, ...taintedItems],
+        activityItems: [],
+        bots: [PRIME_BOT, REVIEWER_BOT],
+        groups: [ENG_GROUP],
+        pushCapability: { configured: false, vapidPublicKey: null, subscribed: false },
+        nowMs: NOW.getTime(),
+      },
+      attachTo: document.body,
+    });
+
+    // Clean item has no taint banner and retains allow-session button
+    expect(
+      wrapper.find('[data-testid="attention-taint-banner-appr-clean"]').exists(),
+    ).toBe(false);
+    expect(
+      wrapper.find('[data-testid="attention-allow-session-appr-clean"]').exists(),
+    ).toBe(true);
+
+    // Tainted items render localized Chinese taint banner and hide allow-session button
+    const expectedLabels: ReadonlyArray<readonly [string, string]> = [
+      ['appr-browser', '网页浏览内容'],
+      ['appr-webhook', 'Webhook 载荷'],
+      ['appr-web', '网络搜索/网页抓取'],
+      ['appr-mcp', '外部 MCP 返回'],
+    ];
+    for (const [approvalId, expectedLabel] of expectedLabels) {
+      const banner = wrapper.get(
+        `[data-testid="attention-taint-banner-${approvalId}"]`,
+      );
+      expect(banner.text()).toContain(expectedLabel);
+      expect(banner.text()).toContain('暂停');
+      expect(
+        wrapper.findAll(`[data-testid="attention-allow-session-${approvalId}"]`),
+      ).toHaveLength(0);
+    }
+
+    // Single-shot allow_once and deny still work on tainted Attention Inbox cards
+    await wrapper.get('[data-testid="attention-allow-once-appr-browser"]').trigger('click');
+    await wrapper.get('[data-testid="attention-deny-appr-webhook"]').trigger('click');
+    expect(wrapper.emitted('resolveApproval')).toEqual([
+      [
+        {
+          sessionId: 'bot-reviewer',
+          runId: 'run-42',
+          approvalId: 'appr-browser',
+          decision: 'allow_once',
+        },
+      ],
+      [
+        {
+          sessionId: 'bot-reviewer',
+          runId: 'run-42',
+          approvalId: 'appr-webhook',
+          decision: 'deny',
+        },
+      ],
+    ]);
 
     wrapper.unmount();
   });

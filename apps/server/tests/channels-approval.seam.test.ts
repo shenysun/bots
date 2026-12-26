@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   ChannelPairingCodeDto,
   ExternalChannelDto,
+  TaintSource,
 } from '@bots/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -184,6 +185,7 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
         | 'run_budget';
       args?: Record<string, unknown>;
       expiresAtOverride?: string;
+      taintSource?: TaintSource;
     } = {},
   ) {
     const sessionId = params.sessionId ?? rig.sessionId;
@@ -198,6 +200,7 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
       tool: params.toolName ?? 'shell',
       category: params.category ?? 'shell',
       args: params.args ?? { command: 'rm -rf ./dist && pnpm build' },
+      ...(params.taintSource ? { taintSource: params.taintSource } : {}),
       onRequested: (notice) => {
         capturedApprovalId = notice.approvalId;
         rig.server.registry.broadcastToUser(
@@ -214,6 +217,7 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
             toolName: notice.tool,
             summary: notice.summary,
             expiresAt: params.expiresAtOverride ?? notice.expiresAt,
+            ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
           },
         );
       },
@@ -587,19 +591,14 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
       args: { command: 'cmd-2' },
     });
     await waitFor(() => telegram.sentMessages.length === 1);
+    const req2Rejected = expect(req2.approvalPromise).rejects.toThrow();
     await wsRequest(rig, 'groups.delete', { groupId: group.id });
+    await req2Rejected;
     await waitFor(() => telegram.editedMessages.length === 1);
     expect(telegram.editedMessages[0]!.chatId).toBe('-3003');
     expect(telegram.editedMessages[0]!.replyMarkup).toEqual({
       inline_keyboard: [],
     });
-    const req2Rejected = expect(req2.approvalPromise).rejects.toThrow();
-    rig.server.approvalCoordinator.invalidateSession(
-      rig.userId,
-      req2.sessionId,
-      'cleanup',
-    );
-    await req2Rejected;
 
     // 4. Delete channel -> active card stripped even after soft-delete.
     telegram.sentMessages = [];
@@ -693,5 +692,67 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
       await expect(req.approvalPromise).resolves.toBeUndefined();
       await waitFor(() => telegram.editedMessages.length === 2);
     }
+  });
+
+  it('renders English taint reason, omits Allow for thread, and rejects spoofed ap:s: callbacks on tainted approvals', async () => {
+    const { rig, telegram, channel } = await setupRigWithTwoPairedChats();
+    const req = emitApprovalRequested(rig, {
+      toolName: 'shell',
+      machineLabel: 'Work MacBook',
+      category: 'shell',
+      args: { command: 'echo tainted' },
+      taintSource: 'browser',
+    });
+    await waitFor(() => telegram.sentMessages.length === 2);
+    const dmCard = telegram.sentMessages.find((m) => m.chatId === '1001')!;
+    expect(dmCard.text).toContain(
+      'Reason: External content read (Browser page) — session auto-approval paused',
+    );
+    const buttons = inlineButtonsOf(dmCard.replyMarkup);
+    expect(buttons.map((b) => b.text)).toEqual(['Allow once', 'Deny']);
+    expect(buttons.some((b) => b.callback_data.startsWith('ap:s:'))).toBe(false);
+
+    // Spoofed ap:s: callback from paired owner must be rejected without expiring the card
+    await rig.server.channelBridge.handleTelegramUpdate(
+      channel.id,
+      telegram.validToken,
+      {
+        update_id: 201,
+        callback_query: {
+          id: 'cb-tainted-spoof-session',
+          from: { id: 9001, is_bot: false },
+          data: encodeApprovalCallbackData(req.approvalId, 'allow_for_session'),
+          message: { message_id: 1, chat: { id: 1001, type: 'private' } },
+        },
+      },
+    );
+    expect(telegram.callbackAnswers.at(-1)).toMatchObject({
+      callbackQueryId: 'cb-tainted-spoof-session',
+      showAlert: true,
+    });
+    expect(telegram.callbackAnswers.at(-1)?.text).toMatch(/session-wide approval/i);
+    expect(telegram.editedMessages).toHaveLength(0);
+    expect(rig.server.approvalCoordinator.pendingCount).toBe(1);
+
+    // Single-shot Allow once still succeeds and edits both cards (keeping reason line)
+    await rig.server.channelBridge.handleTelegramUpdate(
+      channel.id,
+      telegram.validToken,
+      {
+        update_id: 202,
+        callback_query: {
+          id: 'cb-tainted-allow-once',
+          from: { id: 9001, is_bot: false },
+          data: buttons[0]!.callback_data,
+          message: { message_id: 1, chat: { id: 1001, type: 'private' } },
+        },
+      },
+    );
+    await expect(req.approvalPromise).resolves.toBeUndefined();
+    await waitFor(() => telegram.editedMessages.length === 2);
+    expect(telegram.editedMessages[0]!.text).toContain('Approved once');
+    expect(telegram.editedMessages[0]!.text).toContain(
+      'Reason: External content read (Browser page) — session auto-approval paused',
+    );
   });
 });

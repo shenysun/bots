@@ -1,4 +1,4 @@
-import type { ModelTier, RoutineTriggerMeta } from '@bots/protocol';
+import type { ModelTier, RoutineTriggerMeta, TaintSource } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { BotsRepository } from '../repositories/types.js';
 import { launchGroupChatTurn, prepareGroupRelay, type GroupRelayHost } from './group-relay.js';
@@ -44,6 +44,7 @@ export interface AutoContinuationDispatchInput {
   readonly routineModelTier?: ModelTier | null;
   readonly routineBudget?: RoutineBudgetOverride;
   readonly routineMeta?: RoutineTriggerMeta;
+  readonly taintSource?: TaintSource;
 }
 
 export interface AutoContinuationHost {
@@ -62,6 +63,7 @@ interface RecordedSetupPrompt {
   readonly routineMeta?: RoutineTriggerMeta;
   readonly routineModelTier?: ModelTier | null;
   readonly routineBudget?: RoutineBudgetOverride;
+  readonly taintSource?: TaintSource;
 }
 
 /**
@@ -96,6 +98,7 @@ export class AutoContinuationCoordinator {
     routineMeta?: RoutineTriggerMeta,
     routineModelTier?: ModelTier | null,
     routineBudget?: RoutineBudgetOverride,
+    taintSource?: TaintSource,
   ): void {
     this.pendingSetupBySession.set(sessionId, {
       userId,
@@ -104,7 +107,18 @@ export class AutoContinuationCoordinator {
       ...(routineMeta ? { routineMeta } : {}),
       ...(routineModelTier !== undefined ? { routineModelTier } : {}),
       ...(routineBudget ? { routineBudget } : {}),
+      ...(taintSource ? { taintSource } : {}),
     });
+  }
+
+  updatePendingSetupPromptTaint(
+    sessionId: string,
+    taintSource: TaintSource,
+  ): void {
+    const recorded = this.pendingSetupBySession.get(sessionId);
+    if (recorded && !recorded.taintSource) {
+      this.pendingSetupBySession.set(sessionId, { ...recorded, taintSource });
+    }
   }
 
   /**
@@ -127,6 +141,7 @@ export class AutoContinuationCoordinator {
     readonly routineModelTier?: ModelTier | null;
     readonly routineBudget?: RoutineBudgetOverride;
     readonly routineMeta?: RoutineTriggerMeta;
+    readonly taintSource?: TaintSource;
   }): void {
     if (this.disposing || input.depth >= MAX_AUTO_CONTINUATION_DEPTH) {
       return;
@@ -154,6 +169,7 @@ export class AutoContinuationCoordinator {
             : {}),
           ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
           ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
+          ...(input.taintSource ? { taintSource: input.taintSource } : {}),
         })
         .catch((err: unknown) => {
           this.host.logger.error(
@@ -206,6 +222,8 @@ export class AutoContinuationCoordinator {
       recorded && recorded.userId === userId
         ? recorded.routineBudget
         : undefined;
+    const recordedTaintSource =
+      recorded && recorded.userId === userId ? recorded.taintSource : undefined;
     try {
       return await this.host.dispatchContinuationTurn({
         userId,
@@ -220,6 +238,7 @@ export class AutoContinuationCoordinator {
           ? { routineBudget: recordedRoutineBudget }
           : {}),
         ...(recordedRoutineMeta ? { routineMeta: recordedRoutineMeta } : {}),
+        ...(recordedTaintSource ? { taintSource: recordedTaintSource } : {}),
       });
     } catch (err) {
       this.host.logger.error(
@@ -263,7 +282,9 @@ export async function dispatchScopeContinuationTurn(
         readonly routineModelTier?: ModelTier | null;
         readonly routineBudget?: RoutineBudgetOverride;
         readonly routineMeta?: RoutineTriggerMeta;
+        readonly taintSource?: TaintSource;
       },
+      taintSource?: TaintSource,
     ): void;
   },
 ): Promise<boolean> {
@@ -302,9 +323,11 @@ export async function dispatchScopeContinuationTurn(
         : {}),
       ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
       ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
+      ...(input.taintSource ? { initialTaintSource: input.taintSource } : {}),
       runDeps: deps.runDeps,
       host: deps.groupRelayHost(),
-      onSettled: (sid, rid, cont) => deps.onSettled(sid, rid, input.userId, cont),
+      onSettled: (sid, rid, cont, taint) =>
+        deps.onSettled(sid, rid, input.userId, cont, taint),
     });
     deps.trackAndPublishGroupRun(input.sessionId, tracked);
     return true;
@@ -325,6 +348,7 @@ export async function dispatchScopeContinuationTurn(
       : {}),
     ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
     ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
+    ...(input.taintSource ? { initialTaintSource: input.taintSource } : {}),
     sdkSessionId: scope.botRecord.sdkSessionId,
   });
   return true;

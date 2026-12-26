@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DesktopHostDto } from '@bots/protocol';
+import { MAX_DELETE_PATHS, type DesktopHostDto } from '@bots/protocol';
 import {
   COMPUTER_ALLOWED_MCP_TOOLS,
   COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS,
@@ -37,7 +37,7 @@ function makeMachine(overrides: Partial<DesktopHostDto> = {}): DesktopHostDto {
 }
 
 describe('computer MCP', () => {
-  it('exposes neutral "computer" namespace with 1 readonly and 12 execution tools', () => {
+  it('exposes neutral "computer" namespace with 1 readonly and 13 execution tools', () => {
     expect(COMPUTER_MCP_SERVER_NAME).toBe('computer');
     expect(COMPUTER_READONLY_ALLOWED_MCP_TOOLS).toEqual([
       'mcp__computer__list_machines',
@@ -47,6 +47,7 @@ describe('computer MCP', () => {
       'mcp__computer__read_file',
       'mcp__computer__write_file',
       'mcp__computer__edit_file',
+      'mcp__computer__delete_path',
       'mcp__computer__list_directory',
       'mcp__computer__find_files',
       'mcp__computer__search_content',
@@ -56,7 +57,7 @@ describe('computer MCP', () => {
       'mcp__computer__browser_act',
       'mcp__computer__browser_request_handoff',
     ]);
-    expect(COMPUTER_ALLOWED_MCP_TOOLS).toHaveLength(13);
+    expect(COMPUTER_ALLOWED_MCP_TOOLS).toHaveLength(14);
 
     const server = createComputerMcpServer({ executionEnabled: false });
     expect(server.name).toBe('computer');
@@ -213,6 +214,9 @@ describe('computer MCP', () => {
           activeTabId: 'tab-1',
         };
       },
+      deletePath: async () => {
+        throw new Error('unused');
+      },
     };
 
     const dispatcher = createComputerToolDispatcher({
@@ -342,6 +346,7 @@ describe('computer MCP', () => {
       },
       browserScreenshot: async () => { throw new Error('unused'); },
       browserAct: async () => { throw new Error('unused'); },
+      deletePath: async () => { throw new Error('unused'); },
     };
 
     const handoffRequests: Array<{ reason: string; prompt: string; tabId: string }> = [];
@@ -381,7 +386,11 @@ describe('computer MCP', () => {
       { reason: 'Login required', prompt: 'Please log in to Example.', tabId: 'tab-login-1' },
     ]);
     expect(snapshotInputs[0]).toEqual({ threadId: 'thread-99' });
-    expect(snapshotInputs[1]).toEqual({ threadId: 'thread-99', tabId: 'tab-login-1' });
+    expect(snapshotInputs[1]).toEqual({
+      threadId: 'thread-99',
+      tabId: 'tab-login-1',
+      clearChallengeCache: true,
+    });
 
     // Unavailable when callback is missing (Desktop Host)
     const noHandoffDispatcher = createComputerToolDispatcher({
@@ -395,6 +404,141 @@ describe('computer MCP', () => {
     });
     expect(unavailable.ok).toBe(false);
     expect(unavailable.code).toBe('BROWSER_UNAVAILABLE');
+  });
+
+  it('calls onExternalContentRead("browser") with exact pre/post timing for browser tools only', async () => {
+    const events: string[] = [];
+    let browserActBehavior:
+      | 'ok'
+      | 'exec_err'
+      | 'denied'
+      | 'timeout'
+      | 'sandbox_unavailable'
+      | 'pre_abort'
+      | 'mid_flight_abort' = 'ok';
+    const target: ExecutionTarget = {
+      shell: async () => {
+        events.push('target:shell');
+        return {
+          stdout: 'ok',
+          stderr: '',
+          exitCode: 0,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          cwd: '/w',
+        };
+      },
+      readFile: async () => {
+        events.push('target:read_file');
+        return { path: 'a.txt', content: 'hi', startLine: 1, endLine: 1, totalLines: 1, truncated: false };
+      },
+      writeFile: async () => { throw new Error('unused'); },
+      editFile: async () => { throw new Error('unused'); },
+      listDirectory: async () => { throw new Error('unused'); },
+      findFiles: async () => { throw new Error('unused'); },
+      searchContent: async () => { throw new Error('unused'); },
+      browserNavigate: async () => {
+        events.push('target:browser_navigate');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }] };
+      },
+      browserSnapshot: async () => {
+        events.push('target:browser_snapshot');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }], snapshot: '', truncated: false };
+      },
+      browserScreenshot: async () => {
+        events.push('target:browser_screenshot');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }], mimeType: 'image/jpeg', width: 100, height: 100, base64: 'AA==' };
+      },
+      browserAct: async (_input, hooks) => {
+        events.push('target:browser_act');
+        if (browserActBehavior === 'denied') {
+          throw new ExecutionTargetError('APPROVAL_DENIED', 'Denied');
+        }
+        if (browserActBehavior === 'timeout') {
+          throw new ExecutionTargetError('APPROVAL_TIMEOUT', 'Timed out');
+        }
+        if (browserActBehavior === 'sandbox_unavailable') {
+          throw new ExecutionTargetError('SANDBOX_UNAVAILABLE', 'Offline');
+        }
+        if (browserActBehavior === 'pre_abort') {
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
+        }
+        if (browserActBehavior === 'mid_flight_abort') {
+          hooks?.onDispatched?.();
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
+        }
+        if (browserActBehavior === 'exec_err') {
+          hooks?.onDispatched?.();
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Selector missing');
+        }
+        hooks?.onDispatched?.();
+        return { action: 'click', url: 'https://example.com', title: 'Ex', activeTabId: 't1' };
+      },
+      deletePath: async () => { throw new Error('unused'); },
+    };
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+      onExternalContentRead: (source) => {
+        events.push(`taint:${source}`);
+      },
+    });
+
+    // Validation errors on browser_navigate and browser_act must NOT taint
+    const badNav = await dispatcher.invoke('browser_navigate', { url: 'file:///etc/passwd' });
+    expect(badNav.ok).toBe(false);
+    const badAct = await dispatcher.invoke('browser_act', { action: 'evaluate', text: '1+1' });
+    expect(badAct.code).toBe('VALIDATION_ERROR');
+    expect(events).toEqual([]);
+
+    // Non-browser tools must NOT taint
+    await dispatcher.invoke('shell', { command: 'ls' });
+    await dispatcher.invoke('read_file', { path: 'a.txt' });
+    expect(events).toEqual(['target:shell', 'target:read_file']);
+
+    // Read-only browser tools taint BEFORE target invocation
+    events.length = 0;
+    await dispatcher.invoke('browser_navigate', { url: 'https://example.com' });
+    await dispatcher.invoke('browser_snapshot', {});
+    await dispatcher.invoke('browser_screenshot', {});
+    expect(events).toEqual([
+      'taint:browser', 'target:browser_navigate',
+      'taint:browser', 'target:browser_snapshot',
+      'taint:browser', 'target:browser_screenshot',
+    ]);
+
+    // browser_act taints AFTER target execution (success, post-dispatch error, mid-flight abort)
+    events.length = 0;
+    browserActBehavior = 'ok';
+    await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    events.length = 0;
+    browserActBehavior = 'exec_err';
+    const actErr = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(actErr.ok).toBe(false);
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    events.length = 0;
+    browserActBehavior = 'mid_flight_abort';
+    const actMidAbort = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(actMidAbort.ok).toBe(false);
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    // Pre-execution failures NEVER taint a clean turn
+    for (const [mode, expectedCode] of [
+      ['denied', 'APPROVAL_DENIED'],
+      ['timeout', 'APPROVAL_TIMEOUT'],
+      ['sandbox_unavailable', 'SANDBOX_UNAVAILABLE'],
+      ['pre_abort', 'EXECUTION_ERROR'],
+    ] as const) {
+      events.length = 0;
+      browserActBehavior = mode;
+      const res = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+      expect(res.code).toBe(expectedCode);
+      expect(events).toEqual(['target:browser_act']);
+    }
   });
 
   it('surfaces NETWORK_BLOCKED from browser tools through computer-mcp with clear reason', async () => {
@@ -434,6 +578,9 @@ describe('computer MCP', () => {
       browserAct: async () => {
         throw new Error('unused');
       },
+      deletePath: async () => {
+        throw new Error('unused');
+      },
     };
 
     const dispatcher = createComputerToolDispatcher({
@@ -461,6 +608,156 @@ describe('computer MCP', () => {
       ok: false,
       code: 'NETWORK_BLOCKED',
       message: blockedReason,
+    });
+  });
+
+  it('validates and dispatches delete_path with structured counts and error propagation', async () => {
+    const received: Array<{ paths: readonly string[]; permanent?: boolean }> = [];
+    let nextBehavior:
+      | 'trash_ok'
+      | 'permanent_ok'
+      | 'partial_fail'
+      | 'trash_unavailable'
+      | 'approval_denied' = 'trash_ok';
+
+    const target: ExecutionTarget = {
+      shell: async () => { throw new Error('unused'); },
+      readFile: async () => { throw new Error('unused'); },
+      writeFile: async () => { throw new Error('unused'); },
+      editFile: async () => { throw new Error('unused'); },
+      listDirectory: async () => { throw new Error('unused'); },
+      findFiles: async () => { throw new Error('unused'); },
+      searchContent: async () => { throw new Error('unused'); },
+      browserNavigate: async () => { throw new Error('unused'); },
+      browserSnapshot: async () => { throw new Error('unused'); },
+      browserScreenshot: async () => { throw new Error('unused'); },
+      browserAct: async () => { throw new Error('unused'); },
+      deletePath: async (input) => {
+        received.push(input);
+        if (nextBehavior === 'trash_unavailable') {
+          throw new ExecutionTargetError(
+            'TRASH_UNAVAILABLE',
+            'OS Trash is unavailable on this volume.',
+          );
+        }
+        if (nextBehavior === 'approval_denied') {
+          throw new ExecutionTargetError('APPROVAL_DENIED', 'User denied deletion.');
+        }
+        if (nextBehavior === 'permanent_ok') {
+          return {
+            mode: 'permanent',
+            deleted: [{ path: '/Users/dev/tmp/a.log', kind: 'file' }],
+            missing: [],
+            failed: [],
+          };
+        }
+        if (nextBehavior === 'partial_fail') {
+          return {
+            mode: 'trash',
+            deleted: [{ path: '/Users/dev/tmp/a.log', kind: 'file' }],
+            missing: ['/Users/dev/tmp/gone.log'],
+            failed: [
+              {
+                path: '/Users/dev/tmp/locked.log',
+                code: 'TRASH_UNAVAILABLE',
+                message: 'Permission denied',
+              },
+            ],
+          };
+        }
+        return {
+          mode: 'trash',
+          deleted: [
+            { path: '/Users/dev/tmp/a.log', kind: 'file' },
+            { path: '/Users/dev/tmp/old', kind: 'dir' },
+          ],
+          missing: ['/Users/dev/tmp/gone.log'],
+          failed: [],
+        };
+      },
+    };
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+    });
+
+    // Validation errors reject before calling target.deletePath
+    const emptyPaths = await dispatcher.invoke('delete_path', { paths: [] });
+    expect(emptyPaths.ok).toBe(false);
+    expect(emptyPaths.code).toBe('VALIDATION_ERROR');
+
+    const tooManyPaths = await dispatcher.invoke('delete_path', {
+      paths: Array.from({ length: MAX_DELETE_PATHS + 1 }, (_, i) => `f-${i}.txt`),
+    });
+    expect(tooManyPaths.ok).toBe(false);
+    expect(tooManyPaths.code).toBe('VALIDATION_ERROR');
+
+    const emptyStringPath = await dispatcher.invoke('delete_path', {
+      paths: [''],
+    });
+    expect(emptyStringPath.ok).toBe(false);
+    expect(emptyStringPath.code).toBe('VALIDATION_ERROR');
+    expect(received).toHaveLength(0);
+
+    // Trash success
+    nextBehavior = 'trash_ok';
+    const trashRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log', 'tmp/old', 'tmp/gone.log'],
+    });
+    expect(trashRes.ok).toBe(true);
+    expect(trashRes.code).toBe('PATHS_TRASHED');
+    expect(trashRes.message).toContain('2');
+    expect(trashRes.message).toContain('Trash');
+    expect(trashRes.message).toContain('1 missing');
+    expect(trashRes.data).toMatchObject({ mode: 'trash' });
+    expect(received[0]).toEqual({
+      paths: ['tmp/a.log', 'tmp/old', 'tmp/gone.log'],
+    });
+
+    // Permanent success
+    nextBehavior = 'permanent_ok';
+    const permRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log'],
+      permanent: true,
+    });
+    expect(permRes.ok).toBe(true);
+    expect(permRes.code).toBe('PATHS_DELETED');
+    expect(permRes.message).toContain('Permanently deleted');
+    expect(permRes.message).toContain('1');
+    expect(received[1]).toEqual({ paths: ['tmp/a.log'], permanent: true });
+
+    // Partial failure -> ok: false, isError: true, counts in message
+    nextBehavior = 'partial_fail';
+    const partialRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log', 'tmp/gone.log', 'tmp/locked.log'],
+    });
+    expect(partialRes.ok).toBe(false);
+    expect(partialRes.code).toBe('DELETE_PARTIAL_FAILURE');
+    expect(partialRes.message).toContain('1');
+    expect(partialRes.message).toContain('1 missing');
+    expect(partialRes.message).toContain('1 failed');
+    expect(toComputerMcpResult(partialRes).isError).toBe(true);
+
+    // Target ExecutionTargetError propagation
+    nextBehavior = 'trash_unavailable';
+    const unavailRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log'],
+    });
+    expect(unavailRes).toEqual({
+      ok: false,
+      code: 'TRASH_UNAVAILABLE',
+      message: 'OS Trash is unavailable on this volume.',
+    });
+
+    nextBehavior = 'approval_denied';
+    const deniedRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log'],
+    });
+    expect(deniedRes).toEqual({
+      ok: false,
+      code: 'APPROVAL_DENIED',
+      message: 'User denied deletion.',
     });
   });
 });

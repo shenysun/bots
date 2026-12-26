@@ -456,7 +456,7 @@ describe('projectTranscriptToMessages Run Trace projection', () => {
 });
 
 describe('deliverSettledSessionMessages conditional turn-traces loading', () => {
-  it('skips loading turn-traces when a 1v1 thread has no transcript entries, and loads them for non-empty threads (ADR-0023)', async () => {
+  it('skips loading turn-traces when a 1v1 thread has no transcript entries, and loads them for non-empty threads (ADR-0025)', async () => {
     const repo = new InMemoryBotsRepository();
     const sessionStore = new BotsSessionStore(repo);
     const botId = 'bot-text-only';

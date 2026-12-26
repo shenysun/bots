@@ -7,11 +7,13 @@ import type {
 import type {
   BotDto,
   ChatMessageDto,
+  DestructiveActionPreview,
   ExecutionApprovalCategory,
   ExecutionApprovalOutcome,
   ExecutionTargetRef,
   RunBudgetStopInfo,
   SubagentTaskProjection,
+  TaintSource,
 } from '@bots/protocol';
 import type { ArtifactToolDispatcher } from '../mcp/artifact-mcp.js';
 import type { ComputerToolDispatcher } from '../mcp/computer-mcp.js';
@@ -45,6 +47,8 @@ export type InferenceStreamEvent =
       summary: string;
       input?: unknown;
       expiresAt: string;
+      taintSource?: TaintSource;
+      destructivePreview?: DestructiveActionPreview;
     }
   | {
       type: 'tool_approval_resolved';
@@ -116,6 +120,7 @@ export interface InferenceRunRequest {
   runBudgetGuard?: RunBudgetGuard;
   maxBudgetUsd?: number | null;
   budgetApprovalTimeoutMs?: number;
+  onExternalContentRead?: (source: TaintSource) => void;
   signal?: AbortSignal;
 }
 

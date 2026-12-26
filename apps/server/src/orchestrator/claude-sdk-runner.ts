@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  HookCallbackMatcher,
   Options,
   SDKMessage,
   query as sdkQuery,
@@ -247,7 +248,7 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       request.maxBudgetUsd,
       request.runBudgetGuard,
     );
-    const hooks = request.runBudgetGuard
+    const budgetHooks = request.runBudgetGuard
       ? createRunBudgetSdkHooks({
           guard: request.runBudgetGuard,
           runSignal: request.signal,
@@ -256,6 +257,22 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
           approvalTimeoutMs: request.budgetApprovalTimeoutMs,
         })
       : undefined;
+    const taintPreToolUse: HookCallbackMatcher[] = request.onExternalContentRead
+      ? [{
+          matcher: '^(WebFetch|WebSearch)$',
+          hooks: [async (input) => {
+            if (input.hook_event_name === 'PreToolUse' && (input.tool_name === 'WebFetch' || input.tool_name === 'WebSearch')) {
+              request.onExternalContentRead?.('web');
+            }
+            return {};
+          }],
+        }]
+      : [];
+    const preToolUse = [...(budgetHooks?.PreToolUse ?? []), ...taintPreToolUse];
+    const hooks: Options['hooks'] =
+      budgetHooks || preToolUse.length > 0
+        ? { ...budgetHooks, ...(preToolUse.length > 0 ? { PreToolUse: preToolUse } : {}) }
+        : undefined;
 
     const mountedSkillSlugs = request.mountedSkillSlugs ?? [];
     const hasMountedSkills = mountedSkillSlugs.length > 0;

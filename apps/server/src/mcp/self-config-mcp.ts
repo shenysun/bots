@@ -132,6 +132,7 @@ export interface SelfConfigToolContext {
   runBudgetDefaults?: RunBudgetDefaults;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
+  onSessionInvalidated?: (sessionId: string) => Promise<void> | void;
   onContinuationRequested?: () => void;
   onConnectorSetupPrompted?: (info: {
     sessionId: string;

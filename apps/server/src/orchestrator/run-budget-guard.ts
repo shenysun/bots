@@ -512,7 +512,7 @@ export function createRunBudgetSdkHooks(options: {
     });
 
     if (decision.allow) {
-      // ADR-0023: never set permissionDecision: 'allow' so downstream canUseTool still runs.
+      // ADR-0025: never set permissionDecision: 'allow' so downstream canUseTool still runs.
       return { continue: true };
     }
     if (decision.stopInfo) {

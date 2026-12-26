@@ -1,5 +1,7 @@
 import {
   MachineToolResultSchemas,
+  MAX_DELETE_PATHS,
+  type DestructiveActionPreview,
   type MachineToolName,
 } from '@bots/protocol';
 import type { z } from 'zod';
@@ -14,6 +16,7 @@ import {
 } from './guards.js';
 import {
   ExecutionTargetError,
+  type BrowserActHooks,
   type BrowserActInput,
   type BrowserActResult,
   type BrowserNavigateInput,
@@ -22,6 +25,8 @@ import {
   type BrowserScreenshotResult,
   type BrowserSnapshotInput,
   type BrowserSnapshotResult,
+  type DeletePathInput,
+  type DeletePathResult,
   type EditFileInput,
   type EditFileResult,
   type ExecutionTarget,
@@ -43,12 +48,14 @@ export interface DesktopHostExecutionTargetOptions {
   readonly userId: string;
   readonly machineId: string;
   readonly expectedGeneration?: number;
+  readonly capabilities?: ReadonlySet<string>;
   readonly coordinator: MachineCallCoordinator;
   readonly signal?: AbortSignal;
   readonly approvalGate?: (input: {
     readonly tool: MachineToolName;
     readonly args: Record<string, unknown>;
     readonly signal?: AbortSignal;
+    readonly destructivePreview?: DestructiveActionPreview;
   }) => Promise<void>;
 }
 
@@ -66,11 +73,23 @@ async function invokeMachineTool<T>(
   tool: MachineToolName,
   args: Record<string, unknown>,
   resultSchema: z.ZodType<T>,
-  opts?: { timeoutMs?: number; signal?: AbortSignal },
+  opts?: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    onDispatched?: () => void;
+    destructivePreview?: DestructiveActionPreview;
+  },
 ): Promise<T> {
   assertToolArgsBudget(args);
   const combinedSignal = combineSignals(options.signal, opts?.signal);
-  await options.approvalGate?.({ tool, args, signal: combinedSignal });
+  await options.approvalGate?.({
+    tool,
+    args,
+    signal: combinedSignal,
+    ...(opts?.destructivePreview
+      ? { destructivePreview: opts.destructivePreview }
+      : {}),
+  });
   const rawResult = await options.coordinator.call({
     userId: options.userId,
     machineId: options.machineId,
@@ -79,6 +98,7 @@ async function invokeMachineTool<T>(
     args,
     timeoutMs: opts?.timeoutMs,
     signal: combinedSignal,
+    ...(opts?.onDispatched ? { onDispatched: opts.onDispatched } : {}),
   });
 
   const parsed = resultSchema.safeParse(rawResult);
@@ -214,6 +234,36 @@ function buildBrowserActArgs(input: BrowserActInput): Record<string, unknown> {
   };
 }
 
+function buildPreviewDeleteArgs(
+  input: DeletePathInput,
+): Record<string, unknown> {
+  if (!Array.isArray(input.paths) || input.paths.length === 0) {
+    throw new ExecutionTargetError(
+      'VALIDATION_ERROR',
+      'paths must contain at least one path to delete.',
+    );
+  }
+  if (input.paths.length > MAX_DELETE_PATHS) {
+    throw new ExecutionTargetError(
+      'VALIDATION_ERROR',
+      `Cannot delete more than ${MAX_DELETE_PATHS} paths in a single call.`,
+    );
+  }
+  for (const rawPath of input.paths) {
+    if (typeof rawPath !== 'string' || rawPath.length === 0) {
+      throw new ExecutionTargetError(
+        'VALIDATION_ERROR',
+        'Each path in paths must be a non-empty string.',
+      );
+    }
+    assertPathLength(rawPath);
+  }
+  return {
+    paths: [...input.paths],
+    ...(input.permanent !== undefined ? { permanent: input.permanent } : {}),
+  };
+}
+
 export function createDesktopHostExecutionTarget(
   options: DesktopHostExecutionTargetOptions,
 ): ExecutionTarget {
@@ -264,12 +314,74 @@ export function createDesktopHostExecutionTarget(
         buildBrowserTabScopeArgs(input),
         MachineToolResultSchemas.browser_screenshot,
       ),
-    browserAct: (input: BrowserActInput): Promise<BrowserActResult> =>
+    browserAct: (
+      input: BrowserActInput,
+      hooks?: BrowserActHooks,
+    ): Promise<BrowserActResult> =>
       invokeMachineTool(
         options,
         'browser_act',
         buildBrowserActArgs(input),
         MachineToolResultSchemas.browser_act,
+        hooks?.onDispatched ? { onDispatched: hooks.onDispatched } : undefined,
       ),
+    deletePath: async (input: DeletePathInput): Promise<DeletePathResult> => {
+      if (!options.capabilities?.has('delete_path')) {
+        throw new ExecutionTargetError(
+          'SANDBOX_UNAVAILABLE',
+          `Desktop host "${options.machineId}" does not support delete_path; please update the desktop app.`,
+        );
+      }
+      if (!options.approvalGate) {
+        throw new ExecutionTargetError(
+          'EXECUTION_ERROR',
+          'delete_path requires an active execution approval gate.',
+        );
+      }
+      const previewArgs = buildPreviewDeleteArgs(input);
+      const preview = await invokeMachineTool(
+        options,
+        'preview_delete',
+        previewArgs,
+        MachineToolResultSchemas.preview_delete,
+      );
+      if (preview.allMissing || preview.resolvedTargets.length === 0) {
+        throw new ExecutionTargetError(
+          'NOT_FOUND',
+          'None of the requested paths exist on the Desktop Host.',
+        );
+      }
+      if (input.permanent === true) {
+        if (preview.destructivePreview.truncated) {
+          throw new ExecutionTargetError(
+            'VALIDATION_ERROR',
+            'Permanent deletion is refused when the preview scan is truncated; use OS Trash (permanent: false) or target smaller paths.',
+          );
+        }
+        if (
+          typeof preview.expectedDigest !== 'string' ||
+          preview.expectedDigest.trim().length === 0
+        ) {
+          throw new ExecutionTargetError(
+            'EXECUTION_ERROR',
+            'Permanent deletion requires a non-empty expectedDigest from preview_delete.',
+          );
+        }
+      }
+      const deleteArgs: Record<string, unknown> = {
+        ...previewArgs,
+        expectedTargets: preview.resolvedTargets,
+        ...(preview.expectedDigest !== undefined
+          ? { expectedDigest: preview.expectedDigest }
+          : {}),
+      };
+      return invokeMachineTool(
+        options,
+        'delete_path',
+        deleteArgs,
+        MachineToolResultSchemas.delete_path,
+        { destructivePreview: preview.destructivePreview },
+      );
+    },
   };
 }

@@ -6,7 +6,7 @@ Canonical user-journey inventory for **Bots** fixed E2E regressions. Every scena
 | --- | --- | --- | --- | --- |
 | **S1** | [Auth & 1v1 `Thread` Streaming / Reload](./01-auth-and-thread.md) | `Bot`, `Thread` | `tests/specs/web-auth-and-thread.spec.ts`, `tests/specs/web-live.spec.ts` | `web` (`@smoke`, `@live`) |
 | **S2** | [`Desktop Host` Startup & `Machine Bridge` Online](./02-desktop-host-machine-bridge.md) | `Desktop Host`, `Machine Bridge`, `Remote-Only Mode` | `tests/specs/desktop/smoke.spec.ts`, `tests/specs/desktop/remote-only-mode.spec.ts` | `desktop` (`@smoke`) |
-| **S3** | [Cross-Client `Execution Approval` (Approve & Deny)](./03-execution-approval.md) | `Desktop Host`, `Machine Bridge`, `Execution Approval`, `Thread` | `tests/specs/desktop/execution-approval.spec.ts` | `desktop` |
+| **S3** | [Cross-Client `Execution Approval` (Approve & Deny)](./03-execution-approval.md) | `Desktop Host`, `Machine Bridge`, `Execution Approval`, `Destructive Action Preview`, `Thread` | `tests/specs/desktop/execution-approval.spec.ts`, `tests/specs/desktop/trash-safe-deletion.spec.ts` | `desktop` |
 | **S4** | [`Artifact` Creation, Sandboxed Preview & Space Pinning](./04-artifact-preview-space.md) | `Bot`, `Thread`, `Artifact`, sidebar `Space` | `tests/specs/web-artifact.spec.ts` | `web` |
 | **S5** | [`Routine` Webhook `Trigger` Run in Bound `Thread`](./05-routine-webhook-trigger.md) | `Bot`, `Thread`, `Routine`, `Trigger` (Webhook) | `tests/specs/web-routine-webhook.spec.ts` | `web` |
 | **S6** | [`Group` Multi-Bot Creation, Routing & Reload Persistence](./06-group-multi-bot-routing.md) | `Bot`, `Group`, `Self-Configuration` | `tests/specs/web-group-routing.spec.ts` | `web` |

@@ -10,19 +10,19 @@ import {
   MachineBrowserNavigateArgsSchema,
   MachineBrowserScreenshotArgsSchema,
   MachineBrowserSnapshotArgsSchema,
-  type BrowserRequestHandoffResult,
+  MAX_DELETE_PATHS,
   type DesktopHostDto,
+  type TaintSource,
   type TargetPreference,
 } from '@bots/protocol';
 import { z } from 'zod';
-import {
-  assertBrowserHttpUrl,
-  assertToolArgsBudget,
-} from '../execution/guards.js';
+import { assertToolArgsBudget } from '../execution/guards.js';
+import type { AutoHandoffSuppressionHooks } from '../execution/handoff-registry.js';
 import {
   ExecutionTargetError,
   type ExecutionTarget,
 } from '../execution/types.js';
+import { dispatchBrowserTool } from './computer-browser-tools.js';
 
 export { COMPUTER_MCP_SERVER_NAME };
 
@@ -49,6 +49,7 @@ export const COMPUTER_EXECUTION_TOOL_NAMES = [
   'read_file',
   'write_file',
   'edit_file',
+  'delete_path',
   'list_directory',
   'find_files',
   'search_content',
@@ -99,6 +100,10 @@ export const EditFileShape = {
   newText: z.string(),
   replaceAll: z.boolean().optional(),
 };
+export const DeletePathShape = {
+  paths: z.array(z.string().min(1)).min(1).max(MAX_DELETE_PATHS),
+  permanent: z.boolean().optional(),
+};
 export const ListDirectoryShape = { path: z.string().min(1).optional() };
 export const FindFilesShape = {
   pattern: z.string().min(1),
@@ -111,7 +116,10 @@ export const SearchContentShape = {
   caseSensitive: z.boolean().optional(),
 };
 export const BrowserNavigateShape = MachineBrowserNavigateArgsSchema.shape;
-export const BrowserSnapshotShape = MachineBrowserSnapshotArgsSchema.shape;
+export const BrowserSnapshotSchema = MachineBrowserSnapshotArgsSchema.omit({
+  clearChallengeCache: true,
+});
+export const BrowserSnapshotShape = BrowserSnapshotSchema.shape;
 export const BrowserScreenshotShape = MachineBrowserScreenshotArgsSchema.shape;
 
 export const BrowserActShape = MachineBrowserActArgsSchema.shape;
@@ -124,13 +132,10 @@ const ShellSchema = z.object(ShellShape);
 const ReadFileSchema = z.object(ReadFileShape);
 const WriteFileSchema = z.object(WriteFileShape);
 const EditFileSchema = z.object(EditFileShape);
+const DeletePathSchema = z.object(DeletePathShape);
 const ListDirectorySchema = z.object(ListDirectoryShape);
 const FindFilesSchema = z.object(FindFilesShape);
 const SearchContentSchema = z.object(SearchContentShape);
-const BrowserNavigateSchema = MachineBrowserNavigateArgsSchema;
-const BrowserSnapshotSchema = MachineBrowserSnapshotArgsSchema;
-const BrowserScreenshotSchema = MachineBrowserScreenshotArgsSchema;
-const BrowserActSchema = MachineBrowserActArgsSchema;
 
 export type ActiveComputerTargetSummary =
   | {
@@ -162,7 +167,11 @@ export interface HumanHandoffRequest {
   readonly prompt: string;
   readonly tabId: string;
   readonly url: string;
-  readonly title: string;
+  readonly title?: string;
+  readonly autoTriggered?: boolean;
+  readonly sourceTool?: BrowserToolName;
+  readonly toolCallId?: string;
+  readonly origin?: string;
 }
 
 export interface ComputerToolContext {
@@ -171,6 +180,8 @@ export interface ComputerToolContext {
   readonly threadId?: string;
   readonly listMachines?: () => Promise<ComputerMachinesSnapshot>;
   readonly requestHumanHandoff?: (req: HumanHandoffRequest) => Promise<void>;
+  readonly autoHandoffSuppression?: AutoHandoffSuppressionHooks;
+  readonly onExternalContentRead?: (source: TaintSource) => void;
 }
 
 export interface ComputerToolImageBlock {
@@ -186,10 +197,15 @@ export interface ComputerToolResult {
   readonly images?: readonly ComputerToolImageBlock[];
 }
 
+export interface ComputerToolInvokeOptions {
+  readonly toolCallId?: string;
+}
+
 export interface ComputerToolDispatcher {
   invoke(
     name: ComputerToolName,
     rawArgs?: unknown,
+    options?: ComputerToolInvokeOptions,
   ): Promise<ComputerToolResult>;
 }
 
@@ -225,7 +241,7 @@ function formatErrorResult(err: unknown): ComputerToolResult {
   };
 }
 
-function parseOrThrow<T>(schema: z.ZodType<T>, rawArgs: unknown): T {
+export function parseOrThrow<T>(schema: z.ZodType<T>, rawArgs: unknown): T {
   const parsed = schema.safeParse(rawArgs);
   if (!parsed.success) {
     throw new ExecutionTargetError(
@@ -258,104 +274,6 @@ async function handleListMachines(
     message: `Found ${snapshot.machines.length} registered desktop machine(s) (${onlineCount} online).`,
     data: snapshot,
   };
-}
-
-async function dispatchBrowserTool(
-  name: BrowserToolName,
-  rawArgs: unknown,
-  ctx: ComputerToolContext,
-): Promise<ComputerToolResult> {
-  const target = ctx.target!;
-  const defaultThreadId = ctx.threadId;
-  const withThread = <T extends { threadId?: string }>(args: T): T =>
-    args.threadId === undefined && defaultThreadId !== undefined
-      ? { ...args, threadId: defaultThreadId }
-      : args;
-
-  switch (name) {
-    case 'browser_navigate': {
-      const args = withThread(parseOrThrow(BrowserNavigateSchema, rawArgs ?? {}));
-      if (args.url !== undefined) {
-        assertBrowserHttpUrl(args.url);
-      }
-      const data = await target.browserNavigate(args);
-      return {
-        ok: true,
-        code: 'BROWSER_NAVIGATED',
-        message: `Browser on ${data.url || 'about:blank'} (${data.tabs.length} open tab(s)).`,
-        data,
-      };
-    }
-    case 'browser_snapshot': {
-      const args = withThread(parseOrThrow(BrowserSnapshotSchema, rawArgs ?? {}));
-      const data = await target.browserSnapshot(args);
-      return {
-        ok: true,
-        code: 'BROWSER_SNAPSHOT',
-        message: `Captured ARIA snapshot for ${data.url || 'about:blank'}.`,
-        data,
-      };
-    }
-    case 'browser_screenshot': {
-      const args = withThread(
-        parseOrThrow(BrowserScreenshotSchema, rawArgs ?? {}),
-      );
-      const { base64, ...meta } = await target.browserScreenshot(args);
-      return {
-        ok: true,
-        code: 'BROWSER_SCREENSHOT',
-        message: `Captured ${meta.width}x${meta.height} screenshot of ${meta.url || 'about:blank'}.`,
-        data: meta,
-        images: [{ data: base64, mimeType: meta.mimeType }],
-      };
-    }
-    case 'browser_act': {
-      const args = withThread(parseOrThrow(BrowserActSchema, rawArgs));
-      const data = await target.browserAct(args);
-      return {
-        ok: true,
-        code: 'BROWSER_ACTED',
-        message: `Executed browser action "${data.action}" on ${data.url || 'about:blank'}.`,
-        data,
-      };
-    }
-    case 'browser_request_handoff': {
-      const args = parseOrThrow(BrowserRequestHandoffInputSchema, rawArgs);
-      if (!ctx.requestHumanHandoff) {
-        return {
-          ok: false,
-          code: 'BROWSER_UNAVAILABLE',
-          message:
-            'Human Handoff live takeover is only available in Cloud Sandbox. On Desktop Host, ask the user to authenticate directly in the visible browser window.',
-        };
-      }
-      const before = await target.browserSnapshot(
-        defaultThreadId !== undefined ? { threadId: defaultThreadId } : {},
-      );
-      await ctx.requestHumanHandoff({
-        reason: args.reason,
-        prompt: args.prompt,
-        tabId: before.activeTabId,
-        url: before.url,
-        title: before.title,
-      });
-      const after = await target.browserSnapshot({
-        ...(defaultThreadId !== undefined ? { threadId: defaultThreadId } : {}),
-        tabId: before.activeTabId,
-      });
-      const result: BrowserRequestHandoffResult = {
-        resumed: true,
-        url: after.url,
-        title: after.title,
-      };
-      return {
-        ok: true,
-        code: 'HANDOFF_RESUMED',
-        message: `Human Handoff completed. Browser tab is now at ${after.url || 'about:blank'} (${after.title || 'untitled'}).`,
-        data: result,
-      };
-    }
-  }
 }
 
 async function dispatchFileOrSearchTool(
@@ -391,6 +309,30 @@ async function dispatchFileOrSearchTool(
         ok: true,
         code: 'FILE_EDITED',
         message: `Applied ${data.replacements} replacement(s) in ${data.path}.`,
+        data,
+      };
+    }
+    case 'delete_path': {
+      const args = parseOrThrow(DeletePathSchema, rawArgs);
+      const data = await target.deletePath(args);
+      const ok = data.failed.length === 0;
+      const actionSummary =
+        data.mode === 'permanent'
+          ? `Permanently deleted ${data.deleted.length} path(s)`
+          : `Moved ${data.deleted.length} path(s) to Trash`;
+      const extras = [
+        ...(data.missing.length > 0 ? [`${data.missing.length} missing`] : []),
+        ...(data.failed.length > 0 ? [`${data.failed.length} failed`] : []),
+      ];
+      const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
+      return {
+        ok,
+        code: ok
+          ? data.mode === 'permanent'
+            ? 'PATHS_DELETED'
+            : 'PATHS_TRASHED'
+          : 'DELETE_PARTIAL_FAILURE',
+        message: `${actionSummary}${suffix}.`,
         data,
       };
     }
@@ -431,6 +373,7 @@ async function dispatchExecutionTool(
   name: ComputerExecutionToolName,
   rawArgs: unknown,
   ctx: ComputerToolContext,
+  options?: ComputerToolInvokeOptions,
 ): Promise<ComputerToolResult> {
   if (!ctx.executionEnabled || !ctx.target) {
     return {
@@ -455,7 +398,7 @@ async function dispatchExecutionTool(
     };
   }
   if (isBrowserToolName(name)) {
-    return dispatchBrowserTool(name, rawArgs, ctx);
+    return dispatchBrowserTool(name, rawArgs, ctx, options?.toolCallId);
   }
   return dispatchFileOrSearchTool(name, rawArgs, ctx.target);
 }
@@ -464,12 +407,12 @@ export function createComputerToolDispatcher(
   ctx: ComputerToolContext,
 ): ComputerToolDispatcher {
   return {
-    async invoke(name, rawArgs): Promise<ComputerToolResult> {
+    async invoke(name, rawArgs, options): Promise<ComputerToolResult> {
       try {
         if (name === 'list_machines') {
           return await handleListMachines(rawArgs, ctx);
         }
-        return await dispatchExecutionTool(name, rawArgs, ctx);
+        return await dispatchExecutionTool(name, rawArgs, ctx, options);
       } catch (err) {
         return formatErrorResult(err);
       }
@@ -521,6 +464,13 @@ export function createComputerMcpServer(
         EditFileShape,
         async (args) =>
           toComputerMcpResult(await dispatcher.invoke('edit_file', args)),
+      ),
+      tool(
+        'delete_path',
+        'Delete one or more files, folders, or symlinks on a Desktop Host. Defaults to moving targets to the OS Trash/Recycle Bin (permanent=false) with an impact preview before approval. Only set permanent=true when the user explicitly confirms irreversible permanent deletion.',
+        DeletePathShape,
+        async (args) =>
+          toComputerMcpResult(await dispatcher.invoke('delete_path', args)),
       ),
       tool(
         'list_directory',

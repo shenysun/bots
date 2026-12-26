@@ -5,6 +5,7 @@ import type {
   ModelTier,
   RoutineTriggerMeta,
   RunBudgetStopInfo,
+  TaintSource,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -53,6 +54,7 @@ import {
 import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
   buildApprovalGate,
+  buildAutoHandoffSuppressionHooks,
   buildGuardRoutineWrite,
   buildHumanHandoffGate,
   createTurnRunBudgetGuard,
@@ -103,6 +105,10 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
   readonly handoffRegistry?: HandoffRegistry;
+  readonly awaitHandoffTeardown?: (
+    approvalId: string,
+    reason?: string,
+  ) => Promise<void>;
   readonly machineRegistry?: MachineRegistry;
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
@@ -120,6 +126,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
     routineMeta?: RoutineTriggerMeta;
     routineModelTier?: ModelTier | null;
     routineBudget?: RoutineBudgetOverride;
+    taintSource?: TaintSource;
   }) => void;
 }
 
@@ -248,6 +255,12 @@ async function openRun(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
 ): Promise<OpenedRun> {
+  if ((run.continuationDepth ?? 0) === 0 && !run.isGroupRelayStep) {
+    deps.handoffRegistry?.clearAutoHandoffSuppressionsForThread(
+      run.userId,
+      run.sessionId,
+    );
+  }
   const [resolvedExecutionTarget, mountedSkills] = await Promise.all([
     resolveTurnExecutionTarget(run, deps, sink),
     run.bot.skillIds.length > 0
@@ -395,20 +408,26 @@ function buildTurnRunnerInput(
       await deps.executionTargetRouter?.broadcastStatus(run.userId);
     },
     onGroupDeleted: async (deletedGroupId: string) => {
-      if (deletedGroupId !== run.sessionId) {
-        await deps.leases.drop(deletedGroupId);
-      }
+      if (deletedGroupId !== run.sessionId) await deps.leases.drop(deletedGroupId);
+      deps.approvalCoordinator?.invalidateSession(run.userId, deletedGroupId, 'Group deleted');
+      deps.handoffRegistry?.settleBySession(run.userId, deletedGroupId);
+    },
+    onSessionInvalidated: (invalidatedSessionId: string) => {
+      deps.approvalCoordinator?.invalidateSession(run.userId, invalidatedSessionId, 'Session invalidated');
+      deps.handoffRegistry?.settleBySession(run.userId, invalidatedSessionId);
     },
     onContinuationRequested: () => {
       continuationState.requested = true;
     },
     onConnectorSetupPrompted: (info: { sessionId: string; botId: string }) => {
+      const taintSource = run.taintTracker.getSource();
       deps.onConnectorSetupPrompted?.({
         userId: run.userId,
         ...info,
         ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
         ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
         ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
+        ...(taintSource ? { taintSource } : {}),
       });
     },
     ...(guardRoutineWrite ? { guardRoutineWrite } : {}),
@@ -416,12 +435,18 @@ function buildTurnRunnerInput(
   const executionEnabled = Boolean(run.resolvedExecutionTarget);
   const hasMountedSkills = (run.mountedSkillSlugs?.length ?? 0) > 0;
   const requestHumanHandoff = buildHumanHandoffGate(run, deps, sink);
+  const autoHandoffSuppression = buildAutoHandoffSuppressionHooks(run, deps);
+  const onExternalContentRead = (source: TaintSource) => {
+    run.taintTracker.markTainted(source);
+  };
   const computerCtx = {
     executionEnabled,
     target: run.resolvedExecutionTarget?.target,
     threadId: run.sessionId,
     listMachines: buildListMachinesQuery(run, deps),
     ...(requestHumanHandoff ? { requestHumanHandoff } : {}),
+    ...(autoHandoffSuppression ? { autoHandoffSuppression } : {}),
+    onExternalContentRead,
   };
   const artifactCtx = { userId: run.userId, authorBotId: run.bot.id, sourceSessionId: run.sessionId, runId: run.runId, repository: deps.repository, registry: deps.registry };
   return {
@@ -441,6 +466,7 @@ function buildTurnRunnerInput(
     claudeConfigDir: run.claudeConfigDir,
     sessionStore: deps.sessionStore,
     signal: run.controller.signal,
+    onExternalContentRead,
     disallowedTools: computeDisallowedTools(run.bot.webSearchEnabled, executionEnabled),
     allowedTools: computeAllowedTools(run.bot.webSearchEnabled, executionEnabled),
     ...(hasMountedSkills ? { mountedSkillSlugs: run.mountedSkillSlugs } : {}),

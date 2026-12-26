@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import {
   ChatMessageDtoSchema,
+  DestructiveActionPreviewSchema,
   ExecutionApprovalCategorySchema,
   ExecutionApprovalOutcomeSchema,
   ExecutionTargetRefSchema,
   RunBudgetStopInfoSchema,
   SubagentTaskProjectionSchema,
+  TaintSourceSchema,
 } from './domain.js';
 import { ProtocolErrorSchema } from './errors.js';
 
@@ -77,6 +79,8 @@ export const ChatToolApprovalRequestedPayloadSchema = z.object({
   summary: z.string(),
   input: z.unknown().optional(),
   expiresAt: z.string(),
+  taintSource: TaintSourceSchema.optional(),
+  destructivePreview: DestructiveActionPreviewSchema.optional(),
 });
 
 export const ChatToolApprovalResolvedPayloadSchema = z.object({

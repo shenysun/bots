@@ -27,6 +27,11 @@ export const MODELS = [
         cfgFile: 'tests/models/specs/ExecutionApproval_exemption_ttl_negative.cfg',
         expectedInvariant: 'NoExecutionUnderExpiredExemption',
       },
+      {
+        name: 'ExecutionApproval_taint_negative',
+        cfgFile: 'tests/models/specs/ExecutionApproval_taint_negative.cfg',
+        expectedInvariant: 'NoExemptionBypassWhileTainted',
+      },
     ],
     anchors: [
       {
@@ -48,6 +53,12 @@ export const MODELS = [
       },
       {
         file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Tainted turn bypasses session exemption in requestApproval',
+        pattern:
+          'if (input.taintSource) {\n      return this.awaitInteractiveApproval(input, category, input.taintSource);\n    }',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
         description: 'Session exemption check and TTL refresh in requestApproval',
         pattern:
           'if (\n      this.hasSessionExemption(\n        input.userId,\n        input.sessionId,\n        input.machineId,\n        category,\n      )\n    ) {\n      this.recordExemption({\n        userId: input.userId,\n        sessionId: input.sessionId,\n        machineId: input.machineId,\n        category,\n      });\n      return;\n    }',
@@ -62,6 +73,12 @@ export const MODELS = [
         description: 'Non-exemptible category rejection in resolveApproval',
         pattern:
           "if (\n      !isSessionExemptibleApprovalCategory(entry.category) &&\n      input.decision === 'allow_for_session'\n    ) {\n      return { resolved: false, approvalId: input.approvalId };\n    }",
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Tainted pending approval rejects allow_for_session in resolveApproval',
+        pattern:
+          "if (entry.taintSource && input.decision === 'allow_for_session') {\n      return { resolved: false, approvalId: input.approvalId };\n    }",
       },
       {
         file: 'apps/server/src/execution/approval-coordinator.ts',
@@ -93,13 +110,14 @@ export const MODELS = [
       {
         file: 'apps/server/src/execution/desktop-target-adapter.ts',
         description: 'Approval gate precedes coordinator.call side effect',
-        pattern: 'await options.approvalGate?.({ tool, args, signal: combinedSignal });\n  const rawResult = await options.coordinator.call({',
+        pattern:
+          'await options.approvalGate?.({\n    tool,\n    args,\n    signal: combinedSignal,\n    ...(opts?.destructivePreview\n      ? { destructivePreview: opts.destructivePreview }\n      : {}),\n  });\n  const rawResult = await options.coordinator.call({',
       },
       {
         file: 'packages/protocol/src/domain.ts',
         description: 'Non-exemptible category policy in isSessionExemptibleApprovalCategory',
         pattern:
-          "export function isSessionExemptibleApprovalCategory(\n  category: ExecutionApprovalCategory,\n): boolean {\n  return (\n    category !== 'human_handoff' &&\n    category !== 'routine_write' &&\n    category !== 'run_budget'\n  );\n}",
+          "export function isSessionExemptibleApprovalCategory(\n  category: ExecutionApprovalCategory,\n): boolean {\n  return (\n    category !== 'human_handoff' &&\n    category !== 'routine_write' &&\n    category !== 'file_delete' &&\n    category !== 'run_budget'\n  );\n}",
       },
     ],
   },

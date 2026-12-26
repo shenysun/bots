@@ -466,4 +466,136 @@ describe('run-events Run Trace reducers', () => {
       zeroToolBudgetStopMessage,
     ]);
   });
+
+  it('preserves optional taintSource on toolApprovalRequested and activeRunFromSnapshot without adding undefined keys', () => {
+    const started = makeStartedState();
+    const withStartedTool = toolStarted(
+      started,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-existing',
+        name: 'mcp__computer__shell',
+        summary: 'shell: ls',
+      },
+      2,
+    );
+    const afterStart = deepFreeze({ ...started, ...withStartedTool.state });
+
+    // Tainted approval on an existing tool call preserves taintSource
+    const taintedExisting = toolApprovalRequested(
+      afterStart,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-existing',
+        approvalId: 'apr-tainted-1',
+        category: 'shell',
+        machineId: 'm-1',
+        machineLabel: 'Work Mac',
+        toolName: 'shell',
+        summary: 'shell: ls',
+        expiresAt: '2026-01-01T00:05:00.000Z',
+        taintSource: 'browser',
+      },
+      3,
+    );
+    const stateAfterExisting = deepFreeze({
+      ...afterStart,
+      ...taintedExisting.state,
+    });
+    expect(
+      stateAfterExisting.activeRunBySessionId['bot-1']?.toolCalls[0]?.approval
+        ?.taintSource,
+    ).toBe('browser');
+
+    // Tainted approval on a newly inserted tool call preserves taintSource
+    const taintedNew = toolApprovalRequested(
+      stateAfterExisting,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-new',
+        approvalId: 'apr-tainted-2',
+        category: 'external_mcp',
+        machineId: 'mcp-1',
+        machineLabel: 'Deploy MCP',
+        toolName: 'mcp__deploy__release',
+        summary: 'deploy release',
+        expiresAt: '2026-01-01T00:05:00.000Z',
+        taintSource: 'external_mcp',
+      },
+      4,
+    );
+    const stateAfterNew = deepFreeze({
+      ...stateAfterExisting,
+      ...taintedNew.state,
+    });
+    expect(
+      stateAfterNew.activeRunBySessionId['bot-1']?.toolCalls[1]?.approval
+        ?.taintSource,
+    ).toBe('external_mcp');
+
+    // Untainted approval omits taintSource key entirely
+    const untainted = toolApprovalRequested(
+      stateAfterNew,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-clean',
+        approvalId: 'apr-clean',
+        category: 'shell',
+        machineId: 'm-1',
+        machineLabel: 'Work Mac',
+        toolName: 'shell',
+        summary: 'shell: pwd',
+        expiresAt: '2026-01-01T00:05:00.000Z',
+      },
+      5,
+    );
+    const cleanApproval =
+      untainted.state?.activeRunBySessionId?.['bot-1']?.toolCalls[2]?.approval;
+    expect(cleanApproval?.taintSource).toBeUndefined();
+    expect('taintSource' in (cleanApproval ?? {})).toBe(false);
+
+    // Reconnect snapshot clones taintSource immutably
+    const snapshot: ChatRunSnapshot = {
+      runId: 'run-1',
+      botId: 'bot-1',
+      userMessage: {
+        id: 'u-1',
+        role: 'user',
+        content: 'deploy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      seq: 6,
+      status: 'streaming',
+      thinking: '',
+      content: '',
+      toolCalls: [
+        {
+          id: 'tc-snap',
+          name: 'mcp__deploy__release',
+          status: 'awaiting_approval',
+          summary: 'deploy release',
+          approval: {
+            approvalId: 'apr-snap',
+            category: 'external_mcp',
+            machineId: 'mcp-1',
+            machineLabel: 'Deploy MCP',
+            toolName: 'mcp__deploy__release',
+            summary: 'deploy release',
+            expiresAt: '2026-01-01T00:05:00.000Z',
+            taintSource: 'webhook',
+          },
+        },
+      ],
+      subagents: [],
+    };
+    const resumed = activeRunFromSnapshot(snapshot);
+    expect(resumed.toolCalls[0]?.approval?.taintSource).toBe('webhook');
+    expect(resumed.toolCalls[0]?.approval).not.toBe(
+      snapshot.toolCalls[0]?.approval,
+    );
+  });
 });

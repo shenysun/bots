@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  normalizeChallengeOrigin,
   SELF_CONFIG_MCP_SERVER_NAME,
   type ToolCallProjection,
 } from '@bots/protocol';
@@ -14,6 +15,7 @@ import {
   type RequestApprovalInput,
 } from '../execution/approval-coordinator.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
+import type { AutoHandoffSuppressionHooks } from '../execution/handoff-registry.js';
 import { ExecutionTargetError } from '../execution/types.js';
 import {
   COMPUTER_MCP_SERVER_NAME,
@@ -35,7 +37,7 @@ function broadcastAttention(deps: RunTurnDeps, userId: string): void {
   if (!coordinator) {
     return;
   }
-  deps.registry.broadcastToUser(userId, 'attention.updated', {
+  deps.registry?.broadcastToUser(userId, 'attention.updated', {
     items: [...coordinator.listPendingByUser(userId)],
   });
 }
@@ -61,12 +63,13 @@ export function findMatchingToolCallId(
   toolName: string,
   fallbackId: string,
   serverName = COMPUTER_MCP_SERVER_NAME,
+  claimedToolCallIds?: ReadonlySet<string>,
 ): string {
   const mcpName = `mcp__${serverName}__${toolName}`;
-  for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
-    const tc = toolCalls[i]!;
+  for (const tc of toolCalls) {
     if (
       tc.status === 'running' &&
+      !claimedToolCallIds?.has(tc.id) &&
       (tc.name === mcpName || tc.name === toolName)
     ) {
       return tc.id;
@@ -110,6 +113,10 @@ function createApprovalCallbacks(
         summary: notice.summary,
         input: notice.input,
         expiresAt: notice.expiresAt,
+        ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
+        ...(notice.destructivePreview
+          ? { destructivePreview: notice.destructivePreview }
+          : {}),
       });
       deps.machineRegistry?.broadcastToUser(notice.userId, {
         type: 'machine.approval.requested',
@@ -153,36 +160,22 @@ function createApprovalCallbacks(
 export function stripSyntheticBudgetApprovalToolCalls(
   toolCalls: readonly ToolCallProjection[],
 ): ToolCallProjection[] {
-  return toolCalls.filter(
-    (tc) =>
-      !(tc.name === 'run_budget' && tc.approval?.category === 'run_budget'),
-  );
+  return toolCalls.filter((tc) => !(tc.name === 'run_budget' && tc.approval?.category === 'run_budget'));
 }
 
 export function buildRunBudgetApprovalGate(
   run: ActiveRun,
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
-):
-  | ((request: RunBudgetApprovalRequest) => Promise<RunBudgetApprovalDecision>)
-  | undefined {
+): ((request: RunBudgetApprovalRequest) => Promise<RunBudgetApprovalDecision>) | undefined {
   const coordinator = deps.approvalCoordinator;
-  if (!coordinator) {
-    return undefined;
-  }
-  const machineId = run.routineMeta
-    ? `routine:${run.routineMeta.routineId}`
-    : `bot:${run.botId}`;
+  if (!coordinator) return undefined;
+  const machineId = run.routineMeta ? `routine:${run.routineMeta.routineId}` : `bot:${run.botId}`;
   const machineLabel = sanitizeApprovalSummaryText(
     run.routineMeta ? `Routine: ${run.routineMeta.routineName}` : run.bot.name,
   );
   return async (request) => {
-    const callbacks = createApprovalCallbacks(
-      deps,
-      sink,
-      COMPUTER_MCP_SERVER_NAME,
-      request.toolUseId,
-    );
+    const callbacks = createApprovalCallbacks(deps, sink, COMPUTER_MCP_SERVER_NAME, request.toolUseId);
     const signal = AbortSignal.any([run.controller.signal, request.signal]);
     try {
       await coordinator.requestApproval({
@@ -202,9 +195,7 @@ export function buildRunBudgetApprovalGate(
           stepsUsed: request.stepsUsed,
           stepCap: request.stepCap,
           stepGrant: request.stepGrant,
-          ...(request.consecutiveCount !== undefined
-            ? { consecutiveCount: request.consecutiveCount }
-            : {}),
+          ...(request.consecutiveCount !== undefined ? { consecutiveCount: request.consecutiveCount } : {}),
           summary: request.summary,
         },
         signal,
@@ -222,15 +213,10 @@ export function createTurnRunBudgetGuard(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
 ): RunBudgetGuard {
-  if (run.runBudgetGuard) {
-    return run.runBudgetGuard;
-  }
+  if (run.runBudgetGuard) return run.runBudgetGuard;
   const effective = resolveEffectiveRunBudget({
     isRoutine: run.routineMeta !== undefined,
-    bot: {
-      maxSteps: run.bot.maxSteps ?? null,
-      maxSpendUsd: run.bot.maxSpendUsd ?? null,
-    },
+    bot: { maxSteps: run.bot.maxSteps ?? null, maxSpendUsd: run.bot.maxSpendUsd ?? null },
     routine: run.routineBudget ?? null,
     defaults: deps.runBudgetDefaults,
   });
@@ -279,20 +265,13 @@ export function buildGuardRoutineWrite(
   run: OpenedRun,
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
-):
-  | ((
-      tool: string,
-      args: Record<string, unknown>,
-    ) => Promise<SelfConfigToolResult | null>)
-  | undefined {
+): ((tool: string, args: Record<string, unknown>) => Promise<SelfConfigToolResult | null>) | undefined {
   if (!run.routineMeta) {
     return undefined;
   }
   const approvalGate = buildRoutineWriteApprovalGate(run, deps, sink);
   return async (tool, args) => {
-    const enabled = await deps.repository.getRoutineWriteGuardEnabled(
-      run.userId,
-    );
+    const enabled = await deps.repository.getRoutineWriteGuardEnabled(run.userId);
     if (enabled === false) {
       return null;
     }
@@ -306,8 +285,7 @@ export function buildGuardRoutineWrite(
       return {
         ok: false,
         code: 'APPROVAL_UNAVAILABLE',
-        message:
-          'Routine Write Guard requires interactive approval, but the approval gate is unavailable.',
+        message: 'Routine Write Guard requires interactive approval, but the approval gate is unavailable.',
       };
     }
     try {
@@ -333,10 +311,11 @@ export function buildApprovalGate(
     return undefined;
   }
   const callbacks = createApprovalCallbacks(deps, sink);
-  return async ({ tool, args, signal }) => {
+  return async ({ tool, args, signal, destructivePreview }) => {
     const meta = getTargetMeta();
     const label = meta.machineLabel ?? 'Desktop Host';
     const machineId = meta.machineId ?? 'unknown';
+    const taintSource = run.taintTracker.getSource();
     await coordinator.requestApproval({
       userId: run.userId,
       sessionId: run.sessionId,
@@ -344,10 +323,44 @@ export function buildApprovalGate(
       machineId,
       machineLabel: label,
       tool,
+      ...(taintSource ? { taintSource } : {}),
+      ...(destructivePreview ? { destructivePreview } : {}),
       args,
       signal,
       ...callbacks,
     });
+  };
+}
+
+const HTTP_URL_TOKEN_RE = /https?:\/\/[^\s]+/gi;
+
+function sanitizeAutoHandoffText(raw: string): string {
+  const redacted = raw.replace(HTTP_URL_TOKEN_RE, (token) => {
+    const trailingMatch = /[.,;!?)\]]+$/.exec(token);
+    const trailing = trailingMatch ? trailingMatch[0] : '';
+    const candidate = trailing ? token.slice(0, -trailing.length) : token;
+    const safeOrigin = normalizeChallengeOrigin(candidate);
+    return safeOrigin ? `${safeOrigin}${trailing}` : '';
+  });
+  return sanitizeApprovalSummaryText(redacted, 512);
+}
+
+function buildHumanHandoffApprovalArgs(
+  req: HumanHandoffRequest,
+): Record<string, unknown> {
+  if (req.autoTriggered !== true) {
+    return {
+      reason: req.reason,
+      prompt: req.prompt,
+      url: req.url,
+      title: req.title ?? '',
+    };
+  }
+  const safeOrigin = normalizeChallengeOrigin(req.origin ?? req.url);
+  return {
+    reason: sanitizeAutoHandoffText(req.reason),
+    prompt: sanitizeAutoHandoffText(req.prompt),
+    ...(safeOrigin ? { url: safeOrigin } : {}),
   };
 }
 
@@ -360,26 +373,26 @@ export function buildHumanHandoffGate(
   if (!coordinator || run.resolvedExecutionTarget?.kind !== 'cloud_sandbox') {
     return undefined;
   }
+  const claimedToolCallIds = new Set<string>();
   return async (req) => {
     const liveSessionId = randomUUID();
+    const tool = req.sourceTool ?? 'browser_request_handoff';
+    const explicitToolCallId = req.toolCallId?.trim() || undefined;
     let toolCallId = '';
+    let approvalId = '';
     await coordinator.requestApproval({
       userId: run.userId,
       sessionId: run.sessionId,
       runId: run.runId,
       machineId: 'cloud_sandbox',
       machineLabel: 'Cloud Sandbox',
-      tool: 'browser_request_handoff',
+      tool,
       category: 'human_handoff',
       timeoutMs: HANDOFF_TIMEOUT_MS,
-      args: {
-        reason: req.reason,
-        prompt: req.prompt,
-        url: req.url,
-        title: req.title,
-      },
+      args: buildHumanHandoffApprovalArgs(req),
       signal: run.controller.signal,
       onRequested: (notice) => {
+        approvalId = notice.approvalId;
         deps.handoffRegistry?.register({
           userId: run.userId,
           threadId: run.sessionId,
@@ -390,11 +403,16 @@ export function buildHumanHandoffGate(
           tabId: req.tabId,
           expiresAt: notice.expiresAt,
         });
-        toolCallId = findMatchingToolCallId(
-          sink.getToolCalls(),
-          notice.tool,
-          notice.approvalId,
-        );
+        toolCallId =
+          explicitToolCallId ??
+          findMatchingToolCallId(
+            sink.getToolCalls(),
+            notice.tool,
+            notice.approvalId,
+            COMPUTER_MCP_SERVER_NAME,
+            claimedToolCallIds,
+          );
+        claimedToolCallIds.add(toolCallId);
         // Intentionally never send Desktop `machine.approval.requested` notices.
         sink.emit({
           type: 'tool_approval_requested',
@@ -406,6 +424,19 @@ export function buildHumanHandoffGate(
           toolName: notice.tool,
           summary: notice.summary,
           input: notice.input,
+          expiresAt: notice.expiresAt,
+        });
+        broadcastAttention(deps, notice.userId);
+        notifyApprovalAlert(deps, {
+          approvalId: notice.approvalId,
+          userId: notice.userId,
+          sessionId: notice.sessionId,
+          runId: notice.runId,
+          machineId: notice.machineId,
+          machineLabel: notice.machineLabel,
+          toolName: notice.tool,
+          category: notice.category,
+          summary: notice.summary,
           expiresAt: notice.expiresAt,
         });
       },
@@ -420,8 +451,39 @@ export function buildHumanHandoffGate(
           approvalId: notice.approvalId,
           outcome: notice.outcome,
         });
+        broadcastAttention(deps, notice.userId);
       },
     });
+    if (approvalId && deps.awaitHandoffTeardown) {
+      try {
+        await deps.awaitHandoffTeardown(approvalId, 'Handoff completed');
+      } catch {
+        // Teardown failures must never abort a resumed turn.
+      }
+    }
+  };
+}
+
+export function buildAutoHandoffSuppressionHooks(
+  run: OpenedRun,
+  deps: RunTurnDeps,
+): AutoHandoffSuppressionHooks | undefined {
+  const registry = deps.handoffRegistry;
+  if (!registry || run.resolvedExecutionTarget?.kind !== 'cloud_sandbox') {
+    return undefined;
+  }
+  return {
+    get: (tabId, origin) =>
+      registry.getAutoHandoffSuppression(run.userId, run.sessionId, tabId, origin),
+    record: (input) =>
+      registry.suppressAutoHandoff({
+        userId: run.userId,
+        threadId: run.sessionId,
+        tabId: input.tabId,
+        origin: input.origin,
+        reason: input.reason,
+        ...(input.provider ? { provider: input.provider } : {}),
+      }),
   };
 }
 
@@ -454,11 +516,16 @@ export async function resolveExternalMcpSetup(
     connectorsBySlug: runtime.connectorsBySlug,
     approvalCoordinator: deps.approvalCoordinator,
     resolveToolReadOnlyHint: createConnectorToolHintResolver(runtime.servers),
+    getTaintSource: () => run.taintTracker.getSource(),
+    onExternalContentRead: (source) => {
+      run.taintTracker.markTainted(source);
+    },
     onRequested: (notice) => {
       const toolCallId = findMatchingToolCallId(
         sink.getToolCalls(),
         notice.toolName,
         notice.approvalId,
+        notice.serverName,
       );
       toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
       sink.emit({
@@ -472,6 +539,7 @@ export async function resolveExternalMcpSetup(
         summary: notice.summary,
         input: notice.input,
         expiresAt: notice.expiresAt,
+        ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
       });
       deps.machineRegistry?.broadcastToUser(run.userId, {
         type: 'machine.approval.requested',

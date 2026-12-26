@@ -102,14 +102,22 @@ describe('ScriptedInferenceRunner browser directives', () => {
     );
     const events = await collectEvents(runner, request);
 
-    expect(invoke).toHaveBeenCalledWith('browser_navigate', {
-      action: 'goto',
-      url: 'http://127.0.0.1:41234/login',
-    });
-    expect(events.find((e) => e.type === 'tool_started')).toMatchObject({
+    const toolStarted = events.find((e) => e.type === 'tool_started');
+    expect(toolStarted).toMatchObject({
       name: 'mcp__computer__browser_navigate',
       input: { action: 'goto', url: 'http://127.0.0.1:41234/login' },
     });
+    expect(invoke).toHaveBeenCalledWith(
+      'browser_navigate',
+      {
+        action: 'goto',
+        url: 'http://127.0.0.1:41234/login',
+      },
+      {
+        toolCallId:
+          toolStarted?.type === 'tool_started' ? toolStarted.toolCallId : '',
+      },
+    );
     expect(events.find((e) => e.type === 'tool_completed')).toMatchObject({
       name: 'mcp__computer__browser_navigate',
       isError: false,
@@ -166,11 +174,19 @@ describe('ScriptedInferenceRunner browser directives', () => {
     const { request } = createRequest('[e2e:browser-snapshot]', invoke);
     const events = await collectEvents(runner, request);
 
-    expect(invoke).toHaveBeenCalledWith('browser_snapshot', {});
-    expect(events.find((e) => e.type === 'tool_started')).toMatchObject({
+    const toolStarted = events.find((e) => e.type === 'tool_started');
+    expect(toolStarted).toMatchObject({
       name: 'mcp__computer__browser_snapshot',
       input: {},
     });
+    expect(invoke).toHaveBeenCalledWith(
+      'browser_snapshot',
+      {},
+      {
+        toolCallId:
+          toolStarted?.type === 'tool_started' ? toolStarted.toolCallId : '',
+      },
+    );
     const completed = events.find((e) => e.type === 'completed');
     expect(completed?.type === 'completed' && completed.message.content).toBe(
       `Browser snapshot: http://127.0.0.1:41234/login | title=Fixture Sign In | truncated=false\n${ariaSnapshot}`,
@@ -211,7 +227,15 @@ describe('ScriptedInferenceRunner browser directives', () => {
     );
     const events = await collectEvents(runner, request);
 
-    expect(invoke).toHaveBeenCalledWith('browser_screenshot', {});
+    const toolStarted = events.find((e) => e.type === 'tool_started');
+    expect(invoke).toHaveBeenCalledWith(
+      'browser_screenshot',
+      {},
+      {
+        toolCallId:
+          toolStarted?.type === 'tool_started' ? toolStarted.toolCallId : '',
+      },
+    );
     const toolCompleted = events.find((e) => e.type === 'tool_completed');
     expect(toolCompleted).toMatchObject({
       name: 'mcp__computer__browser_screenshot',
@@ -258,15 +282,23 @@ describe('ScriptedInferenceRunner browser directives', () => {
     );
     const fillEvents = await collectEvents(runner, fillRun.request);
 
-    expect(fillInvoke).toHaveBeenCalledWith('browser_act', {
-      action: 'fill',
-      ref: 'e3',
-      text: 'fixture-passcode-117',
-    });
-    expect(fillEvents.find((e) => e.type === 'tool_started')).toMatchObject({
+    const fillStarted = fillEvents.find((e) => e.type === 'tool_started');
+    expect(fillStarted).toMatchObject({
       name: 'mcp__computer__browser_act',
       input: { action: 'fill', ref: 'e3', text: 'fixture-passcode-117' },
     });
+    expect(fillInvoke).toHaveBeenCalledWith(
+      'browser_act',
+      {
+        action: 'fill',
+        ref: 'e3',
+        text: 'fixture-passcode-117',
+      },
+      {
+        toolCallId:
+          fillStarted?.type === 'tool_started' ? fillStarted.toolCallId : '',
+      },
+    );
     const fillCompleted = fillEvents.find((e) => e.type === 'completed');
     expect(
       fillCompleted?.type === 'completed' && fillCompleted.message.content,
@@ -292,10 +324,18 @@ describe('ScriptedInferenceRunner browser directives', () => {
     const clickRun = createRequest('[e2e:browser-act] click | e4', clickInvoke);
     const clickEvents = await collectEvents(runner, clickRun.request);
 
-    expect(clickInvoke).toHaveBeenCalledWith('browser_act', {
-      action: 'click',
-      ref: 'e4',
-    });
+    const clickStarted = clickEvents.find((e) => e.type === 'tool_started');
+    expect(clickInvoke).toHaveBeenCalledWith(
+      'browser_act',
+      {
+        action: 'click',
+        ref: 'e4',
+      },
+      {
+        toolCallId:
+          clickStarted?.type === 'tool_started' ? clickStarted.toolCallId : '',
+      },
+    );
     const clickCompleted = clickEvents.find((e) => e.type === 'completed');
     expect(
       clickCompleted?.type === 'completed' && clickCompleted.message.content,

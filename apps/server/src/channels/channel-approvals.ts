@@ -1,11 +1,12 @@
 import {
   ExecutionApprovalCategorySchema,
-  isSessionExemptibleApprovalCategory,
+  TaintSourceSchema,
+  isApprovalSessionExemptible,
   type ChannelBindingDto,
   type ExecutionApprovalCategory,
-  type ExecutionApprovalDecision,
   type ExecutionApprovalOutcome,
   type ExternalChannelDto,
+  type TaintSource,
   type WsEventFrame,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
@@ -15,6 +16,15 @@ import {
 } from '../execution/approval-coordinator.js';
 import { decryptChannelCredentials } from '../repositories/channel-types.js';
 import type { BotsRepository } from '../repositories/types.js';
+import {
+  ALREADY_SETTLED_LABEL,
+  EMPTY_INLINE_KEYBOARD,
+  OUTCOME_LABEL,
+  buildApprovalKeyboard,
+  encodeApprovalCallbackData,
+  formatApprovalCardText,
+  parseApprovalCallbackData,
+} from './channel-approval-format.js';
 import type {
   ChannelApprovalHook,
   ChannelBridge,
@@ -24,39 +34,11 @@ import type {
   TelegramClient,
 } from './telegram-client.js';
 
+export { encodeApprovalCallbackData, parseApprovalCallbackData };
+
 const MAX_ACTIVE_APPROVALS = 1_000;
 const MAX_SETTLED_OUTCOMES = 2_000;
 const MAX_SEEN_CALLBACK_IDS = 2_000;
-const CALLBACK_DATA_RE = /^ap:(1|s|d):(.+)$/;
-const EMPTY_INLINE_KEYBOARD = { inline_keyboard: [] };
-
-const DECISION_TO_CODE: Record<ExecutionApprovalDecision, '1' | 's' | 'd'> = {
-  allow_once: '1',
-  allow_for_session: 's',
-  deny: 'd',
-};
-
-const CODE_TO_DECISION: Record<'1' | 's' | 'd', ExecutionApprovalDecision> = {
-  '1': 'allow_once',
-  s: 'allow_for_session',
-  d: 'deny',
-};
-
-const OUTCOME_LABEL: Record<ExecutionApprovalOutcome, string> = {
-  allow_once: 'Approved once',
-  allow_for_session: 'Approved for thread',
-  deny: 'Denied',
-  timed_out: 'Timed out',
-  cancelled: 'Cancelled',
-};
-
-const ALREADY_SETTLED_LABEL: Record<ExecutionApprovalOutcome, string> = {
-  allow_once: 'Already approved',
-  allow_for_session: 'Already approved',
-  deny: 'Already denied',
-  timed_out: 'Approval timed out',
-  cancelled: 'Approval cancelled',
-};
 
 export interface ApprovalCardDelivery {
   readonly bindingId: string;
@@ -76,6 +58,7 @@ export interface TrackedApproval {
   readonly machineLabel: string;
   readonly summary: string;
   readonly expiresAt: string;
+  readonly taintSource?: TaintSource;
   readonly deliveries: Map<string, ApprovalCardDelivery>;
 }
 
@@ -87,80 +70,6 @@ export interface ChannelApprovalsOptions {
   readonly telegramClient: TelegramClient;
   readonly logger?: FastifyBaseLogger;
   readonly now?: () => number;
-}
-
-export function encodeApprovalCallbackData(
-  approvalId: string,
-  decision: ExecutionApprovalDecision,
-): string {
-  const payload = `ap:${DECISION_TO_CODE[decision]}:${approvalId}`;
-  if (Buffer.byteLength(payload, 'utf8') > 64) {
-    throw new Error(`Approval callback_data exceeds Telegram 64-byte limit: ${payload.length}`);
-  }
-  return payload;
-}
-
-export function parseApprovalCallbackData(
-  data: string,
-): { decision: ExecutionApprovalDecision; approvalId: string } | null {
-  const match = CALLBACK_DATA_RE.exec(data);
-  if (!match?.[2]) return null;
-  return { decision: CODE_TO_DECISION[match[1] as '1' | 's' | 'd'], approvalId: match[2] };
-}
-
-function buildApprovalKeyboard(
-  approvalId: string,
-  category: ExecutionApprovalCategory,
-) {
-  const isRunBudget = category === 'run_budget';
-  const allowOnce = {
-    text: isRunBudget ? 'Continue' : 'Allow once',
-    callback_data: encodeApprovalCallbackData(approvalId, 'allow_once'),
-  };
-  const allowRow = isSessionExemptibleApprovalCategory(category)
-    ? [
-        allowOnce,
-        {
-          text: 'Allow for thread',
-          callback_data: encodeApprovalCallbackData(approvalId, 'allow_for_session'),
-        },
-      ]
-    : [allowOnce];
-  return {
-    inline_keyboard: [
-      allowRow,
-      [{ text: isRunBudget ? 'Stop run' : 'Deny', callback_data: encodeApprovalCallbackData(approvalId, 'deny') }],
-    ],
-  };
-}
-
-function formatExpiry(expiresAt: string): string {
-  const ms = Date.parse(expiresAt);
-  return Number.isFinite(ms)
-    ? new Date(ms).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC')
-    : expiresAt;
-}
-
-function formatApprovalCardText(
-  tracked: Pick<TrackedApproval, 'category' | 'machineLabel' | 'toolName' | 'summary' | 'expiresAt'>,
-  statusLine?: string,
-): string {
-  const header =
-    tracked.category === 'run_budget'
-      ? statusLine
-        ? `Run Budget Pause — ${statusLine}`
-        : 'Run Budget Pause'
-      : statusLine
-        ? `Execution Approval — ${statusLine}`
-        : 'Execution Approval Required';
-  const lines = [
-    header,
-    `Machine: ${tracked.machineLabel}`,
-    `Tool: ${tracked.toolName}`,
-    `Action: ${tracked.summary}`,
-  ];
-  if (!statusLine) lines.push(`Expires: ${formatExpiry(tracked.expiresAt)}`);
-  return lines.join('\n');
 }
 
 function boundedSet<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
@@ -237,6 +146,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
       typeof payload['expiresAt'] === 'string'
         ? payload['expiresAt']
         : new Date(this.now() + 5 * 60_000).toISOString();
+    const parsedTaint = TaintSourceSchema.safeParse(payload['taintSource']);
 
     const tracked: TrackedApproval = {
       approvalId,
@@ -248,6 +158,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
       machineLabel,
       summary,
       expiresAt,
+      ...(parsedTaint.success ? { taintSource: parsedTaint.data } : {}),
       deliveries: new Map(),
     };
     boundedSet(this.activeApprovals, approvalId, tracked, MAX_ACTIVE_APPROVALS);
@@ -273,6 +184,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
     const replyMarkup = buildApprovalKeyboard(
       tracked.approvalId,
       tracked.category,
+      tracked.taintSource,
     );
 
     for (const binding of targets) {
@@ -409,8 +321,14 @@ export class ChannelApprovals implements ChannelApprovalHook {
       return;
     }
 
-    if (!isSessionExemptibleApprovalCategory(tracked.category) && parsed.decision === 'allow_for_session') {
-      await this.answerSilently(botToken, update.callbackQueryId, 'Session-wide approval is not supported for this action.', true);
+    if (
+      !isApprovalSessionExemptible(tracked.category, tracked.taintSource) &&
+      parsed.decision === 'allow_for_session'
+    ) {
+      const reason = tracked.taintSource
+        ? 'Session-wide approval is paused after reading external content.'
+        : 'Session-wide approval is not supported for this action.';
+      await this.answerSilently(botToken, update.callbackQueryId, reason, true);
       return;
     }
 
