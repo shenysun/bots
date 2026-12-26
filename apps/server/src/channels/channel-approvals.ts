@@ -112,8 +112,9 @@ function buildApprovalKeyboard(
   approvalId: string,
   category: ExecutionApprovalCategory,
 ) {
+  const isRunBudget = category === 'run_budget';
   const allowOnce = {
-    text: 'Allow once',
+    text: isRunBudget ? 'Continue' : 'Allow once',
     callback_data: encodeApprovalCallbackData(approvalId, 'allow_once'),
   };
   const allowRow = isSessionExemptibleApprovalCategory(category)
@@ -128,7 +129,7 @@ function buildApprovalKeyboard(
   return {
     inline_keyboard: [
       allowRow,
-      [{ text: 'Deny', callback_data: encodeApprovalCallbackData(approvalId, 'deny') }],
+      [{ text: isRunBudget ? 'Stop run' : 'Deny', callback_data: encodeApprovalCallbackData(approvalId, 'deny') }],
     ],
   };
 }
@@ -141,11 +142,19 @@ function formatExpiry(expiresAt: string): string {
 }
 
 function formatApprovalCardText(
-  tracked: Pick<TrackedApproval, 'machineLabel' | 'toolName' | 'summary' | 'expiresAt'>,
+  tracked: Pick<TrackedApproval, 'category' | 'machineLabel' | 'toolName' | 'summary' | 'expiresAt'>,
   statusLine?: string,
 ): string {
+  const header =
+    tracked.category === 'run_budget'
+      ? statusLine
+        ? `Run Budget Pause — ${statusLine}`
+        : 'Run Budget Pause'
+      : statusLine
+        ? `Execution Approval — ${statusLine}`
+        : 'Execution Approval Required';
   const lines = [
-    statusLine ? `Execution Approval — ${statusLine}` : 'Execution Approval Required',
+    header,
     `Machine: ${tracked.machineLabel}`,
     `Tool: ${tracked.toolName}`,
     `Action: ${tracked.summary}`,
