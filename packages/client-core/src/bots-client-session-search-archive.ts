@@ -48,3 +48,10 @@ export async function archiveSessionInClient(
 
   return result;
 }
+
+export function searchSessionsInClient(
+  ctx: BotsClientSessionContext,
+  query: string,
+): Promise<WsMethodMap['sessions.search']['result']> {
+  return ctx.ws.call('sessions.search', { query });
+}

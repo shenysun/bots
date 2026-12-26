@@ -71,7 +71,7 @@ import {
   detectClientTimezone, followSessionRun, readSessionMessagesFromServer,
   showSessionInClient, type BotsClientSessionContext,
 } from './bots-client-sessions.js';
-import { archiveSessionInClient } from './bots-client-session-search-archive.js';
+import { archiveSessionInClient, searchSessionsInClient } from './bots-client-session-search-archive.js';
 import { bindBotsClientWsEvents } from './bots-client-ws.js';
 import { createBrowserPlatformBridge, type PlatformBridge } from './platform-bridge.js';
 import { SessionResynchronizer } from './session-sync.js';
@@ -301,6 +301,7 @@ export class BotsClient {
     await showSessionInClient(this.sessionContext(), sessionId, false);
   }
   archiveSession(sessionId: string, archived: boolean): Promise<WsMethodMap['sessions.archive']['result']> { return archiveSessionInClient(this.sessionContext(), sessionId, archived); }
+  searchSessions(query: string): Promise<WsMethodMap['sessions.search']['result']> { return searchSessionsInClient(this.sessionContext(), query); }
 
   /** The Session's messages, once it is known whether its run is still going. */
   async loadSessionMessages(sessionId: string): Promise<ChatMessageDto[]> {

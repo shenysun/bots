@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type {
   ArtifactSummaryDto,
   BotDto,
   GroupDto,
+  SessionSearchHitDto,
+  SessionsSearchResult,
   UserDto,
 } from '@bots/protocol';
 import type { WsConnectionStatus } from '@bots/client-core';
 import SidebarFooter from './SidebarFooter.vue';
+import SidebarSearchHits from './SidebarSearchHits.vue';
 import SidebarSessionRow, { type SidebarSessionItem } from './SidebarSessionRow.vue';
 import SidebarSpacesSection from './SidebarSpacesSection.vue';
 import type { BotVisualState } from '../utils/botVisualState.js';
@@ -27,6 +30,7 @@ const props = withDefaults(
     routineCount?: number;
     attentionCount?: number;
     showCloseButton?: boolean;
+    searchSessions?: (query: string) => Promise<SessionsSearchResult>;
   }>(),
   {
     groups: () => [],
@@ -40,6 +44,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   selectSession: [sessionId: string];
+  selectSearchHit: [payload: { sessionId: string; messageId: string }];
   selectSpace: [artifactId: string];
   createGroup: [];
   editGroup: [group: GroupDto];
@@ -55,8 +60,71 @@ const emit = defineEmits<{
 
 type FilterTab = 'all' | 'groups' | 'archived';
 
+const SEARCH_DEBOUNCE_MS = 250;
+
 const searchQuery = ref('');
 const activeFilter = ref<FilterTab>('all');
+const messageHits = ref<SessionSearchHitDto[]>([]);
+const isSearchingMessages = ref(false);
+const searchTruncated = ref(false);
+const searchError = ref<string | null>(null);
+
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let searchRequestSeq = 0;
+
+function clearSearchTimer(): void {
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+}
+
+function resetMessageSearch(): void {
+  clearSearchTimer();
+  searchRequestSeq += 1;
+  messageHits.value = [];
+  isSearchingMessages.value = false;
+  searchTruncated.value = false;
+  searchError.value = null;
+}
+
+watch(searchQuery, (raw) => {
+  const trimmed = raw.trim();
+  if (!trimmed || !props.searchSessions) {
+    resetMessageSearch();
+    return;
+  }
+  clearSearchTimer();
+  searchRequestSeq += 1;
+  const seq = searchRequestSeq;
+  isSearchingMessages.value = true;
+  searchError.value = null;
+
+  const runSearch = props.searchSessions;
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    void runSearch(trimmed)
+      .then((res) => {
+        if (seq !== searchRequestSeq) return;
+        messageHits.value = res.results;
+        searchTruncated.value = res.truncated;
+        isSearchingMessages.value = false;
+      })
+      .catch((err) => {
+        if (seq !== searchRequestSeq) return;
+        messageHits.value = [];
+        searchTruncated.value = false;
+        searchError.value =
+          err instanceof Error && err.message ? err.message : '搜索消息失败';
+        isSearchingMessages.value = false;
+      });
+  }, SEARCH_DEBOUNCE_MS);
+});
+
+onBeforeUnmount(() => {
+  clearSearchTimer();
+  searchRequestSeq += 1;
+});
 
 const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
 
@@ -96,14 +164,18 @@ const showFilterStrip = computed(
 const filteredSessions = computed<SidebarSessionItem[]>(() => {
   const q = normalizedQuery.value;
   const items: SidebarSessionItem[] = [];
-  const botsPool =
-    activeFilter.value === 'archived'
+  const botsPool = q
+    ? props.bots
+    : activeFilter.value === 'archived'
       ? archivedBots.value
       : activeFilter.value === 'all'
         ? activeBots.value
         : [];
-  const groupsPool =
-    activeFilter.value === 'archived' ? archivedGroups.value : activeGroups.value;
+  const groupsPool = q
+    ? props.groups
+    : activeFilter.value === 'archived'
+      ? archivedGroups.value
+      : activeGroups.value;
 
   for (const bot of botsPool) {
     if (
@@ -130,6 +202,15 @@ const filteredSessions = computed<SidebarSessionItem[]>(() => {
   return items;
 });
 
+const showMessageHitsSection = computed(
+  () =>
+    normalizedQuery.value.length > 0 &&
+    Boolean(props.searchSessions) &&
+    (isSearchingMessages.value ||
+      messageHits.value.length > 0 ||
+      Boolean(searchError.value)),
+);
+
 const hasActiveFilter = computed(
   () => normalizedQuery.value.length > 0 || activeFilter.value !== 'all',
 );
@@ -137,6 +218,13 @@ const hasActiveFilter = computed(
 function resetFilters(): void {
   searchQuery.value = '';
   activeFilter.value = 'all';
+}
+
+function handleSelectHit(hit: SessionSearchHitDto): void {
+  emit('selectSearchHit', {
+    sessionId: hit.sessionId,
+    messageId: hit.messageId,
+  });
 }
 
 function sessionStateOf(sessionId: string): BotVisualState {
@@ -226,8 +314,8 @@ function sessionStateOf(sessionId: string): BotVisualState {
           v-model="searchQuery"
           data-testid="sidebar-search-input"
           type="search"
-          placeholder="搜索 Bot 或群组…"
-          aria-label="搜索 Bot 或群组"
+          placeholder="搜索会话或消息…"
+          aria-label="搜索会话或消息"
           class="w-full min-w-0 bg-transparent text-xs text-ink placeholder:text-ink-muted focus:outline-none"
         />
         <button
@@ -305,7 +393,10 @@ function sessionStateOf(sessionId: string): BotVisualState {
         :active-space-id="props.activeSpaceId"
         @select-space="(id) => emit('selectSpace', id)"
       />
-      <section class="space-y-1.5">
+      <section
+        v-if="filteredSessions.length > 0 || !showMessageHitsSection"
+        class="space-y-1.5"
+      >
         <div
           class="px-2 text-[11px] font-medium uppercase tracking-wider text-ink-muted"
         >
@@ -344,12 +435,22 @@ function sessionStateOf(sessionId: string): BotVisualState {
                 ? (props.activeBotIdBySessionId?.[item.id] ?? null)
                 : null
             "
+            :show-archived-badge="normalizedQuery.length > 0"
             @select="(id) => emit('selectSession', id)"
             @edit-group="(g) => emit('editGroup', g)"
             @toggle-archive="(id, archived) => emit('archiveSession', id, archived)"
           />
         </div>
       </section>
+
+      <SidebarSearchHits
+        v-if="showMessageHitsSection"
+        :hits="messageHits"
+        :loading="isSearchingMessages"
+        :truncated="searchTruncated"
+        :error="searchError"
+        @select-hit="handleSelectHit"
+      />
     </div>
 
     <SidebarFooter

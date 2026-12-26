@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { BotDto, ChatMessageDto, GroupDto, UserDto, WsReqFrame } from '@bots/protocol';
+import type {
+  BotDto,
+  ChatMessageDto,
+  GroupDto,
+  SessionSearchHitDto,
+  UserDto,
+  WsReqFrame,
+} from '@bots/protocol';
 import {
   BotsClient,
   WS_READY_STATE,
@@ -182,6 +189,11 @@ function createFakeArchiveServer(initial: {
   bots: BotDto[];
   groups?: GroupDto[];
   messagesBySessionId?: Record<string, ChatMessageDto[]>;
+  searchHandler?: (query: string) => {
+    query: string;
+    results: SessionSearchHitDto[];
+    truncated: boolean;
+  };
   emitBroadcastBeforeRpcReply?: boolean;
 }) {
   const user: UserDto = {
@@ -300,6 +312,20 @@ function createFakeArchiveServer(initial: {
             return;
           }
           fail('NOT_FOUND', 'Session not found');
+          return;
+        }
+        case 'sessions.search': {
+          const { query } = req.params as { query: string };
+          if (!query.trim()) {
+            fail('VALIDATION_ERROR', 'Query must not be empty');
+            return;
+          }
+          const result = initial.searchHandler?.(query) ?? {
+            query: query.trim(),
+            results: [],
+            truncated: false,
+          };
+          ok(result);
           return;
         }
         case 'chat.messages.list': {
@@ -501,5 +527,62 @@ describe('BotsClient.archiveSession and remote WS archive handling', () => {
     server.emitGroupUpdated({ ...group, archivedAt: NOW });
     expect(client.getState().selectedSessionId).toBe('group-1');
     expect(client.getState().groups.find((g) => g.id === 'group-1')?.archivedAt).toBe(NOW);
+  });
+
+  it('calls sessions.search RPC via BotsClient.searchSessions and returns hits or surfaces RPC errors', async () => {
+    const defaultBot = makeBot({ id: 'bot-default', name: 'Prime', isDefault: true });
+    const hits: SessionSearchHitDto[] = [
+      {
+        sessionId: 'bot-archived',
+        kind: 'bot',
+        title: 'Old Coder',
+        archived: true,
+        messageId: 'msg-9',
+        role: 'assistant',
+        snippet: '…项目复盘清单已完成…',
+        matchedAt: NOW,
+      },
+      {
+        sessionId: 'group-1',
+        kind: 'group',
+        title: 'Review Team',
+        archived: false,
+        messageId: 'msg-12',
+        role: 'assistant',
+        senderBotId: 'bot-default',
+        snippet: '…项目复盘清单摘要…',
+        matchedAt: NOW,
+      },
+    ];
+    const server = createFakeArchiveServer({
+      bots: [defaultBot],
+      searchHandler: (query) => ({
+        query: query.trim(),
+        results: hits,
+        truncated: true,
+      }),
+    });
+    const client = createBotsClient({
+      baseUrl: 'http://localhost',
+      wsUrl: 'ws://localhost/ws',
+      bridge: server.bridge,
+      heartbeatIntervalMs: 60_000,
+    });
+    clients.push(client);
+
+    await client.devQuickLogin();
+
+    const result = await client.searchSessions('项目复盘清单');
+    expect(server.calls).toContainEqual({
+      method: 'sessions.search',
+      params: { query: '项目复盘清单' },
+    });
+    expect(result).toEqual({
+      query: '项目复盘清单',
+      results: hits,
+      truncated: true,
+    });
+
+    await expect(client.searchSessions('   ')).rejects.toThrow('Query must not be empty');
   });
 });

@@ -23,6 +23,7 @@ import {
   type BotVisualState,
 } from '../utils/botVisualState.js';
 import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
+import { useMessageHighlight } from '../composables/useMessageHighlight.js';
 import { useVoiceSpeech } from '../composables/useVoiceSpeech.js';
 import ArchivedSessionBanner from './ArchivedSessionBanner.vue';
 import ArtifactInlineCard from './ArtifactInlineCard.vue';
@@ -77,6 +78,7 @@ const props = withDefaults(
     ) => Promise<VoiceTranscribeResult>;
     activeArtifactId?: string | null;
     activeArtifactVersion?: number | null;
+    highlightMessageId?: string | null;
   }>(),
   {
     group: null,
@@ -103,6 +105,7 @@ const emit = defineEmits<{
   openLiveView: [payload: { approvalId: string }];
   retryActionError: [];
   dismissActionError: [];
+  clearHighlight: [];
   openArtifact: [
     payload: {
       artifactId: string;
@@ -178,6 +181,14 @@ function speakerForMessage(msg: ChatMessageDto): BotDto | null {
   return memberById.value.get(msg.senderBotId) ?? null;
 }
 
+const { activeHighlightId, isJumpScrollSuppressed } = useMessageHighlight({
+  scrollContainer,
+  activeSessionId,
+  messages: visibleMessages,
+  highlightMessageId: computed(() => props.highlightMessageId),
+  onClearHighlight: () => emit('clearHighlight'),
+});
+
 function scrollToBottom(): void {
   const el = scrollContainer.value;
   if (!el) return;
@@ -197,7 +208,9 @@ watch(
     awaitingApprovalTools.value.length,
   ],
   async () => {
+    if (isJumpScrollSuppressed.value) return;
     await nextTick();
+    if (isJumpScrollSuppressed.value) return;
     scrollToBottom();
   },
 );
@@ -306,11 +319,18 @@ watch(
             <div
               v-for="msg in visibleMessages"
               :key="msg.id"
+              :data-message-id="msg.id"
+              :data-highlighted="activeHighlightId === msg.id ? 'true' : undefined"
               :data-testid="
                 msg.role === 'user' ? 'user-message' : 'assistant-message'
               "
-              class="flex"
-              :class="msg.role === 'user' ? 'justify-end' : 'justify-start'"
+              class="flex transition-[box-shadow,background-color] duration-300"
+              :class="[
+                msg.role === 'user' ? 'justify-end' : 'justify-start',
+                activeHighlightId === msg.id
+                  ? 'rounded-item ring-2 ring-accent/70 bg-accent-soft/20 px-2 py-1 -mx-2'
+                  : '',
+              ]"
             >
               <div
                 v-if="msg.role === 'user'"
