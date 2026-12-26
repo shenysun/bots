@@ -5,6 +5,7 @@ import type {
   query as sdkQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
+  RunBudgetStopInfo,
   SubagentTaskProjection,
   ToolCallProjection,
 } from '@bots/protocol';
@@ -27,6 +28,12 @@ import {
   createSingleTurnPromptStream,
   decideTurnSettlement,
 } from './background-task-tracker.js';
+import {
+  createRunBudgetSdkHooks,
+  extractQueryLocalCostUsd,
+  resolveSdkMaxBudgetUsd,
+  resolveSdkResultBudgetStop,
+} from './run-budget-guard.js';
 import type {
   InferenceRunRequest,
   InferenceRunner,
@@ -216,7 +223,11 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       promptStream.close();
       abortController.abort();
     };
-    request.signal?.addEventListener('abort', onAbort, { once: true });
+    if (request.signal?.aborted) {
+      onAbort();
+    } else {
+      request.signal?.addEventListener('abort', onAbort, { once: true });
+    }
 
     const env: Record<string, string | undefined> = {
       ...process.env,
@@ -231,6 +242,20 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
         ? { ANTHROPIC_BASE_URL: this.sdkEnv.anthropicBaseUrl }
         : {}),
     };
+
+    const effectiveMaxBudgetUsd = resolveSdkMaxBudgetUsd(
+      request.maxBudgetUsd,
+      request.runBudgetGuard,
+    );
+    const hooks = request.runBudgetGuard
+      ? createRunBudgetSdkHooks({
+          guard: request.runBudgetGuard,
+          runSignal: request.signal,
+          parentAbortController: abortController,
+          onBudgetStopAbort: () => promptStream.close(),
+          approvalTimeoutMs: request.budgetApprovalTimeoutMs,
+        })
+      : undefined;
 
     const mountedSkillSlugs = request.mountedSkillSlugs ?? [];
     const hasMountedSkills = mountedSkillSlugs.length > 0;
@@ -259,6 +284,10 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       strictMcpConfig: true,
       permissionMode: request.canUseTool ? 'default' : 'dontAsk',
       ...(request.canUseTool ? { canUseTool: request.canUseTool } : {}),
+      ...(hooks ? { hooks } : {}),
+      ...(effectiveMaxBudgetUsd !== undefined
+        ? { maxBudgetUsd: effectiveMaxBudgetUsd }
+        : {}),
       includePartialMessages: true,
       agentProgressSummaries: true,
       sessionStore: request.sessionStore,
@@ -279,50 +308,68 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
     let accumulatedThinking = '';
     let accumulatedText = '';
     let streamedTextInCurrentMessage = false;
+    let queryLocalCostUsd: number | undefined;
+    let latchedBudgetStop: RunBudgetStopInfo | null = null;
     const toolCalls: ToolCallProjection[] = [];
 
     try {
-      for await (const msg of query as AsyncIterable<SDKMessage>) {
-        if (isSubagentMessage(msg)) {
-          continue;
-        }
+      try {
+        for await (const msg of query as AsyncIterable<SDKMessage>) {
+          if (request.runBudgetGuard?.getBudgetStop() || latchedBudgetStop) {
+            break;
+          }
+          if (isSubagentMessage(msg)) {
+            continue;
+          }
 
-        if (
-          'session_id' in msg &&
-          typeof msg.session_id === 'string' &&
-          msg.session_id.length > 0 &&
-          msg.session_id !== emittedSessionId
-        ) {
-          emittedSessionId = msg.session_id;
-          yield { type: 'session_id', sessionId: msg.session_id };
-        }
+          if (
+            'session_id' in msg &&
+            typeof msg.session_id === 'string' &&
+            msg.session_id.length > 0 &&
+            msg.session_id !== emittedSessionId
+          ) {
+            emittedSessionId = msg.session_id;
+            yield { type: 'session_id', sessionId: msg.session_id };
+          }
 
-        if (msg.type === 'system') {
-          const outcome = handleSystemMessage(msg, tracker, hasSeenResult);
-          if (outcome.task) {
-            yield { type: 'subagent_updated', task: outcome.task };
+          if (msg.type === 'system') {
+            const outcome = handleSystemMessage(msg, tracker, hasSeenResult);
+            if (outcome.task) {
+              yield { type: 'subagent_updated', task: outcome.task };
+            }
+            if (outcome.statusText) {
+              yield { type: 'progress', statusText: outcome.statusText };
+            }
+            if (outcome.shouldSettle) {
+              promptStream.close();
+            }
+            continue;
           }
-          if (outcome.statusText) {
-            yield { type: 'progress', statusText: outcome.statusText };
-          }
-          if (outcome.shouldSettle) {
-            promptStream.close();
-          }
-          continue;
-        }
 
-        if (msg.type === 'result') {
-          hasSeenResult = true;
-          const decision = decideTurnSettlement({
-            eventKind: 'result',
-            hasActiveBackgroundTasks: tracker.hasActiveTasks(),
-            hasSeenResult,
-          });
-          if (decision === 'settle') {
-            promptStream.close();
+          if (msg.type === 'result') {
+            hasSeenResult = true;
+            const localCost = extractQueryLocalCostUsd(msg, request.resumeSessionId);
+            if (localCost !== undefined) queryLocalCostUsd = localCost;
+            const resultStop = resolveSdkResultBudgetStop({
+              msg,
+              guard: request.runBudgetGuard,
+              observedToolCalls: toolCalls.length,
+              maxBudgetUsd: effectiveMaxBudgetUsd,
+              queryLocalCostUsd,
+            });
+            if (resultStop) {
+              latchedBudgetStop = latchedBudgetStop ?? resultStop;
+              promptStream.close();
+              continue;
+            }
+            const decision = decideTurnSettlement({
+              eventKind: 'result',
+              hasActiveBackgroundTasks: tracker.hasActiveTasks(),
+              hasSeenResult,
+            });
+            if (decision === 'settle') promptStream.close();
+            continue;
           }
-          continue;
-        }
 
         if (msg.type === 'stream_event' && isRecord(msg.event)) {
           const event = msg.event;
@@ -484,6 +531,26 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
           }
         }
       }
+      } catch (err) {
+        const stopped =
+          request.runBudgetGuard?.getBudgetStop() ?? latchedBudgetStop;
+        if (!(abortController.signal.aborted && stopped)) {
+          throw err;
+        }
+      }
+
+      const finalBudgetStop =
+        request.runBudgetGuard?.getBudgetStop() ?? latchedBudgetStop;
+      if (finalBudgetStop) {
+        yield {
+          type: 'budget_stopped',
+          budgetStop: finalBudgetStop,
+          ...(queryLocalCostUsd !== undefined
+            ? { estimatedCostUsd: queryLocalCostUsd }
+            : {}),
+        };
+        return;
+      }
 
       yield {
         type: 'completed',
@@ -497,6 +564,9 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
           createdAt: new Date().toISOString(),
         },
+        ...(queryLocalCostUsd !== undefined
+          ? { estimatedCostUsd: queryLocalCostUsd }
+          : {}),
       };
     } finally {
       request.signal?.removeEventListener('abort', onAbort);

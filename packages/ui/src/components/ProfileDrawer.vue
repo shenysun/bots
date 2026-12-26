@@ -13,6 +13,7 @@ import type {
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import { formatModelTier, formatModelTierWarningSummary, resolveModelTierWarnings } from '../utils/formatModelTier.js';
+import { formatRunBudgetPills } from '../utils/formatRunBudget.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
@@ -427,6 +428,14 @@ const targetStatusLabel = computed(() => {
             :class="modelTierWarningText ? 'border-warn/30 bg-warn-soft text-warn-foreground' : 'border-hairline bg-ink/[0.03] text-ink-secondary'"
           >
             模型档位：{{ formatModelTier(props.bot.modelTier) }}
+          </span>
+          <span
+            v-for="pill in formatRunBudgetPills(props.bot)"
+            :key="pill.key"
+            :data-testid="`capability-${pill.key}`"
+            class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-ink/[0.03] px-2.5 py-1 text-[11px] font-medium text-ink-secondary"
+          >
+            {{ pill.label }}
           </span>
         </div>
         <p

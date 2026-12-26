@@ -10,12 +10,14 @@ import type {
   ExecutionApprovalCategory,
   ExecutionApprovalOutcome,
   ExecutionTargetRef,
+  RunBudgetStopInfo,
   SubagentTaskProjection,
 } from '@bots/protocol';
 import type { ArtifactToolDispatcher } from '../mcp/artifact-mcp.js';
 import type { ComputerToolDispatcher } from '../mcp/computer-mcp.js';
 import type { SelfConfigToolDispatcher } from '../mcp/self-config-mcp.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
+import type { RunBudgetGuard } from './run-budget-guard.js';
 
 export type InferenceStreamEvent =
   | { type: 'session_id'; sessionId: string }
@@ -62,7 +64,16 @@ export type InferenceStreamEvent =
       durationMs?: number;
       executionTarget?: ExecutionTargetRef;
     }
-  | { type: 'completed'; message: ChatMessageDto };
+  | {
+      type: 'budget_stopped';
+      budgetStop: RunBudgetStopInfo;
+      estimatedCostUsd?: number;
+    }
+  | {
+      type: 'completed';
+      message: ChatMessageDto;
+      estimatedCostUsd?: number;
+    };
 
 export type ImageMediaType =
   | 'image/jpeg'
@@ -102,6 +113,9 @@ export interface InferenceRunRequest {
   externalMcpServers?: Record<string, McpHttpServerConfig | McpSSEServerConfig>;
   mountedSkillSlugs?: readonly string[];
   canUseTool?: CanUseTool;
+  runBudgetGuard?: RunBudgetGuard;
+  maxBudgetUsd?: number | null;
+  budgetApprovalTimeoutMs?: number;
   signal?: AbortSignal;
 }
 

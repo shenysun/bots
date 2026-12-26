@@ -90,7 +90,7 @@ export function formatRoutineStatusMeta(
       };
     case 'budget_stopped':
       return {
-        label: '预算停机',
+        label: '预算熔断',
         badgeClass: 'bg-warn-soft text-warn-foreground',
       };
     default:

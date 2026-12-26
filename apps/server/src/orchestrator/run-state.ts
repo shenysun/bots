@@ -244,6 +244,7 @@ export function applyRunEvent(
         ),
       };
     case 'session_id':
+    case 'budget_stopped':
     case 'completed':
       return projection;
   }
@@ -260,6 +261,7 @@ export function toRunEnvelope(
   const { sessionId, runId } = scope;
   switch (event.type) {
     case 'session_id':
+    case 'budget_stopped':
     case 'completed':
       return null;
     case 'thinking_delta':

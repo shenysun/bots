@@ -19,6 +19,7 @@ import {
   formatActivityDuration,
   formatActivityStatusMeta,
   formatActivityTriggerKind,
+  formatApprovalActionLabels,
   formatRemainingExpiry,
   resolveSessionLabel,
   truncateActivityText,
@@ -323,7 +324,7 @@ function handleSelectDigestWindow(hours: number): void {
                 class="min-h-[32px] md:min-h-0 rounded-pill bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-opacity"
                 @click="submitApproval(item, 'allow_once')"
               >
-                仅本次允许
+                {{ formatApprovalActionLabels(item.category).allowOnce }}
               </button>
               <button
                 v-if="isSessionExemptibleApprovalCategory(item.category)"
@@ -342,7 +343,7 @@ function handleSelectDigestWindow(hours: number): void {
                 class="min-h-[32px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.04] px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-colors"
                 @click="submitApproval(item, 'deny')"
               >
-                拒绝
+                {{ formatApprovalActionLabels(item.category).deny }}
               </button>
             </div>
           </article>
