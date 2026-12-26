@@ -155,6 +155,7 @@ export class WsClient {
     method: M,
     params: WsMethodMap[M]['params'],
     onResult?: (result: WsMethodMap[M]['result']) => void,
+    options?: { readonly timeoutMs?: number },
   ): Promise<WsMethodMap[M]['result']> {
     if (!this.ws || this.ws.readyState !== WS_READY_STATE.OPEN) {
       throw new WsRpcError('NOT_CONNECTED', 'WebSocket is not connected');
@@ -172,7 +173,7 @@ export class WsClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new WsRpcError('REQUEST_TIMEOUT', `Request ${method} timed out`));
-      }, this.requestTimeoutMs);
+      }, options?.timeoutMs ?? this.requestTimeoutMs);
 
       this.pending.set(id, {
         resolve: resolve as (data: unknown) => void,
