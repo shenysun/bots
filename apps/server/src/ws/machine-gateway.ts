@@ -180,6 +180,11 @@ async function handleHello(
     return;
   }
 
+  const revokeEpochBefore = state.deps.machineRegistry.getRevokeEpoch(
+    state.conn.userId,
+    frame.machineId,
+  );
+
   const record = await state.deps.repository.upsertDesktopHost({
     userId: state.conn.userId,
     machineId: frame.machineId,
@@ -188,6 +193,45 @@ async function handleHello(
     arch: frame.arch,
     appVersion: frame.appVersion,
   });
+  if (
+    state.deps.machineRegistry.isReleasing(
+      state.conn.userId,
+      frame.machineId,
+    ) ||
+    state.deps.machineRegistry.getRevokeEpoch(
+      state.conn.userId,
+      frame.machineId,
+    ) !== revokeEpochBefore
+  ) {
+    await state.deps.machineRegistry.waitForRelease(
+      state.conn.userId,
+      frame.machineId,
+    );
+    if (
+      !state.deps.machineRegistry.getConnection(
+        state.conn.userId,
+        frame.machineId,
+      )
+    ) {
+      const deleted = await state.deps.repository.deleteDesktopHost(
+        state.conn.userId,
+        frame.machineId,
+      );
+      if (deleted) {
+        await broadcastMachinesUpdated(
+          state.conn.userId,
+          state.deps.repository,
+          state.deps.machineRegistry,
+          state.deps.registry,
+        );
+        await state.deps.executionTargetRouter?.broadcastStatus(
+          state.conn.userId,
+        );
+      }
+    }
+    safeCloseSocket(state.socket, 4001, 'Desktop host removed');
+    return;
+  }
   if (state.closed || state.socket.readyState !== state.socket.OPEN) {
     return;
   }

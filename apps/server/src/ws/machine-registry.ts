@@ -81,6 +81,7 @@ export class MachineRegistry {
     RegisteredMachineConnection
   >();
   private readonly releasingByKey = new Map<string, Promise<void>>();
+  private readonly revokeEpochByKey = new Map<string, number>();
   private nextGeneration = 0;
 
   register(input: {
@@ -145,9 +146,21 @@ export class MachineRegistry {
     return true;
   }
 
+  getRevokeEpoch(userId: string, machineId: string): number {
+    return this.revokeEpochByKey.get(keyOf(userId, machineId)) ?? 0;
+  }
+
+  isReleasing(userId: string, machineId: string): boolean {
+    return this.releasingByKey.has(keyOf(userId, machineId));
+  }
+
   async waitForRelease(userId: string, machineId: string): Promise<void> {
-    const releasing = this.releasingByKey.get(keyOf(userId, machineId));
-    if (releasing) {
+    const key = keyOf(userId, machineId);
+    while (true) {
+      const releasing = this.releasingByKey.get(key);
+      if (!releasing) {
+        return;
+      }
       await releasing;
     }
   }
@@ -167,6 +180,7 @@ export class MachineRegistry {
     } = {},
   ): Promise<RegisteredMachineConnection | null> {
     const key = keyOf(userId, machineId);
+    this.revokeEpochByKey.set(key, (this.revokeEpochByKey.get(key) ?? 0) + 1);
     const inFlight = this.releasingByKey.get(key);
     if (inFlight) {
       await inFlight;
