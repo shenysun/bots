@@ -4,12 +4,12 @@ import type {
   CreateChannelInput,
   CreateChannelPairingInput,
   InstallListingResult,
+  ListingsPreviewResult,
   TestChannelInput,
   TestChannelResult,
 } from '@bots/client-core';
 import type {
   BotListingDetailDto,
-  BotListingSnapshot,
   BotListingSummaryDto,
   ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
@@ -90,7 +90,7 @@ const props = defineProps<{
   }) => Promise<boolean>;
   listListings?: () => Promise<BotListingSummaryDto[]>;
   getListing?: (listingId: string) => Promise<BotListingDetailDto>;
-  previewListing?: (botId: string) => Promise<BotListingSnapshot>;
+  previewListing?: (botId: string) => Promise<ListingsPreviewResult>;
   publishListing?: (botId: string) => Promise<BotListingDetailDto>;
   unpublishListing?: (listingId: string) => Promise<void>;
   installListing?: (listingId: string) => Promise<InstallListingResult>;

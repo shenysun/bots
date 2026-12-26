@@ -140,6 +140,7 @@ export {
   ListingForbiddenError,
   ListingLimitExceededError,
   ListingNotFoundError,
+  ListingSecretBlockedError,
   ListingSourceBotNotFoundError,
 } from './listing-types.js';
 

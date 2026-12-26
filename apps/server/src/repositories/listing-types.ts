@@ -10,6 +10,7 @@ import {
   type BotListingSkillSnapshot,
   type BotListingSnapshot,
   type BotListingSummaryDto,
+  type ListingSafetyFinding,
   type McpConnectorAuthType,
   type McpConnectorTransport,
   type SkillDto,
@@ -17,6 +18,11 @@ import {
 import { z } from 'zod';
 import { isPrivateOrLoopbackHost } from '../connectors/validation.js';
 import type { botsBotListings } from '../db/schema.js';
+import {
+  formatSafetyBlockedErrorMessage,
+  hasBlockingListingFindings,
+  scanListingSnapshot,
+} from '../skills/skill-secret-guard.js';
 import { parseTargetPreference } from './mappers.js';
 
 export class ListingLimitExceededError extends Error {
@@ -44,6 +50,25 @@ export class ListingSourceBotNotFoundError extends Error {
   constructor(botId: string) {
     super(`Source Bot not found: ${botId}`);
     this.name = 'ListingSourceBotNotFoundError';
+  }
+}
+
+export class ListingSecretBlockedError extends Error {
+  readonly findings: ListingSafetyFinding[];
+
+  constructor(findings: readonly ListingSafetyFinding[]) {
+    super(formatSafetyBlockedErrorMessage('Bot Listing', findings));
+    this.name = 'ListingSecretBlockedError';
+    this.findings = findings.map((f) => ({ ...f }));
+  }
+}
+
+export function assertListingSnapshotSafe(snapshot: BotListingSnapshot): void {
+  const findings = scanListingSnapshot(snapshot);
+  if (hasBlockingListingFindings(findings)) {
+    throw new ListingSecretBlockedError(
+      findings.filter((f) => f.severity === 'block'),
+    );
   }
 }
 

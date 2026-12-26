@@ -12,10 +12,12 @@ import {
   ListingForbiddenError,
   ListingLimitExceededError,
   ListingNotFoundError,
+  ListingSecretBlockedError,
   ListingSourceBotNotFoundError,
   SkillLimitExceededError,
   type BotsRepository,
 } from '../repositories/types.js';
+import { scanListingSnapshot } from '../skills/skill-secret-guard.js';
 import type { WsConnectionRegistry } from './connection.js';
 
 export interface ListingHandlerContext {
@@ -76,7 +78,8 @@ export async function handleListingsPreview(
       params.botId,
       ctx.conn.userId,
     );
-    ctx.reply.ok({ snapshot });
+    const safetyFindings = scanListingSnapshot(snapshot);
+    ctx.reply.ok({ snapshot, safetyFindings });
   } catch (err) {
     if (err instanceof ListingSourceBotNotFoundError) {
       ctx.reply.error('NOT_FOUND', err.message);
@@ -105,6 +108,12 @@ export async function handleListingsPublish(
   } catch (err) {
     if (err instanceof ListingSourceBotNotFoundError) {
       ctx.reply.error('NOT_FOUND', err.message);
+      return;
+    }
+    if (err instanceof ListingSecretBlockedError) {
+      ctx.reply.error('VALIDATION_ERROR', err.message, {
+        findings: err.findings,
+      });
       return;
     }
     if (err instanceof ListingLimitExceededError) {

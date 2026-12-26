@@ -1,6 +1,5 @@
 import type {
   BotListingDetailDto,
-  BotListingSnapshot,
   BotListingSummaryDto,
   WsMethodMap,
 } from '@bots/protocol';
@@ -11,6 +10,7 @@ import {
 import { reduceBotCreated } from './bots-client-state.js';
 
 export type InstallListingResult = WsMethodMap['listings.install']['result'];
+export type ListingsPreviewResult = WsMethodMap['listings.preview']['result'];
 
 export async function listListingsInClient(
   ctx: Pick<BotsClientSessionContext, 'ws'>,
@@ -30,9 +30,8 @@ export async function getListingInClient(
 export async function previewListingInClient(
   ctx: Pick<BotsClientSessionContext, 'ws'>,
   botId: string,
-): Promise<BotListingSnapshot> {
-  const { snapshot } = await ctx.ws.call('listings.preview', { botId });
-  return snapshot;
+): Promise<ListingsPreviewResult> {
+  return ctx.ws.call('listings.preview', { botId });
 }
 
 export async function publishListingInClient(

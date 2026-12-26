@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type {
-  BotListingDetailDto,
-  BotListingSnapshot,
+import type { ListingsPreviewResult } from '@bots/client-core';
+import {
+  ListingSecretBlockedDetailsSchema,
+  type BotListingDetailDto,
+  type BotListingSnapshot,
+  type ListingSafetyFinding,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import { formatTargetPreference } from '../utils/formatTargetPreference.js';
@@ -10,7 +13,7 @@ import { formatTargetPreference } from '../utils/formatTargetPreference.js';
 const props = defineProps<{
   open: boolean;
   botId: string | null;
-  previewListing?: (botId: string) => Promise<BotListingSnapshot>;
+  previewListing?: (botId: string) => Promise<ListingsPreviewResult>;
   publishListing?: (botId: string) => Promise<BotListingDetailDto>;
 }>();
 
@@ -24,9 +27,39 @@ const loading = ref(false);
 const publishing = ref(false);
 const error = ref<string | null>(null);
 const snapshot = ref<BotListingSnapshot | null>(null);
+const safetyFindings = ref<ListingSafetyFinding[]>([]);
 let loadSeq = 0;
 
 const isOpen = computed(() => props.open && Boolean(props.botId));
+const blockingFindings = computed(() =>
+  safetyFindings.value.filter((f) => f.severity === 'block'),
+);
+const warningFindings = computed(() =>
+  safetyFindings.value.filter((f) => f.severity === 'warn'),
+);
+const hasBlockingFindings = computed(() => blockingFindings.value.length > 0);
+
+const BOT_LOCATION_LABELS = {
+  name: 'Bot 名称',
+  description: 'Bot 简介',
+  systemPrompt: '角色指令',
+} as const;
+
+const SKILL_FIELD_LABELS = {
+  name: '名称',
+  description: '简介',
+  content: '正文',
+} as const;
+
+function formatFindingLocation(finding: ListingSafetyFinding): string {
+  if (finding.location === 'bundledSkill') {
+    const fieldLabel = finding.field ? SKILL_FIELD_LABELS[finding.field] : '内容';
+    return finding.skillSlug
+      ? `随附技能「${finding.skillSlug}」· ${fieldLabel}`
+      : `随附技能 · ${fieldLabel}`;
+  }
+  return BOT_LOCATION_LABELS[finding.location];
+}
 
 useDialogFocusTrap({
   containerRef: dialogRef,
@@ -42,10 +75,12 @@ async function loadPreview(): Promise<void> {
   loading.value = true;
   error.value = null;
   snapshot.value = null;
+  safetyFindings.value = [];
   try {
     const result = await props.previewListing(props.botId);
     if (seq !== loadSeq) return;
-    snapshot.value = result;
+    snapshot.value = result.snapshot;
+    safetyFindings.value = [...(result.safetyFindings ?? [])];
   } catch (err) {
     if (seq !== loadSeq) return;
     error.value =
@@ -63,6 +98,7 @@ watch(
     } else {
       loadSeq += 1;
       snapshot.value = null;
+      safetyFindings.value = [];
       error.value = null;
       loading.value = false;
     }
@@ -71,7 +107,13 @@ watch(
 );
 
 async function handleConfirmPublish(): Promise<void> {
-  if (!props.botId || !props.publishListing || publishing.value || !snapshot.value) {
+  if (
+    !props.botId ||
+    !props.publishListing ||
+    publishing.value ||
+    !snapshot.value ||
+    hasBlockingFindings.value
+  ) {
     return;
   }
   publishing.value = true;
@@ -81,6 +123,15 @@ async function handleConfirmPublish(): Promise<void> {
     emit('published', listing);
     emit('close');
   } catch (err) {
+    if (err && typeof err === 'object' && 'details' in err) {
+      const parsed = ListingSecretBlockedDetailsSchema.safeParse(err.details);
+      if (parsed.success) {
+        safetyFindings.value = [
+          ...parsed.data.findings,
+          ...warningFindings.value,
+        ];
+      }
+    }
     error.value =
       err instanceof Error && err.message ? err.message : '发布模板失败，请重试';
   } finally {
@@ -166,6 +217,46 @@ async function handleConfirmPublish(): Promise<void> {
             </div>
 
             <template v-else-if="snapshot">
+              <div
+                v-if="blockingFindings.length > 0"
+                role="alert"
+                data-testid="publish-safety-block-alert"
+                class="rounded-item bg-danger-soft px-3.5 py-2.5 text-xs text-danger-foreground ring-1 ring-inset ring-danger/25 space-y-1.5"
+              >
+                <div class="font-medium">
+                  检测到高风险凭据，已阻止发布（请先移除或替换为占位符）：
+                </div>
+                <ul class="list-disc pl-4 space-y-0.5 leading-relaxed">
+                  <li
+                    v-for="(finding, idx) in blockingFindings"
+                    :key="`block-${idx}-${finding.location}-${finding.skillSlug ?? ''}-${finding.field ?? ''}-${finding.kind}`"
+                    data-testid="publish-safety-block-item"
+                  >
+                    {{ formatFindingLocation(finding) }}：{{ finding.hint }}（{{ finding.count }} 处）
+                  </li>
+                </ul>
+              </div>
+
+              <div
+                v-if="warningFindings.length > 0"
+                role="status"
+                data-testid="publish-safety-warn-notice"
+                class="rounded-item bg-warn-soft/70 border border-warn/25 px-3.5 py-2.5 text-xs text-warn-foreground space-y-1.5"
+              >
+                <div class="font-medium">
+                  检测到可能的联系信息或内网地址（不阻止发布，请确认是否适合公开）：
+                </div>
+                <ul class="list-disc pl-4 space-y-0.5 leading-relaxed">
+                  <li
+                    v-for="(finding, idx) in warningFindings"
+                    :key="`warn-${idx}-${finding.location}-${finding.skillSlug ?? ''}-${finding.field ?? ''}-${finding.kind}`"
+                    data-testid="publish-safety-warn-item"
+                  >
+                    {{ formatFindingLocation(finding) }}：{{ finding.hint }}（{{ finding.count }} 处）
+                  </li>
+                </ul>
+              </div>
+
               <!-- Identity & Capabilities -->
               <section class="space-y-2">
                 <div class="text-sm font-semibold text-ink">
@@ -279,7 +370,7 @@ async function handleConfirmPublish(): Promise<void> {
             <button
               type="button"
               data-testid="confirm-publish-listing-btn"
-              :disabled="loading || publishing || !snapshot"
+              :disabled="loading || publishing || !snapshot || hasBlockingFindings"
               class="rounded-pill bg-accent text-accent-foreground px-4 py-1.5 text-xs font-medium shadow-glass-sm hover:opacity-92 transition-all disabled:opacity-50"
               @click="handleConfirmPublish"
             >

@@ -1,7 +1,7 @@
 import type {
   ActivityDigestParams, ActivityItem, ActivityItemStatus, ArtifactDetailDto,
   ArtifactShareDto, ArtifactStateDto, ArtifactSummaryDto, AttachmentDto,
-  AttentionItem, BotDto, BotListingDetailDto, BotListingSnapshot,
+  AttentionItem, BotDto, BotListingDetailDto,
   BotListingSummaryDto, ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
   ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
   DesktopHostDto, DigestSendNowParams, DigestSendNowResult, DigestSettingsDto,
@@ -51,7 +51,7 @@ import {
 import {
   getListingInClient, installListingInClient, listListingsInClient,
   previewListingInClient, publishListingInClient, unpublishListingInClient,
-  type InstallListingResult,
+  type InstallListingResult, type ListingsPreviewResult,
 } from './bots-client-listings.js';
 import {
   clearRotatedRoutineWebhookInClient, deleteRoutineInClient, refreshRoutinesInClient,
@@ -242,7 +242,7 @@ export class BotsClient {
   removeMachine(machineId: string): Promise<void> { return removeMachineInClient(this.groupMachineContext(), machineId); }
   listListings(): Promise<BotListingSummaryDto[]> { return listListingsInClient(this.sessionContext()); }
   getListing(listingId: string): Promise<BotListingDetailDto> { return getListingInClient(this.sessionContext(), listingId); }
-  previewListing(botId: string): Promise<BotListingSnapshot> { return previewListingInClient(this.sessionContext(), botId); }
+  previewListing(botId: string): Promise<ListingsPreviewResult> { return previewListingInClient(this.sessionContext(), botId); }
   publishListing(botId: string): Promise<BotListingDetailDto> { return publishListingInClient(this.sessionContext(), botId); }
   unpublishListing(listingId: string): Promise<void> { return unpublishListingInClient(this.sessionContext(), listingId); }
   installListing(listingId: string): Promise<InstallListingResult> { return installListingInClient(this.sessionContext(), listingId); }

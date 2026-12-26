@@ -18,6 +18,7 @@ import {
   botsUsers,
 } from '../db/schema.js';
 import {
+  assertListingSnapshotSafe,
   assertListingUserLimit,
   buildListingSnapshot,
   deduplicateSkillSlug,
@@ -69,6 +70,7 @@ export class MysqlListingStore {
     return this.db.transaction(async (tx) => {
       const authorRow = await this.lockUserRow(tx, authorUserId);
       const snapshot = await this.buildSnapshotForBot(tx, botId, authorUserId);
+      assertListingSnapshotSafe(snapshot);
 
       const countRows = await tx
         .select({ count: sql<number>`count(*)` })

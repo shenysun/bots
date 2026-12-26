@@ -292,7 +292,7 @@ export class FakeBotsServer {
         });
         if (listingRes) {
           if (listingRes.ok) this.answer(socket, id, listingRes.data);
-          else this.refuse(socket, id, listingRes.code, listingRes.message);
+          else this.refuse(socket, id, listingRes.code, listingRes.message, listingRes.details);
           return;
         }
         this.refuse(socket, id, 'BAD_REQUEST', `Unknown method: ${method}`);

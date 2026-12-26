@@ -6,29 +6,36 @@ import type {
   BotListingSnapshot,
   BotListingSummaryDto,
   ErrorCode,
+  ListingSafetyFinding,
   SkillDto,
 } from '@bots/protocol';
 import { DEV_USER } from './fake-channel.js';
 
 const NOW = '2026-12-23T00:00:00.000Z';
 
+export interface FakeListingPreviewOverride {
+  readonly bundledSkills?: readonly BotListingSkillSnapshot[];
+  readonly connectorDeclarations?: readonly BotListingConnectorDeclaration[];
+  readonly safetyFindings?: readonly ListingSafetyFinding[];
+  readonly publishSafetyFindings?: readonly ListingSafetyFinding[];
+}
+
 export interface FakeListingRpcContext {
   readonly getBots: () => readonly BotDto[];
   readonly addClonedBot: (bot: BotDto) => void;
   readonly previewOverrides?: Readonly<
-    Record<
-      string,
-      {
-        readonly bundledSkills?: readonly BotListingSkillSnapshot[];
-        readonly connectorDeclarations?: readonly BotListingConnectorDeclaration[];
-      }
-    >
+    Record<string, FakeListingPreviewOverride>
   >;
 }
 
 export type FakeListingRpcResult =
   | { readonly ok: true; readonly data: unknown }
-  | { readonly ok: false; readonly code: ErrorCode; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly code: ErrorCode;
+      readonly message: string;
+      readonly details?: unknown;
+    };
 
 function toSummary(detail: BotListingDetailDto): BotListingSummaryDto {
   const {
@@ -93,7 +100,10 @@ export class FakeListingsStore {
             message: `Bot not found: ${botId}`,
           };
         }
-        return { ok: true, data: { snapshot } };
+        const safetyFindings = [
+          ...(ctx.previewOverrides?.[botId]?.safetyFindings ?? []),
+        ];
+        return { ok: true, data: { snapshot, safetyFindings } };
       }
 
       case 'listings.publish': {
@@ -104,6 +114,19 @@ export class FakeListingsStore {
             ok: false,
             code: 'NOT_FOUND',
             message: `Bot not found: ${botId}`,
+          };
+        }
+        const override = ctx.previewOverrides?.[botId];
+        const findings =
+          override?.publishSafetyFindings ?? override?.safetyFindings ?? [];
+        const blocking = findings.filter((f) => f.severity === 'block');
+        if (blocking.length > 0) {
+          const kinds = [...new Set(blocking.map((f) => f.kind))].join(', ');
+          return {
+            ok: false,
+            code: 'VALIDATION_ERROR',
+            message: `Bot Listing contains blocked credentials (${kinds}). Remove sensitive secrets and use placeholders instead.`,
+            details: { findings: blocking },
           };
         }
         this.listingSeq += 1;
