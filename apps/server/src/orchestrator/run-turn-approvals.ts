@@ -94,6 +94,9 @@ function createApprovalCallbacks(
         input: notice.input,
         expiresAt: notice.expiresAt,
         ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
+        ...(notice.destructivePreview
+          ? { destructivePreview: notice.destructivePreview }
+          : {}),
       });
       deps.machineRegistry?.broadcastToUser(notice.userId, {
         type: 'machine.approval.requested',
@@ -178,7 +181,7 @@ export function buildApprovalGate(
     return undefined;
   }
   const callbacks = createApprovalCallbacks(deps, sink);
-  return async ({ tool, args, signal }) => {
+  return async ({ tool, args, signal, destructivePreview }) => {
     const meta = getTargetMeta();
     const label = meta.machineLabel ?? 'Desktop Host';
     const machineId = meta.machineId ?? 'unknown';
@@ -191,6 +194,7 @@ export function buildApprovalGate(
       machineLabel: label,
       tool,
       ...(taintSource ? { taintSource } : {}),
+      ...(destructivePreview ? { destructivePreview } : {}),
       args,
       signal,
       ...callbacks,

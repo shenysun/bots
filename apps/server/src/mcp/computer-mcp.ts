@@ -10,6 +10,7 @@ import {
   MachineBrowserNavigateArgsSchema,
   MachineBrowserScreenshotArgsSchema,
   MachineBrowserSnapshotArgsSchema,
+  MAX_DELETE_PATHS,
   type DesktopHostDto,
   type TaintSource,
   type TargetPreference,
@@ -47,6 +48,7 @@ export const COMPUTER_EXECUTION_TOOL_NAMES = [
   'read_file',
   'write_file',
   'edit_file',
+  'delete_path',
   'list_directory',
   'find_files',
   'search_content',
@@ -97,6 +99,10 @@ export const EditFileShape = {
   newText: z.string(),
   replaceAll: z.boolean().optional(),
 };
+export const DeletePathShape = {
+  paths: z.array(z.string().min(1)).min(1).max(MAX_DELETE_PATHS),
+  permanent: z.boolean().optional(),
+};
 export const ListDirectoryShape = { path: z.string().min(1).optional() };
 export const FindFilesShape = {
   pattern: z.string().min(1),
@@ -122,6 +128,7 @@ const ShellSchema = z.object(ShellShape);
 const ReadFileSchema = z.object(ReadFileShape);
 const WriteFileSchema = z.object(WriteFileShape);
 const EditFileSchema = z.object(EditFileShape);
+const DeletePathSchema = z.object(DeletePathShape);
 const ListDirectorySchema = z.object(ListDirectoryShape);
 const FindFilesSchema = z.object(FindFilesShape);
 const SearchContentSchema = z.object(SearchContentShape);
@@ -291,6 +298,30 @@ async function dispatchFileOrSearchTool(
         data,
       };
     }
+    case 'delete_path': {
+      const args = parseOrThrow(DeletePathSchema, rawArgs);
+      const data = await target.deletePath(args);
+      const ok = data.failed.length === 0;
+      const actionSummary =
+        data.mode === 'permanent'
+          ? `Permanently deleted ${data.deleted.length} path(s)`
+          : `Moved ${data.deleted.length} path(s) to Trash`;
+      const extras = [
+        ...(data.missing.length > 0 ? [`${data.missing.length} missing`] : []),
+        ...(data.failed.length > 0 ? [`${data.failed.length} failed`] : []),
+      ];
+      const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
+      return {
+        ok,
+        code: ok
+          ? data.mode === 'permanent'
+            ? 'PATHS_DELETED'
+            : 'PATHS_TRASHED'
+          : 'DELETE_PARTIAL_FAILURE',
+        message: `${actionSummary}${suffix}.`,
+        data,
+      };
+    }
     case 'list_directory': {
       const args = parseOrThrow(ListDirectorySchema, rawArgs ?? {});
       const data = await target.listDirectory(args);
@@ -418,6 +449,13 @@ export function createComputerMcpServer(
         EditFileShape,
         async (args) =>
           toComputerMcpResult(await dispatcher.invoke('edit_file', args)),
+      ),
+      tool(
+        'delete_path',
+        'Delete one or more files, folders, or symlinks on a Desktop Host. Defaults to moving targets to the OS Trash/Recycle Bin (permanent=false) with an impact preview before approval. Only set permanent=true when the user explicitly confirms irreversible permanent deletion.',
+        DeletePathShape,
+        async (args) =>
+          toComputerMcpResult(await dispatcher.invoke('delete_path', args)),
       ),
       tool(
         'list_directory',

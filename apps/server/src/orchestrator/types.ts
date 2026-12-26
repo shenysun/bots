@@ -7,6 +7,7 @@ import type {
 import type {
   BotDto,
   ChatMessageDto,
+  DestructiveActionPreview,
   ExecutionApprovalCategory,
   ExecutionApprovalOutcome,
   ExecutionTargetRef,
@@ -45,6 +46,7 @@ export type InferenceStreamEvent =
       input?: unknown;
       expiresAt: string;
       taintSource?: TaintSource;
+      destructivePreview?: DestructiveActionPreview;
     }
   | {
       type: 'tool_approval_resolved';

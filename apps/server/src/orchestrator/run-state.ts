@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  BotDto,
-  ChatMessageDto,
-  ModelTier,
-  RoutineTriggerMeta,
-  SubagentTaskProjection,
-  TaintSource,
-  ToolCallProjection,
-  TurnOverrides,
+import {
+  cloneDestructiveActionPreview,
+  type BotDto,
+  type ChatMessageDto,
+  type ModelTier,
+  type RoutineTriggerMeta,
+  type SubagentTaskProjection,
+  type TaintSource,
+  type ToolCallProjection,
+  type TurnOverrides,
 } from '@bots/protocol';
 import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
 import {
@@ -336,6 +337,13 @@ export function toRunEnvelope(
           ...(event.input !== undefined ? { input: event.input } : {}),
           expiresAt: event.expiresAt,
           ...(event.taintSource ? { taintSource: event.taintSource } : {}),
+          ...(event.destructivePreview
+            ? {
+                destructivePreview: cloneDestructiveActionPreview(
+                  event.destructivePreview,
+                ),
+              }
+            : {}),
         },
       };
     case 'tool_approval_resolved':
