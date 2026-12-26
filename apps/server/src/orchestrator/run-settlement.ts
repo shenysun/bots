@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ChatMessageDto,
-  ChatRunStatus,
-  RunBudgetStopInfo,
+import {
+  RUN_BUDGET_EXCEEDED_ERROR_CODE,
+  RUN_LOOP_DETECTED_ERROR_CODE,
+  type ChatMessageDto,
+  type ChatRunStatus,
+  type RunBudgetStopInfo,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
@@ -40,7 +42,9 @@ export function budgetStopToRunFailure(
     budgetStop.reason === 'loop_identical_call' ||
     budgetStop.reason === 'loop_consecutive_errors';
   return {
-    errorCode: isLoop ? 'RUN_LOOP_DETECTED' : 'RUN_BUDGET_EXCEEDED',
+    errorCode: isLoop
+      ? RUN_LOOP_DETECTED_ERROR_CODE
+      : RUN_BUDGET_EXCEEDED_ERROR_CODE,
     errorMessage: budgetStop.summary,
   };
 }

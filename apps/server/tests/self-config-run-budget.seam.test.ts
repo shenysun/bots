@@ -383,15 +383,177 @@ describe('Self-Configuration Run Budget caps', () => {
     expect(await rig.dispatcher.invoke('update_routine', { routineId: cappedOnLoose.id, maxSpendUsd: null })).toEqual(denyResult);
     expect(guard).toHaveBeenCalledTimes(2);
 
-    // Group target: clearing loose routine cap (40 / $3 -> null) inherits routine default (20 / $1) -> tightening, passes
+    // Group target with only inheriting members: clearing loose routine cap (40 / $3 -> null) inherits routine default (20 / $1) -> tightening, passes
     guard.mockClear();
-    const group = await rig.repository.createGroup({
+    const { bot: inheritingBot } = await rig.repository.createDerivedBot({
       userId: rig.user.id,
-      name: 'Ops Group',
+      name: 'Inheriting Bot',
+      systemPrompt: 'Prompt',
+    });
+    const defaultGroup = await rig.repository.createGroup({
+      userId: rig.user.id,
+      name: 'Default Ops Group',
+      memberBotIds: [rig.defaultBot.id, inheritingBot.id],
+    });
+    const looseDefaultGroupRoutine = await rig.seedWebhookRoutine(
+      'Loose Default Group',
+      { type: 'group', id: defaultGroup.id },
+      { maxSteps: 40, maxSpendUsd: 3 },
+    );
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: looseDefaultGroupRoutine.id,
+        maxSteps: null,
+        maxSpendUsd: null,
+      }),
+    ).toMatchObject({ ok: true, code: 'ROUTINE_UPDATED' });
+    expect(guard).not.toHaveBeenCalled();
+
+    // Group target with a looser member (60 / $4): clearing routine cap (40 / $3 -> null) escalates and MUST be guarded
+    guard.mockClear();
+    const looseGroup = await rig.repository.createGroup({
+      userId: rig.user.id,
+      name: 'Loose Ops Group',
       memberBotIds: [rig.defaultBot.id, looseBot.id],
     });
-    const looseGroupRoutine = await rig.seedWebhookRoutine('Loose Group', { type: 'group', id: group.id }, { maxSteps: 40, maxSpendUsd: 3 });
-    expect(await rig.dispatcher.invoke('update_routine', { routineId: looseGroupRoutine.id, maxSteps: null, maxSpendUsd: null })).toMatchObject({ ok: true, code: 'ROUTINE_UPDATED' });
+    const cappedLooseGroupRoutine = await rig.seedWebhookRoutine(
+      'Capped Loose Group',
+      { type: 'group', id: looseGroup.id },
+      { maxSteps: 40, maxSpendUsd: 3 },
+    );
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: cappedLooseGroupRoutine.id,
+        maxSteps: null,
+      }),
+    ).toEqual(denyResult);
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: cappedLooseGroupRoutine.id,
+        maxSpendUsd: null,
+      }),
+    ).toEqual(denyResult);
+    expect(guard).toHaveBeenCalledTimes(2);
+
+    // Group target with a stricter member (8 / $0.40): raising inheriting routine above strict member cap is guarded; tightening passes
+    guard.mockClear();
+    const strictGroup = await rig.repository.createGroup({
+      userId: rig.user.id,
+      name: 'Strict Ops Group',
+      memberBotIds: [rig.defaultBot.id, strictBot.id],
+    });
+    const inheritingStrictGroupRoutine = await rig.seedWebhookRoutine(
+      'Inheriting Strict Group',
+      { type: 'group', id: strictGroup.id },
+    );
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: inheritingStrictGroupRoutine.id,
+        maxSteps: 12,
+      }),
+    ).toEqual(denyResult);
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: inheritingStrictGroupRoutine.id,
+        maxSpendUsd: 0.6,
+      }),
+    ).toEqual(denyResult);
+    expect(guard).toHaveBeenCalledTimes(2);
+    guard.mockClear();
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: inheritingStrictGroupRoutine.id,
+        maxSteps: 8,
+        maxSpendUsd: 0.4,
+      }),
+    ).toMatchObject({ ok: true, code: 'ROUTINE_UPDATED' });
+    expect(guard).not.toHaveBeenCalled();
+
+    // Group target mentionBotIds narrowing from [strictBot, looseBot] (8 / $0.40) to [looseBot] (60 / $4) without cap fields is guarded
+    guard.mockClear();
+    const mixedGroup = await rig.repository.createGroup({
+      userId: rig.user.id,
+      name: 'Mixed Ops Group',
+      memberBotIds: [strictBot.id, looseBot.id],
+    });
+    const mentionedMixedRoutine = await rig.seedWebhookRoutine(
+      'Mentioned Mixed Group',
+      { type: 'group', id: mixedGroup.id, mentionBotIds: [strictBot.id, looseBot.id] },
+    );
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: mentionedMixedRoutine.id,
+        mentionBotIds: [looseBot.id],
+      }),
+    ).toEqual(denyResult);
+    expect(guard).toHaveBeenCalledTimes(1);
+
+    // Retargeting a Routine with null caps from a strict Bot (8 / $0.40) to a looser Bot (60 / $4) or loose Group without cap fields MUST be guarded
+    guard.mockClear();
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: strictTargetRoutine.id,
+        targetType: 'bot',
+        targetId: looseBot.id,
+      }),
+    ).toEqual(denyResult);
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: strictTargetRoutine.id,
+        targetType: 'group',
+        targetId: looseGroup.id,
+      }),
+    ).toEqual(denyResult);
+    expect(guard).toHaveBeenCalledTimes(2);
+
+    // Retargeting from loose Bot to strict Bot (tightening) OR retargeting with explicit tight caps passes without guard
+    guard.mockClear();
+    const inheritingLooseRoutine = await rig.seedWebhookRoutine(
+      'Inherits Loose',
+      { type: 'bot', id: looseBot.id },
+    );
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: inheritingLooseRoutine.id,
+        targetType: 'bot',
+        targetId: strictBot.id,
+      }),
+    ).toMatchObject({ ok: true, code: 'ROUTINE_UPDATED' });
+    expect(
+      await rig.dispatcher.invoke('update_routine', {
+        routineId: strictTargetRoutine.id,
+        targetType: 'bot',
+        targetId: looseBot.id,
+        maxSteps: 8,
+        maxSpendUsd: 0.4,
+      }),
+    ).toMatchObject({ ok: true, code: 'ROUTINE_UPDATED' });
+    expect(guard).not.toHaveBeenCalled();
+
+    // create_routine targeting a Group with a looser member (60 / $4): omitted caps inherit > routine defaults (guarded); explicit safe caps pass
+    guard.mockClear();
+    expect(
+      await rig.dispatcher.invoke('create_routine', {
+        name: 'Loose Group Routine',
+        prompt: 'Run',
+        triggerKind: 'webhook',
+        targetType: 'group',
+        targetId: looseGroup.id,
+      }),
+    ).toEqual(denyResult);
+    expect(guard).toHaveBeenCalledTimes(1);
+    guard.mockClear();
+    expect(
+      await rig.dispatcher.invoke('create_routine', {
+        name: 'Safe Loose Group Routine',
+        prompt: 'Run',
+        triggerKind: 'webhook',
+        targetType: 'group',
+        targetId: looseGroup.id,
+        maxSteps: 15,
+        maxSpendUsd: 0.75,
+      }),
+    ).toMatchObject({ ok: true, code: 'ROUTINE_CREATED' });
     expect(guard).not.toHaveBeenCalled();
   });
 

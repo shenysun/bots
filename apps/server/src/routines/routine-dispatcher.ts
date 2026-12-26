@@ -1,8 +1,10 @@
-import type {
-  ActivityItem,
-  ActivityItemStatus,
-  RoutineTriggerKind,
-  RoutineTriggerMeta,
+import {
+  RUN_BUDGET_EXCEEDED_ERROR_CODE,
+  RUN_LOOP_DETECTED_ERROR_CODE,
+  type ActivityItem,
+  type ActivityItemStatus,
+  type RoutineTriggerKind,
+  type RoutineTriggerMeta,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -423,8 +425,8 @@ export class RoutineDispatcher {
     }
 
     const isBudgetStopped =
-      runRecord?.errorCode === 'RUN_BUDGET_EXCEEDED' ||
-      runRecord?.errorCode === 'RUN_LOOP_DETECTED';
+      runRecord?.errorCode === RUN_BUDGET_EXCEEDED_ERROR_CODE ||
+      runRecord?.errorCode === RUN_LOOP_DETECTED_ERROR_CODE;
     const outcome: 'failed' | 'budget_stopped' = isBudgetStopped
       ? 'budget_stopped'
       : 'failed';

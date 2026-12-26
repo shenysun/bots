@@ -1,5 +1,10 @@
 import type { Options, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { ChatMessageDto, RunBudgetStopInfo } from '@bots/protocol';
+import {
+  RUN_BUDGET_EXCEEDED_ERROR_CODE,
+  RUN_LOOP_DETECTED_ERROR_CODE,
+  type ChatMessageDto,
+  type RunBudgetStopInfo,
+} from '@bots/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
 import { ClaudeSdkInferenceRunner } from '../src/orchestrator/claude-sdk-runner.js';
@@ -314,7 +319,7 @@ describe('Ticket #211: Group Relay shared Run Budget ledger & zero-tool persiste
 
     const runRecord1 = await repo.findChatRunById(run1.runId!);
     expect(runRecord1?.status).toBe('cancelled');
-    expect(runRecord1?.errorCode).toBe('RUN_BUDGET_EXCEEDED');
+    expect(runRecord1?.errorCode).toBe(RUN_BUDGET_EXCEEDED_ERROR_CODE);
     expect(runRecord1?.errorMessage).toBe(stop1.summary);
     expect(orchestrator.hasActiveLease(group.id)).toBe(false);
 
@@ -431,7 +436,7 @@ describe('Ticket #211: Group Relay shared Run Budget ledger & zero-tool persiste
     );
 
     expect(runStatusAtBroadcast).toBe('cancelled');
-    expect(runErrorCodeAtBroadcast).toBe('RUN_BUDGET_EXCEEDED');
+    expect(runErrorCodeAtBroadcast).toBe(RUN_BUDGET_EXCEEDED_ERROR_CODE);
     expect(leaseActiveAtBroadcast).toBe(false);
     expect(persistedCountAtBroadcast).toBe(2);
 
@@ -472,7 +477,7 @@ describe('Ticket #211: Group Relay shared Run Budget ledger & zero-tool persiste
     );
     const runRecord2 = await repo.findChatRunById(second.runId!);
     expect(runRecord2?.status).toBe('cancelled');
-    expect(runRecord2?.errorCode).toBe('RUN_LOOP_DETECTED');
+    expect(runRecord2?.errorCode).toBe(RUN_LOOP_DETECTED_ERROR_CODE);
     const cancelled2 = frames.find(
       (f) => f.event === 'chat.run.cancelled' && f.payload.runId === second.runId,
     )!;
@@ -627,7 +632,7 @@ describe('Ticket #211: Group Relay shared Run Budget ledger & zero-tool persiste
 
     const runRecord2 = await repo.findChatRunById(run2.runId!);
     expect(runRecord2?.status).toBe('cancelled');
-    expect(runRecord2?.errorCode).toBe('RUN_BUDGET_EXCEEDED');
+    expect(runRecord2?.errorCode).toBe(RUN_BUDGET_EXCEEDED_ERROR_CODE);
 
     let reloadedAfterDeny: ChatMessageDto[] = [];
     await orchestrator.deliverSessionMessages(group.id, user.id, (msgs) => {
@@ -636,6 +641,120 @@ describe('Ticket #211: Group Relay shared Run Budget ledger & zero-tool persiste
     expect(reloadedAfterDeny.find((m) => m.id === msg2.id)).toMatchObject({
       senderBotId: botB.id,
       runTrace: { budgetStop: stop2 },
+    });
+  });
+
+  it('isolates main-lane identical-call and consecutive-error loop streaks across distinct Group responders while preserving shared step and spend budgets', async () => {
+    const { repo, user, botA, botB, group } = await seedGroupFixture();
+    await repo.updateBot(botA.id, user.id, { maxSteps: 10, maxSpendUsd: 0.8 });
+    await repo.updateBot(botB.id, user.id, { maxSteps: 5, maxSpendUsd: 0.5 });
+    const { registry, frames } = createCapturingRegistry();
+    const observedMaxBudgets: Array<number | undefined> = [];
+    let callIndex = 0;
+
+    const runner = new ClaudeSdkInferenceRunner(
+      {},
+      makeFakeQuery(async function* (options: Options) {
+        callIndex += 1;
+        observedMaxBudgets.push(options.maxBudgetUsd);
+        const sdkSessionId = `sdk-group-loop-isolation-${callIndex}`;
+
+        if (callIndex === 1) {
+          // Responder A: 2 identical calls (below identical threshold 3) that both fail (hits error threshold 2, no 3rd call)
+          for (let step = 1; step <= 2; step += 1) {
+            const toolUseId = `tu-iso-a-${step}`;
+            const pre = await callPreToolHook(options, {
+              sessionId: sdkSessionId,
+              toolName: 'shell',
+              toolInput: { cmd: 'status' },
+              toolUseId,
+            });
+            expect(pre).toEqual({ continue: true });
+            await callPostToolHook(options, {
+              sessionId: sdkSessionId,
+              toolName: 'shell',
+              toolUseId,
+              isError: true,
+            });
+          }
+          for (const msg of textAndResult(sdkSessionId, 'Alpha done after 2 errors.', 0.15, 3)) {
+            yield msg;
+          }
+          return;
+        }
+
+        // Responder B: executes the exact same call twice (with 1 error) -> must NOT inherit A's identical-call or error streaks!
+        for (let step = 1; step <= 2; step += 1) {
+          const toolUseId = `tu-iso-b-${step}`;
+          const pre = await callPreToolHook(options, {
+            sessionId: sdkSessionId,
+            toolName: 'shell',
+            toolInput: { cmd: 'status' },
+            toolUseId,
+          });
+          expect(pre).toEqual({ continue: true });
+          await callPostToolHook(options, {
+            sessionId: sdkSessionId,
+            toolName: 'shell',
+            toolUseId,
+            isError: step === 1,
+          });
+        }
+        // 5th total step across A (2) + B (3) hits shared maxSteps=5 cleanly on the 6th call
+        const step5 = await callPreToolHook(options, {
+          sessionId: sdkSessionId,
+          toolName: 'shell',
+          toolInput: { cmd: 'check-5' },
+          toolUseId: 'tu-iso-b-3',
+        });
+        expect(step5).toEqual({ continue: true });
+        await callPostToolHook(options, {
+          sessionId: sdkSessionId,
+          toolName: 'shell',
+          toolUseId: 'tu-iso-b-3',
+        });
+        // 6th total step must trip shared step_cap (not loop_*)
+        const step6 = await callPreToolHook(options, {
+          sessionId: sdkSessionId,
+          toolName: 'shell',
+          toolInput: { cmd: 'check-6' },
+          toolUseId: 'tu-iso-b-4',
+        });
+        if ('continue' in step6 && !step6.continue) return;
+        for (const msg of textAndResult(sdkSessionId, 'Should not reach.', 0.1, 4)) {
+          yield msg;
+        }
+      }),
+    );
+
+    const orchestrator = createOrchestrator(repo, runner, registry, {
+      loopThresholds: {
+        identicalCallThreshold: 3,
+        consecutiveErrorThreshold: 2,
+      },
+    });
+
+    const started = await orchestrator.startChatTurn({
+      userId: user.id,
+      sessionId: group.id,
+      content: 'Check status across responders',
+      mentionBotIds: [botA.id, botB.id],
+    });
+    await waitFor(() =>
+      frames.some((f) => f.event === 'chat.run.cancelled' && f.payload.runId === started.runId),
+    );
+
+    expect(callIndex).toBe(2);
+    // Shared spend ledger deducted A's $0.15 from locked $0.50 cap -> B receives $0.35
+    expect(observedMaxBudgets).toEqual([0.5, 0.35]);
+    const cancelled = frames.find(
+      (f) => f.event === 'chat.run.cancelled' && f.payload.runId === started.runId,
+    )!;
+    const stop = cancelled.payload.budgetStop as RunBudgetStopInfo;
+    expect(stop).toMatchObject({
+      reason: 'step_cap',
+      stepsUsed: 5,
+      stepCap: 5,
     });
   });
 });

@@ -74,6 +74,8 @@ export const RUN_BUDGET_MIN_SPEND_CENTS = 1;
 export const RUN_BUDGET_MAX_SPEND_CENTS = 100_000;
 export const RUN_BUDGET_MIN_SPEND_USD = 0.01;
 export const RUN_BUDGET_MAX_SPEND_USD = 1000;
+export const RUN_BUDGET_EXCEEDED_ERROR_CODE = 'RUN_BUDGET_EXCEEDED' as const;
+export const RUN_LOOP_DETECTED_ERROR_CODE = 'RUN_LOOP_DETECTED' as const;
 
 export const RunBudgetMaxStepsSchema = z
   .number()

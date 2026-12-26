@@ -16,8 +16,8 @@ import {
 } from '../routines/index.js';
 import { formatModelTierSelectionWarning } from '../orchestrator/model-tiers.js';
 import {
+  guardRoutineBudgetCreate,
   guardRoutineBudgetUpdate,
-  isRoutineBudgetCreateEscalated,
 } from './self-config-budget-guard.js';
 import type {
   SelfConfigToolContext,
@@ -139,13 +139,12 @@ export async function handleCreateRoutine(
     throw err;
   }
 
-  if (
-    ctx.guardRoutineWrite &&
-    isRoutineBudgetCreateEscalated(parsed.data, ctx.runBudgetDefaults)
-  ) {
-    const blocked = await ctx.guardRoutineWrite('create_routine', parsed.data);
-    if (blocked) return blocked;
-  }
+  const createBudgetBlocked = await guardRoutineBudgetCreate(
+    ctx,
+    targetRes.target,
+    parsed.data,
+  );
+  if (createBudgetBlocked) return createBudgetBlocked;
 
   let created: RoutineRecord;
   try {

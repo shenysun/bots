@@ -332,6 +332,7 @@ export async function executeGroupRelayRun(
     for (let i = 0; i < responders.length; i += 1) {
       const bot = responders[i]!;
       const stepStartedAt = new Date().toISOString();
+      budgetGuard.resetLoopStreaks();
       currentRun =
         i === 0
           ? currentRun

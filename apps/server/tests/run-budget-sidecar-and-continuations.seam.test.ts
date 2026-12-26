@@ -3,7 +3,11 @@ import type {
   SDKMessage,
   SessionStoreEntry,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { ChatMessageDto, RunBudgetStopInfo } from '@bots/protocol';
+import {
+  RUN_BUDGET_EXCEEDED_ERROR_CODE,
+  type ChatMessageDto,
+  type RunBudgetStopInfo,
+} from '@bots/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildServer } from '../src/app.js';
 import { parseServerEnv } from '../src/config/env.js';
@@ -31,7 +35,7 @@ import {
   buildTurnTraceRecord,
   loadTurnTraces,
 } from '../src/transcript/turn-traces.js';
-import { waitFor } from './support/async.js';
+import { tick, waitFor } from './support/async.js';
 import {
   createCapturingRegistry,
   makeFakeQuery,
@@ -297,7 +301,7 @@ describe('Ticket #210: zero-text zero-tool error_max_budget_usd stop survives re
 
     const runRec = await repo.findChatRunById(started.runId!);
     expect(runRec?.status).toBe('cancelled');
-    expect(runRec?.errorCode).toBe('RUN_BUDGET_EXCEEDED');
+    expect(runRec?.errorCode).toBe(RUN_BUDGET_EXCEEDED_ERROR_CODE);
 
     let reloaded: ChatMessageDto[] = [];
     await orchestrator.deliverSessionMessages(defaultBot.id, user.id, (msgs) => {
@@ -399,9 +403,16 @@ describe('Ticket #210: budget lock, continueAfterApply suppression, routineBudge
       decision: 'deny',
     });
 
-    await waitFor(() => frames.some((f) => f.event === 'chat.run.cancelled'));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(
+      () =>
+        frames.some((f) => f.event === 'chat.run.cancelled') &&
+        !orchestrator.hasActiveLease(defaultBot.id),
+    );
+    // Drain post-settlement microtasks and any continuation claim/launch turn deterministically.
+    await tick();
+    await tick();
     expect(turnCount).toBe(1);
+    expect(frames.filter((f) => f.event === 'chat.run.started')).toHaveLength(1);
   });
 
   it('propagates routineBudget into normal continueAfterApply and setup_connector continuations', async () => {

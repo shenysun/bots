@@ -211,10 +211,7 @@ export function buildRunBudgetApprovalGate(
         ...callbacks,
       });
       return 'continue';
-    } catch (err) {
-      if (err instanceof ExecutionTargetError) {
-        return 'stop';
-      }
+    } catch {
       return 'stop';
     }
   };

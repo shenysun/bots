@@ -640,20 +640,25 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
   });
 
   it('persists maxSteps and maxSpendUsd with exact integer-cent conversion across bots and routines, and clears bot budget caps on resetToDefaults', async () => {
-    // Exact integer-cent conversion avoids IEEE 754 drift (1.15 * 100 = 114.99999999999999)
+    // Exact integer-cent conversion avoids IEEE 754 drift (1.005 * 100 = 100.49999999999999, 1.15 * 100 = 114.99999999999999)
     for (const [usd, cents] of [
       [0.01, 1],
       [0.29, 29],
+      [1.005, 101],
       [1.15, 115],
       [19.99, 1999],
+      [35.855, 3586],
       [1000, 100_000],
       [0.1 + 0.2, 30],
     ] as const) {
       expect(usdToSpendCents(usd)).toBe(cents);
-      expect(spendCentsToUsd(cents)).toBe(Number(usd.toFixed(2)));
+      expect(spendCentsToUsd(cents)).toBe(cents / 100);
     }
     expect(() => usdToSpendCents(0)).toThrow(RangeError);
     expect(() => usdToSpendCents(0.004)).toThrow(RangeError);
+    expect(() => usdToSpendCents(0.005)).toThrow(RangeError);
+    expect(() => usdToSpendCents(1e-7)).toThrow(RangeError);
+    expect(() => usdToSpendCents(1000.004)).toThrow(RangeError);
     expect(() => usdToSpendCents(1000.01)).toThrow(RangeError);
     expect(() => usdToSpendCents(Number.NaN)).toThrow(RangeError);
     expect(spendCentsToUsd(null)).toBeNull();

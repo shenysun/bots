@@ -10,25 +10,18 @@ import {
   type RunBudgetStopInfo,
   type RunBudgetStopReason,
 } from '@bots/protocol';
+import {
+  DEFAULT_RUN_BUDGET_DEFAULTS,
+  normalizeRunBudgetDefaults,
+  type RunBudgetDefaults,
+} from '../config/env.js';
+
+export { DEFAULT_RUN_BUDGET_DEFAULTS, type RunBudgetDefaults };
 
 export const DEFAULT_LOOP_IDENTICAL_CALL_THRESHOLD = 3;
 export const DEFAULT_LOOP_CONSECUTIVE_ERROR_THRESHOLD = 5;
 
 const SPEND_PRECISION = 1_000_000_000;
-
-export interface RunBudgetServerDefaults {
-  readonly interactiveMaxSteps: number;
-  readonly interactiveMaxSpendUsd: number | null;
-  readonly routineMaxSteps: number;
-  readonly routineMaxSpendUsd: number | null;
-}
-
-export const DEFAULT_RUN_BUDGET_DEFAULTS: RunBudgetServerDefaults = {
-  interactiveMaxSteps: 50,
-  interactiveMaxSpendUsd: null,
-  routineMaxSteps: 20,
-  routineMaxSpendUsd: 1,
-};
 
 export interface RunBudgetCapOverrides {
   readonly maxSteps?: number | null;
@@ -98,25 +91,6 @@ function roundUsd(value: number): number {
   return Math.round(value * SPEND_PRECISION) / SPEND_PRECISION;
 }
 
-function mergeDefaults(
-  defaults?: Partial<RunBudgetServerDefaults>,
-): RunBudgetServerDefaults {
-  return {
-    interactiveMaxSteps:
-      defaults?.interactiveMaxSteps ?? DEFAULT_RUN_BUDGET_DEFAULTS.interactiveMaxSteps,
-    interactiveMaxSpendUsd:
-      defaults?.interactiveMaxSpendUsd !== undefined
-        ? defaults.interactiveMaxSpendUsd
-        : DEFAULT_RUN_BUDGET_DEFAULTS.interactiveMaxSpendUsd,
-    routineMaxSteps:
-      defaults?.routineMaxSteps ?? DEFAULT_RUN_BUDGET_DEFAULTS.routineMaxSteps,
-    routineMaxSpendUsd:
-      defaults?.routineMaxSpendUsd !== undefined
-        ? defaults.routineMaxSpendUsd
-        : DEFAULT_RUN_BUDGET_DEFAULTS.routineMaxSpendUsd,
-  };
-}
-
 function minNonNull(values: readonly (number | null | undefined)[]): number | null {
   let min: number | null = null;
   for (const value of values) {
@@ -131,9 +105,9 @@ export function resolveEffectiveRunBudget(input: {
   readonly isRoutine: boolean;
   readonly bot?: RunBudgetCapOverrides | null;
   readonly routine?: RunBudgetCapOverrides | null;
-  readonly defaults?: Partial<RunBudgetServerDefaults>;
+  readonly defaults?: Partial<RunBudgetDefaults>;
 }): EffectiveRunBudget {
-  const defaults = mergeDefaults(input.defaults);
+  const defaults = normalizeRunBudgetDefaults(input.defaults);
   const defaultSteps = input.isRoutine ? defaults.routineMaxSteps : defaults.interactiveMaxSteps;
   const defaultSpend = input.isRoutine ? defaults.routineMaxSpendUsd : defaults.interactiveMaxSpendUsd;
   return {
@@ -146,9 +120,9 @@ export function resolveEffectiveGroupRunBudget(input: {
   readonly isRoutine: boolean;
   readonly responders: readonly RunBudgetCapOverrides[];
   readonly routine?: RunBudgetCapOverrides | null;
-  readonly defaults?: Partial<RunBudgetServerDefaults>;
+  readonly defaults?: Partial<RunBudgetDefaults>;
 }): EffectiveRunBudget {
-  const defaults = mergeDefaults(input.defaults);
+  const defaults = normalizeRunBudgetDefaults(input.defaults);
   const defaultSteps = input.isRoutine ? defaults.routineMaxSteps : defaults.interactiveMaxSteps;
   const defaultSpend = input.isRoutine ? defaults.routineMaxSpendUsd : defaults.interactiveMaxSpendUsd;
   return {
@@ -325,6 +299,11 @@ export class RunBudgetGuard {
   recordToolFailure(input: { readonly agentId?: string; readonly isInterrupt?: boolean }): void {
     if (input.isInterrupt || this.budgetStop !== null) return;
     this.getOrCreateLane(this.resolveLaneId(input.agentId)).consecutiveErrors += 1;
+  }
+
+  /** Clears per-lane loop streaks between distinct responder Bots while keeping step and spend ledgers intact. */
+  resetLoopStreaks(): void {
+    this.lanes.clear();
   }
 
   async beforeToolUse(input: BeforeToolUseInput): Promise<BeforeToolUseDecision> {

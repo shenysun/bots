@@ -3,8 +3,10 @@ import {
   McpConnectorTransportSchema,
   ModelTierSchema,
   RUN_BUDGET_MAX_SPEND_CENTS,
+  RUN_BUDGET_MAX_SPEND_USD,
   RUN_BUDGET_MAX_STEPS,
   RUN_BUDGET_MIN_SPEND_CENTS,
+  RUN_BUDGET_MIN_SPEND_USD,
   RUN_BUDGET_MIN_STEPS,
   TargetPreferenceSchema,
   type BotDto,
@@ -68,10 +70,17 @@ export function normalizeMaxStepsInput(
 
 /** Converts a USD cap ($0.01..$1000.00) to exact integer cents without IEEE 754 drift. */
 export function usdToSpendCents(usd: number): number {
-  if (!Number.isFinite(usd)) {
-    throw new RangeError(`Invalid maxSpendUsd value: ${String(usd)}`);
+  if (
+    !Number.isFinite(usd) ||
+    usd < RUN_BUDGET_MIN_SPEND_USD ||
+    usd > RUN_BUDGET_MAX_SPEND_USD
+  ) {
+    throw new RangeError(
+      `maxSpendUsd must be between $0.01 and $1000.00 (got ${String(usd)})`,
+    );
   }
-  const cents = Math.round(usd * 100);
+  // Values in [0.01, 1000] format without scientific notation; decimal-shift avoids 1.005 * 100 = 100.49999999999999.
+  const cents = Math.round(Number(`${usd}e2`));
   if (
     !Number.isInteger(cents) ||
     cents < RUN_BUDGET_MIN_SPEND_CENTS ||

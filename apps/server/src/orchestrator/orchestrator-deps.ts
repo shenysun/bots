@@ -1,8 +1,5 @@
 import type { AttachmentRecord } from '../repositories/attachment-types.js';
-import {
-  DEFAULT_RUN_BUDGET_DEFAULTS,
-  type RunBudgetDefaults,
-} from '../config/env.js';
+import { normalizeRunBudgetDefaults } from '../config/env.js';
 import { evaluateModelTierPreflight } from './model-tiers.js';
 import type { ChatSendInput } from './pending-messages.js';
 import type { RunTurnDeps } from './run-turn.js';
@@ -17,29 +14,6 @@ import {
   resolveEffectiveTimezone,
 } from './system-prompt.js';
 import { buildTurnOverrideRuntimeLines } from './turn-overrides.js';
-
-function normalizeRunBudgetDefaults(
-  defaults?: Partial<RunBudgetDefaults>,
-): RunBudgetDefaults | undefined {
-  if (!defaults) {
-    return undefined;
-  }
-  return {
-    interactiveMaxSteps:
-      defaults.interactiveMaxSteps ??
-      DEFAULT_RUN_BUDGET_DEFAULTS.interactiveMaxSteps,
-    interactiveMaxSpendUsd:
-      defaults.interactiveMaxSpendUsd !== undefined
-        ? defaults.interactiveMaxSpendUsd
-        : DEFAULT_RUN_BUDGET_DEFAULTS.interactiveMaxSpendUsd,
-    routineMaxSteps:
-      defaults.routineMaxSteps ?? DEFAULT_RUN_BUDGET_DEFAULTS.routineMaxSteps,
-    routineMaxSpendUsd:
-      defaults.routineMaxSpendUsd !== undefined
-        ? defaults.routineMaxSpendUsd
-        : DEFAULT_RUN_BUDGET_DEFAULTS.routineMaxSpendUsd,
-  };
-}
 
 export function buildOrchestratorRunTurnDeps(
   options: SessionOrchestratorOptions,
@@ -59,7 +33,9 @@ export function buildOrchestratorRunTurnDeps(
     model: options.model,
     modelTiers,
     modelTierPreflight,
-    runBudgetDefaults: normalizeRunBudgetDefaults(options.runBudgetDefaults),
+    runBudgetDefaults: options.runBudgetDefaults
+      ? normalizeRunBudgetDefaults(options.runBudgetDefaults)
+      : undefined,
     leases,
     cloudSandboxManager: options.cloudSandboxManager,
     executionTargetRouter: options.executionTargetRouter,

@@ -69,6 +69,26 @@ export const DEFAULT_RUN_BUDGET_DEFAULTS: RunBudgetDefaults = {
   routineMaxSpendUsd: 1,
 };
 
+export function normalizeRunBudgetDefaults(
+  defaults?: Partial<RunBudgetDefaults>,
+): RunBudgetDefaults {
+  return {
+    interactiveMaxSteps:
+      defaults?.interactiveMaxSteps ??
+      DEFAULT_RUN_BUDGET_DEFAULTS.interactiveMaxSteps,
+    interactiveMaxSpendUsd:
+      defaults?.interactiveMaxSpendUsd !== undefined
+        ? defaults.interactiveMaxSpendUsd
+        : DEFAULT_RUN_BUDGET_DEFAULTS.interactiveMaxSpendUsd,
+    routineMaxSteps:
+      defaults?.routineMaxSteps ?? DEFAULT_RUN_BUDGET_DEFAULTS.routineMaxSteps,
+    routineMaxSpendUsd:
+      defaults?.routineMaxSpendUsd !== undefined
+        ? defaults.routineMaxSpendUsd
+        : DEFAULT_RUN_BUDGET_DEFAULTS.routineMaxSpendUsd,
+  };
+}
+
 const STRICT_BUDGET_ENV_FIELDS = {
   BOTS_RUN_INTERACTIVE_MAX_STEPS: EnvMaxStepsSchema.default(
     DEFAULT_RUN_BUDGET_DEFAULTS.interactiveMaxSteps,

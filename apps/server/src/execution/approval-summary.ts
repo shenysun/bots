@@ -23,6 +23,14 @@ export function sanitizeApprovalSummaryText(
   return `${cleaned.slice(0, Math.max(1, maxChars - 3))}...`;
 }
 
+function formatPresentFields(
+  args: Record<string, unknown>,
+  keys: readonly string[],
+): string {
+  const present = keys.filter((key) => args[key] !== undefined);
+  return present.length > 0 ? ` (${present.join(', ')})` : '';
+}
+
 /** Produces a concise, sanitized summary for an approval prompt. */
 export function summarizeApprovalToolCall(
   tool: string,
@@ -94,10 +102,12 @@ export function summarizeApprovalToolCall(
   }
   if (tool === 'update_self_bot') {
     const target = typeof args.botId === 'string' ? ` bot=${args.botId}` : '';
-    const fields = ['systemPrompt', 'memoryNotes', 'maxSteps', 'maxSpendUsd'].filter(
-      (key) => args[key] !== undefined,
-    );
-    const fieldPart = fields.length > 0 ? ` (${fields.join(', ')})` : '';
+    const fieldPart = formatPresentFields(args, [
+      'systemPrompt',
+      'memoryNotes',
+      'maxSteps',
+      'maxSpendUsd',
+    ]);
     return sanitizeApprovalSummaryText(`update_self_bot${target}${fieldPart}`);
   }
   if (tool === 'create_bot' || tool === 'create_routine') {
@@ -105,19 +115,13 @@ export function summarizeApprovalToolCall(
       typeof args.name === 'string' && args.name.trim().length > 0
         ? ` ${args.name.trim()}`
         : '';
-    const fields = ['maxSteps', 'maxSpendUsd'].filter(
-      (key) => args[key] !== undefined,
-    );
-    const fieldPart = fields.length > 0 ? ` (${fields.join(', ')})` : '';
+    const fieldPart = formatPresentFields(args, ['maxSteps', 'maxSpendUsd']);
     return sanitizeApprovalSummaryText(`${tool}${name}${fieldPart}`);
   }
   if (tool === 'update_routine') {
     const target =
       typeof args.routineId === 'string' ? ` routine=${args.routineId}` : '';
-    const fields = ['maxSteps', 'maxSpendUsd'].filter(
-      (key) => args[key] !== undefined,
-    );
-    const fieldPart = fields.length > 0 ? ` (${fields.join(', ')})` : '';
+    const fieldPart = formatPresentFields(args, ['maxSteps', 'maxSpendUsd']);
     return sanitizeApprovalSummaryText(`update_routine${target}${fieldPart}`);
   }
   if (tool === 'reset_self_bot' || tool === 'delete_bot') {

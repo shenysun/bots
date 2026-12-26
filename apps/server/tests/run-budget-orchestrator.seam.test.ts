@@ -2,10 +2,12 @@ import type {
   SDKMessage,
   SessionStoreEntry,
 } from '@anthropic-ai/claude-agent-sdk';
-import type {
-  ChatMessageDto,
-  RunBudgetStopInfo,
-  WsEventFrame,
+import {
+  RUN_BUDGET_EXCEEDED_ERROR_CODE,
+  RUN_LOOP_DETECTED_ERROR_CODE,
+  type ChatMessageDto,
+  type RunBudgetStopInfo,
+  type WsEventFrame,
 } from '@bots/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
@@ -509,7 +511,7 @@ describe('Ticket #210: 1v1 pause -> deny & timeout -> chat.run.cancelled + State
 
     expect(leaseActiveAtBroadcast).toBe(false);
     expect(runStatusAtBroadcast).toBe('cancelled');
-    expect(runErrorCodeAtBroadcast).toBe('RUN_BUDGET_EXCEEDED');
+    expect(runErrorCodeAtBroadcast).toBe(RUN_BUDGET_EXCEEDED_ERROR_CODE);
 
     const cancelled = frames.find((f) => f.event === 'chat.run.cancelled')!;
     const topStop = cancelled.payload.budgetStop as RunBudgetStopInfo;
@@ -670,7 +672,7 @@ describe('Ticket #210: 1v1 pause -> deny & timeout -> chat.run.cancelled + State
     await waitFor(() => frames.filter((f) => f.event === 'chat.run.cancelled').length === 1);
     const rec1 = await repo.findChatRunById(run1.runId!);
     expect(rec1?.status).toBe('cancelled');
-    expect(rec1?.errorCode).toBe('RUN_LOOP_DETECTED');
+    expect(rec1?.errorCode).toBe(RUN_LOOP_DETECTED_ERROR_CODE);
     const c1 = frames.find((f) => f.event === 'chat.run.cancelled')!;
     expect((c1.payload.budgetStop as RunBudgetStopInfo).reason).toBe('loop_consecutive_errors');
 
@@ -684,7 +686,7 @@ describe('Ticket #210: 1v1 pause -> deny & timeout -> chat.run.cancelled + State
     await waitFor(() => frames.filter((f) => f.event === 'chat.run.cancelled').length === 2);
     const rec2 = await repo.findChatRunById(run2.runId!);
     expect(rec2?.status).toBe('cancelled');
-    expect(rec2?.errorCode).toBe('RUN_BUDGET_EXCEEDED');
+    expect(rec2?.errorCode).toBe(RUN_BUDGET_EXCEEDED_ERROR_CODE);
 
     const cancelledEvents = frames.filter((f) => f.event === 'chat.run.cancelled');
     const c2 = cancelledEvents[1]!;
