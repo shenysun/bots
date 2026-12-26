@@ -91,6 +91,7 @@ export function bindBotsClientWsEvents(
       updateState({
         ...(execPatch ?? {}),
         voiceSttEnabled: Boolean(payload.voiceSttEnabled),
+        modelTierStatuses: payload.modelTierStatuses ?? null,
         ...(payload.routineWriteGuardEnabled !== undefined
           ? { routineWriteGuardEnabled: payload.routineWriteGuardEnabled }
           : {}),

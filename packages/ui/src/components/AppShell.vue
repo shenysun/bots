@@ -505,6 +505,7 @@ const liveView = useBrowserLiveView({
       :update-bot-memory="updateBotMemoryHandler"
       :open="isProfileDrawerOpen"
       :execution-target-status="props.state.executionTargetStatus"
+      :model-tier-statuses="props.state.modelTierStatuses"
       @close="isProfileDrawerOpen = false"
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
