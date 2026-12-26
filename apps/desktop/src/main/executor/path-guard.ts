@@ -181,3 +181,147 @@ export async function assertSafeWriteTarget(
     );
   }
 }
+
+export function normalizePathForCompare(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  const trimmed =
+    path.dirname(resolved) === resolved
+      ? resolved
+      : resolved.replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? trimmed.toLowerCase() : trimmed;
+}
+
+export function isSameOrAncestorPath(
+  candidatePath: string,
+  anchorPath: string,
+): boolean {
+  const candidate = normalizePathForCompare(candidatePath);
+  const anchor = normalizePathForCompare(anchorPath);
+  if (candidate === anchor) {
+    return true;
+  }
+  const rel = path.relative(candidate, anchor);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+export function isStrictDescendantPath(
+  parentPath: string,
+  childPath: string,
+): boolean {
+  const parent = normalizePathForCompare(parentPath);
+  const child = normalizePathForCompare(childPath);
+  if (parent === child) {
+    return false;
+  }
+  const rel = path.relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function hasRecycleBinSegment(targetPath: string): boolean {
+  return targetPath
+    .split(/[\\/]+/)
+    .some((segment) => segment.toLowerCase() === '$recycle.bin');
+}
+
+export async function canonicalizeExistingOrNearest(
+  targetPath: string,
+): Promise<string> {
+  const resolved = path.resolve(targetPath);
+  try {
+    return await realpath(resolved);
+  } catch {
+    const tail: string[] = [];
+    let cursor = resolved;
+    while (true) {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return resolved;
+      }
+      tail.unshift(path.basename(cursor));
+      cursor = parent;
+      try {
+        const realCursor = await realpath(cursor);
+        return path.join(realCursor, ...tail);
+      } catch {
+        // Keep climbing until an existing ancestor resolves.
+      }
+    }
+  }
+}
+
+export async function canonicalizeDeleteTargetPath(
+  resolvedPath: string,
+): Promise<string> {
+  const normalized = path.resolve(resolvedPath);
+  const parent = path.dirname(normalized);
+  if (parent === normalized) {
+    return canonicalizeExistingOrNearest(normalized);
+  }
+  const canonicalParent = await canonicalizeExistingOrNearest(parent);
+  return path.join(canonicalParent, path.basename(normalized));
+}
+
+export interface ProtectedDeleteAnchors {
+  readonly ancestorProtected: readonly string[];
+  readonly trashRoots: readonly string[];
+}
+
+export async function buildProtectedDeleteAnchors(
+  defaultCwd: string,
+): Promise<ProtectedDeleteAnchors> {
+  const home = path.resolve(homedir());
+  const cwd = path.resolve(defaultCwd);
+  const macTrash = path.join(home, '.Trash');
+  const linuxTrash = path.join(home, '.local', 'share', 'Trash');
+
+  const [realHome, realCwd, realMacTrash, realLinuxTrash] = await Promise.all([
+    canonicalizeExistingOrNearest(home),
+    canonicalizeExistingOrNearest(cwd),
+    canonicalizeExistingOrNearest(macTrash),
+    canonicalizeExistingOrNearest(linuxTrash),
+  ]);
+
+  return {
+    ancestorProtected: Array.from(new Set([home, realHome, cwd, realCwd])),
+    trashRoots: Array.from(
+      new Set([macTrash, realMacTrash, linuxTrash, realLinuxTrash]),
+    ),
+  };
+}
+
+export function assertNotProtectedDeletePath(
+  logicalPath: string,
+  canonicalPath: string,
+  anchors: ProtectedDeleteAnchors,
+): void {
+  for (const candidate of [logicalPath, canonicalPath]) {
+    if (path.dirname(candidate) === candidate) {
+      throw new DesktopToolError(
+        'PATH_ESCAPE',
+        `Refusing to delete protected filesystem root: "${logicalPath}"`,
+      );
+    }
+    if (hasRecycleBinSegment(candidate)) {
+      throw new DesktopToolError(
+        'PATH_ESCAPE',
+        `Refusing to delete OS Trash path: "${logicalPath}"`,
+      );
+    }
+    for (const anchor of anchors.ancestorProtected) {
+      if (isSameOrAncestorPath(candidate, anchor)) {
+        throw new DesktopToolError(
+          'PATH_ESCAPE',
+          `Refusing to delete protected path "${logicalPath}" (matches or is an ancestor of "${anchor}")`,
+        );
+      }
+    }
+    for (const trashRoot of anchors.trashRoots) {
+      if (isSameOrAncestorPath(trashRoot, candidate)) {
+        throw new DesktopToolError(
+          'PATH_ESCAPE',
+          `Refusing to delete OS Trash directory or its contents: "${logicalPath}"`,
+        );
+      }
+    }
+  }
+}
