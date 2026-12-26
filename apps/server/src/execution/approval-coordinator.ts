@@ -4,6 +4,7 @@ import {
   isSessionExemptibleApprovalCategory,
   type AttentionItem, type ExecutionApprovalCategory,
   type ExecutionApprovalDecision, type ExecutionApprovalOutcome,
+  type TaintSource,
 } from '@bots/protocol';
 import {
   sanitizeApprovalInputPreview,
@@ -34,6 +35,7 @@ export interface ApprovalRequestedNotice {
   readonly runId: string; readonly machineId: string; readonly machineLabel: string;
   readonly tool: string; readonly category: ExecutionApprovalCategory;
   readonly summary: string; readonly input: Record<string, unknown>; readonly expiresAt: string;
+  readonly taintSource?: TaintSource;
 }
 
 export interface ApprovalResolvedNotice {
@@ -51,6 +53,7 @@ export interface RequestApprovalInput {
   readonly tool: string;
   readonly category?: ExecutionApprovalCategory;
   readonly timeoutMs?: number;
+  readonly taintSource?: TaintSource;
   readonly args: Record<string, unknown>;
   readonly signal?: AbortSignal;
   readonly onRequested?: (notice: ApprovalRequestedNotice) => void;
@@ -83,6 +86,7 @@ interface PendingApproval {
   readonly summary: string;
   readonly expiresAt: string;
   readonly createdAt: string;
+  readonly taintSource?: TaintSource;
   readonly timer: ReturnType<typeof setTimeout>;
   readonly cleanupSignal: () => void;
   readonly onResolved?: (notice: ApprovalResolvedNotice) => void;
@@ -184,6 +188,7 @@ export class ApprovalCoordinator {
           summary: entry.summary,
           expiresAt: entry.expiresAt,
           createdAt: entry.createdAt,
+          ...(entry.taintSource ? { taintSource: entry.taintSource } : {}),
         }),
       );
     }
@@ -219,6 +224,9 @@ export class ApprovalCoordinator {
     const category = input.category ?? classifyToolApprovalCategory(input.tool);
     if (category === null) {
       return;
+    }
+    if (input.taintSource) {
+      return this.awaitInteractiveApproval(input, category, input.taintSource);
     }
     if (
       this.hasSessionExemption(
@@ -269,6 +277,9 @@ export class ApprovalCoordinator {
       !isSessionExemptibleApprovalCategory(entry.category) &&
       input.decision === 'allow_for_session'
     ) {
+      return { resolved: false, approvalId: input.approvalId };
+    }
+    if (entry.taintSource && input.decision === 'allow_for_session') {
       return { resolved: false, approvalId: input.approvalId };
     }
 
@@ -346,6 +357,7 @@ export class ApprovalCoordinator {
   private awaitInteractiveApproval(
     input: RequestApprovalInput,
     category: ExecutionApprovalCategory,
+    taintSource?: TaintSource,
   ): Promise<void> {
     const approvalId = randomUUID();
     const createdAtMs = this.now();
@@ -393,6 +405,7 @@ export class ApprovalCoordinator {
         summary,
         expiresAt,
         createdAt,
+        ...(taintSource ? { taintSource } : {}),
         timer,
         cleanupSignal,
         onResolved: input.onResolved,
@@ -413,6 +426,7 @@ export class ApprovalCoordinator {
           summary,
           input: inputPreview,
           expiresAt,
+          ...(taintSource ? { taintSource } : {}),
         });
       } catch (err) {
         this.pending.delete(approvalId);
