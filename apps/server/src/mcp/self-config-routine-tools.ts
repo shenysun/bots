@@ -14,7 +14,7 @@ import {
   toggleRoutineOperation,
   type GeneratedWebhookToken,
 } from '../routines/index.js';
-import { unmappedTierWarning } from './self-config-bot-tools.js';
+import { formatModelTierSelectionWarning } from '../orchestrator/model-tiers.js';
 import type {
   SelfConfigToolContext,
   SelfConfigToolDispatcher,
@@ -169,7 +169,11 @@ export async function handleCreateRoutine(
     ctx.routineRuntime?.buildWebhookUrlForId,
   );
   const dto = toRoutineDto(created, ctx.routineRuntime?.buildWebhookUrlForId);
-  const warning = unmappedTierWarning(parsed.data.modelTier, ctx.modelTiers);
+  const warning = formatModelTierSelectionWarning(
+    parsed.data.modelTier,
+    ctx.modelTiers,
+    ctx.modelTierPreflight,
+  );
   if (generatedWebhook) {
     return {
       ok: true,
@@ -352,7 +356,11 @@ export async function handleUpdateRoutine(
     ctx.routineRuntime?.buildWebhookUrlForId,
   );
   const dto = toRoutineDto(updated, ctx.routineRuntime?.buildWebhookUrlForId);
-  const warning = unmappedTierWarning(parsed.data.modelTier, ctx.modelTiers);
+  const warning = formatModelTierSelectionWarning(
+    parsed.data.modelTier,
+    ctx.modelTiers,
+    ctx.modelTierPreflight,
+  );
   return {
     ok: true,
     code: 'ROUTINE_UPDATED',
