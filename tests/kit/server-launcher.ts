@@ -90,10 +90,29 @@ export function createE2eSandboxDriver(): InMemoryCloudSandboxDriver {
     return next;
   };
 
-  driver.setCommandHandler((command, _options, instance) => {
+  driver.setCommandHandler((command, options, instance) => {
     const match = /browser-client\.mjs\s+'([^']+)'/.exec(command);
     if (!match?.[1]) {
-      return { exitCode: 0, stdout: `executed:${command}\n`, stderr: '' };
+      const envs = options.envs;
+      const expanded = envs
+        ? command.replace(
+            /\$\{(#)?([A-Z][A-Z0-9_]*)\}|\$([A-Z][A-Z0-9_]*)/g,
+            (
+              rawMatch,
+              lenPrefix: string | undefined,
+              braced: string | undefined,
+              bare: string | undefined,
+            ) => {
+              const key = braced ?? bare ?? '';
+              if (!Object.prototype.hasOwnProperty.call(envs, key)) {
+                return rawMatch;
+              }
+              const val = envs[key] ?? '';
+              return lenPrefix ? String(val.length) : val;
+            },
+          )
+        : command;
+      return { exitCode: 0, stdout: `executed:${expanded}\n`, stderr: '' };
     }
     const { method, args = {} } = JSON.parse(
       Buffer.from(match[1], 'base64').toString('utf8'),
