@@ -75,6 +75,11 @@ export const MODELS = [
         cfgFile: 'tests/models/specs/MachineBridge_tombstone_negative.cfg',
         expectedInvariant: 'AtMostOnceSideEffect',
       },
+      {
+        name: 'MachineBridge_revoke_race_negative',
+        cfgFile: 'tests/models/specs/MachineBridge_revoke_race_negative.cfg',
+        expectedInvariant: 'NoRevokedHostResurrection',
+      },
     ],
     anchors: [
       {
@@ -84,8 +89,38 @@ export const MODELS = [
       },
       {
         file: 'apps/server/src/ws/machine-registry.ts',
+        description: 'Releasing fence in unregisterIfMatch',
+        pattern:
+          'const key = keyOf(userId, machineId);\n    if (this.releasingByKey.has(key)) {\n      return false;\n    }\n    const current = this.connectionsByKey.get(key);',
+      },
+      {
+        file: 'apps/server/src/ws/machine-registry.ts',
         description: 'Generation-fenced unregisterIfMatch guard',
         pattern: 'if (current.socket !== socket || current.generation !== generation) {\n      return false;\n    }',
+      },
+      {
+        file: 'apps/server/src/ws/machine-registry.ts',
+        description: 'Monotonic revokeEpoch increment in revokeMachine',
+        pattern:
+          'this.revokeEpochByKey.set(key, (this.revokeEpochByKey.get(key) ?? 0) + 1);',
+      },
+      {
+        file: 'apps/server/src/ws/machine-registry.ts',
+        description: 'Reference-matched two-phase release cleanup in revokeMachine',
+        pattern:
+          'if (this.connectionsByKey.get(key) === current) {\n        this.connectionsByKey.delete(key);\n      }\n      if (this.releasingByKey.get(key) === releasePromise) {\n        this.releasingByKey.delete(key);\n      }',
+      },
+      {
+        file: 'apps/server/src/ws/machine-registry.ts',
+        description: 'Releasing check hides revoking host in getConnection',
+        pattern:
+          'if (this.releasingByKey.has(key)) {\n      return null;\n    }\n    return this.connectionsByKey.get(key) ?? null;',
+      },
+      {
+        file: 'apps/server/src/ws/machine-gateway.ts',
+        description: 'Post-upsert isReleasing and revokeEpoch fence in handleHello',
+        pattern:
+          'state.deps.machineRegistry.isReleasing(\n      state.conn.userId,\n      frame.machineId,\n    ) ||\n    state.deps.machineRegistry.getRevokeEpoch(\n      state.conn.userId,\n      frame.machineId,\n    ) !== revokeEpochBefore',
       },
       {
         file: 'apps/server/src/ws/machine-gateway.ts',

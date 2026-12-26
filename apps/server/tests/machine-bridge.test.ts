@@ -6,10 +6,6 @@ import {
   MachineBridgeClient,
   createBotsClient,
   type BotsClient,
-  type MachineCredentialSource,
-  type MachineWebSocketLike,
-  type PlatformBridge,
-  type WebSocketLike,
 } from '@bots/client-core';
 import type {
   DesktopHostDto,
@@ -19,163 +15,14 @@ import { buildServer, type BotsServerContext } from '../src/app.js';
 import { parseServerEnv } from '../src/config/env.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { MySqlBotsRepository } from '../src/repositories/mysql-repository.js';
-
-function createBearerBridge(initialToken: string | null = null): {
-  bridge: PlatformBridge;
-  getStoredToken: () => string | null;
-} {
-  let storedToken = initialToken;
-  const storageMap = new Map<string, string>();
-  const bridge: PlatformBridge = {
-    sessionToken: {
-      get: () => storedToken,
-      set: (token) => {
-        storedToken = token;
-      },
-      clear: () => {
-        storedToken = null;
-      },
-    },
-    fetch: (input, init) => {
-      const headers = new Headers(init?.headers);
-      headers.delete('cookie');
-      return globalThis.fetch(input, { ...init, headers });
-    },
-    createWebSocket: (url) => new WebSocket(url) as unknown as WebSocketLike,
-    storage: {
-      getItem: (k) => storageMap.get(k) ?? null,
-      setItem: (k, v) => {
-        storageMap.set(k, v);
-      },
-      removeItem: (k) => {
-        storageMap.delete(k);
-      },
-    },
-    randomUUID: () => randomUUID(),
-  };
-  return { bridge, getStoredToken: () => storedToken };
-}
-
-function createNodeMachineWsAdapter(url: string): MachineWebSocketLike {
-  const ws = new WebSocket(url);
-  const adapter: MachineWebSocketLike = {
-    get readyState() {
-      return ws.readyState;
-    },
-    onopen: null,
-    onmessage: null,
-    onclose: null,
-    onerror: null,
-    send: (data: string) => ws.send(data),
-    close: (code?: number, reason?: string) => ws.close(code, reason),
-  };
-  ws.on('open', () => adapter.onopen?.({}));
-  ws.on('message', (raw) =>
-    adapter.onmessage?.({
-      data: typeof raw === 'string' ? raw : raw.toString('utf8'),
-    }),
-  );
-  ws.on('close', (code, reason) =>
-    adapter.onclose?.({ code, reason: reason.toString() }),
-  );
-  ws.on('error', (err) => adapter.onerror?.(err));
-  return adapter;
-}
-
-function createMemoryMachineCredentials(
-  machineId: string,
-  initialToken: string | null = null,
-) {
-  let token = initialToken;
-  let clearedCount = 0;
-  const listeners = new Set<(next: string | null) => void>();
-
-  const store: MachineCredentialSource = {
-    getSessionToken: async () => token,
-    getOrCreateMachineId: async () => machineId,
-    clearSessionToken: async () => {
-      clearedCount += 1;
-      token = null;
-      for (const listener of listeners) {
-        listener(null);
-      }
-    },
-    onTokenChange: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-
-  return {
-    store,
-    getToken: () => token,
-    getClearedCount: () => clearedCount,
-    setToken: (next: string | null) => {
-      token = next;
-      for (const listener of listeners) {
-        listener(next);
-      }
-    },
-  };
-}
-
-function waitForClose(ws: WebSocket): Promise<number> {
-  return new Promise<number>((resolve) => {
-    if (ws.readyState === WebSocket.CLOSED) {
-      resolve(1006);
-      return;
-    }
-    ws.once('close', (code) => resolve(code));
-  });
-}
-
-function waitForMachineFrame(
-  ws: WebSocket,
-  predicate: (frame: ServerToMachineFrame) => boolean,
-): Promise<ServerToMachineFrame> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error('Timed out waiting for machine frame'));
-    }, 3000);
-    const onMessage = (raw: WebSocket.RawData) => {
-      const frame = JSON.parse(raw.toString()) as ServerToMachineFrame;
-      if (predicate(frame)) {
-        cleanup();
-        resolve(frame);
-      }
-    };
-    const onClose = (code: number, reason: Buffer) => {
-      cleanup();
-      reject(
-        new Error(
-          `Socket closed (${code}: ${reason.toString()}) before receiving frame`,
-        ),
-      );
-    };
-    const cleanup = () => {
-      clearTimeout(timer);
-      ws.off('message', onMessage);
-      ws.off('close', onClose);
-    };
-    ws.on('message', onMessage);
-    ws.once('close', onClose);
-  });
-}
-
-async function waitUntil(
-  predicate: () => boolean,
-  timeoutMs = 4000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((r) => setTimeout(r, 15));
-  }
-  throw new Error('Timed out waiting for condition');
-}
+import {
+  createBearerBridge,
+  createMemoryMachineCredentials,
+  createNodeMachineWsAdapter,
+  waitForClose,
+  waitForMachineFrame,
+  waitUntil,
+} from './support/machine-bridge-helpers.js';
 
 describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
   const cleanupClients: BotsClient[] = [];
@@ -518,18 +365,33 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
     ).toBe(true);
   });
 
-  it('supersedes older socket with monotonic generation and stops reconnect + clears credentials on 4001 logout', async () => {
-    const { baseUrl, wsUrl, machineWsUrl } = await startServer();
+  async function startRegisteredClient(
+    emailPrefix: string,
+    options?: {
+      machineHeartbeatIntervalMs?: number;
+      machineHeartbeatTimeoutMs?: number;
+    },
+  ) {
+    const urls = await startServer(options);
     const { bridge, getStoredToken } = createBearerBridge();
-    const client = createBotsClient({ baseUrl, wsUrl, bridge });
+    const client = createBotsClient({ baseUrl: urls.baseUrl, wsUrl: urls.wsUrl, bridge });
     cleanupClients.push(client);
     await client.register({
-      email: `gen-${randomUUID()}@bots.local`,
+      email: `${emailPrefix}-${randomUUID()}@bots.local`,
       password: 'strong-password-123',
     });
-    const token = getStoredToken()!;
-
     await waitUntil(() => client.getState().wsStatus === 'connected');
+    return {
+      ...urls,
+      client,
+      token: getStoredToken()!,
+      userId: client.getState().user!.id,
+    };
+  }
+
+  it('supersedes older socket with monotonic generation and stops reconnect + clears credentials on 4001 logout', async () => {
+    const { baseUrl, machineWsUrl, client, token } =
+      await startRegisteredClient('gen');
 
     const machineId = `machine-gen-${randomUUID()}`;
     const t1 = await issueMachineTicket(baseUrl, token);
@@ -569,18 +431,10 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
   });
 
   it('sends machine.ping and closes unresponsive machine sockets after heartbeat timeout', async () => {
-    const { baseUrl, wsUrl, machineWsUrl } = await startServer({
+    const { baseUrl, machineWsUrl, token } = await startRegisteredClient('hb', {
       machineHeartbeatIntervalMs: 40,
       machineHeartbeatTimeoutMs: 90,
     });
-    const { bridge, getStoredToken } = createBearerBridge();
-    const client = createBotsClient({ baseUrl, wsUrl, bridge });
-    cleanupClients.push(client);
-    await client.register({
-      email: `hb-${randomUUID()}@bots.local`,
-      password: 'strong-password-123',
-    });
-    const token = getStoredToken()!;
 
     const ticket = await issueMachineTicket(baseUrl, token);
     const { ws } = await connectRawMachine(
@@ -598,18 +452,8 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
   });
 
   it('fails fast on in-flight tool call, closes with 4001, and clears approval exemptions when removing an online machine', async () => {
-    const { baseUrl, wsUrl, machineWsUrl } = await startServer();
-    const { bridge, getStoredToken } = createBearerBridge();
-    const client = createBotsClient({ baseUrl, wsUrl, bridge });
-    cleanupClients.push(client);
-    await client.register({
-      email: `online-remove-${randomUUID()}@bots.local`,
-      password: 'strong-password-123',
-    });
-    const token = getStoredToken()!;
-    await waitUntil(() => client.getState().wsStatus === 'connected');
-
-    const userId = client.getState().user!.id;
+    const { baseUrl, machineWsUrl, client, token, userId } =
+      await startRegisteredClient('online-remove');
     const machineId = `machine-inflight-${randomUUID()}`;
     const ticket = await issueMachineTicket(baseUrl, token);
     const { ws, generation } = await connectRawMachine(
@@ -700,5 +544,168 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
     expect(
       client.getState().machines.some((m) => m.machineId === machineId),
     ).toBe(false);
+  });
+
+  function pauseNextUpsertDesktopHost(
+    repository: BotsServerContext['repository'],
+    targetMachineId: string,
+  ): { entered: Promise<void>; release: () => void } {
+    let markEntered!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((r) => { markEntered = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const original = repository.upsertDesktopHost.bind(repository);
+    repository.upsertDesktopHost = async (input) => {
+      if (input.machineId !== targetMachineId) return original(input);
+      repository.upsertDesktopHost = original;
+      markEntered();
+      await gate;
+      return original(input);
+    };
+    return { entered, release };
+  }
+
+  async function sendRawMachineHello(
+    machineWsUrl: string,
+    ticket: string,
+    machineId: string,
+    label = 'Racing Mac',
+  ): Promise<{ ws: WebSocket; receivedAck: () => boolean }> {
+    const ws = new WebSocket(`${machineWsUrl}?ticket=${encodeURIComponent(ticket)}`);
+    cleanupSockets.push(ws);
+    let acked = false;
+    ws.on('message', (raw) => {
+      if ((JSON.parse(raw.toString()) as ServerToMachineFrame).type === 'machine.hello.ack') {
+        acked = true;
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    ws.send(
+      JSON.stringify({
+        type: 'machine.hello',
+        machineId,
+        label,
+        platform: 'darwin',
+        arch: 'arm64',
+        appVersion: '0.1.0',
+      }),
+    );
+    return { ws, receivedAck: () => acked };
+  }
+
+  it('aborts an in-flight machine.hello racing active-socket machines.remove without resurrecting the desktop host', async () => {
+    const { baseUrl, machineWsUrl, client, token, userId } =
+      await startRegisteredClient('race-active');
+    const machineId = `machine-race-active-${randomUUID()}`;
+    const { ws: wsA } = await connectRawMachine(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+      'Active Mac',
+    );
+    const wsAClose = waitForClose(wsA);
+    expect(serverCtx!.machineRegistry.isOnline(userId, machineId)).toBe(true);
+
+    const upsertGate = pauseNextUpsertDesktopHost(serverCtx!.repository, machineId);
+    const { ws: wsB, receivedAck } = await sendRawMachineHello(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+    );
+    const wsBClose = waitForClose(wsB);
+    await upsertGate.entered;
+
+    await client.removeMachine(machineId);
+    expect(await wsAClose).toBe(4001);
+
+    upsertGate.release();
+    expect(await wsBClose).toBe(4001);
+    expect(receivedAck()).toBe(false);
+    expect(serverCtx!.machineRegistry.getConnection(userId, machineId)).toBeNull();
+    expect(serverCtx!.machineRegistry.isOnline(userId, machineId)).toBe(false);
+    expect(await serverCtx!.repository.findDesktopHost(userId, machineId)).toBeNull();
+    expect(client.getState().machines.some((m) => m.machineId === machineId)).toBe(false);
+  });
+
+  it('aborts an in-flight machine.hello racing offline-host machines.remove by advancing revokeEpoch without an active socket', async () => {
+    const { baseUrl, machineWsUrl, client, token, userId } =
+      await startRegisteredClient('race-offline');
+    const machineId = `machine-race-offline-${randomUUID()}`;
+    await serverCtx!.repository.upsertDesktopHost({
+      userId,
+      machineId,
+      label: 'Offline Mac',
+      platform: 'darwin',
+      arch: 'arm64',
+      appVersion: '0.1.0',
+    });
+    expect(serverCtx!.machineRegistry.getConnection(userId, machineId)).toBeNull();
+    expect(serverCtx!.machineRegistry.isOnline(userId, machineId)).toBe(false);
+    const epochBefore = serverCtx!.machineRegistry.getRevokeEpoch(userId, machineId);
+
+    const upsertGate = pauseNextUpsertDesktopHost(serverCtx!.repository, machineId);
+    const { ws: wsB, receivedAck } = await sendRawMachineHello(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+      'First Connect Mac',
+    );
+    const wsBClose = waitForClose(wsB);
+    await upsertGate.entered;
+
+    await client.removeMachine(machineId);
+    expect(serverCtx!.machineRegistry.getRevokeEpoch(userId, machineId)).toBeGreaterThan(
+      epochBefore,
+    );
+
+    upsertGate.release();
+    expect(await wsBClose).toBe(4001);
+    expect(receivedAck()).toBe(false);
+    expect(serverCtx!.machineRegistry.getConnection(userId, machineId)).toBeNull();
+    expect(serverCtx!.machineRegistry.isOnline(userId, machineId)).toBe(false);
+    expect(await serverCtx!.repository.findDesktopHost(userId, machineId)).toBeNull();
+    expect(client.getState().machines.some((m) => m.machineId === machineId)).toBe(false);
+  });
+
+  it('allows a fresh machine.hello arriving strictly after machines.remove completes to register normally', async () => {
+    const { baseUrl, machineWsUrl, client, token, userId } =
+      await startRegisteredClient('fresh-after-remove');
+    const machineId = `machine-fresh-after-remove-${randomUUID()}`;
+    const { ws: wsA } = await connectRawMachine(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+      'Original Mac',
+    );
+    const wsAClose = waitForClose(wsA);
+
+    await client.removeMachine(machineId);
+    expect(await wsAClose).toBe(4001);
+    expect(serverCtx!.machineRegistry.getConnection(userId, machineId)).toBeNull();
+    expect(await serverCtx!.repository.findDesktopHost(userId, machineId)).toBeNull();
+
+    const { ws: wsB, machine, generation } = await connectRawMachine(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+      'Reconnected Mac',
+    );
+    expect(wsB.readyState).toBe(WebSocket.OPEN);
+    expect(machine.machineId).toBe(machineId);
+    expect(machine.label).toBe('Reconnected Mac');
+    expect(machine.online).toBe(true);
+    expect(serverCtx!.machineRegistry.getConnection(userId, machineId)?.generation).toBe(
+      generation,
+    );
+    expect(serverCtx!.machineRegistry.isOnline(userId, machineId)).toBe(true);
+    expect(await serverCtx!.repository.findDesktopHost(userId, machineId)).not.toBeNull();
+    await waitUntil(
+      () =>
+        client.getState().machines.find((m) => m.machineId === machineId)?.online ===
+        true,
+    );
   });
 });
