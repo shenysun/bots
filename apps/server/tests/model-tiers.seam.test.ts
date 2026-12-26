@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildServer, type BotsServerContext } from '../src/app.js';
 import { parseServerEnv } from '../src/config/env.js';
 import { createSelfConfigToolDispatcher } from '../src/mcp/self-config-mcp.js';
+import { evaluateModelTierPreflight } from '../src/orchestrator/model-tiers.js';
 import type {
   InferenceRunRequest,
   InferenceRunner,
@@ -319,5 +320,143 @@ describe('Model tiering vertical slice (orchestrator & self-config)', () => {
     });
     expect(resetRes.ok).toBe(true);
     expect((resetRes.data as { bot: { modelTier?: string | null } }).bot.modelTier).toBeNull();
+  });
+
+  it('warns on capability-warned mapped tiers for legacy modelTiers-only callers and adds fallback capability warnings when modelTierPreflight is provided', async () => {
+    const { ctx, repository, user, defaultBot } = await startTestServer();
+    const mappedTiers = {
+      fast: 'deepseek-r1',
+      balanced: 'o1-mini',
+      deep: 'text-embedding-3-large',
+    };
+
+    // Legacy modelTiers-only dispatcher: mapped capability warnings work, unmapped stays narrowed to not configured
+    const legacyDispatcher = createSelfConfigToolDispatcher({
+      userId: user.id,
+      currentBotId: defaultBot.id,
+      repository,
+      registry: ctx.registry,
+      modelTiers: { fast: mappedTiers.fast, balanced: mappedTiers.balanced },
+    });
+
+    const visionWarn = await legacyDispatcher.invoke('update_self_bot', {
+      modelTier: 'fast',
+    });
+    expect(visionWarn.ok).toBe(true);
+    expect(visionWarn.message).toContain('missing_vision');
+    expect(visionWarn.message).not.toContain('missing_tool_use');
+
+    const toolAndVisionWarn = await legacyDispatcher.invoke('create_bot', {
+      name: 'Reasoning Bot',
+      systemPrompt: 'Reason carefully.',
+      modelTier: 'balanced',
+    });
+    expect(toolAndVisionWarn.ok).toBe(true);
+    expect(toolAndVisionWarn.message).toContain('missing_tool_use');
+    expect(toolAndVisionWarn.message).toContain('missing_vision');
+
+    const legacyUnmapped = await legacyDispatcher.invoke('update_self_bot', {
+      modelTier: 'deep',
+    });
+    expect(legacyUnmapped.ok).toBe(true);
+    expect(legacyUnmapped.message.toLowerCase()).toContain('not configured');
+    expect(legacyUnmapped.message).not.toContain('missing_vision');
+    expect(legacyUnmapped.message).not.toContain('missing_tool_use');
+    expect(legacyUnmapped.message).not.toContain('non_chat_model');
+
+    // Dispatcher with modelTierPreflight: non_chat_model on mapped tier + fallback capability warnings on unmapped tier
+    const preflightWithWarnedDefault = evaluateModelTierPreflight('o1-mini', {
+      deep: mappedTiers.deep,
+    });
+    const preflightDispatcher = createSelfConfigToolDispatcher({
+      userId: user.id,
+      currentBotId: defaultBot.id,
+      repository,
+      registry: ctx.registry,
+      modelTiers: preflightWithWarnedDefault.tiers,
+      modelTierPreflight: preflightWithWarnedDefault,
+    });
+
+    const nonChatWarn = await preflightDispatcher.invoke('update_self_bot', {
+      modelTier: 'deep',
+    });
+    expect(nonChatWarn.ok).toBe(true);
+    expect(nonChatWarn.message).toContain('non_chat_model');
+
+    const fallbackWarnUpdate = await preflightDispatcher.invoke(
+      'update_self_bot',
+      { modelTier: 'fast' },
+    );
+    expect(fallbackWarnUpdate.ok).toBe(true);
+    expect(fallbackWarnUpdate.message.toLowerCase()).toContain('not configured');
+    expect(fallbackWarnUpdate.message).toContain('missing_tool_use');
+    expect(fallbackWarnUpdate.message).toContain('missing_vision');
+
+    const fallbackWarnCreate = await preflightDispatcher.invoke('create_bot', {
+      name: 'Fallback Bot',
+      systemPrompt: 'Respond concisely.',
+      modelTier: 'balanced',
+    });
+    expect(fallbackWarnCreate.ok).toBe(true);
+    expect(fallbackWarnCreate.message.toLowerCase()).toContain('not configured');
+    expect(fallbackWarnCreate.message).toContain('missing_tool_use');
+    expect(fallbackWarnCreate.message).toContain('missing_vision');
+  });
+
+  it('propagates SessionOrchestrator modelTierPreflight into buildServer turn runs for update_self_bot and create_bot', async () => {
+    const { ctx, runner, user, defaultBot } = await startTestServer({
+      BOTS_LLM_MODEL: 'deepseek-r1',
+      BOTS_LLM_TIER_FAST: 'o1-mini',
+      BOTS_LLM_TIER_DEEP: 'text-embedding-3-large',
+    });
+
+    const results: Array<{ ok: boolean; message: string }> = [];
+    runner.queueBeforeComplete(async (req) => {
+      results.push(
+        await req.selfConfigTools.invoke('update_self_bot', {
+          modelTier: 'fast',
+        }),
+      );
+      results.push(
+        await req.selfConfigTools.invoke('create_bot', {
+          name: 'Embed Bot',
+          systemPrompt: 'Test non-chat warning.',
+          modelTier: 'deep',
+        }),
+      );
+      results.push(
+        await req.selfConfigTools.invoke('update_self_bot', {
+          modelTier: 'balanced',
+        }),
+      );
+      results.push(
+        await req.selfConfigTools.invoke('create_bot', {
+          name: 'Unmapped Fallback Bot',
+          systemPrompt: 'Test unmapped fallback warning.',
+          modelTier: 'balanced',
+        }),
+      );
+    });
+
+    await runDirectTurn(ctx, user.id, defaultBot.id, 'configure tiers');
+    expect(results).toHaveLength(4);
+
+    // Mapped fast (o1-mini) -> missing_tool_use + missing_vision
+    expect(results[0]!.ok).toBe(true);
+    expect(results[0]!.message).toContain('missing_tool_use');
+    expect(results[0]!.message).toContain('missing_vision');
+
+    // Mapped deep (text-embedding-3-large) -> non_chat_model
+    expect(results[1]!.ok).toBe(true);
+    expect(results[1]!.message).toContain('non_chat_model');
+
+    // Unmapped balanced falling back to deepseek-r1 -> not configured + missing_vision
+    expect(results[2]!.ok).toBe(true);
+    expect(results[2]!.message.toLowerCase()).toContain('not configured');
+    expect(results[2]!.message).toContain('missing_vision');
+
+    expect(results[3]!.ok).toBe(true);
+    expect(results[3]!.message.toLowerCase()).toContain('not configured');
+    expect(results[3]!.message).toContain('missing_vision');
   });
 });

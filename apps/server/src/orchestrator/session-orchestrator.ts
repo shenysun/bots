@@ -3,6 +3,7 @@ import type { ChatMessageDto, ModelTier, RoutineTriggerMeta, WsMethodMap } from 
 import { toAttachmentDto, type AttachmentRecord } from '../repositories/attachment-types.js';
 import { AutoContinuationCoordinator, dispatchScopeContinuationTurn } from './auto-continuation.js';
 import { launchGroupChatTurn, prepareGroupRelay } from './group-relay.js';
+import { evaluateModelTierPreflight } from './model-tiers.js';
 import { PendingMessageCoordinator, type ChatSendInput } from './pending-messages.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
@@ -62,10 +63,12 @@ export class SessionOrchestrator {
     const options = this.deps;
     this.instanceId = options.instanceId ?? randomUUID();
     this.leases = new SessionLeaseManager(options.leaseTtlMs);
+    const modelTiers = options.modelTiers ?? {};
+    const modelTierPreflight = evaluateModelTierPreflight(options.model, modelTiers);
     this.runDeps = {
       repository: options.repository, sessionStore: options.sessionStore,
       runner: options.runner, registry: options.registry,
-      model: options.model, modelTiers: options.modelTiers ?? {}, leases: this.leases,
+      model: options.model, modelTiers, modelTierPreflight, leases: this.leases,
       cloudSandboxManager: options.cloudSandboxManager,
       executionTargetRouter: options.executionTargetRouter,
       approvalCoordinator: options.approvalCoordinator,

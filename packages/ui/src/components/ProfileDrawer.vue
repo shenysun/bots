@@ -6,12 +6,13 @@ import type {
   GroupDto,
   McpConnectorDto,
   MemoryDto,
+  ModelTierStatuses,
   RoutineDto,
   SkillDto,
   TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
-import { formatModelTier } from '../utils/formatModelTier.js';
+import { formatModelTier, formatModelTierWarningSummary, resolveModelTierWarnings } from '../utils/formatModelTier.js';
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
@@ -36,6 +37,7 @@ const props = withDefaults(
     updateBotMemory?: (memoryId: string, content: string) => Promise<boolean>;
     open: boolean;
     executionTargetStatus: ExecutionTargetStatus;
+    modelTierStatuses?: ModelTierStatuses | null;
   }>(),
   {
     group: null,
@@ -46,6 +48,7 @@ const props = withDefaults(
     botMemories: () => [],
     memoryError: null,
     deletingMemoryIds: () => ({}),
+    modelTierStatuses: null,
   },
 );
 
@@ -110,6 +113,12 @@ const isSystemPromptLong = computed(() =>
 
 const isMemoryNotesLong = computed(() =>
   props.bot ? isLongText(props.bot.memoryNotes) : false,
+);
+
+const modelTierWarningText = computed(() =>
+  props.bot
+    ? formatModelTierWarningSummary(resolveModelTierWarnings(props.bot.modelTier, props.modelTierStatuses))
+    : '',
 );
 
 function formatTargetPreference(pref: TargetPreference): string {
@@ -405,11 +414,20 @@ const targetStatusLabel = computed(() => {
           </span>
           <span
             data-testid="capability-model-tier"
-            class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-ink/[0.03] px-2.5 py-1 text-[11px] font-medium text-ink-secondary"
+            :title="modelTierWarningText || undefined"
+            class="inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-1 text-[11px] font-medium"
+            :class="modelTierWarningText ? 'border-warn/30 bg-warn-soft text-warn-foreground' : 'border-hairline bg-ink/[0.03] text-ink-secondary'"
           >
             模型档位：{{ formatModelTier(props.bot.modelTier) }}
           </span>
         </div>
+        <p
+          v-if="modelTierWarningText"
+          data-testid="capability-model-tier-warning"
+          class="rounded-control border border-warn/30 bg-warn-soft px-2.5 py-1.5 text-[11px] text-warn-foreground leading-relaxed"
+        >
+          {{ modelTierWarningText }}
+        </p>
       </section>
 
       <!-- Execution Target Status Slot -->
