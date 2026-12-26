@@ -6,6 +6,7 @@ import type {
   RoutineTriggerMeta,
   SubagentTaskProjection,
   ToolCallProjection,
+  TurnOverrides,
 } from '@bots/protocol';
 import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
 import {
@@ -48,6 +49,8 @@ export interface ActiveRun {
   readonly continuationDepth?: number;
   /** Server-internal Routine model tier override (never exposed on public chat.send). */
   readonly routineModelTier?: ModelTier | null;
+  /** Ephemeral per-turn Composer overrides (never persisted onto Bot rows). */
+  readonly turnOverrides?: TurnOverrides;
   /** Routine provenance for background/manual Routine runs and their continuations. */
   readonly routineMeta?: RoutineTriggerMeta;
   /** Bound attachments for this turn, if any. */

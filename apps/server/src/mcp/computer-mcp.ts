@@ -5,6 +5,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   BrowserRequestHandoffInputSchema,
+  COMPUTER_MCP_SERVER_NAME,
   MachineBrowserActArgsSchema,
   MachineBrowserNavigateArgsSchema,
   MachineBrowserScreenshotArgsSchema,
@@ -23,7 +24,7 @@ import {
   type ExecutionTarget,
 } from '../execution/types.js';
 
-export const COMPUTER_MCP_SERVER_NAME = 'computer';
+export { COMPUTER_MCP_SERVER_NAME };
 
 export const COMPUTER_READONLY_TOOL_NAMES = ['list_machines'] as const;
 

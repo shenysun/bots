@@ -24,3 +24,11 @@ export class InvalidAttachmentError extends Error {
     this.name = 'InvalidAttachmentError';
   }
 }
+
+/** One or more per-turn overrides on `chat.send` are invalid or unauthorized for the target scope. */
+export class InvalidTurnOverrideError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidTurnOverrideError';
+  }
+}

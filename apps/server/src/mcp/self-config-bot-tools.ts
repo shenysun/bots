@@ -4,7 +4,10 @@ import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import { captureChannelBroadcastOnChange } from '../channels/channel-broadcast.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import { formatModelTierSelectionWarning } from '../orchestrator/model-tiers.js';
-import { DefaultBotProtectedError } from '../repositories/types.js';
+import {
+  ConnectorNotFoundError,
+  DefaultBotProtectedError,
+} from '../repositories/types.js';
 import { broadcastDigestSettingsIfChanged } from '../routines/digest-wiring.js';
 import { captureRoutineBroadcastOnChange } from '../routines/routine-broadcast.js';
 import type {
@@ -90,7 +93,6 @@ export async function handleUpdateSelfBot(
   }
   const { botId, connectorIds, continueAfterApply, ...botPatch } = parsed.data;
   const targetBotId = botId ?? ctx.currentBotId;
-  const hasBotFields = Object.values(botPatch).some((v) => v !== undefined);
   const mutatesPersona =
     botPatch.systemPrompt !== undefined || botPatch.memoryNotes !== undefined;
 
@@ -115,30 +117,28 @@ export async function handleUpdateSelfBot(
     }
   }
 
-  let updated = hasBotFields
-    ? await ctx.repository.updateBot(targetBotId, ctx.userId, botPatch)
-    : await ctx.repository.findBotByIdForUser(targetBotId, ctx.userId);
+  let updated;
+  try {
+    updated = await ctx.repository.updateBot(targetBotId, ctx.userId, {
+      ...botPatch,
+      ...(connectorIds !== undefined ? { connectorIds } : {}),
+    });
+  } catch (err) {
+    if (err instanceof ConnectorNotFoundError) {
+      return {
+        ok: false,
+        code: 'CONNECTOR_NOT_FOUND',
+        message: err.message,
+      };
+    }
+    throw err;
+  }
   if (!updated) {
     return {
       ok: false,
       code: 'BOT_NOT_FOUND',
       message: `Bot not found: ${targetBotId}`,
     };
-  }
-  if (connectorIds !== undefined) {
-    const withConnectors = await ctx.repository.setBotConnectors(
-      targetBotId,
-      ctx.userId,
-      connectorIds,
-    );
-    if (!withConnectors) {
-      return {
-        ok: false,
-        code: 'BOT_NOT_FOUND',
-        message: `Bot not found: ${targetBotId}`,
-      };
-    }
-    updated = withConnectors;
   }
   await ctx.onBotMutated?.(updated.id);
   if (continueAfterApply) {
@@ -167,21 +167,24 @@ export async function handleCreateBot(
     };
   }
   const { connectorIds, continueAfterApply, ...createFields } = parsed.data;
-  const created = await ctx.repository.createDerivedBot({
-    userId: ctx.userId,
-    ...createFields,
-  });
-  let finalBot = created.bot;
-  if (connectorIds && connectorIds.length > 0) {
-    const withConnectors = await ctx.repository.setBotConnectors(
-      created.bot.id,
-      ctx.userId,
-      connectorIds,
-    );
-    if (withConnectors) {
-      finalBot = withConnectors;
+  let created;
+  try {
+    created = await ctx.repository.createDerivedBot({
+      userId: ctx.userId,
+      ...createFields,
+      ...(connectorIds !== undefined ? { connectorIds } : {}),
+    });
+  } catch (err) {
+    if (err instanceof ConnectorNotFoundError) {
+      return {
+        ok: false,
+        code: 'CONNECTOR_NOT_FOUND',
+        message: err.message,
+      };
     }
+    throw err;
   }
+  const finalBot = created.bot;
   if (continueAfterApply === true) {
     ctx.onContinuationRequested?.();
   }

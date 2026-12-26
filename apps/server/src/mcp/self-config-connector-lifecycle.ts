@@ -53,6 +53,15 @@ const UpdateConnectorSchema = z
 const TestConnectorSchema = z.object(TestConnectorShape);
 const DeleteConnectorSchema = z.object(DeleteConnectorShape);
 
+async function releaseAffectedBotLeases(
+  ctx: SelfConfigToolContext,
+  botIds: readonly string[],
+): Promise<void> {
+  for (const botId of botIds) {
+    await ctx.onBotMutated?.(botId);
+  }
+}
+
 export async function handleUpdateConnector(
   rawArgs: unknown,
   ctx: SelfConfigToolContext,
@@ -105,6 +114,11 @@ export async function handleUpdateConnector(
       message: `Connector not found: ${parsed.data.connectorId}`,
     };
   }
+  const affectedBotIds = await ctx.repository.listBotIdsByConnectorId(
+    ctx.userId,
+    updated.id,
+  );
+  await releaseAffectedBotLeases(ctx, affectedBotIds);
   if (parsed.data.continueAfterApply === true) {
     ctx.onContinuationRequested?.();
   }
@@ -161,6 +175,11 @@ export async function handleTestConnector(
     };
   }
   if (transportUpdated) {
+    const affectedBotIds = await ctx.repository.listBotIdsByConnectorId(
+      ctx.userId,
+      record.id,
+    );
+    await releaseAffectedBotLeases(ctx, affectedBotIds);
     const connectors = await ctx.repository.listConnectorsByUserId(ctx.userId);
     ctx.registry.broadcastToUser(ctx.userId, 'connectors.updated', {
       connectors,
@@ -191,7 +210,7 @@ export async function handleDeleteConnector(
     };
   }
 
-  const deleted = await ctx.repository.deleteConnector(
+  const { deleted, affectedBotIds } = await ctx.repository.deleteConnector(
     parsed.data.connectorId,
     ctx.userId,
   );
@@ -203,6 +222,7 @@ export async function handleDeleteConnector(
     };
   }
 
+  await releaseAffectedBotLeases(ctx, affectedBotIds);
   const [connectors, bots] = await Promise.all([
     ctx.repository.listConnectorsByUserId(ctx.userId),
     ctx.repository.listBotsByUserId(ctx.userId),
@@ -230,7 +250,7 @@ export function createSelfConfigConnectorMcpTools(
   return [
     tool(
       'list_connectors',
-      'List all external MCP connectors configured on the user account (including id, name, slug, enabled status, approvalMode, and whether mounted on the current Bot).',
+      'List all external MCP connectors configured on the user account (including id, name, slug, enabled status, approvalMode, mountedOnCurrentBot, and active mountedBotIds).',
       ListConnectorsShape,
       async () => toMcpResult(await dispatcher.invoke('list_connectors', {})),
     ),

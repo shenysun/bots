@@ -63,7 +63,7 @@ export default defineConfig({
   projects: [
     {
       name: 'web',
-      testMatch: /web-.*\.spec\.ts/,
+      testMatch: /(?:^|[/\\])(?:web-.*|composer-slash-commands)\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
       },

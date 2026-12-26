@@ -7,7 +7,7 @@ import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { McpConnectorRecord } from '../repositories/types.js';
 import { decryptConnectorHeaders } from './crypto.js';
 import type { ConnectorOAuthService } from './oauth-service.js';
-import { isReadOnlyMcpTool } from './validation.js';
+import { isReadOnlyMcpTool, isReservedMcpServerSlug } from './validation.js';
 
 export type ExternalMcpServerConfig = McpHttpServerConfig | McpSSEServerConfig;
 
@@ -54,7 +54,7 @@ export function buildExternalMcpRuntimeConfig(
   const connectorsBySlug = new Map<string, McpConnectorRecord>();
 
   for (const record of records) {
-    if (!record.enabled) {
+    if (!record.enabled || isReservedMcpServerSlug(record.slug)) {
       continue;
     }
     const headers = decryptConnectorHeaders(
@@ -90,12 +90,12 @@ export async function resolveExternalMcpRuntimeConfig(
   const connectorsBySlug = new Map<string, McpConnectorRecord>();
 
   for (const record of records) {
-    if (!record.enabled) {
+    if (!record.enabled || isReservedMcpServerSlug(record.slug)) {
       continue;
     }
     let headers: Record<string, string>;
     if (record.authType === 'oauth2') {
-      if (!oauthService) {
+      if (!oauthService || record.oauthStatus !== 'connected') {
         continue;
       }
       try {

@@ -98,7 +98,9 @@ function buildExecutionWorkspaceSection(
   const reasonLine =
     context.reason === 'remote_use_disabled'
       ? `- Reason: Computer ${JSON.stringify(disabledLabel)} is online, but "Allow Remote Use" is currently disabled.`
-      : '- Reason: No paired Desktop Host is currently online for this account.';
+      : context.label
+        ? `- Reason: Computer ${JSON.stringify(disabledLabel)} is currently offline.`
+        : '- Reason: No paired Desktop Host is currently online for this account.';
   return [
     '# Execution Workspace (Desktop Host — Unavailable)',
     '- Target preference is set to `prefer_desktop`, so execution will NOT fall back to Personal Cloud Sandbox.',
@@ -112,6 +114,7 @@ export interface BuildBotSystemPromptOptions {
   readonly accountConnectors?: readonly McpConnectorDto[];
   readonly recalledMemories?: RecalledMemoriesContext;
   readonly clientTimezone?: string;
+  readonly runtimeContextExtraLines?: readonly string[];
 }
 
 export function buildBotSystemPrompt(
@@ -123,6 +126,7 @@ export function buildBotSystemPrompt(
     accountConnectors,
     recalledMemories,
     clientTimezone,
+    runtimeContextExtraLines,
   } = options ?? {};
   const identityLines = [
     '# Identity',
@@ -204,6 +208,7 @@ export function buildBotSystemPrompt(
     [
       '# Runtime Context',
       `- Default IANA timezone: \`${effectiveTimezone}\` (use this timezone when creating or updating scheduled Routines unless the user explicitly specifies another timezone).`,
+      ...(runtimeContextExtraLines ?? []),
     ].join('\n'),
   );
   const recalledSection = buildRecalledMemoriesPromptSection(recalledMemories);

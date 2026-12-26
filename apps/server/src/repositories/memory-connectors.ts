@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { McpConnectorDto } from '@bots/protocol';
 import {
+  ConnectorNotFoundError,
   DuplicateConnectorSlugError,
   type CreateMcpConnectorInput,
+  type DeleteConnectorResult,
   type McpConnectorRecord,
   type UpdateMcpConnectorPatch,
 } from './types.js';
@@ -29,6 +31,13 @@ function toRecord(stored: StoredConnector): McpConnectorRecord {
 export class InMemoryConnectorStore {
   private readonly connectorsById = new Map<string, StoredConnector>();
   private readonly botConnectorIds = new Map<string, string[]>();
+
+  constructor(
+    private readonly isActiveBotForUser: (
+      botId: string,
+      userId: string,
+    ) => boolean,
+  ) {}
 
   listByUserId(userId: string): McpConnectorDto[] {
     const result: McpConnectorDto[] = [];
@@ -146,29 +155,65 @@ export class InMemoryConnectorStore {
     return toDto(updated);
   }
 
-  delete(connectorId: string, userId: string): boolean {
+  delete(connectorId: string, userId: string): DeleteConnectorResult {
     const existing = this.connectorsById.get(connectorId);
     if (!existing || existing.userId !== userId || existing.deletedAt !== null) {
-      return false;
+      return { deleted: false, affectedBotIds: [] };
     }
-    this.connectorsById.set(connectorId, {
-      ...existing,
-      deletedAt: new Date(),
-      updatedAt: new Date().toISOString(),
-    });
+    const affectedBotIds: string[] = [];
     for (const [botId, ids] of this.botConnectorIds.entries()) {
       if (ids.includes(connectorId)) {
+        if (this.isActiveBotForUser(botId, userId)) {
+          affectedBotIds.push(botId);
+        }
         this.botConnectorIds.set(
           botId,
           ids.filter((id) => id !== connectorId),
         );
       }
     }
-    return true;
+    this.connectorsById.set(connectorId, {
+      ...existing,
+      deletedAt: new Date(),
+      updatedAt: new Date().toISOString(),
+    });
+    return { deleted: true, affectedBotIds };
   }
 
   getBotConnectorIds(botId: string): string[] {
     return [...(this.botConnectorIds.get(botId) ?? [])];
+  }
+
+  clearBotConnectors(botId: string): void {
+    this.botConnectorIds.delete(botId);
+  }
+
+  listBotIdsByConnectorId(userId: string, connectorId: string): string[] {
+    const result: string[] = [];
+    for (const [botId, ids] of this.botConnectorIds.entries()) {
+      if (ids.includes(connectorId) && this.isActiveBotForUser(botId, userId)) {
+        result.push(botId);
+      }
+    }
+    return result;
+  }
+
+  validateOwnedConnectorIds(
+    userId: string,
+    connectorIds: readonly string[],
+  ): string[] {
+    const deduped = Array.from(new Set(connectorIds));
+    const missing: string[] = [];
+    for (const id of deduped) {
+      const item = this.connectorsById.get(id);
+      if (!item || item.userId !== userId || item.deletedAt !== null) {
+        missing.push(id);
+      }
+    }
+    if (missing.length > 0) {
+      throw new ConnectorNotFoundError(missing);
+    }
+    return deduped;
   }
 
   setBotConnectorIds(
@@ -176,17 +221,23 @@ export class InMemoryConnectorStore {
     userId: string,
     connectorIds: readonly string[],
   ): string[] {
-    const validIds: string[] = [];
-    const seen = new Set<string>();
-    for (const id of connectorIds) {
-      if (seen.has(id)) continue;
-      const item = this.connectorsById.get(id);
-      if (item && item.userId === userId && item.deletedAt === null) {
-        seen.add(id);
-        validIds.push(id);
-      }
-    }
+    const validIds = this.validateOwnedConnectorIds(userId, connectorIds);
     this.botConnectorIds.set(botId, validIds);
     return [...validIds];
+  }
+
+  attachConnectorToBot(
+    botId: string,
+    userId: string,
+    connectorId: string,
+  ): string[] {
+    this.validateOwnedConnectorIds(userId, [connectorId]);
+    const current = this.botConnectorIds.get(botId) ?? [];
+    if (current.includes(connectorId)) {
+      return [...current];
+    }
+    const next = [...current, connectorId];
+    this.botConnectorIds.set(botId, next);
+    return [...next];
   }
 }

@@ -1,27 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import type {
-  ActiveSessionRun,
-  FetchAttachmentBlobResult,
-  TranscribeAudioOptions,
-  UploadAttachmentOptions,
-  WsConnectionStatus,
-} from '@bots/client-core';
-import type {
   ArtifactKind,
   AttachmentDto,
   BotDto,
   ChatMessageDto,
   ExecutionApprovalDecision,
-  GroupDto,
-  PendingChatMessage,
-  VoiceTranscribeResult,
 } from '@bots/protocol';
 import { extractArtifactToolCards } from '../utils/artifactCards.js';
+import { resolveRunVisualState } from '../utils/botVisualState.js';
 import {
-  resolveRunVisualState,
-  type BotVisualState,
-} from '../utils/botVisualState.js';
+  filterVisibleChatMessages,
+  getAwaitingApprovalTools,
+  type ChatActionError,
+  type ChatStageProps,
+} from '../utils/chatStageHelpers.js';
 import { extractCreatedSessionJumps } from '../utils/createdSessionJump.js';
 import { useMessageHighlight } from '../composables/useMessageHighlight.js';
 import { useVoiceSpeech } from '../composables/useVoiceSpeech.js';
@@ -41,53 +34,15 @@ import RunTraceCard from './RunTraceCard.vue';
 import SubagentActivityCard from './SubagentActivityCard.vue';
 
 export type SendMessagePayload = ComposerSendPayload;
+export type { ChatActionError };
 
-export interface ChatActionError {
-  readonly message: string;
-  readonly retryLabel?: string;
-}
-
-const props = withDefaults(
-  defineProps<{
-    bot: BotDto | null;
-    group?: GroupDto | null;
-    groupMembers?: readonly BotDto[];
-    allBots?: readonly BotDto[];
-    allGroups?: readonly GroupDto[];
-    messages: ChatMessageDto[];
-    activeRun?: ActiveSessionRun;
-    pendingMessage?: PendingChatMessage | null;
-    visualState?: BotVisualState;
-    chatError?: string | null;
-    actionError?: ChatActionError | null;
-    wsStatus: WsConnectionStatus;
-    pendingApprovalIds?: Readonly<Record<string, boolean>>;
-    approvalErrors?: Readonly<Record<string, string | undefined>>;
-    uploadAttachment?: (
-      file: Blob,
-      options?: UploadAttachmentOptions,
-    ) => Promise<AttachmentDto>;
-    fetchAttachmentBlob?: (
-      urlOrId: string,
-      options?: { signal?: AbortSignal },
-    ) => Promise<FetchAttachmentBlobResult>;
-    voiceSttEnabled?: boolean;
-    transcribeAudio?: (
-      audio: Blob,
-      options?: TranscribeAudioOptions,
-    ) => Promise<VoiceTranscribeResult>;
-    activeArtifactId?: string | null;
-    activeArtifactVersion?: number | null;
-    highlightMessageId?: string | null;
-  }>(),
-  {
-    group: null,
-    groupMembers: () => [],
-    allBots: () => [],
-    allGroups: () => [],
-    actionError: null,
-  },
-);
+const props = withDefaults(defineProps<ChatStageProps>(), {
+  group: null,
+  groupMembers: () => [],
+  allBots: () => [],
+  allGroups: () => [],
+  actionError: null,
+});
 
 const emit = defineEmits<{
   sendMessage: [payload: SendMessagePayload];
@@ -156,20 +111,9 @@ const activeStreamingSpeaker = computed<BotDto | null>(() => {
   return memberById.value.get(props.activeRun.botId) ?? null;
 });
 
-const visibleMessages = computed(() =>
-  props.messages.filter(
-    (msg) =>
-      msg.role === 'user' ||
-      msg.content.trim().length > 0 ||
-      extractArtifactToolCards(msg).length > 0 ||
-      (msg.toolCalls?.length ?? 0) > 0,
-  ),
-);
-
+const visibleMessages = computed(() => filterVisibleChatMessages(props.messages));
 const awaitingApprovalTools = computed(() =>
-  (props.activeRun?.toolCalls ?? []).filter(
-    (tc) => tc.status === 'awaiting_approval' && tc.approval !== undefined,
-  ),
+  getAwaitingApprovalTools(props.activeRun),
 );
 
 const activeSubagents = computed(() => props.activeRun?.subagents ?? []);
@@ -578,6 +522,7 @@ watch(
         :upload-attachment="props.uploadAttachment"
         :voice-stt-enabled="props.voiceSttEnabled"
         :transcribe-audio="props.transcribeAudio"
+        :slash-context="props.slashContext"
         @send-message="(payload) => emit('sendMessage', payload)"
         @stop-run="emit('stopRun')"
         @interrupt-and-send="emit('interruptAndSend')"

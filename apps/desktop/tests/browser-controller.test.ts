@@ -124,7 +124,7 @@ describe('BrowserController', () => {
     const launchSpy = vi.fn(async () => context);
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
-      launcher: { launchPersistentContext: launchSpy },
+      launcher: { launchPersistentContext: launchSpy }, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
 
     for (const blocked of [
@@ -410,7 +410,7 @@ describe('BrowserController', () => {
 
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
-      launcher: { launchPersistentContext: launchSpy },
+      launcher: { launchPersistentContext: launchSpy }, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
 
     await controller.navigate({ url: 'https://first.example.com' });
@@ -447,7 +447,7 @@ describe('BrowserController', () => {
 
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
-      launcher: { launchPersistentContext: launchSpy },
+      launcher: { launchPersistentContext: launchSpy }, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
 
     const navPromise = controller.navigate({ url: 'https://inflight.example.com' });
@@ -587,7 +587,7 @@ describe('BrowserController', () => {
 
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
-      launcher: { launchPersistentContext: launchSpy },
+      launcher: { launchPersistentContext: launchSpy }, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
 
     const first = await controller.navigate({

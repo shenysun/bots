@@ -12,10 +12,12 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
-import type { McpConnectorRecord } from '../repositories/types.js';
+import {
+  ConnectorNotFoundError,
+  type McpConnectorRecord,
+} from '../repositories/types.js';
 import {
   decryptConnectorHeaders,
-  decryptConnectorSecretJson,
   encryptConnectorSecretJson,
 } from './crypto.js';
 import { PendingOAuthFlowStore } from './oauth-flow-store.js';
@@ -25,8 +27,10 @@ import {
   createSafeOAuthFetch,
   detectRemoteMcpAuthType,
   formatOAuthErrorMessage,
+  readStoredConnectorOAuthState,
+  releaseConnectorBotLeases,
   resolveOAuthRedirectUri,
-  revokeRemoteOAuthToken,
+  revokeConnectorAuthorization,
   type ConnectorOAuthServiceOptions,
   type DetectedMcpAuthType,
   type OAuthCallbackParams,
@@ -212,6 +216,11 @@ export class ConnectorOAuthService {
       userMessageSeq: input.userMessageSeq,
     });
 
+    await releaseConnectorBotLeases(
+      this.options,
+      input.userId,
+      input.connector.id,
+    );
     await this.broadcastConnectorsUpdated(input.userId);
     return {
       connector: updated,
@@ -294,7 +303,7 @@ export class ConnectorOAuthService {
       },
     };
 
-    await this.options.repository.updateConnector(
+    const updatedConnector = await this.options.repository.updateConnector(
       flow.connectorId,
       flow.userId,
       {
@@ -309,32 +318,34 @@ export class ConnectorOAuthService {
       },
     );
 
-    if (flow.mountBotId) {
-      const bot = await this.options.repository.findBotByIdForUser(
-        flow.mountBotId,
-        flow.userId,
-      );
-      if (bot) {
-        const nextIds = Array.from(
-          new Set([...(bot.connectorIds ?? []), flow.connectorId]),
-        );
-        const updatedBot = await this.options.repository.setBotConnectors(
-          bot.id,
+    let shouldBroadcastBotsUpdated = false;
+    if (flow.mountBotId && updatedConnector) {
+      let updatedBot = null;
+      try {
+        updatedBot = await this.options.repository.attachConnectorToBot(
+          flow.mountBotId,
           flow.userId,
-          nextIds,
+          flow.connectorId,
         );
-        if (updatedBot) {
-          await this.options.onBotMounted?.(updatedBot.id);
-          const bots = await this.options.repository.listBotsByUserId(
-            flow.userId,
-          );
-          this.options.registry.broadcastToUser(flow.userId, 'bots.updated', {
-            bots,
-          });
-        }
+      } catch (err) {
+        if (!(err instanceof ConnectorNotFoundError)) throw err;
       }
+      shouldBroadcastBotsUpdated = updatedBot !== null;
     }
 
+    if (updatedConnector) {
+      await releaseConnectorBotLeases(
+        this.options,
+        flow.userId,
+        flow.connectorId,
+      );
+    }
+    if (shouldBroadcastBotsUpdated) {
+      const bots = await this.options.repository.listBotsByUserId(flow.userId);
+      this.options.registry.broadcastToUser(flow.userId, 'bots.updated', {
+        bots,
+      });
+    }
     await this.broadcastConnectorsUpdated(flow.userId);
     this.options.registry.broadcastToUser(
       flow.userId,
@@ -361,35 +372,13 @@ export class ConnectorOAuthService {
     userId: string,
     connectorId: string,
   ): Promise<McpConnectorDto | null> {
-    const [record] = await this.options.repository.listConnectorRecordsByIds(userId, [connectorId]);
-    if (!record) return null;
-
-    const oauthState = this.readOAuthState(record);
-    const meta = oauthState.authorizationServerMetadata;
-    const revocationEndpoint =
-      meta && 'revocation_endpoint' in meta ? meta.revocation_endpoint : undefined;
-    const tokenToRevoke = oauthState.tokens?.refresh_token ?? oauthState.tokens?.access_token;
-    await revokeRemoteOAuthToken({
-      revocationEndpoint: typeof revocationEndpoint === 'string' ? revocationEndpoint : undefined,
-      token: tokenToRevoke,
-      clientId: oauthState.clientInformation?.client_id,
-      clientSecret:
-        oauthState.clientInformation && 'client_secret' in oauthState.clientInformation
-          ? oauthState.clientInformation.client_secret
-          : undefined,
-      fetchFn: this.safeFetch,
+    return revokeConnectorAuthorization({
+      options: this.options,
+      safeFetch: this.safeFetch,
+      userId,
+      connectorId,
+      broadcastConnectorsUpdated: (uid) => this.broadcastConnectorsUpdated(uid),
     });
-
-    const updated = await this.options.repository.updateConnector(connectorId, userId, {
-      oauthStatus: 'none',
-      oauthExpiresAt: null,
-      encryptedOAuthState: encryptConnectorSecretJson(
-        { ...oauthState, tokens: undefined, lastError: undefined },
-        this.options.encryptionKey,
-      ),
-    });
-    if (updated) await this.broadcastConnectorsUpdated(userId);
-    return updated;
   }
 
   /**
@@ -405,6 +394,13 @@ export class ConnectorOAuthService {
     );
     if (record.authType !== 'oauth2') {
       return baseHeaders;
+    }
+
+    if (record.oauthStatus !== 'connected') {
+      throw new ConnectorOAuthError(
+        'NOT_AUTHORIZED',
+        `连接器「${record.name}」尚未完成 OAuth 授权，请先授权后再试。`,
+      );
     }
 
     const oauthState = this.readOAuthState(record);
@@ -521,19 +517,7 @@ export class ConnectorOAuthService {
   }
 
   private readOAuthState(record: McpConnectorRecord): StoredConnectorOAuthState {
-    if (!record.encryptedOAuthState) {
-      return {};
-    }
-    try {
-      return (
-        decryptConnectorSecretJson<StoredConnectorOAuthState>(
-          record.encryptedOAuthState,
-          this.options.encryptionKey,
-        ) ?? {}
-      );
-    } catch {
-      return {};
-    }
+    return readStoredConnectorOAuthState(record, this.options.encryptionKey);
   }
 
   private async markConnectorExpired(
@@ -555,6 +539,7 @@ export class ConnectorOAuthService {
         this.options.encryptionKey,
       ),
     });
+    await releaseConnectorBotLeases(this.options, userId, connectorId);
     await this.broadcastConnectorsUpdated(userId);
   }
 
@@ -578,6 +563,7 @@ export class ConnectorOAuthService {
         ),
       });
     }
+    await releaseConnectorBotLeases(this.options, userId, connectorId);
     await this.broadcastConnectorsUpdated(userId);
     this.options.registry.broadcastToUser(userId, 'connectors.oauth.completed', {
       connectorId,

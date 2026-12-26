@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, type Ref } from 'vue';
+import { computed, ref, type Ref } from 'vue';
 import type { BotDto } from '@bots/protocol';
 import {
   applyMentionSelection,
@@ -8,6 +8,10 @@ import {
   type MentionCandidate,
   type MentionRange,
 } from '../utils/groupMentions.js';
+import {
+  focusTextareaAt,
+  handleAutocompleteListboxKeydown,
+} from './composerAutocomplete.js';
 
 export interface UseGroupMentionAutocompleteOptions {
   readonly isGroupSession: () => boolean;
@@ -86,43 +90,22 @@ export function useGroupMentionAutocomplete(
     options.draft.value = applied.text;
     activeMentionRange.value = null;
     mentionActiveIndex.value = 0;
-    await nextTick();
-    const el = options.textareaRef.value;
-    if (el) {
-      el.focus();
-      el.setSelectionRange(applied.caretIndex, applied.caretIndex);
-    }
-    options.onTextUpdated();
+    await focusTextareaAt(
+      options.textareaRef,
+      applied.caretIndex,
+      options.onTextUpdated,
+    );
   }
 
   function handleMentionKeydown(event: KeyboardEvent): boolean {
-    const candidates = mentionCandidates.value;
-    if (candidates.length === 0) return false;
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      mentionActiveIndex.value = (mentionActiveIndex.value + 1) % candidates.length;
-      return true;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      mentionActiveIndex.value =
-        (mentionActiveIndex.value - 1 + candidates.length) % candidates.length;
-      return true;
-    }
-    if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
-      event.preventDefault();
-      const chosen = candidates[mentionActiveIndex.value] ?? candidates[0];
-      if (chosen) {
-        void selectMentionCandidate(chosen);
-      }
-      return true;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      activeMentionRange.value = null;
-      return true;
-    }
-    return false;
+    return handleAutocompleteListboxKeydown(event, {
+      candidates: mentionCandidates.value,
+      activeIndex: mentionActiveIndex,
+      onSelect: (chosen) => void selectMentionCandidate(chosen),
+      onDismiss: () => {
+        activeMentionRange.value = null;
+      },
+    });
   }
 
   function resolveSubmitMentions(text: string): {

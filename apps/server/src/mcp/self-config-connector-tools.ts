@@ -11,6 +11,7 @@ import {
   deriveConnectorSlug,
   validateConnectorUrl,
 } from '../connectors/validation.js';
+import { ConnectorNotFoundError } from '../repositories/types.js';
 import type {
   SelfConfigToolContext,
   SelfConfigToolResult,
@@ -112,27 +113,41 @@ const SetupConnectorSchema = z.object(SetupConnectorShape);
 export async function handleListConnectors(
   ctx: SelfConfigToolContext,
 ): Promise<SelfConfigToolResult> {
-  const [connectors, bot] = await Promise.all([
+  const [connectors, bots] = await Promise.all([
     ctx.repository.listConnectorsByUserId(ctx.userId),
-    ctx.repository.findBotByIdForUser(ctx.currentBotId, ctx.userId),
+    ctx.repository.listBotsByUserId(ctx.userId),
   ]);
-  const mountedSet = new Set(bot?.connectorIds ?? []);
+  const mountedBotIdsByConnectorId = new Map<string, string[]>();
+  for (const bot of bots) {
+    for (const connectorId of bot.connectorIds ?? []) {
+      const list = mountedBotIdsByConnectorId.get(connectorId);
+      if (list) {
+        list.push(bot.id);
+      } else {
+        mountedBotIdsByConnectorId.set(connectorId, [bot.id]);
+      }
+    }
+  }
   return {
     ok: true,
     code: 'CONNECTORS_LISTED',
     message: `Found ${connectors.length} connector(s).`,
     data: {
-      connectors: connectors.map((c) => ({
-        id: c.id,
-        name: c.name,
-        slug: c.slug,
-        transport: c.transport,
-        authType: c.authType,
-        oauthStatus: c.oauthStatus,
-        enabled: c.enabled,
-        approvalMode: c.approvalMode,
-        mountedOnCurrentBot: mountedSet.has(c.id),
-      })),
+      connectors: connectors.map((c) => {
+        const mountedBotIds = mountedBotIdsByConnectorId.get(c.id) ?? [];
+        return {
+          id: c.id,
+          name: c.name,
+          slug: c.slug,
+          transport: c.transport,
+          authType: c.authType,
+          oauthStatus: c.oauthStatus,
+          enabled: c.enabled,
+          approvalMode: c.approvalMode,
+          mountedOnCurrentBot: mountedBotIds.includes(ctx.currentBotId),
+          mountedBotIds,
+        };
+      }),
     },
   };
 }
@@ -150,11 +165,23 @@ export async function handleSetBotConnectors(
     };
   }
   const targetBotId = parsed.data.botId ?? ctx.currentBotId;
-  const updated = await ctx.repository.setBotConnectors(
-    targetBotId,
-    ctx.userId,
-    parsed.data.connectorIds,
-  );
+  let updated;
+  try {
+    updated = await ctx.repository.setBotConnectors(
+      targetBotId,
+      ctx.userId,
+      parsed.data.connectorIds,
+    );
+  } catch (err) {
+    if (err instanceof ConnectorNotFoundError) {
+      return {
+        ok: false,
+        code: 'CONNECTOR_NOT_FOUND',
+        message: err.message,
+      };
+    }
+    throw err;
+  }
   if (!updated) {
     return {
       ok: false,
@@ -180,20 +207,30 @@ async function mountConnectorOnBot(
   botId: string,
   connectorId: string,
   ctx: SelfConfigToolContext,
-): Promise<void> {
-  const bot = await ctx.repository.findBotByIdForUser(botId, ctx.userId);
-  if (!bot) return;
-  const nextIds = Array.from(new Set([...(bot.connectorIds ?? []), connectorId]));
-  const updated = await ctx.repository.setBotConnectors(
-    botId,
-    ctx.userId,
-    nextIds,
-  );
+): Promise<SelfConfigToolResult | null> {
+  let updated;
+  try {
+    updated = await ctx.repository.attachConnectorToBot(
+      botId,
+      ctx.userId,
+      connectorId,
+    );
+  } catch (err) {
+    if (err instanceof ConnectorNotFoundError) {
+      return {
+        ok: false,
+        code: 'CONNECTOR_NOT_FOUND',
+        message: err.message,
+      };
+    }
+    throw err;
+  }
   if (updated) {
     await ctx.onBotMutated?.(updated.id);
     const bots = await ctx.repository.listBotsByUserId(ctx.userId);
     ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
   }
+  return null;
 }
 
 export async function handleSetupConnector(
@@ -267,7 +304,8 @@ export async function handleSetupConnector(
     const existingList = await ctx.repository.listConnectorsByUserId(ctx.userId);
     const existing = existingList.find((c) => c.slug === slug);
     if (existing) {
-      await mountConnectorOnBot(targetBotId, existing.id, ctx);
+      const mountError = await mountConnectorOnBot(targetBotId, existing.id, ctx);
+      if (mountError) return mountError;
       if (parsed.data.continueAfterApply) {
         ctx.onContinuationRequested?.();
       }
@@ -309,7 +347,8 @@ export async function handleSetupConnector(
     ctx.registry.broadcastToUser(ctx.userId, 'connectors.updated', {
       connectors,
     });
-    await mountConnectorOnBot(targetBotId, created.id, ctx);
+    const mountError = await mountConnectorOnBot(targetBotId, created.id, ctx);
+    if (mountError) return mountError;
     if (parsed.data.continueAfterApply) {
       ctx.onContinuationRequested?.();
     }

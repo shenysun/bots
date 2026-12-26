@@ -8,7 +8,7 @@ import type {
   DigestSettingsUpdateParams, ExecutionApprovalDecision, ExternalChannelDto,
   GroupDto, JsonObject, LoginRequest, McpConnectorDto, MemoriesUpdateParams, MemoryDto, MemoryScope,
   PushCapability, RegisterRequest, RoutineDigestDto, RoutineDto, SkillDto,
-  UserDto, VoiceTranscribeResult, WsMethodMap,
+  TurnOverrides, UserDto, VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import { refreshActivityInClient, refreshAttentionInClient, refreshPushStatusInClient, subscribeToWebPush, unsubscribeFromWebPush, type PushRegistrationLike, type PushSubscriptionOptions } from './bots-client-activity.js';
@@ -323,6 +323,7 @@ export class BotsClient {
       mentionBotIds?: string[];
       mentionAll?: boolean;
       clientTimezone?: string;
+      turnOverrides?: TurnOverrides;
     },
   ): Promise<void> {
     const trimmed = content.trim();
@@ -339,6 +340,7 @@ export class BotsClient {
         ...(options?.mentionBotIds?.length ? { mentionBotIds: options.mentionBotIds } : {}),
         ...(options?.mentionAll ? { mentionAll: true } : {}),
         ...(clientTimezone ? { clientTimezone } : {}),
+        ...(options?.turnOverrides ? { turnOverrides: options.turnOverrides } : {}),
       });
       if (result.queued && result.pendingMessage) {
         this.updateState({

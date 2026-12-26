@@ -6,6 +6,7 @@ import {
   ConnectorsOAuthStartParamsSchema,
   ConnectorsTestParamsSchema,
   ConnectorsUpdateParamsSchema,
+  type BotDto,
   type ErrorCode,
   type McpDiscoveredTool,
 } from '@bots/protocol';
@@ -29,6 +30,7 @@ import {
   validateConnectorUrl,
 } from '../connectors/validation.js';
 import {
+  ConnectorNotFoundError,
   DuplicateConnectorSlugError,
   type BotsRepository,
 } from '../repositories/types.js';
@@ -48,6 +50,28 @@ export interface ConnectorHandlerContext {
     error(code: ErrorCode, message: string, details?: unknown): void;
     params<S extends ZodTypeAny>(schema: S, message: string): S['_output'] | null;
   };
+}
+
+async function releaseAffectedBotLeases(
+  ctx: ConnectorHandlerContext,
+  botIds: readonly string[],
+): Promise<void> {
+  if (botIds.length === 0 || !ctx.orchestrator) return;
+  await Promise.all(
+    botIds.map((botId) => ctx.orchestrator!.releaseLeasesForBot(botId)),
+  );
+}
+
+async function releaseConnectorBotLeases(
+  ctx: ConnectorHandlerContext,
+  connectorId: string,
+): Promise<void> {
+  if (!ctx.orchestrator) return;
+  const affectedBotIds = await ctx.repository.listBotIdsByConnectorId(
+    ctx.conn.userId,
+    connectorId,
+  );
+  await releaseAffectedBotLeases(ctx, affectedBotIds);
 }
 
 async function broadcastConnectorsUpdated(
@@ -152,26 +176,17 @@ export async function handleConnectorsCreate(
       recordConnectorToolHints(connector, initialProbeTools);
     }
     if (params.mountBotId) {
-      const bot = await ctx.repository.findBotByIdForUser(
+      const updatedBot = await ctx.repository.attachConnectorToBot(
         params.mountBotId,
         ctx.conn.userId,
+        connector.id,
       );
-      if (bot) {
-        const nextIds = Array.from(
-          new Set([...(bot.connectorIds ?? []), connector.id]),
-        );
-        const updatedBot = await ctx.repository.setBotConnectors(
-          bot.id,
-          ctx.conn.userId,
-          nextIds,
-        );
-        if (updatedBot) {
-          await ctx.orchestrator?.releaseLeasesForBot(updatedBot.id);
-          const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
-          ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', {
-            bots,
-          });
-        }
+      if (updatedBot) {
+        await ctx.orchestrator?.releaseLeasesForBot(updatedBot.id);
+        const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
+        ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', {
+          bots,
+        });
       }
     }
     await broadcastConnectorsUpdated(ctx);
@@ -190,6 +205,10 @@ export async function handleConnectorsCreate(
   } catch (err) {
     if (err instanceof DuplicateConnectorSlugError) {
       ctx.reply.error('CONFLICT', err.message);
+      return;
+    }
+    if (err instanceof ConnectorNotFoundError) {
+      ctx.reply.error('NOT_FOUND', err.message);
       return;
     }
     throw err;
@@ -295,6 +314,7 @@ export async function handleConnectorsUpdate(
     recordConnectorToolHints(connector, probedTools);
   }
 
+  await releaseConnectorBotLeases(ctx, connector.id);
   await broadcastConnectorsUpdated(ctx);
   ctx.reply.ok({ connector });
 }
@@ -308,7 +328,7 @@ export async function handleConnectorsDelete(
   );
   if (!params) return;
 
-  const deleted = await ctx.repository.deleteConnector(
+  const { deleted, affectedBotIds } = await ctx.repository.deleteConnector(
     params.connectorId,
     ctx.conn.userId,
   );
@@ -317,6 +337,7 @@ export async function handleConnectorsDelete(
     return;
   }
 
+  await releaseAffectedBotLeases(ctx, affectedBotIds);
   await broadcastConnectorsUpdated(ctx);
   const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
   ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots });
@@ -332,16 +353,26 @@ export async function handleBotsSetConnectors(
   );
   if (!params) return;
 
-  const bot = await ctx.repository.setBotConnectors(
-    params.botId,
-    ctx.conn.userId,
-    params.connectorIds,
-  );
+  let bot: BotDto | null;
+  try {
+    bot = await ctx.repository.setBotConnectors(
+      params.botId,
+      ctx.conn.userId,
+      params.connectorIds,
+    );
+  } catch (err) {
+    if (err instanceof ConnectorNotFoundError) {
+      ctx.reply.error('NOT_FOUND', err.message);
+      return;
+    }
+    throw err;
+  }
   if (!bot) {
     ctx.reply.error('NOT_FOUND', 'Bot not found');
     return;
   }
 
+  await ctx.orchestrator?.releaseLeasesForBot(bot.id);
   const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
   ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots });
   ctx.reply.ok({ bot });
@@ -379,6 +410,7 @@ export async function handleConnectorsTest(
       oauthFallbackError: 'OAuth 授权无效，请先重新授权。',
     });
     if (transportUpdated) {
+      await releaseConnectorBotLeases(ctx, record.id);
       await broadcastConnectorsUpdated(ctx);
     }
     ctx.reply.ok(result);
@@ -457,6 +489,7 @@ export async function handleConnectorsOAuthStart(
           ? { approvalMode: params.approvalMode }
           : {}),
       });
+      await releaseConnectorBotLeases(ctx, existing.id);
       connectorId = existing.id;
     } else {
       const created = await ctx.repository.createConnector({

@@ -167,7 +167,7 @@ export function createPlaywrightBrowserLauncher(): BrowserLauncherLike {
   return {
     async launchPersistentContext(userDataDir, options) {
       const { chromium } = await import('playwright-core');
-      // Never set proxy/--proxy-server or serviceWorkers: 'block' on Desktop Host (ADR-0021).
+      // Never set proxy/--proxy-server or serviceWorkers: 'block' on Desktop Host (ADR-0022).
       const args = [...(options.args ?? buildDesktopBrowserLaunchArgs())];
       return chromium.launchPersistentContext(userDataDir, {
         headless: options.headless,

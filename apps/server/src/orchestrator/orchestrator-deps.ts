@@ -1,0 +1,99 @@
+import type { AttachmentRecord } from '../repositories/attachment-types.js';
+import { evaluateModelTierPreflight } from './model-tiers.js';
+import type { ChatSendInput } from './pending-messages.js';
+import type { RunTurnDeps } from './run-turn.js';
+import type { SessionLeaseManager } from './session-leases.js';
+import type {
+  RunSeed,
+  SessionOrchestratorOptions,
+} from './session-orchestrator-types.js';
+import type { SessionScope } from './session-scope.js';
+import {
+  buildBotSystemPrompt,
+  resolveEffectiveTimezone,
+} from './system-prompt.js';
+import { buildTurnOverrideRuntimeLines } from './turn-overrides.js';
+
+export function buildOrchestratorRunTurnDeps(
+  options: SessionOrchestratorOptions,
+  leases: SessionLeaseManager,
+  onConnectorSetupPrompted: RunTurnDeps['onConnectorSetupPrompted'],
+): RunTurnDeps {
+  const modelTiers =
+    options.modelTiers ?? options.modelTierPreflight?.tiers ?? {};
+  const modelTierPreflight =
+    options.modelTierPreflight ??
+    evaluateModelTierPreflight(options.model, modelTiers);
+  return {
+    repository: options.repository,
+    sessionStore: options.sessionStore,
+    runner: options.runner,
+    registry: options.registry,
+    model: options.model,
+    modelTiers,
+    modelTierPreflight,
+    leases,
+    cloudSandboxManager: options.cloudSandboxManager,
+    executionTargetRouter: options.executionTargetRouter,
+    approvalCoordinator: options.approvalCoordinator,
+    handoffRegistry: options.handoffRegistry,
+    machineRegistry: options.machineRegistry,
+    connectorEncryptionKey: options.connectorEncryptionKey,
+    connectorOAuthService: options.connectorOAuthService,
+    memoryProvider: options.memoryProvider,
+    attachmentStorage: options.attachmentStorage,
+    attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
+    routineRuntime: options.routineRuntime,
+    logger: options.logger,
+    onApprovalRequested: options.onApprovalRequested,
+    onConnectorSetupPrompted,
+  };
+}
+
+export function buildThreadLaunchSeed(input: {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly userId: string;
+  readonly scope: Extract<SessionScope, { kind: 'dm' }>;
+  readonly sendInput: ChatSendInput;
+  readonly userMessageId: string;
+  readonly boundAttachments: readonly AttachmentRecord[];
+}): RunSeed {
+  const {
+    runId,
+    sessionId,
+    userId,
+    scope,
+    sendInput,
+    userMessageId,
+    boundAttachments,
+  } = input;
+  const clientTimezone = resolveEffectiveTimezone(sendInput.clientTimezone);
+  const runtimeContextExtraLines = buildTurnOverrideRuntimeLines({
+    turnOverrides: sendInput.turnOverrides,
+    bot: scope.bot,
+  });
+  return {
+    runId,
+    sessionId,
+    userId,
+    botId: scope.bot.id,
+    bot: scope.bot,
+    clientTimezone,
+    systemPrompt: buildBotSystemPrompt(scope.bot, {
+      clientTimezone,
+      runtimeContextExtraLines,
+    }),
+    prompt: sendInput.content,
+    userMessageId,
+    routineMeta: sendInput.routineMeta,
+    ...(sendInput.routineModelTier !== undefined
+      ? { routineModelTier: sendInput.routineModelTier }
+      : {}),
+    ...(sendInput.turnOverrides
+      ? { turnOverrides: sendInput.turnOverrides }
+      : {}),
+    ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
+    sdkSessionId: scope.botRecord.sdkSessionId,
+  };
+}
