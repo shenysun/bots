@@ -156,7 +156,7 @@ export function activeRunFromSnapshot(
     toolCalls: snapshot.toolCalls.map((tool) => ({
       ...tool,
       ...(tool.executionTarget ? { executionTarget: { ...tool.executionTarget } } : {}),
-      ...(tool.approval ? { approval: { ...tool.approval } } : {}),
+      ...(tool.approval ? { approval: { ...tool.approval, ...(tool.approval.secretNames ? { secretNames: [...tool.approval.secretNames] } : {}) } } : {}),
     })),
     subagents: (snapshot.subagents ?? []).map((task) => ({ ...task })),
   };
@@ -393,6 +393,7 @@ export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> =
       summary: payload.summary,
       expiresAt: payload.expiresAt,
       ...(payload.taintSource ? { taintSource: payload.taintSource } : {}),
+      ...(payload.secretNames ? { secretNames: [...payload.secretNames] } : {}),
     };
     const exists = run.toolCalls.some((tool) => tool.id === payload.toolCallId);
     const toolCalls = exists

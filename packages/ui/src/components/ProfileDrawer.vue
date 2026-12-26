@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type {
   BotDto,
+  ExecutionSecretDto,
   ExecutionTargetStatus,
   GroupDto,
   McpConnectorDto,
@@ -19,6 +20,7 @@ import MemoryListSection from './MemoryListSection.vue';
 import ProfileArchiveAction from './ProfileArchiveAction.vue';
 import ProfileConnectorsSection from './ProfileConnectorsSection.vue';
 import ProfileRoutinesSummary from './ProfileRoutinesSummary.vue';
+import ProfileSecretsSection from './ProfileSecretsSection.vue';
 import ProfileSkillsSection from './ProfileSkillsSection.vue';
 import SkillPreviewModal from './SkillPreviewModal.vue';
 
@@ -31,6 +33,7 @@ const props = withDefaults(
     group?: GroupDto | null;
     groupMembers?: readonly BotDto[];
     connectors?: readonly McpConnectorDto[];
+    secrets?: readonly ExecutionSecretDto[];
     skills?: readonly SkillDto[];
     routines?: readonly RoutineDto[];
     botMemories?: readonly MemoryDto[];
@@ -45,6 +48,7 @@ const props = withDefaults(
     group: null,
     groupMembers: () => [],
     connectors: () => [],
+    secrets: () => [],
     skills: () => [],
     routines: () => [],
     botMemories: () => [],
@@ -60,6 +64,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   deleteBotMemory: [memoryId: string];
   openConnectors: [];
+  openSecrets: [];
   openRoutines: [];
   publishBot: [botId: string];
   archiveSession: [sessionId: string, archived: boolean];
@@ -140,6 +145,7 @@ const mountedConnectors = computed(() => {
   const ids = new Set(props.bot?.connectorIds ?? []);
   return props.connectors.filter((c) => ids.has(c.id));
 });
+const mountedSecrets = computed(() => props.secrets.filter((s) => props.bot?.secretIds.includes(s.id)));
 
 const scopedRoutines = computed(() => {
   if (props.group) {
@@ -467,6 +473,8 @@ const targetStatusLabel = computed(() => {
         :total-count="props.connectors.length"
         @open-connectors="emit('openConnectors')"
       />
+
+      <ProfileSecretsSection :mounted-secrets="mountedSecrets" :total-count="props.secrets.length" @open-secrets="emit('openSecrets')" />
 
       <!-- Mounted Reusable Skills (Read-only, click to preview Markdown) -->
       <ProfileSkillsSection

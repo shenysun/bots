@@ -71,6 +71,27 @@ function submit(decision: ExecutionApprovalDecision): void {
     </p>
 
     <div
+      v-if="props.item.secretNames && props.item.secretNames.length > 0"
+      :data-testid="`attention-secret-badges-${props.item.approvalId}`"
+      role="note"
+      class="rounded-control bg-accent-soft/80 px-2.5 py-1.5 space-y-1 ring-1 ring-inset ring-accent/25"
+    >
+      <div class="text-[10.5px] font-medium text-accent">
+        请求注入密钥（仅支持单次允许）：
+      </div>
+      <div class="flex flex-wrap items-center gap-1">
+        <span
+          v-for="secretName in props.item.secretNames"
+          :key="secretName"
+          :data-testid="`attention-secret-badge-${props.item.approvalId}-${secretName}`"
+          class="rounded-pill border border-accent/30 bg-panel/80 px-1.5 py-0.5 text-[10px] font-mono font-medium text-ink"
+        >
+          {{ secretName }}
+        </span>
+      </div>
+    </div>
+
+    <div
       v-if="props.item.taintSource"
       :data-testid="`attention-taint-banner-${props.item.approvalId}`"
       role="note"
@@ -98,7 +119,7 @@ function submit(decision: ExecutionApprovalDecision): void {
         仅本次允许
       </button>
       <button
-        v-if="isApprovalSessionExemptible(props.item.category, props.item.taintSource)"
+        v-if="isApprovalSessionExemptible(props.item.category, props.item.taintSource, props.item.secretNames)"
         type="button"
         :data-testid="`attention-allow-session-${props.item.approvalId}`"
         :disabled="props.submitting"
