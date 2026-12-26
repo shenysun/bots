@@ -23,6 +23,7 @@ const emit = defineEmits<{
   selectSpace: [artifactId: string];
   createGroup: [];
   editGroup: [group: GroupDto];
+  archiveSession: [sessionId: string, archived: boolean];
   openMarketplace: [];
   openConnectors: [];
   openRoutines: [];
@@ -76,6 +77,7 @@ useDialogFocusTrap({
         @select-space="(id) => emit('selectSpace', id)"
         @create-group="emit('createGroup')"
         @edit-group="(g) => emit('editGroup', g)"
+        @archive-session="(id, archived) => emit('archiveSession', id, archived)"
         @open-marketplace="emit('openMarketplace')"
         @open-connectors="emit('openConnectors')"
         @open-routines="emit('openRoutines')"
@@ -131,6 +133,7 @@ useDialogFocusTrap({
       @select-space="(id) => emit('selectSpace', id)"
       @create-group="emit('createGroup')"
       @edit-group="(g) => emit('editGroup', g)"
+      @archive-session="(id, archived) => emit('archiveSession', id, archived)"
       @open-marketplace="emit('openMarketplace')"
       @open-connectors="emit('openConnectors')"
       @open-routines="emit('openRoutines')"

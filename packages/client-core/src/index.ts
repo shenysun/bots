@@ -11,6 +11,7 @@ export * from './bots-client-listings.js';
 export * from './bots-client-skills.js';
 export * from './bots-client-routines.js';
 export { detectClientTimezone } from './bots-client-sessions.js';
+export * from './bots-client-session-search-archive.js';
 export * from './bots-client-voice.js';
 export * from './browser-live-client.js';
 export * from './machine-bridge-client.js';
