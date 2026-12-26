@@ -9,6 +9,7 @@ import type {
   TurnOverrides,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
+import { TurnTaintTracker } from '../execution/turn-taint.js';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -194,6 +195,9 @@ export function createInitialGroupRun(
     sdkSessionId: null,
     userMessage,
     controller: new AbortController(),
+    taintTracker: new TurnTaintTracker(
+      input.routineMeta?.triggerKind === 'webhook' ? 'webhook' : undefined,
+    ),
     buffer: input.buffer,
     projection: EMPTY_RUN_PROJECTION,
   };

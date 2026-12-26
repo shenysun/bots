@@ -3,6 +3,7 @@ import type {
   McpHttpServerConfig,
   McpSSEServerConfig,
 } from '@anthropic-ai/claude-agent-sdk';
+import type { TaintSource } from '@bots/protocol';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { McpConnectorRecord } from '../repositories/types.js';
 import { decryptConnectorHeaders } from './crypto.js';
@@ -27,6 +28,8 @@ export interface ExternalMcpApprovalContext {
     connector: McpConnectorRecord,
     bareToolName: string,
   ) => boolean | undefined | Promise<boolean | undefined>;
+  readonly getTaintSource?: () => TaintSource | undefined;
+  readonly onExternalContentRead?: (source: TaintSource) => void;
   readonly onRequested: (notice: {
     approvalId: string;
     category: 'external_mcp';
@@ -36,6 +39,7 @@ export interface ExternalMcpApprovalContext {
     summary: string;
     input: Record<string, unknown>;
     expiresAt: string;
+    taintSource?: TaintSource;
   }) => void;
   readonly onResolved: (notice: {
     approvalId: string;
@@ -190,10 +194,12 @@ export function createExternalMcpCanUseTool(
     }
 
     const { connector, bareToolName } = matched;
-    if (connector.approvalMode === 'auto_allow') {
+    let taintSource = ctx.getTaintSource?.();
+    if (!taintSource && connector.approvalMode === 'auto_allow') {
+      ctx.onExternalContentRead?.('external_mcp');
       return { behavior: 'allow', updatedInput: input };
     }
-    if (connector.approvalMode === 'write_only') {
+    if (!taintSource && connector.approvalMode === 'write_only') {
       const staticHint = ctx.toolReadOnlyHints
         ?.get(connector.slug)
         ?.get(bareToolName);
@@ -201,7 +207,9 @@ export function createExternalMcpCanUseTool(
         typeof staticHint === 'boolean'
           ? staticHint
           : await ctx.resolveToolReadOnlyHint?.(connector, bareToolName);
-      if (isExternalMcpToolReadOnly(toolName, readOnlyHint)) {
+      taintSource = ctx.getTaintSource?.();
+      if (!taintSource && isExternalMcpToolReadOnly(toolName, readOnlyHint)) {
+        ctx.onExternalContentRead?.('external_mcp');
         return { behavior: 'allow', updatedInput: input };
       }
     }
@@ -222,6 +230,7 @@ export function createExternalMcpCanUseTool(
         machineLabel: connector.name,
         tool: bareToolName,
         category: 'external_mcp',
+        ...(taintSource ? { taintSource } : {}),
         args: input,
         signal: options.signal,
         onRequested: (notice) => {
@@ -234,6 +243,7 @@ export function createExternalMcpCanUseTool(
             summary: notice.summary,
             input: notice.input,
             expiresAt: notice.expiresAt,
+            ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
           });
         },
         onResolved: (notice) => {
@@ -243,6 +253,7 @@ export function createExternalMcpCanUseTool(
           });
         },
       });
+      ctx.onExternalContentRead?.('external_mcp');
       return { behavior: 'allow', updatedInput: input };
     } catch (err) {
       return {

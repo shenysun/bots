@@ -10,7 +10,7 @@ import {
   toComputerMcpResult,
   type ComputerMachinesSnapshot,
 } from '../src/mcp/computer-mcp.js';
-import type { ExecutionTarget } from '../src/execution/types.js';
+import { ExecutionTargetError, type ExecutionTarget } from '../src/execution/types.js';
 import {
   computeAllowedTools,
   computeDisallowedTools,
@@ -392,5 +392,101 @@ describe('computer MCP', () => {
     });
     expect(unavailable.ok).toBe(false);
     expect(unavailable.code).toBe('BROWSER_UNAVAILABLE');
+  });
+
+  it('calls onExternalContentRead("browser") with exact pre/post timing for browser tools only', async () => {
+    const events: string[] = [];
+    let browserActBehavior: 'ok' | 'exec_err' | 'denied' = 'ok';
+    const target: ExecutionTarget = {
+      shell: async () => {
+        events.push('target:shell');
+        return {
+          stdout: 'ok',
+          stderr: '',
+          exitCode: 0,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          cwd: '/w',
+        };
+      },
+      readFile: async () => {
+        events.push('target:read_file');
+        return { path: 'a.txt', content: 'hi', startLine: 1, endLine: 1, totalLines: 1, truncated: false };
+      },
+      writeFile: async () => { throw new Error('unused'); },
+      editFile: async () => { throw new Error('unused'); },
+      listDirectory: async () => { throw new Error('unused'); },
+      findFiles: async () => { throw new Error('unused'); },
+      searchContent: async () => { throw new Error('unused'); },
+      browserNavigate: async () => {
+        events.push('target:browser_navigate');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }] };
+      },
+      browserSnapshot: async () => {
+        events.push('target:browser_snapshot');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }], snapshot: '', truncated: false };
+      },
+      browserScreenshot: async () => {
+        events.push('target:browser_screenshot');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }], mimeType: 'image/jpeg', width: 100, height: 100, base64: 'AA==' };
+      },
+      browserAct: async () => {
+        events.push('target:browser_act');
+        if (browserActBehavior === 'denied') {
+          throw new ExecutionTargetError('APPROVAL_DENIED', 'Denied');
+        }
+        if (browserActBehavior === 'exec_err') {
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Selector missing');
+        }
+        return { action: 'click', url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }] };
+      },
+    };
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+      onExternalContentRead: (source) => {
+        events.push(`taint:${source}`);
+      },
+    });
+
+    // Validation error on browser_navigate must NOT taint
+    const badNav = await dispatcher.invoke('browser_navigate', { url: 'file:///etc/passwd' });
+    expect(badNav.ok).toBe(false);
+    expect(events).toEqual([]);
+
+    // Non-browser tools must NOT taint
+    await dispatcher.invoke('shell', { command: 'ls' });
+    await dispatcher.invoke('read_file', { path: 'a.txt' });
+    expect(events).toEqual(['target:shell', 'target:read_file']);
+
+    // Read-only browser tools taint BEFORE target invocation
+    events.length = 0;
+    await dispatcher.invoke('browser_navigate', { url: 'https://example.com' });
+    await dispatcher.invoke('browser_snapshot', {});
+    await dispatcher.invoke('browser_screenshot', {});
+    expect(events).toEqual([
+      'taint:browser', 'target:browser_navigate',
+      'taint:browser', 'target:browser_snapshot',
+      'taint:browser', 'target:browser_screenshot',
+    ]);
+
+    // browser_act taints AFTER target completion (and on post-approval execution error), NOT on approval deny
+    events.length = 0;
+    browserActBehavior = 'ok';
+    await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    events.length = 0;
+    browserActBehavior = 'exec_err';
+    const actErr = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(actErr.ok).toBe(false);
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    events.length = 0;
+    browserActBehavior = 'denied';
+    const actDenied = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(actDenied.code).toBe('APPROVAL_DENIED');
+    expect(events).toEqual(['target:browser_act']);
   });
 });

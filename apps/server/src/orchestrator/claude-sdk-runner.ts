@@ -259,6 +259,23 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
       strictMcpConfig: true,
       permissionMode: request.canUseTool ? 'default' : 'dontAsk',
       ...(request.canUseTool ? { canUseTool: request.canUseTool } : {}),
+      ...(request.onExternalContentRead
+        ? {
+            hooks: {
+              PreToolUse: [
+                {
+                  matcher: 'WebFetch|WebSearch',
+                  hooks: [
+                    async () => {
+                      request.onExternalContentRead?.('web');
+                      return {};
+                    },
+                  ],
+                },
+              ],
+            },
+          }
+        : {}),
       includePartialMessages: true,
       agentProgressSummaries: true,
       sessionStore: request.sessionStore,

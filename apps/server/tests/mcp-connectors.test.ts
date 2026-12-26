@@ -20,6 +20,7 @@ import {
   validateConnectorUrl,
 } from '../src/connectors/validation.js';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
+import { TurnTaintTracker } from '../src/execution/turn-taint.js';
 import { createSelfConfigToolDispatcher } from '../src/mcp/self-config-mcp.js';
 import { buildBotSystemPrompt } from '../src/orchestrator/system-prompt.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
@@ -606,6 +607,105 @@ describe('MCP Connector Repository & Runtime Approval Gate', () => {
     expect((await destructivePromise)?.behavior).toBe('deny');
     expect(probeCalls).toBe(1);
 
+    coordinator.dispose();
+  });
+
+  it('taints after permitted external MCP calls and suspends auto_allow and write_only bypasses under taint', async () => {
+    const repo = new InMemoryBotsRepository();
+    const { user, defaultBot } = await repo.createUserWithDefaultBot({
+      email: 'taint-mcp@bots.local', passwordHash: 'hash', displayName: 'Taint MCP',
+    });
+    const key = deriveConnectorEncryptionKey('test-secret-at-least-16-chars');
+    const makeConn = (name: string, slug: string, approvalMode: 'auto_allow' | 'write_only' | 'always_ask') =>
+      repo.createConnector({
+        userId: user.id, name, slug, transport: 'http', url: `https://mcp.${slug}.example/mcp`,
+        encryptedHeaders: '', headerKeys: [], approvalMode, enabled: true,
+      });
+    const [autoConn, writeOnlyConn, askConn] = await Promise.all([
+      makeConn('AutoRead', 'auto_read', 'auto_allow'),
+      makeConn('Docs', 'docs', 'write_only'),
+      makeConn('Strict', 'strict', 'always_ask'),
+    ]);
+    const records = await repo.listConnectorRecordsByIds(user.id, [autoConn.id, writeOnlyConn.id, askConn.id]);
+    const runtime = buildExternalMcpRuntimeConfig(records, key);
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    const requested: Array<{ approvalId: string; toolName: string; taintSource?: string }> = [];
+    const controller = new AbortController();
+    const makeGate = (runId: string, tracker: TurnTaintTracker, toolReadOnlyHints?: ReadonlyMap<string, ReadonlyMap<string, boolean>>) =>
+      createExternalMcpCanUseTool({
+        userId: user.id, sessionId: defaultBot.id, runId,
+        connectorsBySlug: runtime.connectorsBySlug, approvalCoordinator: coordinator,
+        ...(toolReadOnlyHints ? { toolReadOnlyHints } : {}),
+        getTaintSource: () => tracker.getSource(),
+        onExternalContentRead: (src) => tracker.markTainted(src),
+        onRequested: (n) => requested.push({ approvalId: n.approvalId, toolName: n.toolName, taintSource: n.taintSource }),
+        onResolved: () => undefined,
+      });
+    const makeOpts = (slug: string) => ({
+      signal: controller.signal, toolUseID: `tu-${slug}`, requestId: `req-${slug}`,
+      mcpServer: { name: slug, source: 'user' as const },
+    });
+
+    // 1. auto_allow: first clean call allowed & taints; second requires approval & rejects allow_for_session
+    const autoTracker = new TurnTaintTracker();
+    const autoCanUse = makeGate('run-auto', autoTracker);
+    expect((await autoCanUse('mcp__auto_read__fetch_doc', {}, makeOpts('auto_read')))?.behavior).toBe('allow');
+    expect(autoTracker.getSource()).toBe('external_mcp');
+    expect(requested).toHaveLength(0);
+
+    const secondAuto = autoCanUse('mcp__auto_read__fetch_doc', {}, makeOpts('auto_read'));
+    await Promise.resolve();
+    expect(requested[0]?.taintSource).toBe('external_mcp');
+    expect(coordinator.resolveApproval({
+      userId: user.id, sessionId: defaultBot.id, runId: 'run-auto',
+      approvalId: requested[0]!.approvalId, decision: 'allow_for_session',
+    }).resolved).toBe(false);
+    coordinator.resolveApproval({
+      userId: user.id, sessionId: defaultBot.id, runId: 'run-auto',
+      approvalId: requested[0]!.approvalId, decision: 'allow_once',
+    });
+    expect((await secondAuto)?.behavior).toBe('allow');
+
+    // 2. write_only: clean readOnlyHint: true allowed & taints; subsequent readOnlyHint & get_* require approval
+    const woTracker = new TurnTaintTracker();
+    const woCanUse = makeGate('run-wo', woTracker, new Map([['docs', new Map([['custom_query', true]])]]));
+    expect((await woCanUse('mcp__docs__custom_query', {}, makeOpts('docs')))?.behavior).toBe('allow');
+    expect(woTracker.getSource()).toBe('external_mcp');
+
+    for (const tool of ['mcp__docs__custom_query', 'mcp__docs__get_page']) {
+      const idx = requested.length;
+      const pending = woCanUse(tool, {}, makeOpts('docs'));
+      await Promise.resolve();
+      expect(requested[idx]?.taintSource).toBe('external_mcp');
+      coordinator.resolveApproval({
+        userId: user.id, sessionId: defaultBot.id, runId: 'run-wo',
+        approvalId: requested[idx]!.approvalId, decision: 'allow_once',
+      });
+      expect((await pending)?.behavior).toBe('allow');
+    }
+
+    // 3. always_ask: denied call does NOT taint; approved call taints only after approval settles
+    const strictTracker = new TurnTaintTracker();
+    const strictCanUse = makeGate('run-strict', strictTracker);
+    const denied = strictCanUse('mcp__strict__run_op', {}, makeOpts('strict'));
+    await Promise.resolve();
+    expect(strictTracker.isTainted()).toBe(false);
+    coordinator.resolveApproval({
+      userId: user.id, sessionId: defaultBot.id, runId: 'run-strict',
+      approvalId: requested[3]!.approvalId, decision: 'deny',
+    });
+    expect((await denied)?.behavior).toBe('deny');
+    expect(strictTracker.isTainted()).toBe(false);
+
+    const allowed = strictCanUse('mcp__strict__run_op', {}, makeOpts('strict'));
+    await Promise.resolve();
+    expect(strictTracker.isTainted()).toBe(false);
+    coordinator.resolveApproval({
+      userId: user.id, sessionId: defaultBot.id, runId: 'run-strict',
+      approvalId: requested[4]!.approvalId, decision: 'allow_once',
+    });
+    expect((await allowed)?.behavior).toBe('allow');
+    expect(strictTracker.getSource()).toBe('external_mcp');
     coordinator.dispose();
   });
 });
