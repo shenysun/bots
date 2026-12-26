@@ -11,6 +11,10 @@ import {
   parseBrowserDirective,
   prepareBrowserDirective,
 } from './scripted-browser.js';
+import {
+  executeBudgetDirective,
+  parseBudgetDirective,
+} from './scripted-budget.js';
 import { unwrapGroupTurnPrompt } from './scripted-group.js';
 import {
   parseSkillDirective,
@@ -293,13 +297,21 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       request.bot.name,
     );
     const strippedLatest = stripRoutineTagForReply(unwrapped.latestMessage);
+    const budgetDirective = parseBudgetDirective(strippedLatest);
     const skillDirective = parseSkillDirective(strippedLatest);
     const browserDirective = parseBrowserDirective(strippedLatest);
     const directive = parseDirective(unwrapped.latestMessage);
     let replyText: string;
     let persistedTools: PersistedToolCall[] = [];
 
-    if (skillDirective) {
+    if (budgetDirective) {
+      const outcome = yield* executeBudgetDirective(budgetDirective, request);
+      if (outcome.stopped) {
+        return;
+      }
+      persistedTools = outcome.persistedTools;
+      replyText = outcome.replyText;
+    } else if (skillDirective) {
       const prepared = await prepareSkillDirective(skillDirective, request);
       if (prepared.kind === 'reply') {
         replyText = prepared.replyText;

@@ -12,6 +12,7 @@ Canonical user-journey inventory for **Bots** fixed E2E regressions. Every scena
 | **S6** | [`Group` Multi-Bot Creation, Routing & Reload Persistence](./06-group-multi-bot-routing.md) | `Bot`, `Group`, `Self-Configuration` | `tests/specs/web-group-routing.spec.ts` | `web` |
 | **S7** | [`Skill` Mounting, Authoring, Materialization & Deletion](./07-skill-mounting-and-authoring.md) | `Bot`, `Thread`, `Skill`, `Self-Configuration`, `Profile Drawer` | `tests/specs/web-skill-mounting.spec.ts` | `web` |
 | **S8** | [Desktop `Browser Profile` Live Web Automation](./08-browser-profile-automation.md) | `Desktop Host`, `Machine Bridge`, `Browser Profile`, `Execution Approval`, `Thread` | `tests/specs/desktop/browser-profile.spec.ts` | `desktop` |
+| **S9** | [Per-Run `Run Budget` Caps & `Loop Circuit Breaker`](./09-run-budget-caps.md) | `Bot`, `Thread`, `Routine`, `Self-Configuration`, `Execution Approval`, `Run Budget`, `Loop Circuit Breaker` | `tests/specs/web-run-budget.spec.ts` | `web` |
 
 ## Known Coverage Gaps
 
