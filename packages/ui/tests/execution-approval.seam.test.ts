@@ -13,6 +13,7 @@ import type {
   BotDto,
   ChatMessageDto,
   ExecutionApprovalDecision,
+  TaintSource,
   UserDto,
   WsReqFrame,
 } from '@bots/protocol';
@@ -245,6 +246,7 @@ describe('Execution Approval UI Seam', () => {
     approvalId: string,
     toolCallId: string,
     startRun: boolean,
+    taintSource?: TaintSource,
   ): void {
     if (startRun) {
       channel.emitEvent('chat.run.started', {
@@ -279,6 +281,7 @@ describe('Execution Approval UI Seam', () => {
       summary: 'pwd',
       input: { command: 'pwd' },
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      ...(taintSource ? { taintSource } : {}),
     });
   }
 
@@ -458,5 +461,49 @@ describe('Execution Approval UI Seam', () => {
         decision: 'allow_once',
       },
     ]);
+  });
+
+  it('renders localized taint banner and hides allow_for_session on tainted approvals while keeping allow_once and deny working', async () => {
+    const { wrapper, channel } = await mountReadyWorkspace();
+
+    // Untainted approval renders allow_for_session and no taint banner
+    emitPendingShellApproval(channel, 'approval-clean', 'tc-clean', true);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="approval-taint-banner"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="approval-allow-session"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="approval-allow-once"]').trigger('click');
+    await flushPromises();
+
+    // Every TaintSource renders its localized Chinese label and hides allow_for_session
+    const cases: ReadonlyArray<readonly [TaintSource, string, ExecutionApprovalDecision]> = [
+      ['browser', '网页浏览内容', 'allow_once'],
+      ['webhook', 'Webhook 载荷', 'deny'],
+      ['web', '网络搜索/网页抓取', 'allow_once'],
+      ['external_mcp', '外部 MCP 返回', 'deny'],
+    ];
+
+    for (const [source, expectedLabel, decision] of cases) {
+      const approvalId = `approval-taint-${source}`;
+      emitPendingShellApproval(channel, approvalId, `tc-${source}`, false, source);
+      await flushPromises();
+
+      const banner = wrapper.get('[data-testid="approval-taint-banner"]');
+      expect(banner.text()).toContain(expectedLabel);
+      expect(banner.text()).toContain('暂停');
+      expect(wrapper.findAll('[data-testid="approval-allow-session"]')).toHaveLength(0);
+      expect(wrapper.get('[data-testid="approval-allow-once"]').text()).toBe('仅本次允许');
+      expect(wrapper.get('[data-testid="approval-deny"]').text()).toBe('拒绝');
+
+      const btnTestId =
+        decision === 'allow_once' ? 'approval-allow-once' : 'approval-deny';
+      await wrapper.get(`[data-testid="${btnTestId}"]`).trigger('click');
+      await flushPromises();
+      expect(channel.resolvedCalls.at(-1)).toEqual({
+        sessionId: 'bot-prime',
+        runId: 'run-1',
+        approvalId,
+        decision,
+      });
+    }
   });
 });

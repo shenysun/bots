@@ -4,6 +4,7 @@ import type {
   ExecutionApprovalCategory,
   ModelTier,
   RoutineTriggerMeta,
+  TaintSource,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -113,6 +114,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
     botId: string;
     routineMeta?: RoutineTriggerMeta;
     routineModelTier?: ModelTier | null;
+    taintSource?: TaintSource;
   }) => void;
 }
 
@@ -434,6 +436,7 @@ function buildTurnRunnerInput(
       continuationState.requested = true;
     },
     onConnectorSetupPrompted: (info: { sessionId: string; botId: string }) => {
+      const taintSource = run.taintTracker.getSource();
       deps.onConnectorSetupPrompted?.({
         userId: run.userId,
         ...info,
@@ -441,6 +444,7 @@ function buildTurnRunnerInput(
         ...(run.routineModelTier !== undefined
           ? { routineModelTier: run.routineModelTier }
           : {}),
+        ...(taintSource ? { taintSource } : {}),
       });
     },
     ...(guardRoutineWrite ? { guardRoutineWrite } : {}),
@@ -448,12 +452,16 @@ function buildTurnRunnerInput(
   const executionEnabled = Boolean(run.resolvedExecutionTarget);
   const hasMountedSkills = (run.mountedSkillSlugs?.length ?? 0) > 0;
   const requestHumanHandoff = buildHumanHandoffGate(run, deps, sink);
+  const onExternalContentRead = (source: TaintSource) => {
+    run.taintTracker.markTainted(source);
+  };
   const computerCtx = {
     executionEnabled,
     target: run.resolvedExecutionTarget?.target,
     threadId: run.sessionId,
     listMachines: buildListMachinesQuery(run, deps),
     ...(requestHumanHandoff ? { requestHumanHandoff } : {}),
+    onExternalContentRead,
   };
   const artifactCtx = { userId: run.userId, authorBotId: run.bot.id, sourceSessionId: run.sessionId, runId: run.runId, repository: deps.repository, registry: deps.registry };
   return {
@@ -473,6 +481,7 @@ function buildTurnRunnerInput(
     claudeConfigDir: run.claudeConfigDir,
     sessionStore: deps.sessionStore,
     signal: run.controller.signal,
+    onExternalContentRead,
     disallowedTools: computeDisallowedTools(run.bot.webSearchEnabled, executionEnabled),
     allowedTools: computeAllowedTools(run.bot.webSearchEnabled, executionEnabled),
     ...(hasMountedSkills ? { mountedSkillSlugs: run.mountedSkillSlugs } : {}),

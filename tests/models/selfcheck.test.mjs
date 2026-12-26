@@ -322,10 +322,10 @@ describe('runModelSuite orchestration', () => {
       });
 
       assert.equal(result.ok, true);
-      assert.equal(invoked.length, 10);
+      assert.equal(invoked.length, 11);
       assert.equal(result.summary.openGaps, 3);
       assert.equal(result.summary.anchors.ok, true);
-      assert.equal(result.summary.configs.length, 10);
+      assert.equal(result.summary.configs.length, 11);
 
       const summaryJsonPath = join(artifactDir, 'summary.json');
       const summaryMdPath = join(artifactDir, 'summary.md');

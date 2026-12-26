@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto, ModelTier, RoutineTriggerMeta, WsMethodMap } from '@bots/protocol';
+import type { ChatMessageDto, ModelTier, RoutineTriggerMeta, TaintSource, WsMethodMap } from '@bots/protocol';
 import { toAttachmentDto, type AttachmentRecord } from '../repositories/attachment-types.js';
 import { AutoContinuationCoordinator, dispatchScopeContinuationTurn } from './auto-continuation.js';
 import { launchGroupChatTurn, prepareGroupRelay } from './group-relay.js';
@@ -67,7 +67,8 @@ export class SessionOrchestrator {
     this.leases = new SessionLeaseManager(options.leaseTtlMs);
     this.runDeps = buildOrchestratorRunTurnDeps(options, this.leases, (info) =>
       this.continuation.recordConnectorSetupPrompt(
-        info.userId, info.sessionId, info.botId, info.routineMeta, info.routineModelTier,
+        info.userId, info.sessionId, info.botId,
+        info.routineMeta, info.routineModelTier, info.taintSource,
       ),
     );
     this.pending = new PendingMessageCoordinator({
@@ -99,7 +100,7 @@ export class SessionOrchestrator {
             this.activeRuns.set(sid, tracked);
             this.publishRunStarted(tracked.run);
           },
-          onSettled: (sid, rid, uid, cont) => this.onRunSettled(sid, rid, uid, cont),
+          onSettled: (sid, rid, uid, cont, taint) => this.onRunSettled(sid, rid, uid, cont, taint),
         }),
     });
     this.runSource = {
@@ -300,7 +301,7 @@ export class SessionOrchestrator {
       ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
       clientTimezone: resolveEffectiveTimezone(input.clientTimezone),
       runDeps: this.runDeps, host: this.groupRelayHost(),
-      onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
+      onSettled: (sid, rid, cont, taint) => this.onRunSettled(sid, rid, userId, cont, taint),
     });
     this.activeRuns.set(sessionId, tracked);
     input.onRunClaimed?.(claimed.runId);
@@ -404,7 +405,8 @@ export class SessionOrchestrator {
       .catch((err: unknown) => {
         this.deps.logger.error({ err, runId: run.runId }, 'Chat run crashed');
       })
-      .finally(() =>
+      .finally(() => {
+        const taintSource = run.taintTracker.getSource();
         this.onRunSettled(
           run.sessionId, run.runId, run.userId,
           continuationRequested
@@ -412,10 +414,12 @@ export class SessionOrchestrator {
                 depth: run.continuationDepth ?? 0, botId: run.botId,
                 ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
                 ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
+                ...(taintSource ? { taintSource } : {}),
               }
             : undefined,
-        ),
-      );
+          taintSource,
+        );
+      });
     // Tracked before anything is published, so a stop can reach it at once.
     this.activeRuns.set(run.sessionId, { run, done });
     onRunClaimed?.(run.runId);
@@ -431,8 +435,13 @@ export class SessionOrchestrator {
       readonly botId: string;
       readonly routineModelTier?: ModelTier | null;
       readonly routineMeta?: RoutineTriggerMeta;
+      readonly taintSource?: TaintSource;
     },
+    taintSource?: TaintSource,
   ): void {
+    if (taintSource) {
+      this.continuation.updatePendingSetupPromptTaint(sessionId, taintSource);
+    }
     if (this.pending.has(sessionId)) {
       this.pending.scheduleDrain(sessionId, runId);
       return;
@@ -442,6 +451,7 @@ export class SessionOrchestrator {
         userId, sessionId, depth: continuation.depth, preferredBotId: continuation.botId,
         ...(continuation.routineModelTier !== undefined ? { routineModelTier: continuation.routineModelTier } : {}),
         ...(continuation.routineMeta ? { routineMeta: continuation.routineMeta } : {}),
+        ...(continuation.taintSource ? { taintSource: continuation.taintSource } : {}),
       });
     }
   }

@@ -14,6 +14,7 @@ import {
 } from './guards.js';
 import {
   ExecutionTargetError,
+  type BrowserActHooks,
   type BrowserActInput,
   type BrowserActResult,
   type BrowserNavigateInput,
@@ -66,7 +67,7 @@ async function invokeMachineTool<T>(
   tool: MachineToolName,
   args: Record<string, unknown>,
   resultSchema: z.ZodType<T>,
-  opts?: { timeoutMs?: number; signal?: AbortSignal },
+  opts?: { timeoutMs?: number; signal?: AbortSignal; onDispatched?: () => void },
 ): Promise<T> {
   assertToolArgsBudget(args);
   const combinedSignal = combineSignals(options.signal, opts?.signal);
@@ -79,6 +80,7 @@ async function invokeMachineTool<T>(
     args,
     timeoutMs: opts?.timeoutMs,
     signal: combinedSignal,
+    ...(opts?.onDispatched ? { onDispatched: opts.onDispatched } : {}),
   });
 
   const parsed = resultSchema.safeParse(rawResult);
@@ -264,12 +266,16 @@ export function createDesktopHostExecutionTarget(
         buildBrowserTabScopeArgs(input),
         MachineToolResultSchemas.browser_screenshot,
       ),
-    browserAct: (input: BrowserActInput): Promise<BrowserActResult> =>
+    browserAct: (
+      input: BrowserActInput,
+      hooks?: BrowserActHooks,
+    ): Promise<BrowserActResult> =>
       invokeMachineTool(
         options,
         'browser_act',
         buildBrowserActArgs(input),
         MachineToolResultSchemas.browser_act,
+        hooks?.onDispatched ? { onDispatched: hooks.onDispatched } : undefined,
       ),
   };
 }

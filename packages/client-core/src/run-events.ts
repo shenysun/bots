@@ -392,6 +392,7 @@ export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> =
       toolName: payload.toolName,
       summary: payload.summary,
       expiresAt: payload.expiresAt,
+      ...(payload.taintSource ? { taintSource: payload.taintSource } : {}),
     };
     const exists = run.toolCalls.some((tool) => tool.id === payload.toolCallId);
     const toolCalls = exists

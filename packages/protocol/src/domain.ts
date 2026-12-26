@@ -215,10 +215,27 @@ export type ExecutionApprovalCategory = z.infer<
   typeof ExecutionApprovalCategorySchema
 >;
 
+export const TaintSourceSchema = z.enum([
+  'webhook',
+  'browser',
+  'web',
+  'external_mcp',
+]);
+export type TaintSource = z.infer<typeof TaintSourceSchema>;
+
 export function isSessionExemptibleApprovalCategory(
   category: ExecutionApprovalCategory,
 ): boolean {
   return category !== 'human_handoff' && category !== 'routine_write';
+}
+
+export function isApprovalSessionExemptible(
+  category: ExecutionApprovalCategory,
+  taintSource?: TaintSource,
+): boolean {
+  return (
+    isSessionExemptibleApprovalCategory(category) && taintSource === undefined
+  );
 }
 
 export const ExecutionApprovalDecisionSchema = z.enum([
@@ -250,6 +267,7 @@ export const ToolApprovalMetadataSchema = z.object({
   summary: z.string(),
   expiresAt: z.string(),
   outcome: ExecutionApprovalOutcomeSchema.optional(),
+  taintSource: TaintSourceSchema.optional(),
 });
 export type ToolApprovalMetadata = z.infer<typeof ToolApprovalMetadataSchema>;
 

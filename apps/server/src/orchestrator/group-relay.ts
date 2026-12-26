@@ -6,9 +6,14 @@ import type {
   GroupDto,
   ModelTier,
   RoutineTriggerMeta,
+  TaintSource,
   TurnOverrides,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
+import {
+  resolveInitialTaintSource,
+  TurnTaintTracker,
+} from '../execution/turn-taint.js';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -134,6 +139,7 @@ export interface CreateInitialGroupRunInput {
   readonly routineModelTier?: ModelTier | null;
   readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
+  readonly initialTaintSource?: TaintSource;
   readonly buffer: RunBuffer;
 }
 
@@ -194,6 +200,9 @@ export function createInitialGroupRun(
     sdkSessionId: null,
     userMessage,
     controller: new AbortController(),
+    taintTracker: new TurnTaintTracker(
+      resolveInitialTaintSource(input.routineMeta, input.initialTaintSource),
+    ),
     buffer: input.buffer,
     projection: EMPTY_RUN_PROJECTION,
   };
@@ -413,6 +422,7 @@ export async function launchGroupChatTurn(input: {
   readonly routineModelTier?: ModelTier | null;
   readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
+  readonly initialTaintSource?: TaintSource;
   readonly runDeps: RunTurnDeps;
   readonly host: GroupRelayHost;
   readonly onSettled: (
@@ -423,7 +433,9 @@ export async function launchGroupChatTurn(input: {
       readonly botId: string;
       readonly routineModelTier?: ModelTier | null;
       readonly routineMeta?: RoutineTriggerMeta;
+      readonly taintSource?: TaintSource;
     },
+    taintSource?: TaintSource,
   ) => void;
 }): Promise<TrackedRun> {
   const { firstBot, responders, history } = input.prepared;
@@ -453,6 +465,7 @@ export async function launchGroupChatTurn(input: {
     routineModelTier: input.routineModelTier,
     turnOverrides: input.turnOverrides,
     clientTimezone: input.clientTimezone,
+    initialTaintSource: input.initialTaintSource,
     buffer,
   });
   let continuationBotId: string | undefined;
@@ -471,7 +484,8 @@ export async function launchGroupChatTurn(input: {
     .catch((err: unknown) => {
       input.host.logger.error({ err, runId: run.runId }, 'Group chat run crashed');
     })
-    .finally(() =>
+    .finally(() => {
+      const taintSource = run.taintTracker.getSource();
       input.onSettled(
         input.sessionId,
         run.runId,
@@ -483,9 +497,11 @@ export async function launchGroupChatTurn(input: {
                 ? { routineModelTier: run.routineModelTier }
                 : {}),
               ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
+              ...(taintSource ? { taintSource } : {}),
             }
           : undefined,
-      ),
-    );
+        taintSource,
+      );
+    });
   return { run, done, groupBaselineCount: history.length };
 }

@@ -10,19 +10,17 @@ import {
   MachineBrowserNavigateArgsSchema,
   MachineBrowserScreenshotArgsSchema,
   MachineBrowserSnapshotArgsSchema,
-  type BrowserRequestHandoffResult,
   type DesktopHostDto,
+  type TaintSource,
   type TargetPreference,
 } from '@bots/protocol';
 import { z } from 'zod';
-import {
-  assertBrowserHttpUrl,
-  assertToolArgsBudget,
-} from '../execution/guards.js';
+import { assertToolArgsBudget } from '../execution/guards.js';
 import {
   ExecutionTargetError,
   type ExecutionTarget,
 } from '../execution/types.js';
+import { dispatchBrowserTool } from './computer-browser-tools.js';
 
 export { COMPUTER_MCP_SERVER_NAME };
 
@@ -127,10 +125,6 @@ const EditFileSchema = z.object(EditFileShape);
 const ListDirectorySchema = z.object(ListDirectoryShape);
 const FindFilesSchema = z.object(FindFilesShape);
 const SearchContentSchema = z.object(SearchContentShape);
-const BrowserNavigateSchema = MachineBrowserNavigateArgsSchema;
-const BrowserSnapshotSchema = MachineBrowserSnapshotArgsSchema;
-const BrowserScreenshotSchema = MachineBrowserScreenshotArgsSchema;
-const BrowserActSchema = MachineBrowserActArgsSchema;
 
 export type ActiveComputerTargetSummary =
   | {
@@ -171,6 +165,7 @@ export interface ComputerToolContext {
   readonly threadId?: string;
   readonly listMachines?: () => Promise<ComputerMachinesSnapshot>;
   readonly requestHumanHandoff?: (req: HumanHandoffRequest) => Promise<void>;
+  readonly onExternalContentRead?: (source: TaintSource) => void;
 }
 
 export interface ComputerToolImageBlock {
@@ -225,7 +220,7 @@ function formatErrorResult(err: unknown): ComputerToolResult {
   };
 }
 
-function parseOrThrow<T>(schema: z.ZodType<T>, rawArgs: unknown): T {
+export function parseOrThrow<T>(schema: z.ZodType<T>, rawArgs: unknown): T {
   const parsed = schema.safeParse(rawArgs);
   if (!parsed.success) {
     throw new ExecutionTargetError(
@@ -258,104 +253,6 @@ async function handleListMachines(
     message: `Found ${snapshot.machines.length} registered desktop machine(s) (${onlineCount} online).`,
     data: snapshot,
   };
-}
-
-async function dispatchBrowserTool(
-  name: BrowserToolName,
-  rawArgs: unknown,
-  ctx: ComputerToolContext,
-): Promise<ComputerToolResult> {
-  const target = ctx.target!;
-  const defaultThreadId = ctx.threadId;
-  const withThread = <T extends { threadId?: string }>(args: T): T =>
-    args.threadId === undefined && defaultThreadId !== undefined
-      ? { ...args, threadId: defaultThreadId }
-      : args;
-
-  switch (name) {
-    case 'browser_navigate': {
-      const args = withThread(parseOrThrow(BrowserNavigateSchema, rawArgs ?? {}));
-      if (args.url !== undefined) {
-        assertBrowserHttpUrl(args.url);
-      }
-      const data = await target.browserNavigate(args);
-      return {
-        ok: true,
-        code: 'BROWSER_NAVIGATED',
-        message: `Browser on ${data.url || 'about:blank'} (${data.tabs.length} open tab(s)).`,
-        data,
-      };
-    }
-    case 'browser_snapshot': {
-      const args = withThread(parseOrThrow(BrowserSnapshotSchema, rawArgs ?? {}));
-      const data = await target.browserSnapshot(args);
-      return {
-        ok: true,
-        code: 'BROWSER_SNAPSHOT',
-        message: `Captured ARIA snapshot for ${data.url || 'about:blank'}.`,
-        data,
-      };
-    }
-    case 'browser_screenshot': {
-      const args = withThread(
-        parseOrThrow(BrowserScreenshotSchema, rawArgs ?? {}),
-      );
-      const { base64, ...meta } = await target.browserScreenshot(args);
-      return {
-        ok: true,
-        code: 'BROWSER_SCREENSHOT',
-        message: `Captured ${meta.width}x${meta.height} screenshot of ${meta.url || 'about:blank'}.`,
-        data: meta,
-        images: [{ data: base64, mimeType: meta.mimeType }],
-      };
-    }
-    case 'browser_act': {
-      const args = withThread(parseOrThrow(BrowserActSchema, rawArgs));
-      const data = await target.browserAct(args);
-      return {
-        ok: true,
-        code: 'BROWSER_ACTED',
-        message: `Executed browser action "${data.action}" on ${data.url || 'about:blank'}.`,
-        data,
-      };
-    }
-    case 'browser_request_handoff': {
-      const args = parseOrThrow(BrowserRequestHandoffInputSchema, rawArgs);
-      if (!ctx.requestHumanHandoff) {
-        return {
-          ok: false,
-          code: 'BROWSER_UNAVAILABLE',
-          message:
-            'Human Handoff live takeover is only available in Cloud Sandbox. On Desktop Host, ask the user to authenticate directly in the visible browser window.',
-        };
-      }
-      const before = await target.browserSnapshot(
-        defaultThreadId !== undefined ? { threadId: defaultThreadId } : {},
-      );
-      await ctx.requestHumanHandoff({
-        reason: args.reason,
-        prompt: args.prompt,
-        tabId: before.activeTabId,
-        url: before.url,
-        title: before.title,
-      });
-      const after = await target.browserSnapshot({
-        ...(defaultThreadId !== undefined ? { threadId: defaultThreadId } : {}),
-        tabId: before.activeTabId,
-      });
-      const result: BrowserRequestHandoffResult = {
-        resumed: true,
-        url: after.url,
-        title: after.title,
-      };
-      return {
-        ok: true,
-        code: 'HANDOFF_RESUMED',
-        message: `Human Handoff completed. Browser tab is now at ${after.url || 'about:blank'} (${after.title || 'untitled'}).`,
-        data: result,
-      };
-    }
-  }
 }
 
 async function dispatchFileOrSearchTool(

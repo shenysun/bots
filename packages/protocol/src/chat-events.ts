@@ -5,6 +5,7 @@ import {
   ExecutionApprovalOutcomeSchema,
   ExecutionTargetRefSchema,
   SubagentTaskProjectionSchema,
+  TaintSourceSchema,
 } from './domain.js';
 import { ProtocolErrorSchema } from './errors.js';
 
@@ -76,6 +77,7 @@ export const ChatToolApprovalRequestedPayloadSchema = z.object({
   summary: z.string(),
   input: z.unknown().optional(),
   expiresAt: z.string(),
+  taintSource: TaintSourceSchema.optional(),
 });
 
 export const ChatToolApprovalResolvedPayloadSchema = z.object({

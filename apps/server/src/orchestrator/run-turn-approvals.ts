@@ -93,6 +93,7 @@ function createApprovalCallbacks(
         summary: notice.summary,
         input: notice.input,
         expiresAt: notice.expiresAt,
+        ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
       });
       deps.machineRegistry?.broadcastToUser(notice.userId, {
         type: 'machine.approval.requested',
@@ -181,6 +182,7 @@ export function buildApprovalGate(
     const meta = getTargetMeta();
     const label = meta.machineLabel ?? 'Desktop Host';
     const machineId = meta.machineId ?? 'unknown';
+    const taintSource = run.taintTracker.getSource();
     await coordinator.requestApproval({
       userId: run.userId,
       sessionId: run.sessionId,
@@ -188,6 +190,7 @@ export function buildApprovalGate(
       machineId,
       machineLabel: label,
       tool,
+      ...(taintSource ? { taintSource } : {}),
       args,
       signal,
       ...callbacks,
@@ -298,11 +301,16 @@ export async function resolveExternalMcpSetup(
     connectorsBySlug: runtime.connectorsBySlug,
     approvalCoordinator: deps.approvalCoordinator,
     resolveToolReadOnlyHint: createConnectorToolHintResolver(runtime.servers),
+    getTaintSource: () => run.taintTracker.getSource(),
+    onExternalContentRead: (source) => {
+      run.taintTracker.markTainted(source);
+    },
     onRequested: (notice) => {
       const toolCallId = findMatchingToolCallId(
         sink.getToolCalls(),
         notice.toolName,
         notice.approvalId,
+        notice.serverName,
       );
       toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
       sink.emit({
@@ -316,6 +324,7 @@ export async function resolveExternalMcpSetup(
         summary: notice.summary,
         input: notice.input,
         expiresAt: notice.expiresAt,
+        ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
       });
       deps.machineRegistry?.broadcastToUser(run.userId, {
         type: 'machine.approval.requested',

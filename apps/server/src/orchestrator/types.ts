@@ -11,6 +11,7 @@ import type {
   ExecutionApprovalOutcome,
   ExecutionTargetRef,
   SubagentTaskProjection,
+  TaintSource,
 } from '@bots/protocol';
 import type { ArtifactToolDispatcher } from '../mcp/artifact-mcp.js';
 import type { ComputerToolDispatcher } from '../mcp/computer-mcp.js';
@@ -43,6 +44,7 @@ export type InferenceStreamEvent =
       summary: string;
       input?: unknown;
       expiresAt: string;
+      taintSource?: TaintSource;
     }
   | {
       type: 'tool_approval_resolved';
@@ -102,6 +104,7 @@ export interface InferenceRunRequest {
   externalMcpServers?: Record<string, McpHttpServerConfig | McpSSEServerConfig>;
   mountedSkillSlugs?: readonly string[];
   canUseTool?: CanUseTool;
+  onExternalContentRead?: (source: TaintSource) => void;
   signal?: AbortSignal;
 }
 
