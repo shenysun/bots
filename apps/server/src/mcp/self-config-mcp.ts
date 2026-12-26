@@ -7,7 +7,10 @@ import { SELF_CONFIG_MCP_SERVER_NAME } from '@bots/protocol';
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { MemoryProvider } from '../memory/types.js';
-import type { ModelTierMap } from '../orchestrator/model-tiers.js';
+import type {
+  ModelTierMap,
+  ModelTierPreflight,
+} from '../orchestrator/model-tiers.js';
 import type { BotsRepository } from '../repositories/types.js';
 import type { RoutineRuntimeConfig } from '../routines/routine-broadcast.js';
 import type { WsConnectionRegistry } from '../ws/gateway.js';
@@ -124,6 +127,7 @@ export interface SelfConfigToolContext {
   attachmentStorage?: AttachmentStorage;
   routineRuntime?: RoutineRuntimeConfig;
   modelTiers?: ModelTierMap;
+  modelTierPreflight?: ModelTierPreflight;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
   onContinuationRequested?: () => void;

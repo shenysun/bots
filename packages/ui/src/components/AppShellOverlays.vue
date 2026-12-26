@@ -218,6 +218,7 @@ const emit = defineEmits<{
     :busy-ids="props.routineUi?.busyIds"
     :run-feedback-by-id="props.routineUi?.runFeedbackById"
     :rotated-webhook="props.state.rotatedRoutineWebhook"
+    :model-tier-statuses="props.state.modelTierStatuses"
     @close="emit('closeRoutines')"
     @toggle-routine-write-guard="(enabled) => emit('toggleRoutineWriteGuard', enabled)"
     @toggle-routine="(id, enabled) => emit('toggleRoutine', id, enabled)"

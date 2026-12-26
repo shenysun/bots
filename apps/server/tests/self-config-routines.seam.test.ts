@@ -8,6 +8,7 @@ import {
   SELF_CONFIG_TOOL_NAMES,
   type SelfConfigToolName,
 } from '../src/mcp/self-config-mcp.js';
+import { evaluateModelTierPreflight } from '../src/orchestrator/model-tiers.js';
 import { MAX_ACTIVE_ROUTINES_PER_USER } from '../src/repositories/routine-types.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { buildWebhookUrl, verifyWebhookToken } from '../src/routines/webhook-token.js';
@@ -548,5 +549,162 @@ describe('Self-Configuration Routine MCP tools seam', () => {
     expect(cleared.ok).toBe(true);
     expect((cleared.data as { routine: RoutineDto }).routine.modelTier).toBeNull();
     expect(cleared.message.toLowerCase()).not.toContain('not configured');
+  });
+
+  it('warns on capability-warned mapped tiers for legacy modelTiers-only callers and includes fallback warnings when modelTierPreflight is provided', async () => {
+    const ctx = await setupUnitContext();
+    const legacyDispatcher = createSelfConfigToolDispatcher({
+      userId: ctx.user.id,
+      currentBotId: ctx.defaultBot.id,
+      repository: ctx.repository,
+      registry: ctx.registry,
+      modelTiers: {
+        fast: 'deepseek-r1',
+        balanced: 'o1-mini',
+      },
+      routineRuntime: { buildWebhookUrlForId: ctx.buildUrl },
+    });
+
+    const createdVision = await legacyDispatcher.invoke('create_routine', {
+      name: 'Vision Warn Routine',
+      prompt: 'Check status.',
+      triggerKind: 'webhook',
+      modelTier: 'fast',
+    });
+    expect(createdVision.ok).toBe(true);
+    expect(createdVision.message).toContain('missing_vision');
+    expect(createdVision.message).not.toContain('missing_tool_use');
+    const routineId = (createdVision.data as { routine: RoutineDto }).routine.id;
+
+    const updatedToolVision = await legacyDispatcher.invoke('update_routine', {
+      routineId,
+      modelTier: 'balanced',
+    });
+    expect(updatedToolVision.ok).toBe(true);
+    expect(updatedToolVision.message).toContain('missing_tool_use');
+    expect(updatedToolVision.message).toContain('missing_vision');
+
+    // Legacy modelTiers-only caller: unmapped tier stays narrowed to not configured
+    const legacyUnmapped = await legacyDispatcher.invoke('update_routine', {
+      routineId,
+      modelTier: 'deep',
+    });
+    expect(legacyUnmapped.ok).toBe(true);
+    expect(legacyUnmapped.message.toLowerCase()).toContain('not configured');
+    expect(legacyUnmapped.message).not.toContain('missing_vision');
+    expect(legacyUnmapped.message).not.toContain('missing_tool_use');
+    expect(legacyUnmapped.message).not.toContain('non_chat_model');
+
+    // Direct caller with modelTierPreflight: mapped non_chat_model + unmapped fallback warnings
+    const preflight = evaluateModelTierPreflight('o1-mini', {
+      deep: 'text-embedding-3-large',
+    });
+    const preflightDispatcher = createSelfConfigToolDispatcher({
+      userId: ctx.user.id,
+      currentBotId: ctx.defaultBot.id,
+      repository: ctx.repository,
+      registry: ctx.registry,
+      modelTiers: preflight.tiers,
+      modelTierPreflight: preflight,
+      routineRuntime: { buildWebhookUrlForId: ctx.buildUrl },
+    });
+
+    const nonChatCreate = await preflightDispatcher.invoke('create_routine', {
+      name: 'Embed Routine',
+      prompt: 'Run embed.',
+      triggerKind: 'webhook',
+      modelTier: 'deep',
+    });
+    expect(nonChatCreate.ok).toBe(true);
+    expect(nonChatCreate.message).toContain('non_chat_model');
+
+    const fallbackCreate = await preflightDispatcher.invoke('create_routine', {
+      name: 'Fallback Create Routine',
+      prompt: 'Run fallback.',
+      triggerKind: 'webhook',
+      modelTier: 'fast',
+    });
+    expect(fallbackCreate.ok).toBe(true);
+    expect(fallbackCreate.message.toLowerCase()).toContain('not configured');
+    expect(fallbackCreate.message).toContain('missing_tool_use');
+    expect(fallbackCreate.message).toContain('missing_vision');
+
+    const fallbackRoutineId = (fallbackCreate.data as { routine: RoutineDto }).routine.id;
+    const fallbackUpdate = await preflightDispatcher.invoke('update_routine', {
+      routineId: fallbackRoutineId,
+      modelTier: 'balanced',
+    });
+    expect(fallbackUpdate.ok).toBe(true);
+    expect(fallbackUpdate.message.toLowerCase()).toContain('not configured');
+    expect(fallbackUpdate.message).toContain('missing_tool_use');
+    expect(fallbackUpdate.message).toContain('missing_vision');
+  });
+
+  it('propagates SessionOrchestrator modelTierPreflight into buildServer turn runs for create_routine and update_routine', async () => {
+    const rig: ChatRig = await startChatRig({
+      routinePollIntervalMs: 60_000,
+      envOverrides: {
+        BOTS_LLM_MODEL: 'o1-mini',
+        BOTS_LLM_TIER_FAST: 'deepseek-r1',
+        BOTS_LLM_TIER_DEEP: 'text-embedding-3-large',
+      },
+    });
+    closers.push(() => rig.close());
+
+    await sendOn(rig.first.client, rig.sessionId, 'Configure routines');
+    const turn = await startedTurn(rig.runner, 0);
+
+    const createdFast = await turn.request.selfConfigTools.invoke(
+      'create_routine',
+      {
+        name: 'Fast Turn Routine',
+        prompt: 'Quick summary.',
+        triggerKind: 'webhook',
+        modelTier: 'fast',
+      },
+    );
+    expect(createdFast.ok).toBe(true);
+    expect(createdFast.message).toContain('missing_vision');
+    const routineId = (createdFast.data as { routine: RoutineDto }).routine.id;
+
+    const updatedDeep = await turn.request.selfConfigTools.invoke(
+      'update_routine',
+      {
+        routineId,
+        modelTier: 'deep',
+      },
+    );
+    expect(updatedDeep.ok).toBe(true);
+    expect(updatedDeep.message).toContain('non_chat_model');
+
+    const createdUnmapped = await turn.request.selfConfigTools.invoke(
+      'create_routine',
+      {
+        name: 'Unmapped Turn Routine',
+        prompt: 'Fallback check.',
+        triggerKind: 'webhook',
+        modelTier: 'balanced',
+      },
+    );
+    expect(createdUnmapped.ok).toBe(true);
+    expect(createdUnmapped.message.toLowerCase()).toContain('not configured');
+    expect(createdUnmapped.message).toContain('missing_tool_use');
+    expect(createdUnmapped.message).toContain('missing_vision');
+
+    const updatedUnmapped = await turn.request.selfConfigTools.invoke(
+      'update_routine',
+      {
+        routineId,
+        modelTier: 'balanced',
+      },
+    );
+    expect(updatedUnmapped.ok).toBe(true);
+    expect(updatedUnmapped.message.toLowerCase()).toContain('not configured');
+    expect(updatedUnmapped.message).toContain('missing_tool_use');
+    expect(updatedUnmapped.message).toContain('missing_vision');
+
+    turn.bindSession(`sdk-${randomUUID()}`);
+    turn.text('Done.');
+    turn.complete();
   });
 });

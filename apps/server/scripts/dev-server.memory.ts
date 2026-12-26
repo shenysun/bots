@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { buildServer } from '../src/app.js';
 import { loadServerConfig } from '../src/config/load-config.js';
+import { writeModelTierStartupWarnings } from '../src/orchestrator/model-tiers.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 
 /**
@@ -23,6 +24,7 @@ const context = await buildServer({
   env,
   repository: new InMemoryBotsRepository(),
 });
+writeModelTierStartupWarnings(context.modelTierPreflight.startupWarnings);
 await context.app.listen({ port: env.PORT, host: env.HOST });
 
 const hasCredentials = Boolean(

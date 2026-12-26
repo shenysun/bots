@@ -9,6 +9,7 @@ import {
   MACHINE_WS_MAX_PAYLOAD_BYTES,
   WsFrameSchema,
   type ExecutionTargetStatus,
+  type ModelTierStatuses,
   type UserDto,
   type WsEventFrame,
   type WsFrame,
@@ -36,6 +37,7 @@ export interface WsGatewayDeps extends RequestDeps {
   machineGatewayConfig?: MachineGatewayConfig;
   machineCallCoordinator: MachineCallCoordinator;
   voiceSttEnabled?: boolean;
+  modelTierStatuses?: ModelTierStatuses;
 }
 
 const WS_CLOSE_TERMINATE_GRACE_MS = 200;
@@ -310,28 +312,32 @@ async function admit(
   if (deps.executionTargetRouter) {
     const { status, cloudSandboxStatus } =
       await deps.executionTargetRouter.getStatusForUser(user.id);
-    return toAdmission(
-      socket,
-      user,
-      sessionId,
-      status,
+    return toAdmission(socket, user, sessionId, {
+      executionTargetStatus: status,
       cloudSandboxStatus,
-      Boolean(deps.voiceSttEnabled),
+      voiceSttEnabled: Boolean(deps.voiceSttEnabled),
       routineWriteGuardEnabled,
-    );
+      modelTierStatuses: deps.modelTierStatuses,
+    });
   }
   const executionTargetStatus = deps.cloudSandboxManager
     ? await deps.cloudSandboxManager.getExecutionTargetStatus(user.id)
     : undefined;
-  return toAdmission(
-    socket,
-    user,
-    sessionId,
+  return toAdmission(socket, user, sessionId, {
     executionTargetStatus,
-    executionTargetStatus,
-    Boolean(deps.voiceSttEnabled),
+    cloudSandboxStatus: executionTargetStatus,
+    voiceSttEnabled: Boolean(deps.voiceSttEnabled),
     routineWriteGuardEnabled,
-  );
+    modelTierStatuses: deps.modelTierStatuses,
+  });
+}
+
+interface AdmissionPayloadOptions {
+  readonly executionTargetStatus?: ExecutionTargetStatus;
+  readonly cloudSandboxStatus?: ExecutionTargetStatus;
+  readonly voiceSttEnabled?: boolean;
+  readonly routineWriteGuardEnabled?: boolean;
+  readonly modelTierStatuses?: ModelTierStatuses;
 }
 
 /** The connection as the registry is to know it, with its opening frame. */
@@ -339,11 +345,15 @@ function toAdmission(
   socket: WebSocket,
   user: UserDto,
   sessionId: string,
-  executionTargetStatus?: ExecutionTargetStatus,
-  cloudSandboxStatus?: ExecutionTargetStatus,
-  voiceSttEnabled?: boolean,
-  routineWriteGuardEnabled = true,
+  options: AdmissionPayloadOptions = {},
 ): Admission {
+  const {
+    executionTargetStatus,
+    cloudSandboxStatus,
+    voiceSttEnabled,
+    routineWriteGuardEnabled = true,
+    modelTierStatuses,
+  } = options;
   const connectionId = randomUUID();
   return {
     conn: {
@@ -367,6 +377,7 @@ function toAdmission(
         ...(cloudSandboxStatus ? { cloudSandboxStatus } : {}),
         ...(voiceSttEnabled !== undefined ? { voiceSttEnabled } : {}),
         routineWriteGuardEnabled,
+        ...(modelTierStatuses ? { modelTierStatuses } : {}),
       },
     },
   };

@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { RotatedRoutineWebhookSecret } from '@bots/client-core';
-import type { BotDto, GroupDto, RoutineDto } from '@bots/protocol';
+import type {
+  BotDto,
+  GroupDto,
+  ModelTierStatuses,
+  RoutineDto,
+} from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
-import { MODEL_TIER_LABELS } from '../utils/formatModelTier.js';
+import {
+  MODEL_TIER_LABELS,
+  formatModelTierWarningSummary,
+  resolveModelTierWarnings,
+} from '../utils/formatModelTier.js';
 import {
   formatRoutineStatusMeta,
   formatRoutineTimestamp,
@@ -33,6 +42,7 @@ const props = withDefaults(
     busyIds?: Readonly<Record<string, boolean>>;
     runFeedbackById?: Readonly<Record<string, string | undefined>>;
     rotatedWebhook?: RotatedRoutineWebhookSecret | null;
+    modelTierStatuses?: ModelTierStatuses | null;
   }>(),
   {
     bots: () => [],
@@ -44,6 +54,7 @@ const props = withDefaults(
     busyIds: () => ({}),
     runFeedbackById: () => ({}),
     rotatedWebhook: null,
+    modelTierStatuses: null,
   },
 );
 
@@ -106,6 +117,13 @@ function nextRunLabel(routine: RoutineDto): string {
 function confirmDelete(routineId: string): void {
   confirmingDeleteId.value = null;
   emit('deleteRoutine', routineId);
+}
+
+function routineTierWarningText(routine: RoutineDto): string {
+  if (!routine.modelTier) return '';
+  return formatModelTierWarningSummary(
+    resolveModelTierWarnings(routine.modelTier, props.modelTierStatuses),
+  );
 }
 </script>
 
@@ -246,7 +264,13 @@ function confirmDelete(routineId: string): void {
                   <span
                     v-if="routine.modelTier"
                     :data-testid="`routine-model-tier-${routine.id}`"
-                    class="rounded-pill border border-hairline bg-ink/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary shrink-0"
+                    :title="routineTierWarningText(routine) || undefined"
+                    class="rounded-pill border px-1.5 py-0.5 text-[10px] font-medium shrink-0"
+                    :class="
+                      routineTierWarningText(routine)
+                        ? 'border-warn/30 bg-warn-soft text-warn-foreground'
+                        : 'border-hairline bg-ink/[0.03] text-ink-secondary'
+                    "
                   >
                     {{ MODEL_TIER_LABELS[routine.modelTier] }}
                   </span>
@@ -307,6 +331,13 @@ function confirmDelete(routineId: string): void {
                   上次：{{ formatRoutineTimestamp(routine.lastRunAt) }}
                 </span>
               </div>
+              <p
+                v-if="routineTierWarningText(routine)"
+                :data-testid="`routine-model-tier-warning-${routine.id}`"
+                class="rounded-control border border-warn/30 bg-warn-soft px-2 py-1 text-[11px] text-warn-foreground leading-relaxed"
+              >
+                {{ routineTierWarningText(routine) }}
+              </p>
               <p
                 v-if="routine.lastError"
                 class="text-[11px] text-danger-foreground bg-danger-soft rounded-control px-2 py-1 break-words"

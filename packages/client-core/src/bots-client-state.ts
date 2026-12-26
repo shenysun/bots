@@ -16,6 +16,7 @@ import {
   type GroupDto,
   type McpConnectorDto,
   type MemoryDto,
+  type ModelTierStatuses,
   type PushCapability,
   type RoutineDigestDto,
   type RoutineDto,
@@ -41,6 +42,7 @@ export interface ClientState extends RunSyncState {
   authError: string | null;
   devLoginEnabled: boolean;
   voiceSttEnabled: boolean;
+  modelTierStatuses: ModelTierStatuses | null;
   cloudSandboxStatus: ExecutionTargetStatus;
   executionTargetStatus: ExecutionTargetStatus;
   machines: DesktopHostDto[];
@@ -103,6 +105,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   authError: null,
   devLoginEnabled: false,
   voiceSttEnabled: false,
+  modelTierStatuses: null,
   cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
   machines: [],
@@ -414,6 +417,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     isLoadingWorkspace: false,
     authError: null,
     voiceSttEnabled: false,
+    modelTierStatuses: null,
     cloudSandboxStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     executionTargetStatus: DEFAULT_EXECUTION_TARGET_STATUS,
     machines: [],

@@ -1,5 +1,6 @@
 import { buildServer } from './app.js';
 import { loadServerConfig } from './config/load-config.js';
+import { writeModelTierStartupWarnings } from './orchestrator/model-tiers.js';
 import { MySqlBotsRepository } from './repositories/mysql-repository.js';
 
 async function main(): Promise<void> {
@@ -9,7 +10,8 @@ async function main(): Promise<void> {
   }
 
   const repository = new MySqlBotsRepository(env.MYSQL_URL);
-  const { app } = await buildServer({ env, repository });
+  const { app, modelTierPreflight } = await buildServer({ env, repository });
+  writeModelTierStartupWarnings(modelTierPreflight.startupWarnings);
 
   const shutdown = async () => {
     await app.close();

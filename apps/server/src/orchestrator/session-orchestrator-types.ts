@@ -12,7 +12,7 @@ import type { BotsSessionStore } from '../transcript/session-store.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
 import type { GroupResponderRouter } from './group-router.js';
-import type { ModelTierMap } from './model-tiers.js';
+import type { ModelTierMap, ModelTierPreflight } from './model-tiers.js';
 import type { ActiveRun } from './run-state.js';
 import type { ApprovalAlertNotice } from './run-turn.js';
 import type { InferenceRunner } from './types.js';
@@ -43,6 +43,7 @@ export interface SessionOrchestratorOptions {
   registry: WsConnectionRegistry;
   model: string;
   modelTiers?: ModelTierMap;
+  readonly modelTierPreflight?: ModelTierPreflight;
   logger: FastifyBaseLogger;
   /** Identity of this process, recorded as the owner of each run. */
   instanceId?: string;

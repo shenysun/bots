@@ -19,6 +19,9 @@ import {
   MachinesToggleRemoteUseParamsSchema,
   MemoriesUpdateParamsSchema,
   MemoriesUpdateResultSchema,
+  ModelTierStatusSchema,
+  ModelTierStatusesSchema,
+  ModelTierWarningCodeSchema,
   RegisterRequestSchema,
   ServerToMachineFrameSchema,
   SetDesktopHostModeInputSchema,
@@ -590,5 +593,82 @@ describe('@bots/protocol', () => {
         extra: true,
       }).success,
     ).toBe(false);
+  });
+
+  it('validates ModelTierWarningCodeSchema, ModelTierStatusSchema, ModelTierStatusesSchema, and optional ConnectionReadyPayload.modelTierStatuses', () => {
+    for (const code of [
+      'unmapped_tier',
+      'missing_tool_use',
+      'missing_vision',
+      'non_chat_model',
+    ] as const) {
+      expect(ModelTierWarningCodeSchema.parse(code)).toBe(code);
+    }
+    expect(ModelTierWarningCodeSchema.safeParse('unknown_warning').success).toBe(
+      false,
+    );
+
+    const parsedStatus = ModelTierStatusSchema.parse({
+      configured: true,
+      warnings: ['missing_vision'],
+      rawModelId: 'secret-provider/model-v1',
+    });
+    expect(parsedStatus).toEqual({
+      configured: true,
+      warnings: ['missing_vision'],
+    });
+    expect(Object.keys(ModelTierStatusSchema.shape)).toEqual([
+      'configured',
+      'warnings',
+    ]);
+
+    const statuses = ModelTierStatusesSchema.parse({
+      default: { configured: true, warnings: [] },
+      fast: { configured: true, warnings: ['missing_vision'] },
+      balanced: { configured: false, warnings: ['unmapped_tier'] },
+      deep: { configured: true, warnings: ['missing_tool_use', 'missing_vision'] },
+    });
+    expect(statuses.balanced).toEqual({
+      configured: false,
+      warnings: ['unmapped_tier'],
+    });
+
+    // Reject partial modelTierStatuses objects (all four keys are required)
+    expect(
+      ModelTierStatusesSchema.safeParse({
+        default: { configured: true, warnings: [] },
+        fast: { configured: true, warnings: [] },
+      }).success,
+    ).toBe(false);
+    expect(
+      ModelTierStatusesSchema.safeParse({
+        fast: { configured: true, warnings: [] },
+        balanced: { configured: true, warnings: [] },
+        deep: { configured: true, warnings: [] },
+      }).success,
+    ).toBe(false);
+
+    const baseReady = {
+      user: {
+        id: 'u-1',
+        email: 'a@b.com',
+        displayName: 'Alice',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      connectionId: 'conn-1',
+    };
+    const withoutStatuses: WsEventMap['connection.ready'] =
+      ConnectionReadyPayloadSchema.parse(baseReady);
+    expect(withoutStatuses.modelTierStatuses).toBeUndefined();
+
+    const withStatuses: WsEventMap['connection.ready'] =
+      ConnectionReadyPayloadSchema.parse({
+        ...baseReady,
+        modelTierStatuses: statuses,
+      });
+    expect(withStatuses.modelTierStatuses).toEqual(statuses);
+    expect(JSON.stringify(withStatuses.modelTierStatuses)).not.toContain(
+      'rawModelId',
+    );
   });
 });
