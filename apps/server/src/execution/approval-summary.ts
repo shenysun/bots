@@ -5,6 +5,7 @@ import {
   sanitizeControlAndBidiText,
   sanitizeDestructiveActionPreview,
   type DestructiveActionPreview,
+  type ExecutionApprovalCategory,
 } from '@bots/protocol';
 
 export { sanitizeDestructiveActionPreview };
@@ -122,8 +123,21 @@ export function freezeDestructiveActionPreview(
 export function summarizeApprovalToolCall(
   tool: string,
   args: Record<string, unknown>,
-  destructivePreview?: DestructiveActionPreview,
+  categoryOrPreview?: ExecutionApprovalCategory | DestructiveActionPreview,
+  destructivePreviewArg?: DestructiveActionPreview,
 ): string {
+  const category =
+    typeof categoryOrPreview === 'string' ? categoryOrPreview : undefined;
+  const destructivePreview =
+    typeof categoryOrPreview === 'object' && categoryOrPreview !== null
+      ? categoryOrPreview
+      : destructivePreviewArg;
+  if (
+    (category === 'human_handoff' || tool === 'browser_request_handoff') &&
+    typeof args.reason === 'string'
+  ) {
+    return sanitizeApprovalSummaryText(args.reason);
+  }
   if (tool === 'delete_path') {
     return summarizeDeletePath(args, destructivePreview);
   }
@@ -148,9 +162,6 @@ export function summarizeApprovalToolCall(
     return sanitizeApprovalSummaryText(
       detail ? `browser_act ${args.action} ${detail}` : `browser_act ${args.action}`,
     );
-  }
-  if (tool === 'browser_request_handoff' && typeof args.reason === 'string') {
-    return sanitizeApprovalSummaryText(args.reason);
   }
   if (tool === 'memory_save') {
     const scope = typeof args.scope === 'string' ? args.scope : 'user';

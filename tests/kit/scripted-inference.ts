@@ -337,8 +337,10 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         name: prepared.eventName,
         summary: prepared.summary,
         input: prepared.input,
-        invoke: () =>
-          request.computerTools.invoke(prepared.toolName, prepared.input),
+        invoke: (toolCallId) =>
+          request.computerTools.invoke(prepared.toolName, prepared.input, {
+            toolCallId,
+          }),
         ...(prepared.formatOutputText
           ? { formatOutputText: prepared.formatOutputText }
           : {}),
@@ -427,8 +429,10 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         name: 'mcp__computer__browser_request_handoff',
         summary: `browser_request_handoff: ${reason}`,
         input,
-        invoke: () =>
-          request.computerTools.invoke('browser_request_handoff', input),
+        invoke: (toolCallId) =>
+          request.computerTools.invoke('browser_request_handoff', input, {
+            toolCallId,
+          }),
         rawCompletedOutput: true,
       });
       persistedTools = [executed.persistedTool];

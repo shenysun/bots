@@ -17,6 +17,7 @@ import {
 } from '@bots/protocol';
 import { z } from 'zod';
 import { assertToolArgsBudget } from '../execution/guards.js';
+import type { AutoHandoffSuppressionHooks } from '../execution/handoff-registry.js';
 import {
   ExecutionTargetError,
   type ExecutionTarget,
@@ -115,7 +116,10 @@ export const SearchContentShape = {
   caseSensitive: z.boolean().optional(),
 };
 export const BrowserNavigateShape = MachineBrowserNavigateArgsSchema.shape;
-export const BrowserSnapshotShape = MachineBrowserSnapshotArgsSchema.shape;
+export const BrowserSnapshotSchema = MachineBrowserSnapshotArgsSchema.omit({
+  clearChallengeCache: true,
+});
+export const BrowserSnapshotShape = BrowserSnapshotSchema.shape;
 export const BrowserScreenshotShape = MachineBrowserScreenshotArgsSchema.shape;
 
 export const BrowserActShape = MachineBrowserActArgsSchema.shape;
@@ -163,7 +167,11 @@ export interface HumanHandoffRequest {
   readonly prompt: string;
   readonly tabId: string;
   readonly url: string;
-  readonly title: string;
+  readonly title?: string;
+  readonly autoTriggered?: boolean;
+  readonly sourceTool?: BrowserToolName;
+  readonly toolCallId?: string;
+  readonly origin?: string;
 }
 
 export interface ComputerToolContext {
@@ -172,6 +180,7 @@ export interface ComputerToolContext {
   readonly threadId?: string;
   readonly listMachines?: () => Promise<ComputerMachinesSnapshot>;
   readonly requestHumanHandoff?: (req: HumanHandoffRequest) => Promise<void>;
+  readonly autoHandoffSuppression?: AutoHandoffSuppressionHooks;
   readonly onExternalContentRead?: (source: TaintSource) => void;
 }
 
@@ -188,10 +197,15 @@ export interface ComputerToolResult {
   readonly images?: readonly ComputerToolImageBlock[];
 }
 
+export interface ComputerToolInvokeOptions {
+  readonly toolCallId?: string;
+}
+
 export interface ComputerToolDispatcher {
   invoke(
     name: ComputerToolName,
     rawArgs?: unknown,
+    options?: ComputerToolInvokeOptions,
   ): Promise<ComputerToolResult>;
 }
 
@@ -359,6 +373,7 @@ async function dispatchExecutionTool(
   name: ComputerExecutionToolName,
   rawArgs: unknown,
   ctx: ComputerToolContext,
+  options?: ComputerToolInvokeOptions,
 ): Promise<ComputerToolResult> {
   if (!ctx.executionEnabled || !ctx.target) {
     return {
@@ -383,7 +398,7 @@ async function dispatchExecutionTool(
     };
   }
   if (isBrowserToolName(name)) {
-    return dispatchBrowserTool(name, rawArgs, ctx);
+    return dispatchBrowserTool(name, rawArgs, ctx, options?.toolCallId);
   }
   return dispatchFileOrSearchTool(name, rawArgs, ctx.target);
 }
@@ -392,12 +407,12 @@ export function createComputerToolDispatcher(
   ctx: ComputerToolContext,
 ): ComputerToolDispatcher {
   return {
-    async invoke(name, rawArgs): Promise<ComputerToolResult> {
+    async invoke(name, rawArgs, options): Promise<ComputerToolResult> {
       try {
         if (name === 'list_machines') {
           return await handleListMachines(rawArgs, ctx);
         }
-        return await dispatchExecutionTool(name, rawArgs, ctx);
+        return await dispatchExecutionTool(name, rawArgs, ctx, options);
       } catch (err) {
         return formatErrorResult(err);
       }

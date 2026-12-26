@@ -386,7 +386,11 @@ describe('computer MCP', () => {
       { reason: 'Login required', prompt: 'Please log in to Example.', tabId: 'tab-login-1' },
     ]);
     expect(snapshotInputs[0]).toEqual({ threadId: 'thread-99' });
-    expect(snapshotInputs[1]).toEqual({ threadId: 'thread-99', tabId: 'tab-login-1' });
+    expect(snapshotInputs[1]).toEqual({
+      threadId: 'thread-99',
+      tabId: 'tab-login-1',
+      clearChallengeCache: true,
+    });
 
     // Unavailable when callback is missing (Desktop Host)
     const noHandoffDispatcher = createComputerToolDispatcher({

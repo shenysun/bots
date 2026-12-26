@@ -392,6 +392,7 @@ export class ApprovalCoordinator {
     const summary = summarizeApprovalToolCall(
       input.tool,
       input.args,
+      category,
       destructivePreview,
     );
     const inputPreview = sanitizeApprovalInputPreview(input.args, input.tool);

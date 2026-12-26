@@ -21,6 +21,7 @@ import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
 import { E2bSandboxDriver } from './execution/e2b-driver.js';
 import { ExecutionTargetRouter } from './execution/execution-target-router.js';
 import { HandoffRegistry } from './execution/handoff-registry.js';
+import { createHandoffTeardownWiring } from './execution/handoff-teardown.js';
 import type { SandboxClock } from './execution/sandbox-idle-scheduler.js';
 import type { SandboxDriver } from './execution/types.js';
 import { createMemoryProviderFromEnv } from './memory/memory-prompt.js';
@@ -212,8 +213,9 @@ async function registerPluginsAndRoutes(
     repository,
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
-    onSessionRevoked: async (sessionId, reason) => {
+    onSessionRevoked: async (sessionId, reason, userId) => {
       await ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
+      if (userId) ctx.handoffRegistry.clearAutoHandoffSuppressionsForUser(userId);
       await options.onSessionRevoked?.(sessionId, reason);
     },
     pushService: ctx.pushService,
@@ -283,6 +285,7 @@ function createServerOrchestrator(
     executionTargetRouter: ExecutionTargetRouter;
     approvalCoordinator: ApprovalCoordinator;
     handoffRegistry: HandoffRegistry;
+    awaitHandoffTeardown: (approvalId: string, reason?: string) => Promise<void>;
     machineRegistry: MachineRegistry;
     connectorEncryptionKey: Buffer;
     connectorOAuthService: ConnectorOAuthService;
@@ -311,6 +314,7 @@ function createServerOrchestrator(
     executionTargetRouter: infra.executionTargetRouter,
     approvalCoordinator: infra.approvalCoordinator,
     handoffRegistry: infra.handoffRegistry,
+    awaitHandoffTeardown: infra.awaitHandoffTeardown,
     machineRegistry: infra.machineRegistry,
     connectorEncryptionKey: infra.connectorEncryptionKey,
     connectorOAuthService: infra.connectorOAuthService,
@@ -397,21 +401,11 @@ export async function buildServer(
       handoffLookup: options.handoffLookup ?? core.handoffRegistry,
       clock: options.sandboxClock,
     });
-  const handoffTeardownUnsub = core.handoffRegistry.onSettled((event) => {
-    const reason =
-      event.outcome === 'allow_once'
-        ? 'Handoff completed'
-        : event.outcome === 'deny'
-          ? 'Handoff denied'
-          : event.outcome === 'timed_out'
-            ? 'Handoff timed out'
-            : 'Handoff cancelled';
-    void browserLiveSessionManager.closeByApprovalId(
-      event.entry.approvalId,
-      reason,
-      4000,
-    );
-  });
+  const handoffTeardown = createHandoffTeardownWiring(
+    core.handoffRegistry,
+    browserLiveSessionManager,
+    { onError: (err, approvalId) => core.app.log.warn({ err, approvalId }, 'Failed to tear down browser live session') },
+  );
   const memoryProvider =
     options.memoryProvider ?? createMemoryProviderFromEnv(options.env);
   const attachmentStorage =
@@ -469,6 +463,7 @@ export async function buildServer(
     attachmentStorage,
     modelTierPreflight,
     routineRuntime,
+    awaitHandoffTeardown: handoffTeardown.awaitTeardown,
     onApprovalRequested: (notice) =>
       notifyApprovalRequested(alertDeps, notice),
   });
@@ -567,7 +562,7 @@ export async function buildServer(
     // aborting active turns so routineScheduler.stop() never stalls.
     routineScheduler.beginStop();
     digestScheduler.beginStop();
-    handoffTeardownUnsub();
+    handoffTeardown.unsubscribe();
     detachChannelBridge();
     await digestScheduler.stop();
     await channelManager.dispose();

@@ -590,19 +590,14 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
       args: { command: 'cmd-2' },
     });
     await waitFor(() => telegram.sentMessages.length === 1);
+    const req2Rejected = expect(req2.approvalPromise).rejects.toThrow();
     await wsRequest(rig, 'groups.delete', { groupId: group.id });
+    await req2Rejected;
     await waitFor(() => telegram.editedMessages.length === 1);
     expect(telegram.editedMessages[0]!.chatId).toBe('-3003');
     expect(telegram.editedMessages[0]!.replyMarkup).toEqual({
       inline_keyboard: [],
     });
-    const req2Rejected = expect(req2.approvalPromise).rejects.toThrow();
-    rig.server.approvalCoordinator.invalidateSession(
-      rig.userId,
-      req2.sessionId,
-      'cleanup',
-    );
-    await req2Rejected;
 
     // 4. Delete channel -> active card stripped even after soft-delete.
     telegram.sentMessages = [];

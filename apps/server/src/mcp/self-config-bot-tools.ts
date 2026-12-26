@@ -242,6 +242,7 @@ export async function handleResetSelfBot(
   }
   await ctx.memoryProvider?.clearBotMemories(ctx.userId, reset.id);
   await ctx.onBotMutated?.(reset.id);
+  await ctx.onSessionInvalidated?.(reset.id);
   if (parsed.data.continueAfterApply) {
     ctx.onContinuationRequested?.();
   }
@@ -341,6 +342,7 @@ export async function handleDeleteBot(
 
   await ctx.memoryProvider?.clearBotMemories(ctx.userId, target.id);
   await ctx.onBotMutated?.(target.id);
+  await ctx.onSessionInvalidated?.(target.id);
   const { updatedGroups, deletedGroupIds } =
     await ctx.repository.removeBotFromGroups(target.id, ctx.userId);
   if (ctx.attachmentStorage) {
@@ -357,6 +359,7 @@ export async function handleDeleteBot(
         attachmentStorage: ctx.attachmentStorage,
       });
     }
+    await ctx.onGroupDeleted?.(groupId);
   }
   const skills =
     target.skillIds.length > 0

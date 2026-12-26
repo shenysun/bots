@@ -34,16 +34,22 @@ export interface FakePage {
   snapshotText: string;
   screenshotBuffer: Buffer;
   readonly actions: Array<Record<string, unknown>>;
+  nextResponse?: unknown;
+  evaluateSpy?: ReturnType<typeof vi.fn>;
   url(): string;
   title(): Promise<string>;
-  goto(url: string, opts?: Record<string, unknown>): Promise<void>;
-  goBack(opts?: Record<string, unknown>): Promise<void>;
-  goForward(opts?: Record<string, unknown>): Promise<void>;
-  reload(opts?: Record<string, unknown>): Promise<void>;
+  goto(url: string, opts?: Record<string, unknown>): Promise<unknown>;
+  goBack(opts?: Record<string, unknown>): Promise<unknown>;
+  goForward(opts?: Record<string, unknown>): Promise<unknown>;
+  reload(opts?: Record<string, unknown>): Promise<unknown>;
   bringToFront(): Promise<void>;
   close(): Promise<void>;
   isClosed(): boolean;
-  on(event: string, listener: () => void): void;
+  on(event: string, listener: (...args: unknown[]) => void): void;
+  off?(event: string, listener: (...args: unknown[]) => void): void;
+  emit?(event: string, ...args: unknown[]): void;
+  mainFrame?(): unknown;
+  evaluate?(fn: (...args: unknown[]) => unknown, ...args: unknown[]): Promise<unknown>;
   ariaSnapshot(opts?: { mode?: string; timeout?: number }): Promise<string>;
   getByRef(ref: string): FakeLocator;
   keyboard: {
@@ -61,6 +67,7 @@ export interface FakeContext {
   closed: boolean;
   pages(): FakePage[];
   newPage(): Promise<FakePage>;
+  newCDPSession?(): Promise<unknown>;
   close(): Promise<void>;
   on(event: string, listener: () => void): void;
 }
@@ -76,6 +83,13 @@ export interface BrowserDaemonHandler {
     method: string;
     args?: Record<string, unknown>;
   }): Promise<DaemonRpcResponse>;
+  startLiveSession(
+    cmd: Record<string, unknown>,
+    onEvent: (event: Record<string, unknown>) => void,
+  ): Promise<{
+    sendCommand: (cmd: Record<string, unknown>) => Promise<void>;
+    stop: (reason?: string) => Promise<void>;
+  }>;
   getHealth(): { ok: boolean; profileDir: string; openTabs: number; running: boolean };
   dispose(): Promise<void>;
 }
@@ -143,7 +157,7 @@ export async function loadRealEgressGuardProxyFactory(): Promise<
 }
 
 function createFakePage(id: string): FakePage {
-  const listeners = new Map<string, Array<() => void>>();
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
   const actions: Array<Record<string, unknown>> = [];
 
   const makeLocator = (ref: string): FakeLocator => ({
@@ -188,15 +202,19 @@ function createFakePage(id: string): FakePage {
       page.currentUrl = url;
       page.currentTitle = `Title:${url}`;
       actions.push({ op: 'goto', url });
+      return page.nextResponse;
     },
     async goBack() {
       actions.push({ op: 'back' });
+      return page.nextResponse;
     },
     async goForward() {
       actions.push({ op: 'forward' });
+      return page.nextResponse;
     },
     async reload() {
       actions.push({ op: 'reload' });
+      return page.nextResponse;
     },
     async bringToFront() {
       actions.push({ op: 'bringToFront' });
@@ -209,10 +227,19 @@ function createFakePage(id: string): FakePage {
     isClosed() {
       return page.closed;
     },
-    on(event: string, listener: () => void) {
+    on(event: string, listener: (...args: unknown[]) => void) {
       const list = listeners.get(event) ?? [];
       list.push(listener);
       listeners.set(event, list);
+    },
+    off(event: string, listener: (...args: unknown[]) => void) {
+      listeners.set(
+        event,
+        (listeners.get(event) ?? []).filter((fn) => fn !== listener),
+      );
+    },
+    emit(event: string, ...args: unknown[]) {
+      for (const fn of listeners.get(event) ?? []) fn(...args);
     },
     async ariaSnapshot(opts?: { mode?: string; timeout?: number }) {
       actions.push({ op: 'ariaSnapshot', mode: opts?.mode });
@@ -263,6 +290,14 @@ export function createFakeLauncher() {
           const next = createFakePage(`p-${++pageSeq}`);
           openPages.push(next);
           return next;
+        },
+        async newCDPSession() {
+          return {
+            on: () => undefined,
+            off: () => undefined,
+            send: async () => ({}),
+            detach: async () => undefined,
+          };
         },
         async close() {
           if (ctx.closed) return;
