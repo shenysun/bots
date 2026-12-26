@@ -26,6 +26,7 @@ function toBotRecord(stored: StoredBot): BotRecord {
 export interface InMemoryBotsStoreHydrators {
   readonly getConnectorIds: (botId: string) => string[];
   readonly getSkillIds: (botId: string) => string[];
+  readonly getSecretIds: (botId: string) => string[];
 }
 
 export class InMemoryBotsStore {
@@ -38,6 +39,7 @@ export class InMemoryBotsStore {
       ...toBotDto(stored),
       connectorIds: this.hydrators.getConnectorIds(stored.id),
       skillIds: this.hydrators.getSkillIds(stored.id),
+      secretIds: this.hydrators.getSecretIds(stored.id),
     };
   }
 
@@ -46,6 +48,7 @@ export class InMemoryBotsStore {
       ...toBotRecord(stored),
       connectorIds: this.hydrators.getConnectorIds(stored.id),
       skillIds: this.hydrators.getSkillIds(stored.id),
+      secretIds: this.hydrators.getSecretIds(stored.id),
     };
   }
 

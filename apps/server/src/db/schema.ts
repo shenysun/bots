@@ -595,3 +595,4 @@ export const botsChannelPairingCodes = botsTable(
 );
 
 export { botsDigestSettings } from './digest-schema.js';
+export { botsBotSecrets, botsExecutionSecrets } from './secrets-schema.js';

@@ -1,9 +1,12 @@
 import {
+  ExecutionSecretTargetScopeSchema,
   McpConnectorApprovalModeSchema,
   McpConnectorTransportSchema,
   ModelTierSchema,
   TargetPreferenceSchema,
   type BotDto,
+  type ExecutionSecretDto,
+  type ExecutionSecretTargetScope,
   type McpConnectorApprovalMode,
   type McpConnectorDto,
   type McpConnectorTransport,
@@ -13,12 +16,14 @@ import {
 } from '@bots/protocol';
 import type {
   botsBots,
+  botsExecutionSecrets,
   botsMcpConnectors,
   botsSkills,
   botsUsers,
 } from '../db/schema.js';
 import type {
   BotRecord,
+  ExecutionSecretRecord,
   McpConnectorRecord,
   UserRecord,
 } from './types.js';
@@ -172,5 +177,33 @@ export function toMcpConnectorRecord(
     ...toMcpConnectorDto(row),
     encryptedHeaders: row.encryptedHeaders,
     encryptedOAuthState: row.encryptedOAuthState ?? '',
+  };
+}
+
+function parseSecretTargetScope(value: string): ExecutionSecretTargetScope {
+  const parsed = ExecutionSecretTargetScopeSchema.safeParse(value);
+  return parsed.success ? parsed.data : 'both';
+}
+
+export function toExecutionSecretDto(
+  row: typeof botsExecutionSecrets.$inferSelect,
+): ExecutionSecretDto {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    targetScope: parseSecretTargetScope(row.targetScope),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toExecutionSecretRecord(
+  row: typeof botsExecutionSecrets.$inferSelect,
+): ExecutionSecretRecord {
+  return {
+    ...toExecutionSecretDto(row),
+    userId: row.userId,
+    encryptedValue: row.encryptedValue,
   };
 }

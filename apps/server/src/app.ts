@@ -14,6 +14,7 @@ import { TelegramClient } from './channels/telegram-client.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { ServerEnv } from './config/env.js';
 import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
+import { deriveSecretEncryptionKey } from './secrets/crypto.js';
 import { ConnectorOAuthService } from './connectors/oauth-service.js';
 import { ApprovalCoordinator } from './execution/approval-coordinator.js';
 import { BrowserLiveSessionManager, type HandoffLookup } from './execution/browser-live-session-manager.js';
@@ -114,6 +115,7 @@ export interface BotsServerContext {
   cloudSandboxManager: CloudSandboxManager;
   executionTargetRouter: ExecutionTargetRouter;
   connectorEncryptionKey: Buffer;
+  secretEncryptionKey: Buffer;
   connectorOAuthService: ConnectorOAuthService;
   memoryProvider: MemoryProvider;
   attachmentStorage: AttachmentStorage;
@@ -254,6 +256,7 @@ async function registerPluginsAndRoutes(
     cloudSandboxManager: ctx.cloudSandboxManager,
     executionTargetRouter: ctx.executionTargetRouter,
     connectorEncryptionKey: ctx.connectorEncryptionKey,
+    secretEncryptionKey: ctx.secretEncryptionKey,
     connectorOAuthService: ctx.connectorOAuthService,
     memoryProvider: ctx.memoryProvider,
     attachmentStorage: ctx.attachmentStorage,
@@ -369,9 +372,9 @@ export async function buildServer(
   options: BuildServerOptions,
 ): Promise<BotsServerContext> {
   const core = createServerCoreInfra(options);
-  const connectorEncryptionKey = deriveConnectorEncryptionKey(
-    options.env.CONNECTOR_ENCRYPTION_KEY ?? options.env.SESSION_SECRET,
-  );
+  const encryptionRootSecret = options.env.CONNECTOR_ENCRYPTION_KEY ?? options.env.SESSION_SECRET;
+  const connectorEncryptionKey = deriveConnectorEncryptionKey(encryptionRootSecret);
+  const secretEncryptionKey = deriveSecretEncryptionKey(encryptionRootSecret);
   let orchestratorRef: SessionOrchestrator | undefined;
   const connectorOAuthService = new ConnectorOAuthService({
     repository: options.repository,
@@ -542,6 +545,7 @@ export async function buildServer(
     executionTargetRouter,
     browserLiveSessionManager,
     connectorEncryptionKey,
+    secretEncryptionKey,
     connectorOAuthService,
     memoryProvider,
     attachmentStorage,

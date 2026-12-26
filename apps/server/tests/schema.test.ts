@@ -9,12 +9,14 @@ import {
   botsAttachments,
   botsAuthSessions,
   botsBotConnectors,
+  botsBotSecrets,
   botsBotSkills,
   botsBots,
   botsChatRuns,
   botsCloudSandboxes,
   botsDesktopHosts,
   botsDigestSettings,
+  botsExecutionSecrets,
   botsGroupMembers,
   botsGroups,
   botsMcpConnectors,
@@ -49,6 +51,8 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
       botsArtifactRevisions,
       botsSkills,
       botsBotSkills,
+      botsExecutionSecrets,
+      botsBotSecrets,
     ];
 
     for (const table of tables) {
@@ -112,6 +116,39 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(getTableConfig(botsPushSubscriptions).name).toBe(
       'bots_push_subscriptions',
     );
+    const secretsCfg = getTableConfig(botsExecutionSecrets);
+    expect(secretsCfg.name).toBe('bots_execution_secrets');
+    expect(secretsCfg.foreignKeys).toHaveLength(0);
+    expect(secretsCfg.columns.map((c) => c.name)).toEqual([
+      'id',
+      'user_id',
+      'name',
+      'description',
+      'encrypted_value',
+      'target_scope',
+      'created_at',
+      'updated_at',
+    ]);
+    expect(secretsCfg.indexes.map((idx) => idx.config.name)).toEqual(
+      expect.arrayContaining([
+        'uq_bots_execution_secrets_user_name',
+        'idx_bots_execution_secrets_user_id',
+      ]),
+    );
+    const botSecretsCfg = getTableConfig(botsBotSecrets);
+    expect(botSecretsCfg.name).toBe('bots_bot_secrets');
+    expect(botSecretsCfg.foreignKeys).toHaveLength(0);
+    expect(botSecretsCfg.columns.map((c) => c.name)).toEqual([
+      'bot_id',
+      'secret_id',
+      'created_at',
+    ]);
+    expect(botSecretsCfg.indexes.map((idx) => idx.config.name)).toEqual(
+      expect.arrayContaining([
+        'uq_bots_bot_secrets_bot_secret',
+        'idx_bots_bot_secrets_secret_id',
+      ]),
+    );
   });
 
   it('validates generated SQL migration files only touch bots_* tables', () => {
@@ -138,6 +175,9 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     ) as { entries: Array<{ idx: number; tag: string }> };
     expect(journal.entries.map((entry) => entry.idx)).toEqual(
       journal.entries.map((_, index) => index),
+    );
+    expect(journal.entries.some((entry) => entry.tag === '0023_execution_secrets')).toBe(
+      true,
     );
     for (const entry of journal.entries) {
       expect(fs.existsSync(path.join(drizzleDir, `${entry.tag}.sql`))).toBe(
