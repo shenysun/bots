@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { DestructiveActionPreviewSchema } from './destructive-preview.js';
+
+export * from './destructive-preview.js';
 
 export const RoutineTriggerKindSchema = z.enum(['schedule', 'webhook']);
 export type RoutineTriggerKind = z.infer<typeof RoutineTriggerKindSchema>;
@@ -205,6 +208,7 @@ export type GroupDto = z.infer<typeof GroupDtoSchema>;
 
 export const ExecutionApprovalCategorySchema = z.enum([
   'file_write',
+  'file_delete',
   'shell',
   'external_mcp',
   'browser_action',
@@ -226,7 +230,11 @@ export type TaintSource = z.infer<typeof TaintSourceSchema>;
 export function isSessionExemptibleApprovalCategory(
   category: ExecutionApprovalCategory,
 ): boolean {
-  return category !== 'human_handoff' && category !== 'routine_write';
+  return (
+    category !== 'human_handoff' &&
+    category !== 'routine_write' &&
+    category !== 'file_delete'
+  );
 }
 
 export function isApprovalSessionExemptible(
@@ -268,6 +276,7 @@ export const ToolApprovalMetadataSchema = z.object({
   expiresAt: z.string(),
   outcome: ExecutionApprovalOutcomeSchema.optional(),
   taintSource: TaintSourceSchema.optional(),
+  destructivePreview: DestructiveActionPreviewSchema.optional(),
 });
 export type ToolApprovalMetadata = z.infer<typeof ToolApprovalMetadataSchema>;
 

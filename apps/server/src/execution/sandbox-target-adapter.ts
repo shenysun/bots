@@ -31,6 +31,7 @@ import {
   type BrowserScreenshotResult,
   type BrowserSnapshotInput,
   type BrowserSnapshotResult,
+  type DeletePathResult,
   type EditFileInput,
   type EditFileResult,
   type ExecutionErrorCode,
@@ -467,6 +468,13 @@ export function createBotExecutionTarget(
         input,
         MachineToolResultSchemas.browser_act,
         hooks?.onDispatched,
+      );
+    },
+
+    async deletePath(): Promise<DeletePathResult> {
+      throw new ExecutionTargetError(
+        'VALIDATION_ERROR',
+        'delete_path is only supported on Desktop Host; use shell to remove files in Cloud Sandbox.',
       );
     },
   };

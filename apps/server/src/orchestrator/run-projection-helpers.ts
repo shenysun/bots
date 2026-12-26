@@ -1,4 +1,9 @@
-import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
+import {
+  cloneDestructiveActionPreview,
+  type ChatMessageDto,
+  type ToolApprovalMetadata,
+  type ToolCallProjection,
+} from '@bots/protocol';
 import { computeDurationMs } from '../transcript/tool-target.js';
 import type { RunProjection } from './run-state.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -16,6 +21,21 @@ type ToolApprovalResolvedEvent = Extract<
   InferenceStreamEvent,
   { type: 'tool_approval_resolved' }
 >;
+
+function cloneApprovalMetadata(
+  approval: ToolApprovalMetadata,
+): ToolApprovalMetadata {
+  return {
+    ...approval,
+    ...(approval.destructivePreview
+      ? {
+          destructivePreview: cloneDestructiveActionPreview(
+            approval.destructivePreview,
+          ),
+        }
+      : {}),
+  };
+}
 
 /** Marks the tool calls that were still running or awaiting approval when stopped. */
 export function stopRunningToolCalls(
@@ -36,7 +56,12 @@ export function stopRunningToolCalls(
       completedAt: stoppedAt,
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(toolCall.approval && !toolCall.approval.outcome
-        ? { approval: { ...toolCall.approval, outcome: 'cancelled' } }
+        ? {
+            approval: {
+              ...cloneApprovalMetadata(toolCall.approval),
+              outcome: 'cancelled',
+            },
+          }
         : {}),
     };
   });
@@ -66,7 +91,7 @@ function cloneToolCallProjection(tc: ToolCallProjection): ToolCallProjection {
     ...(tc.executionTarget
       ? { executionTarget: { ...tc.executionTarget } }
       : {}),
-    ...(tc.approval ? { approval: { ...tc.approval } } : {}),
+    ...(tc.approval ? { approval: cloneApprovalMetadata(tc.approval) } : {}),
   };
 }
 
@@ -112,7 +137,7 @@ export function mergeProjectionToolCalls(
         ...(completedAt !== undefined ? { completedAt } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
         ...(target ? { executionTarget: { ...target } } : {}),
-        ...(approval ? { approval: { ...approval } } : {}),
+        ...(approval ? { approval: cloneApprovalMetadata(approval) } : {}),
       };
     }),
   };
@@ -131,6 +156,13 @@ export function applyApprovalRequested(
     summary: event.summary,
     expiresAt: event.expiresAt,
     ...(event.taintSource ? { taintSource: event.taintSource } : {}),
+    ...(event.destructivePreview
+      ? {
+          destructivePreview: cloneDestructiveActionPreview(
+            event.destructivePreview,
+          ),
+        }
+      : {}),
   };
   const found = toolCalls.some((tc) => tc.id === event.toolCallId);
   if (found) {
@@ -176,7 +208,7 @@ export function applyApprovalResolved(
         ? statusForApprovalOutcome(event.outcome)
         : toolCall.status,
     approval: {
-      ...toolCall.approval,
+      ...cloneApprovalMetadata(toolCall.approval),
       outcome: event.outcome,
     },
   };

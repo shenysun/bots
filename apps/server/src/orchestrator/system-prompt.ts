@@ -57,8 +57,14 @@ function sanitizeInlineMeta(raw: string): string {
   return raw.replace(/[\x00-\x1f\x7f`]/g, ' ').trim();
 }
 
-const EXECUTION_TOOLS_LIST =
+const CLOUD_SANDBOX_EXECUTION_TOOLS_LIST =
   '`shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`, `browser_navigate`, `browser_snapshot`, `browser_screenshot`, `browser_act`, `browser_request_handoff`';
+
+const DESKTOP_HOST_EXECUTION_TOOLS_LIST =
+  '`shell`, `read_file`, `write_file`, `edit_file`, `delete_path`, `list_directory`, `find_files`, `search_content`, `browser_navigate`, `browser_snapshot`, `browser_screenshot`, `browser_act`, `browser_request_handoff`';
+
+const DESKTOP_DELETE_POLICY =
+  '- Deletion policy: Always use `delete_path` (which defaults to recoverable OS Trash and previews impact before approval) instead of `shell` (`rm`, `rmdir`, `del`) when removing files, folders, or symlinks on a Desktop Host. Only pass `permanent: true` when the user explicitly confirms irreversible permanent deletion.';
 
 const BROWSER_AUTH_POLICY =
   '- Browser authentication policy: NEVER ask the user for plaintext passwords, 2FA codes, or credentials in chat. In Cloud Sandbox, unambiguous bot-wall and CAPTCHA challenges automatically trigger Human Handoff inside the active browser tool call; for ordinary login or 2FA walls (or when automatic detection does not fire), call `browser_request_handoff` with a concise `reason` and user-facing `prompt` so the user can complete authentication via Live View, then continue from the resumed tab state. If a user declines a Human Handoff, if it times out, or if a page remains blocked after resume (`stillBlocked`), NEVER retry the blocked site in a loop and NEVER re-request Human Handoff for that page unless the user explicitly asks you to try again. On a Desktop Host, pause and ask the user to complete authentication or verification directly in the visible Desktop Host browser window, then resume once they confirm.';
@@ -75,7 +81,7 @@ function buildExecutionWorkspaceSection(
       `- Your dedicated default working directory is \`${botDir}\`. All relative paths and \`shell\` commands start here by default.`,
       `- Your cross-Bot shared collaboration directory is \`${sharedDir}\`. Use this directory when sharing files or handing off artifacts with other Bots under the same user account.`,
       '- You cannot access other Bots’ private directories (`../<otherBotId>`) or paths outside `/home/user/workspace`.',
-      `- Available execution tools: ${EXECUTION_TOOLS_LIST}.`,
+      `- Available execution tools: ${CLOUD_SANDBOX_EXECUTION_TOOLS_LIST}.`,
       BROWSER_AUTH_POLICY,
     ].join('\n');
   }
@@ -89,7 +95,8 @@ function buildExecutionWorkspaceSection(
       `- Active computer: ${JSON.stringify(label)} (${context.platform}, ${arch}).`,
       `- Default working directory: \`${defaultCwd}\`. Relative paths resolve against this directory by default.`,
       '- You are executing directly on the user’s paired desktop computer via the remote machine bridge.',
-      `- Available execution tools: ${EXECUTION_TOOLS_LIST}.`,
+      `- Available execution tools: ${DESKTOP_HOST_EXECUTION_TOOLS_LIST}.`,
+      DESKTOP_DELETE_POLICY,
       BROWSER_AUTH_POLICY,
     ].join('\n');
   }
@@ -105,7 +112,7 @@ function buildExecutionWorkspaceSection(
     '# Execution Workspace (Desktop Host — Unavailable)',
     '- Target preference is set to `prefer_desktop`, so execution will NOT fall back to Personal Cloud Sandbox.',
     reasonLine,
-    `- Execution tools (${EXECUTION_TOOLS_LIST}) remain declared, but calling them now will fail until a Desktop Host is online with "Allow Remote Use" enabled.`,
+    `- Execution tools (${DESKTOP_HOST_EXECUTION_TOOLS_LIST}) remain declared, but calling them now will fail until a Desktop Host is online with "Allow Remote Use" enabled.`,
   ].join('\n');
 }
 

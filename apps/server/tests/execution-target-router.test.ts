@@ -270,6 +270,12 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
     expect(cloudPrompt).toContain('browser_navigate');
     expect(cloudPrompt).toContain('browser_act');
     expect(cloudPrompt).toMatch(/plaintext password/i);
+    expect(cloudPrompt).not.toContain('delete_path');
+
+    const explicitCloudPrompt = buildBotSystemPrompt(bot, {
+      workspaceContext: { kind: 'cloud_sandbox', botId: 'bot-42' },
+    });
+    expect(explicitCloudPrompt).not.toContain('delete_path');
 
     const desktopPrompt = buildBotSystemPrompt(bot, {
       workspaceContext: {
@@ -285,6 +291,10 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
     expect(desktopPrompt).toContain('MacBook Pro');
     expect(desktopPrompt).toContain('darwin');
     expect(desktopPrompt).toContain('/Users/alice');
+    expect(desktopPrompt).toContain('`delete_path`');
+    expect(desktopPrompt).toMatch(/OS Trash/i);
+    expect(desktopPrompt).toMatch(/permanent:\s*true/i);
+    expect(desktopPrompt).toMatch(/instead of `shell`/i);
     expect(desktopPrompt).toContain('browser_navigate');
     expect(desktopPrompt).toContain('browser_snapshot');
     expect(desktopPrompt).toContain('browser_screenshot');
@@ -305,6 +315,7 @@ describe('ExecutionTargetRouter & dynamic system prompt', () => {
     );
     expect(unavailablePrompt).toContain('prefer_desktop');
     expect(unavailablePrompt).toContain('browser_navigate');
+    expect(unavailablePrompt).toContain('`delete_path`');
   });
 
   it('honors bot.preferredMachineId at turn start before falling back to most recent online desktop host or cloud', async () => {

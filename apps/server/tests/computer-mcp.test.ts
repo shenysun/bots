@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DesktopHostDto } from '@bots/protocol';
+import { MAX_DELETE_PATHS, type DesktopHostDto } from '@bots/protocol';
 import {
   COMPUTER_ALLOWED_MCP_TOOLS,
   COMPUTER_EXECUTION_ALLOWED_MCP_TOOLS,
@@ -37,7 +37,7 @@ function makeMachine(overrides: Partial<DesktopHostDto> = {}): DesktopHostDto {
 }
 
 describe('computer MCP', () => {
-  it('exposes neutral "computer" namespace with 1 readonly and 12 execution tools', () => {
+  it('exposes neutral "computer" namespace with 1 readonly and 13 execution tools', () => {
     expect(COMPUTER_MCP_SERVER_NAME).toBe('computer');
     expect(COMPUTER_READONLY_ALLOWED_MCP_TOOLS).toEqual([
       'mcp__computer__list_machines',
@@ -47,6 +47,7 @@ describe('computer MCP', () => {
       'mcp__computer__read_file',
       'mcp__computer__write_file',
       'mcp__computer__edit_file',
+      'mcp__computer__delete_path',
       'mcp__computer__list_directory',
       'mcp__computer__find_files',
       'mcp__computer__search_content',
@@ -56,7 +57,7 @@ describe('computer MCP', () => {
       'mcp__computer__browser_act',
       'mcp__computer__browser_request_handoff',
     ]);
-    expect(COMPUTER_ALLOWED_MCP_TOOLS).toHaveLength(13);
+    expect(COMPUTER_ALLOWED_MCP_TOOLS).toHaveLength(14);
 
     const server = createComputerMcpServer({ executionEnabled: false });
     expect(server.name).toBe('computer');
@@ -213,6 +214,9 @@ describe('computer MCP', () => {
           activeTabId: 'tab-1',
         };
       },
+      deletePath: async () => {
+        throw new Error('unused');
+      },
     };
 
     const dispatcher = createComputerToolDispatcher({
@@ -342,6 +346,7 @@ describe('computer MCP', () => {
       },
       browserScreenshot: async () => { throw new Error('unused'); },
       browserAct: async () => { throw new Error('unused'); },
+      deletePath: async () => { throw new Error('unused'); },
     };
 
     const handoffRequests: Array<{ reason: string; prompt: string; tabId: string }> = [];
@@ -469,6 +474,7 @@ describe('computer MCP', () => {
         hooks?.onDispatched?.();
         return { action: 'click', url: 'https://example.com', title: 'Ex', activeTabId: 't1' };
       },
+      deletePath: async () => { throw new Error('unused'); },
     };
 
     const dispatcher = createComputerToolDispatcher({
@@ -572,6 +578,9 @@ describe('computer MCP', () => {
       browserAct: async () => {
         throw new Error('unused');
       },
+      deletePath: async () => {
+        throw new Error('unused');
+      },
     };
 
     const dispatcher = createComputerToolDispatcher({
@@ -599,6 +608,156 @@ describe('computer MCP', () => {
       ok: false,
       code: 'NETWORK_BLOCKED',
       message: blockedReason,
+    });
+  });
+
+  it('validates and dispatches delete_path with structured counts and error propagation', async () => {
+    const received: Array<{ paths: readonly string[]; permanent?: boolean }> = [];
+    let nextBehavior:
+      | 'trash_ok'
+      | 'permanent_ok'
+      | 'partial_fail'
+      | 'trash_unavailable'
+      | 'approval_denied' = 'trash_ok';
+
+    const target: ExecutionTarget = {
+      shell: async () => { throw new Error('unused'); },
+      readFile: async () => { throw new Error('unused'); },
+      writeFile: async () => { throw new Error('unused'); },
+      editFile: async () => { throw new Error('unused'); },
+      listDirectory: async () => { throw new Error('unused'); },
+      findFiles: async () => { throw new Error('unused'); },
+      searchContent: async () => { throw new Error('unused'); },
+      browserNavigate: async () => { throw new Error('unused'); },
+      browserSnapshot: async () => { throw new Error('unused'); },
+      browserScreenshot: async () => { throw new Error('unused'); },
+      browserAct: async () => { throw new Error('unused'); },
+      deletePath: async (input) => {
+        received.push(input);
+        if (nextBehavior === 'trash_unavailable') {
+          throw new ExecutionTargetError(
+            'TRASH_UNAVAILABLE',
+            'OS Trash is unavailable on this volume.',
+          );
+        }
+        if (nextBehavior === 'approval_denied') {
+          throw new ExecutionTargetError('APPROVAL_DENIED', 'User denied deletion.');
+        }
+        if (nextBehavior === 'permanent_ok') {
+          return {
+            mode: 'permanent',
+            deleted: [{ path: '/Users/dev/tmp/a.log', kind: 'file' }],
+            missing: [],
+            failed: [],
+          };
+        }
+        if (nextBehavior === 'partial_fail') {
+          return {
+            mode: 'trash',
+            deleted: [{ path: '/Users/dev/tmp/a.log', kind: 'file' }],
+            missing: ['/Users/dev/tmp/gone.log'],
+            failed: [
+              {
+                path: '/Users/dev/tmp/locked.log',
+                code: 'TRASH_UNAVAILABLE',
+                message: 'Permission denied',
+              },
+            ],
+          };
+        }
+        return {
+          mode: 'trash',
+          deleted: [
+            { path: '/Users/dev/tmp/a.log', kind: 'file' },
+            { path: '/Users/dev/tmp/old', kind: 'dir' },
+          ],
+          missing: ['/Users/dev/tmp/gone.log'],
+          failed: [],
+        };
+      },
+    };
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+    });
+
+    // Validation errors reject before calling target.deletePath
+    const emptyPaths = await dispatcher.invoke('delete_path', { paths: [] });
+    expect(emptyPaths.ok).toBe(false);
+    expect(emptyPaths.code).toBe('VALIDATION_ERROR');
+
+    const tooManyPaths = await dispatcher.invoke('delete_path', {
+      paths: Array.from({ length: MAX_DELETE_PATHS + 1 }, (_, i) => `f-${i}.txt`),
+    });
+    expect(tooManyPaths.ok).toBe(false);
+    expect(tooManyPaths.code).toBe('VALIDATION_ERROR');
+
+    const emptyStringPath = await dispatcher.invoke('delete_path', {
+      paths: [''],
+    });
+    expect(emptyStringPath.ok).toBe(false);
+    expect(emptyStringPath.code).toBe('VALIDATION_ERROR');
+    expect(received).toHaveLength(0);
+
+    // Trash success
+    nextBehavior = 'trash_ok';
+    const trashRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log', 'tmp/old', 'tmp/gone.log'],
+    });
+    expect(trashRes.ok).toBe(true);
+    expect(trashRes.code).toBe('PATHS_TRASHED');
+    expect(trashRes.message).toContain('2');
+    expect(trashRes.message).toContain('Trash');
+    expect(trashRes.message).toContain('1 missing');
+    expect(trashRes.data).toMatchObject({ mode: 'trash' });
+    expect(received[0]).toEqual({
+      paths: ['tmp/a.log', 'tmp/old', 'tmp/gone.log'],
+    });
+
+    // Permanent success
+    nextBehavior = 'permanent_ok';
+    const permRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log'],
+      permanent: true,
+    });
+    expect(permRes.ok).toBe(true);
+    expect(permRes.code).toBe('PATHS_DELETED');
+    expect(permRes.message).toContain('Permanently deleted');
+    expect(permRes.message).toContain('1');
+    expect(received[1]).toEqual({ paths: ['tmp/a.log'], permanent: true });
+
+    // Partial failure -> ok: false, isError: true, counts in message
+    nextBehavior = 'partial_fail';
+    const partialRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log', 'tmp/gone.log', 'tmp/locked.log'],
+    });
+    expect(partialRes.ok).toBe(false);
+    expect(partialRes.code).toBe('DELETE_PARTIAL_FAILURE');
+    expect(partialRes.message).toContain('1');
+    expect(partialRes.message).toContain('1 missing');
+    expect(partialRes.message).toContain('1 failed');
+    expect(toComputerMcpResult(partialRes).isError).toBe(true);
+
+    // Target ExecutionTargetError propagation
+    nextBehavior = 'trash_unavailable';
+    const unavailRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log'],
+    });
+    expect(unavailRes).toEqual({
+      ok: false,
+      code: 'TRASH_UNAVAILABLE',
+      message: 'OS Trash is unavailable on this volume.',
+    });
+
+    nextBehavior = 'approval_denied';
+    const deniedRes = await dispatcher.invoke('delete_path', {
+      paths: ['tmp/a.log'],
+    });
+    expect(deniedRes).toEqual({
+      ok: false,
+      code: 'APPROVAL_DENIED',
+      message: 'User denied deletion.',
     });
   });
 });

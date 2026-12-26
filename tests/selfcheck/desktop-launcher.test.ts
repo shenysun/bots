@@ -157,6 +157,43 @@ describe('desktop Electron launcher & teardown', () => {
     expect(resolveBrowserExecutable).not.toHaveBeenCalled();
   });
 
+  it('sets BOTS_TEST_TRASH_DIR when trashDir is provided and strips inherited BOTS_TEST_TRASH_DIR otherwise', () => {
+    const worktreeRoot = makeTempDir();
+    createBuiltDesktopFixture(worktreeRoot);
+    const isolatedTrashDir = makeTempDir('bots-isolated-trash-');
+    const config = resolveE2eConfig(
+      { E2E_RUN_ID: 'selfcheck-trash-dir' },
+      worktreeRoot,
+    );
+
+    const specWithTrash = resolveDesktopLaunchSpec(config, {
+      platform: 'darwin',
+      baseEnv: {
+        PATH: '/usr/bin',
+        BOTS_TEST_TRASH_DIR: '/stale/inherited/trash',
+      },
+      trashDir: isolatedTrashDir,
+      resolveElectronExecutable: () => '/mock/electron',
+    });
+    tempDirs.push(specWithTrash.userDataDir);
+
+    expect(specWithTrash.trashDir).toBe(isolatedTrashDir);
+    expect(specWithTrash.env.BOTS_TEST_TRASH_DIR).toBe(isolatedTrashDir);
+
+    const specWithoutTrash = resolveDesktopLaunchSpec(config, {
+      platform: 'darwin',
+      baseEnv: {
+        PATH: '/usr/bin',
+        BOTS_TEST_TRASH_DIR: '/stale/inherited/trash',
+      },
+      resolveElectronExecutable: () => '/mock/electron',
+    });
+    tempDirs.push(specWithoutTrash.userDataDir);
+
+    expect(specWithoutTrash.trashDir).toBeUndefined();
+    expect(specWithoutTrash.env.BOTS_TEST_TRASH_DIR).toBeUndefined();
+  });
+
   it('closes Electron cleanly and removes the disposable userDataDir', async () => {
     const userDataDir = makeTempDir('bots-userdata-clean-');
     writeFileSync(join(userDataDir, 'desktop-auth-state.json'), '{}');

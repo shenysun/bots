@@ -112,6 +112,9 @@ function createStubTarget(
       title: 'Example',
       activeTabId: 'tab-1',
     }),
+    deletePath: async () => {
+      throw new Error('unused');
+    },
     ...overrides,
   };
 }

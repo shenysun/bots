@@ -110,13 +110,14 @@ export const MODELS = [
       {
         file: 'apps/server/src/execution/desktop-target-adapter.ts',
         description: 'Approval gate precedes coordinator.call side effect',
-        pattern: 'await options.approvalGate?.({ tool, args, signal: combinedSignal });\n  const rawResult = await options.coordinator.call({',
+        pattern:
+          'await options.approvalGate?.({\n    tool,\n    args,\n    signal: combinedSignal,\n    ...(opts?.destructivePreview\n      ? { destructivePreview: opts.destructivePreview }\n      : {}),\n  });\n  const rawResult = await options.coordinator.call({',
       },
       {
         file: 'packages/protocol/src/domain.ts',
         description: 'Non-exemptible category policy in isSessionExemptibleApprovalCategory',
         pattern:
-          "export function isSessionExemptibleApprovalCategory(\n  category: ExecutionApprovalCategory,\n): boolean {\n  return category !== 'human_handoff' && category !== 'routine_write';\n}",
+          "export function isSessionExemptibleApprovalCategory(\n  category: ExecutionApprovalCategory,\n): boolean {\n  return (\n    category !== 'human_handoff' &&\n    category !== 'routine_write' &&\n    category !== 'file_delete'\n  );\n}",
       },
     ],
   },

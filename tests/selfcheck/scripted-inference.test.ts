@@ -10,7 +10,10 @@ function createRequest(
   userMessage: string,
   invokeSelfConfig: InferenceRunRequest['selfConfigTools']['invoke'],
   overrides: Partial<
-    Pick<InferenceRunRequest, 'canUseTool' | 'onExternalContentRead' | 'signal'>
+    Pick<
+      InferenceRunRequest,
+      'canUseTool' | 'onExternalContentRead' | 'signal' | 'computerTools'
+    >
   > = {},
 ): InferenceRunRequest {
   const sessionStore: BotsSessionStore = {
@@ -299,6 +302,110 @@ describe('ScriptedInferenceRunner external MCP directives', () => {
     const completed = events.find((e) => e.type === 'completed');
     expect(completed?.type === 'completed' && completed.message.content).toContain(
       'VALIDATION_ERROR',
+    );
+  });
+});
+
+describe('ScriptedInferenceRunner delete_path directive', () => {
+  it('invokes computerTools.invoke("delete_path", parsedArgs) for [e2e:delete_path] and returns deterministic ok/code/data summary', async () => {
+    const deleteData = {
+      mode: 'trash',
+      deleted: [{ path: '/tmp/folder', kind: 'dir' }],
+      missing: [],
+      failed: [],
+    };
+    const invokeComputer = vi.fn(async () => ({
+      ok: true,
+      code: 'PATHS_TRASHED',
+      message: 'Moved 1 path(s) to Trash.',
+      data: deleteData,
+    }));
+    const runner = new ScriptedInferenceRunner(0);
+    const events = await collectEvents(
+      runner,
+      createRequest(
+        '[e2e:delete_path] {"paths":["/tmp/folder"],"permanent":false}',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { computerTools: { invoke: invokeComputer } },
+      ),
+    );
+
+    expect(invokeComputer).toHaveBeenCalledWith('delete_path', {
+      paths: ['/tmp/folder'],
+      permanent: false,
+    });
+    expect(events.find((e) => e.type === 'tool_started')).toMatchObject({
+      name: 'delete_path',
+      input: { paths: ['/tmp/folder'], permanent: false },
+    });
+    expect(events.find((e) => e.type === 'tool_completed')).toMatchObject({
+      name: 'delete_path',
+      isError: false,
+    });
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      `Delete result: ${JSON.stringify({
+        ok: true,
+        code: 'PATHS_TRASHED',
+        data: deleteData,
+      })}`,
+    );
+  });
+
+  it('reports denial cleanly for [e2e:delete_path] with deterministic ok/code/data summary', async () => {
+    const invokeComputer = vi.fn(async () => ({
+      ok: false,
+      code: 'APPROVAL_DENIED',
+      message: 'Execution denied by user.',
+    }));
+    const runner = new ScriptedInferenceRunner(0);
+    const events = await collectEvents(
+      runner,
+      createRequest(
+        '[e2e:delete_path] {"paths":["/tmp/secret.txt"],"permanent":true}',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { computerTools: { invoke: invokeComputer } },
+      ),
+    );
+
+    expect(invokeComputer).toHaveBeenCalledWith('delete_path', {
+      paths: ['/tmp/secret.txt'],
+      permanent: true,
+    });
+    expect(events.find((e) => e.type === 'tool_completed')).toMatchObject({
+      name: 'delete_path',
+      isError: true,
+    });
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      `Delete result: ${JSON.stringify({
+        ok: false,
+        code: 'APPROVAL_DENIED',
+        data: null,
+      })}`,
+    );
+  });
+
+  it('returns VALIDATION_ERROR summary without invoking computerTools when [e2e:delete_path] JSON is invalid', async () => {
+    const invokeComputer = vi.fn();
+    const runner = new ScriptedInferenceRunner(0);
+    const events = await collectEvents(
+      runner,
+      createRequest(
+        '[e2e:delete_path] {not-valid-json',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { computerTools: { invoke: invokeComputer } },
+      ),
+    );
+
+    expect(invokeComputer).not.toHaveBeenCalled();
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      `Delete result: ${JSON.stringify({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        data: null,
+      })}`,
     );
   });
 });

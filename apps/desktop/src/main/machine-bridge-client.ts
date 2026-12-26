@@ -13,6 +13,7 @@ import type { DesktopPlatform } from '@bots/protocol';
 import {
   BrowserController,
   createDesktopToolCallHandler,
+  type DesktopTrashItemFn,
 } from './executor/index.js';
 
 export type {
@@ -27,6 +28,7 @@ export interface MachineBridgeClientOptions
   extends CoreMachineBridgeClientOptions {
   readonly defaultCwd?: string;
   readonly browserController?: BrowserController;
+  readonly trashItem?: DesktopTrashItemFn;
 }
 
 export function normalizeDesktopPlatform(
@@ -43,17 +45,22 @@ export function normalizeDesktopPlatform(
 export class MachineBridgeClient extends CoreMachineBridgeClient {
   constructor(options: MachineBridgeClientOptions) {
     const defaultCwd = options.defaultCwd ?? homedir();
+    const capabilities =
+      options.capabilities ??
+      (options.toolHandler ? undefined : ['delete_path']);
     super({
       ...options,
       label: options.label ?? (hostname().trim() || 'Desktop Host'),
       platform: options.platform ?? normalizeDesktopPlatform(),
       arch: options.arch ?? process.arch,
       defaultCwd,
+      ...(capabilities !== undefined ? { capabilities } : {}),
       toolHandler:
         options.toolHandler ??
         createDesktopToolCallHandler({
           defaultCwd,
           browserController: options.browserController,
+          trashItem: options.trashItem,
         }),
     });
   }

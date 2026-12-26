@@ -77,9 +77,12 @@ export class DesktopToolError extends MachineToolExecutionError {
   }
 }
 
+export type DesktopTrashItemFn = (absolutePath: string) => Promise<void>;
+
 export interface DesktopExecutorOptions {
   readonly defaultCwd?: string;
   readonly browserController?: BrowserController;
+  readonly trashItem?: DesktopTrashItemFn;
 }
 
 export function assertAborted(signal?: AbortSignal): void {

@@ -17,6 +17,7 @@ export interface DesktopE2eFixtures extends BaseE2eFixtures {
   readonly desktop: LaunchedDesktopApp;
   readonly webPage: Page;
   readonly tempDir: string;
+  readonly trashDir: string;
 }
 
 async function attachFailureDiagnostics(
@@ -46,8 +47,8 @@ async function attachFailureDiagnostics(
 export const test = base.extend<
   Omit<DesktopE2eFixtures, keyof BaseE2eFixtures>
 >({
-  desktop: async ({ e2eConfig }, use, testInfo) => {
-    const launched = await launchDesktopApp(e2eConfig);
+  desktop: async ({ e2eConfig, trashDir }, use, testInfo) => {
+    const launched = await launchDesktopApp(e2eConfig, { trashDir });
     try {
       await use(launched);
     } finally {
@@ -66,6 +67,15 @@ export const test = base.extend<
 
   tempDir: async ({}, use) => {
     const dir = mkdtempSync(join(tmpdir(), 'bots-e2e-desktop-proof-'));
+    try {
+      await use(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+
+  trashDir: async ({}, use) => {
+    const dir = mkdtempSync(join(tmpdir(), 'bots-e2e-desktop-trash-'));
     try {
       await use(dir);
     } finally {
