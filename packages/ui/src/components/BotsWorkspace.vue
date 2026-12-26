@@ -538,6 +538,7 @@ async function handleDeleteMemory(payload: {
     :install-listing="(id) => props.client.installListing(id)"
     :open-browser-live="(params) => props.client.openBrowserLive(params)"
     :resolve-browser-live-ws-url="(wsPath, ticket) => props.client.resolveBrowserLiveWsUrl(wsPath, ticket)"
+    :search-sessions="(query) => props.client.searchSessions(query)"
     @select-session="(id) => void props.client.selectSession(id)"
     @archive-session="handleArchiveSession"
     @send-message="handleSendMessage"
