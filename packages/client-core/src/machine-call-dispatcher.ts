@@ -2,12 +2,15 @@ import {
   MACHINE_CALL_ARGS_MAX_BYTES,
   MACHINE_CALL_RESULT_MAX_BYTES,
   MachineToolErrorCodeSchema,
+  scrubErrorMessage,
+  scrubMachineToolResult,
   utf8ByteLength,
   type MachineCallFrame,
   type MachineCallResultFrame,
   type MachineCancelFrame,
   type MachineToolErrorCode,
   type MachineToolName,
+  type SecretScrubEntry,
 } from '@bots/protocol';
 
 const DEFAULT_TOMBSTONE_MAX_ENTRIES = 1024;
@@ -29,6 +32,7 @@ export class MachineToolExecutionError extends Error {
 export interface MachineToolCallContext {
   readonly callId: string;
   readonly signal: AbortSignal;
+  readonly secretEnv?: Readonly<Record<string, string>>;
 }
 
 export type MachineToolCallHandler = (
@@ -77,6 +81,15 @@ function toToolErrorPayload(
   return { code: 'EXECUTION_ERROR', message: String(err) };
 }
 
+function toSecretScrubEntries(
+  secretEnv?: Readonly<Record<string, string>>,
+): SecretScrubEntry[] {
+  if (!secretEnv) {
+    return [];
+  }
+  return Object.entries(secretEnv).map(([name, value]) => ({ name, value }));
+}
+
 function buildErrorResultFrame(
   callId: string,
   generation: number,
@@ -95,9 +108,13 @@ function buildErrorResultFrame(
 function validateInboundArgsBudget(
   frame: MachineCallFrame,
 ): MachineCallResultFrame | null {
-  let serialized: string;
+  let serializedArgs: string;
+  let serializedSecretEnv = '';
   try {
-    serialized = JSON.stringify(frame.args);
+    serializedArgs = JSON.stringify(frame.args);
+    if (frame.secretEnv !== undefined) {
+      serializedSecretEnv = JSON.stringify(frame.secretEnv);
+    }
   } catch {
     return buildErrorResultFrame(
       frame.callId,
@@ -106,7 +123,9 @@ function validateInboundArgsBudget(
       'Tool arguments must be JSON-serializable.',
     );
   }
-  const bytes = utf8ByteLength(serialized);
+  const bytes =
+    utf8ByteLength(serializedArgs) +
+    (serializedSecretEnv ? utf8ByteLength(serializedSecretEnv) : 0);
   if (bytes > MACHINE_CALL_ARGS_MAX_BYTES) {
     return buildErrorResultFrame(
       frame.callId,
@@ -334,23 +353,29 @@ export class MachineCallDispatcher {
     controller: AbortController,
     handler: MachineToolCallHandler,
   ): Promise<void> {
+    const secrets = toSecretScrubEntries(frame.secretEnv);
     let budgeted: { frame: MachineCallResultFrame; bytes: number };
     try {
       const result = await handler(frame.tool, frame.args, {
         callId: frame.callId,
         signal: controller.signal,
+        ...(frame.secretEnv ? { secretEnv: frame.secretEnv } : {}),
       });
       if (controller.signal.aborted) {
         throw controller.signal.reason instanceof Error
           ? controller.signal.reason
           : new MachineToolExecutionError('EXECUTION_ERROR', 'Execution aborted');
       }
+      const scrubbedResult =
+        secrets.length > 0
+          ? scrubMachineToolResult(frame.tool, result, secrets)
+          : result;
       budgeted = enforceResultBudget({
         type: 'machine.call.result',
         callId: frame.callId,
         generation: frame.generation,
         ok: true,
-        result,
+        result: scrubbedResult,
       });
     } catch (err) {
       const errorSource =
@@ -358,16 +383,17 @@ export class MachineCallDispatcher {
           ? controller.signal.reason
           : err;
       const errPayload = toToolErrorPayload(errorSource);
+      const scrubbedMessage =
+        secrets.length > 0
+          ? scrubErrorMessage(errPayload.message, secrets)
+          : errPayload.message;
       const errFrame = buildErrorResultFrame(
         frame.callId,
         frame.generation,
         errPayload.code,
-        errPayload.message,
+        scrubbedMessage,
       );
-      budgeted = {
-        frame: errFrame,
-        bytes: utf8ByteLength(JSON.stringify(errFrame)),
-      };
+      budgeted = enforceResultBudget(errFrame);
     } finally {
       this.clearInFlight(frame.callId, controller);
     }

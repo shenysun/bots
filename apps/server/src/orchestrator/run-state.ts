@@ -338,6 +338,9 @@ export function toRunEnvelope(
           ...(event.input !== undefined ? { input: event.input } : {}),
           expiresAt: event.expiresAt,
           ...(event.taintSource ? { taintSource: event.taintSource } : {}),
+          ...(event.secretNames?.length
+            ? { secretNames: [...event.secretNames] }
+            : {}),
         },
       };
     case 'tool_approval_resolved':
