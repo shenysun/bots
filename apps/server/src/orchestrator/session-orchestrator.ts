@@ -70,11 +70,7 @@ export class SessionOrchestrator {
     this.leases = new SessionLeaseManager(options.leaseTtlMs);
     this.runDeps = buildOrchestratorRunTurnDeps(options, this.leases, (info) =>
       this.continuation.recordConnectorSetupPrompt(
-        info.userId,
-        info.sessionId,
-        info.botId,
-        info.routineMeta,
-        info.routineModelTier,
+        info.userId, info.sessionId, info.botId, info.routineMeta, info.routineModelTier,
       ),
     );
     this.pending = new PendingMessageCoordinator({
@@ -82,6 +78,11 @@ export class SessionOrchestrator {
       logger: options.logger,
       hasActiveRun: (sessionId) => this.activeRuns.has(sessionId),
       activeRunOf: (sessionId) => this.activeRuns.get(sessionId),
+      validatePending: async (pending) => {
+        const scope = await this.resolveScope(pending.sessionId, pending.userId);
+        if (!scope) throw new SessionNotFoundError(pending.sessionId);
+        await this.validateTurnInputs(scope, pending);
+      },
       dispatchTurn: (input) => this.startChatTurn(input),
     });
     this.continuation = new AutoContinuationCoordinator({
@@ -112,18 +113,14 @@ export class SessionOrchestrator {
     };
     this.sweeper = new ChatRunSweeper(
       {
-        repository: options.repository,
-        heartbeatIntervalMs: options.heartbeatIntervalMs,
-        staleThresholdMs: options.staleThresholdMs,
-        sweepIntervalMs: options.sweepIntervalMs,
+        repository: options.repository, heartbeatIntervalMs: options.heartbeatIntervalMs,
+        staleThresholdMs: options.staleThresholdMs, sweepIntervalMs: options.sweepIntervalMs,
         logger: options.logger,
       },
       {
         activeRunIds: () => this.activeRunIds(),
-        onStaleRunFailed: (record) =>
-          announceStaleChatRun(this.deps.registry, record),
-        afterSweep: () =>
-          this.runLog.prune(Date.now(), options.bufferRetentionMs),
+        onStaleRunFailed: (record) => announceStaleChatRun(this.deps.registry, record),
+        afterSweep: () => this.runLog.prune(Date.now(), options.bufferRetentionMs),
       },
     );
   }
@@ -187,14 +184,7 @@ export class SessionOrchestrator {
       if (dupPending) return dupPending;
     }
 
-    const { uniqueIds, pendingRecords } = await prepareTurnAttachments(
-      this.deps.repository, userId, input.attachmentIds, this.deps.attachmentMaxPerMessage,
-    );
-    await validateTurnOverridesForScope({
-      repository: this.deps.repository, userId, scope,
-      turnOverrides: input.turnOverrides, content: input.content,
-      mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
-    });
+    const { uniqueIds, pendingRecords } = await this.validateTurnInputs(scope, input);
 
     if (input.autoUnarchive === true) {
       await unarchiveSessionIfArchived(
@@ -218,6 +208,7 @@ export class SessionOrchestrator {
           mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
           clientMessageId: input.clientMessageId,
           clientTimezone: input.clientTimezone,
+          ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
           onRunClaimed: input.onRunClaimed,
         });
       }
@@ -240,17 +231,30 @@ export class SessionOrchestrator {
 
     this.launchRun(
       buildThreadLaunchSeed({
-        runId: claimed.runId,
-        sessionId,
-        userId,
-        scope,
-        sendInput: input,
-        userMessageId,
-        boundAttachments,
+        runId: claimed.runId, sessionId, userId, scope,
+        sendInput: input, userMessageId, boundAttachments,
       }),
       input.onRunClaimed,
     );
     return claimed;
+  }
+
+  private async validateTurnInputs(
+    scope: SessionScope,
+    input: Pick<ChatSendInput, 'userId' | 'content' | 'mentionAll' | 'turnOverrides'> & {
+      readonly attachmentIds?: readonly string[];
+      readonly mentionBotIds?: readonly string[];
+    },
+  ) {
+    const attachments = await prepareTurnAttachments(
+      this.deps.repository, input.userId, input.attachmentIds, this.deps.attachmentMaxPerMessage,
+    );
+    await validateTurnOverridesForScope({
+      repository: this.deps.repository, userId: input.userId, scope,
+      turnOverrides: input.turnOverrides, content: input.content,
+      mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
+    });
+    return attachments;
   }
 
   /** Starts a Routine-triggered turn and returns its settlement promise. */
@@ -281,6 +285,7 @@ export class SessionOrchestrator {
         ? { attachments: pendingAttachments.map(toAttachmentDto) }
         : {}),
       mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
+      ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
       router: this.deps.groupResponderRouter, logger: this.deps.logger,
     });
     if (!prepared) throw new SessionNotFoundError(sessionId);
@@ -295,6 +300,7 @@ export class SessionOrchestrator {
       prepared, content: input.content, uniqueAttIds,
       routineMeta: input.routineMeta,
       ...(input.routineModelTier !== undefined ? { routineModelTier: input.routineModelTier } : {}),
+      ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
       clientTimezone: resolveEffectiveTimezone(input.clientTimezone),
       runDeps: this.runDeps, host: this.groupRelayHost(),
       onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
@@ -446,12 +452,7 @@ export class SessionOrchestrator {
   private publishRunStarted(run: ActiveRun): void {
     this.publish(run, {
       event: 'chat.run.started',
-      payload: {
-        sessionId: run.sessionId,
-        runId: run.runId,
-        botId: run.botId,
-        userMessage: run.userMessage,
-      },
+      payload: { sessionId: run.sessionId, runId: run.runId, botId: run.botId, userMessage: run.userMessage },
     });
   }
 

@@ -6,6 +6,7 @@ import type {
   GroupDto,
   ModelTier,
   RoutineTriggerMeta,
+  TurnOverrides,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -41,6 +42,10 @@ import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
 import type { TrackedRun } from './session-orchestrator-types.js';
 import { bindTurnAttachments } from './turn-attachments.js';
+import {
+  buildTurnOverrideRuntimeLines,
+  resolveExplicitAddressedGroupMembers,
+} from './turn-overrides.js';
 import type { InferenceStreamEvent } from './types.js';
 
 export interface GroupRelayHost extends RunSettlementHost {
@@ -73,36 +78,43 @@ export async function prepareGroupRelay(input: {
   readonly attachments?: readonly AttachmentDto[];
   readonly mentionBotIds?: string[];
   readonly mentionAll?: boolean;
+  readonly turnOverrides?: TurnOverrides;
   readonly router?: GroupResponderRouter;
   readonly logger?: FastifyBaseLogger;
 }): Promise<PreparedGroupRelay | null> {
-  if (input.members.length === 0) {
-    return null;
+  if (input.members.length === 0) return null;
+  let routingMembers = input.members;
+  if (
+    input.turnOverrides?.skillSlug &&
+    resolveExplicitAddressedGroupMembers(
+      input.members, input.userContent, input.mentionBotIds, input.mentionAll,
+    ) === null
+  ) {
+    const skill = await input.repository.findSkillBySlugForUser(
+      input.turnOverrides.skillSlug, input.group.userId,
+    );
+    routingMembers = skill
+      ? input.members.filter((bot) => bot.skillIds.includes(skill.id))
+      : [];
+    if (routingMembers.length === 0) return null;
   }
   const history = await loadGroupMessages(input.repository, input.group.id);
   const needsConnectorNames =
     !input.mentionAll &&
     (!input.mentionBotIds || input.mentionBotIds.length === 0) &&
-    input.members.length > 1 &&
-    input.members.some((bot) => (bot.connectorIds?.length ?? 0) > 0);
+    routingMembers.length > 1 &&
+    routingMembers.some((bot) => (bot.connectorIds?.length ?? 0) > 0);
   const connectorNamesById = needsConnectorNames
     ? Object.fromEntries(
-        (await input.repository.listConnectorsByUserId(input.group.userId)).map(
-          (c) => [c.id, c.name],
-        ),
+        (await input.repository.listConnectorsByUserId(input.group.userId)).map((c) => [c.id, c.name]),
       )
     : undefined;
   const responders = await resolveGroupResponders({
-    group: input.group,
-    members: input.members,
-    recentMessages: history,
-    userMessage: input.userContent,
-    attachments: input.attachments,
+    group: input.group, members: routingMembers, recentMessages: history,
+    userMessage: input.userContent, attachments: input.attachments,
     ...(connectorNamesById ? { connectorNamesById } : {}),
-    mentionBotIds: input.mentionBotIds,
-    mentionAll: input.mentionAll,
-    router: input.router,
-    logger: input.logger,
+    mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
+    router: input.router, logger: input.logger,
   });
   const firstBot = responders[0];
   return firstBot ? { history, responders, firstBot } : null;
@@ -122,6 +134,7 @@ export interface CreateInitialGroupRunInput {
   readonly attachments?: readonly AttachmentRecord[];
   readonly routineMeta?: RoutineTriggerMeta;
   readonly routineModelTier?: ModelTier | null;
+  readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
   readonly buffer: RunBuffer;
 }
@@ -153,6 +166,10 @@ export function createInitialGroupRun(
     ...(input.clientTimezone ? { clientTimezone: input.clientTimezone } : {}),
     systemPrompt: buildBotSystemPrompt(input.firstBot, {
       clientTimezone: input.clientTimezone,
+      runtimeContextExtraLines: buildTurnOverrideRuntimeLines({
+        turnOverrides: input.turnOverrides,
+        bot: input.firstBot,
+      }),
     }),
     systemPromptSuffix: buildGroupSystemPromptAddon(
       input.group,
@@ -171,6 +188,7 @@ export function createInitialGroupRun(
     ...(input.routineModelTier !== undefined
       ? { routineModelTier: input.routineModelTier }
       : {}),
+    ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
     ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
     ...(input.attachments && input.attachments.length > 0
       ? { attachments: input.attachments }
@@ -196,6 +214,10 @@ function buildStepRun(
     bot,
     systemPrompt: buildBotSystemPrompt(bot, {
       clientTimezone: baseRun.clientTimezone,
+      runtimeContextExtraLines: buildTurnOverrideRuntimeLines({
+        turnOverrides: baseRun.turnOverrides,
+        bot,
+      }),
     }),
     systemPromptSuffix: buildGroupSystemPromptAddon(group, members, bot),
     persistBotSdkSession: false,
@@ -391,6 +413,7 @@ export async function launchGroupChatTurn(input: {
   readonly continuationDepth?: number;
   readonly routineMeta?: RoutineTriggerMeta;
   readonly routineModelTier?: ModelTier | null;
+  readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
   readonly runDeps: RunTurnDeps;
   readonly host: GroupRelayHost;
@@ -430,6 +453,7 @@ export async function launchGroupChatTurn(input: {
     attachments: boundAttachments,
     routineMeta: input.routineMeta,
     routineModelTier: input.routineModelTier,
+    turnOverrides: input.turnOverrides,
     clientTimezone: input.clientTimezone,
     buffer,
   });
