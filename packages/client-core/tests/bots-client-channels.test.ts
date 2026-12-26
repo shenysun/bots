@@ -433,6 +433,13 @@ describe('@bots/client-core BotsClient channels seam', () => {
       targetId: 'bot-1',
     });
     expect(pairing.code).toBe('ABCD1234');
+    const roPairing = await client.createChannelPairingCode({
+      channelId: 'ch-1',
+      targetType: 'bot',
+      targetId: 'bot-1',
+      inboundOnly: true,
+    });
+    expect(roPairing.inboundOnly).toBe(true);
 
     // Update binding
     const updatedBinding = await client.updateChannelBinding({
@@ -444,6 +451,20 @@ describe('@bots/client-core BotsClient channels seam', () => {
       client.getState().channels.find((c) => c.id === 'ch-1')?.bindings[0]
         ?.notifyProactive,
     ).toBe(true);
+
+    // Partial patches: inboundOnly and preferredMachineId set/clear
+    const bindingOf = () =>
+      client.getState().channels.find((c) => c.id === 'ch-1')?.bindings[0];
+    await client.updateChannelBinding({ bindingId: 'bind-1', inboundOnly: true });
+    expect(bindingOf()).toMatchObject({ inboundOnly: true, notifyProactive: true });
+    await client.updateChannelBinding({
+      bindingId: 'bind-1',
+      preferredMachineId: 'mac-1',
+    });
+    expect(bindingOf()).toMatchObject({ inboundOnly: true, preferredMachineId: 'mac-1' });
+    await client.updateChannelBinding({ bindingId: 'bind-1', preferredMachineId: null });
+    expect(bindingOf()?.preferredMachineId).toBeNull();
+    expect(bindingOf()?.inboundOnly).toBe(true);
 
     // Delete binding
     await client.deleteChannelBinding('bind-1');

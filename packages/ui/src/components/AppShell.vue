@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import type { UpdateChannelBindingInput } from '@bots/client-core';
 import type {
   BotDto, DigestSettingsUpdateParams, ExecutionApprovalDecision,
   McpConnectorApprovalMode, McpConnectorTransport, MemoryScope,
@@ -46,7 +47,7 @@ const emit = defineEmits<{
   removeMachine: [machineId: string];
   toggleChannel: [channelId: string, enabled: boolean];
   deleteChannel: [channelId: string];
-  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  updateBinding: [input: UpdateChannelBindingInput];
   unbindChannel: [bindingId: string];
   createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
   updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
@@ -541,7 +542,7 @@ const liveView = useBrowserLiveView({
       @remove-machine="(id) => emit('removeMachine', id)"
       @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
       @delete-channel="(id) => emit('deleteChannel', id)"
-      @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+      @update-binding="(input) => emit('updateBinding', input)"
       @unbind-channel="(id) => emit('unbindChannel', id)"
       @create-connector="(p) => emit('createConnector', p)"
       @update-connector="(p) => emit('updateConnector', p)"

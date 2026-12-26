@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type {
   BotDto,
-  ChannelBindingDto,
+  DesktopHostDto,
   ChannelPairingCodeDto,
   ChannelStatus,
   ChannelTargetType,
@@ -12,15 +12,19 @@ import type {
 import type {
   CreateChannelInput,
   CreateChannelPairingInput,
+  UpdateChannelBindingInput,
   TestChannelInput,
   TestChannelResult,
 } from '@bots/client-core';
+
+import ChannelBindingCard from './ChannelBindingCard.vue';
 
 const props = withDefaults(
   defineProps<{
     channels?: readonly ExternalChannelDto[];
     bots?: readonly BotDto[];
     groups?: readonly GroupDto[];
+    machines?: readonly DesktopHostDto[];
     error?: string | null;
     testChannel?: (input: TestChannelInput) => Promise<TestChannelResult>;
     createChannel?: (input: CreateChannelInput) => Promise<boolean>;
@@ -32,6 +36,7 @@ const props = withDefaults(
     channels: () => [],
     bots: () => [],
     groups: () => [],
+    machines: () => [],
     error: null,
   },
 );
@@ -39,7 +44,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   toggleChannel: [channelId: string, enabled: boolean];
   deleteChannel: [channelId: string];
-  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  updateBinding: [input: UpdateChannelBindingInput];
   unbindChannel: [bindingId: string];
 }>();
 
@@ -56,6 +61,7 @@ const selectedTargetByChannelId = ref<Record<string, string>>({});
 const pairingByChannelId = ref<Record<string, ChannelPairingCodeDto>>({});
 const pairingBusyByChannelId = ref<Record<string, boolean>>({});
 const pairingErrorByChannelId = ref<Record<string, string | null>>({});
+const inboundOnlyByChannelId = ref<Record<string, boolean>>({});
 const copiedChannelId = ref<string | null>(null);
 const nowMs = ref(Date.now());
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
@@ -127,11 +133,6 @@ const STATUS_LABEL: Record<ChannelStatus, string> = {
 const statusDotClass = (s: ChannelStatus) => STATUS_DOT[s];
 const statusLabel = (s: ChannelStatus) => STATUS_LABEL[s];
 
-function resolveBindingTargetName(b: ChannelBindingDto): string {
-  const list = b.targetType === 'group' ? props.groups : props.bots;
-  return list.find((item) => item.id === b.targetId)?.name ?? b.targetId;
-}
-
 const getSelectedTarget = (id: string) => selectedTargetByChannelId.value[id] ?? defaultTargetValue.value;
 const setSelectedTarget = (id: string, v: string) => {
   selectedTargetByChannelId.value = { ...selectedTargetByChannelId.value, [id]: v };
@@ -195,7 +196,7 @@ async function handleGeneratePairing(channelId: string): Promise<void> {
   pairingErrorByChannelId.value = { ...pairingErrorByChannelId.value, [channelId]: null };
   pairingBusyByChannelId.value = { ...pairingBusyByChannelId.value, [channelId]: true };
   try {
-    const pairing = await props.createPairingCode({ channelId, targetType: parsed.targetType, targetId: parsed.targetId });
+    const pairing = await props.createPairingCode({ channelId, targetType: parsed.targetType, targetId: parsed.targetId, ...(inboundOnlyByChannelId.value[channelId] ? { inboundOnly: true } : {}) });
     if (pairing) {
       nowMs.value = Date.now();
       pairingByChannelId.value = { ...pairingByChannelId.value, [channelId]: pairing };
@@ -455,6 +456,15 @@ function handleConfirmDelete(channelId: string): void {
               {{ pairingBusyByChannelId[channel.id] ? '生成中…' : '生成配对码' }}
             </button>
           </div>
+          <label class="flex items-center gap-1.5 text-[10px] text-ink-secondary">
+            <input
+              type="checkbox"
+              :checked="Boolean(inboundOnlyByChannelId[channel.id])"
+              :data-testid="`channel-pair-inbound-only-${channel.id}`"
+              @change="inboundOnlyByChannelId = { ...inboundOnlyByChannelId, [channel.id]: ($event.target as HTMLInputElement).checked }"
+            />
+            仅入站（只读）
+          </label>
           <div
             v-if="pairingErrorByChannelId[channel.id]"
             class="text-[11px] text-danger-foreground"
@@ -497,53 +507,16 @@ function handleConfirmDelete(channelId: string): void {
           <div class="text-[10px] font-medium uppercase tracking-wider text-ink-muted">
             已绑定会话 ({{ channel.bindings.length }})
           </div>
-          <div
+          <ChannelBindingCard
             v-for="binding in channel.bindings"
             :key="binding.id"
-            :data-testid="`channel-binding-${binding.id}`"
-            class="rounded-control bg-canvas px-2.5 py-2 space-y-1.5 ring-1 ring-inset ring-hairline"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <div class="text-[11px] font-medium text-ink truncate">
-                  {{ binding.externalChatTitle || binding.externalChatId }}
-                  <span class="ml-1 text-[10px] font-normal text-ink-muted">
-                    {{ binding.externalChatType === 'group' ? '群聊' : '私聊' }}
-                  </span>
-                </div>
-                <div class="text-[10px] text-ink-secondary truncate">
-                  → {{ binding.targetType === 'group' ? '群组' : 'Bot' }}：{{
-                    resolveBindingTargetName(binding)
-                  }}
-                </div>
-              </div>
-              <button
-                type="button"
-                :data-testid="`channel-binding-unbind-${binding.id}`"
-                class="shrink-0 rounded-pill px-2 py-0.5 text-[10px] text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground transition-colors"
-                @click="emit('unbindChannel', binding.id)"
-              >
-                解绑
-              </button>
-            </div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[10px] text-ink-muted">同步 Web 主动消息</span>
-              <button
-                type="button"
-                role="switch"
-                :aria-checked="binding.notifyProactive"
-                :data-testid="`channel-binding-notify-${binding.id}`"
-                class="relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-pill border border-transparent transition-colors duration-200 ease-liquid"
-                :class="binding.notifyProactive ? 'bg-ok' : 'bg-ink/20'"
-                @click="emit('toggleBindingNotify', binding.id, !binding.notifyProactive)"
-              >
-                <span
-                  class="pointer-events-none inline-block h-3.5 w-3.5 transform rounded-pill bg-white shadow-xs transition-transform duration-200 ease-out-expo"
-                  :class="binding.notifyProactive ? 'translate-x-3' : 'translate-x-0'"
-                />
-              </button>
-            </div>
-          </div>
+            :binding="binding"
+            :bots="props.bots"
+            :groups="props.groups"
+            :machines="props.machines"
+            @update-binding="(input) => emit('updateBinding', input)"
+            @unbind="(id) => emit('unbindChannel', id)"
+          />
         </div>
       </div>
     </div>
