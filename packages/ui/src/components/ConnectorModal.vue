@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type {
+  BotDto,
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsSetupRequestedPayload,
@@ -28,6 +29,9 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     connectors: readonly McpConnectorDto[];
+    bots?: readonly BotDto[];
+    busyBotIds?: Readonly<Record<string, boolean>>;
+    setBotConnectors?: (botId: string, connectorIds: string[]) => Promise<boolean>;
     pendingSetup?: ConnectorsSetupRequestedPayload | null;
     error?: string | null;
     testConnector?: (
@@ -54,6 +58,9 @@ const props = withDefaults(
     revokeOAuth?: (connectorId: string) => Promise<void>;
   }>(),
   {
+    bots: () => [],
+    busyBotIds: () => ({}),
+    setBotConnectors: undefined,
     pendingSetup: null,
     error: null,
     testConnector: undefined,
@@ -89,6 +96,7 @@ const emit = defineEmits<{
     },
   ];
   deleteConnector: [connectorId: string];
+  setBotConnectors: [payload: { botId: string; connectorIds: string[] }];
 }>();
 
 const dialogRef = ref<HTMLElement | null>(null);
@@ -103,6 +111,12 @@ const pendingAutoProbe = ref<PendingAutoProbe | null>(null);
 const testingIds = ref<Record<string, boolean>>({});
 const testResults = ref<Record<string, ConnectorsTestResult | undefined>>({});
 const expandedToolIds = ref<Record<string, boolean>>({});
+const localBusyBotIds = ref<Readonly<Record<string, boolean>>>({});
+
+const effectiveBusyBotIds = computed<Readonly<Record<string, boolean>>>(() => ({
+  ...localBusyBotIds.value,
+  ...props.busyBotIds,
+}));
 
 const isOpenRef = computed(() => props.open);
 const installedSlugs = computed(
@@ -286,6 +300,32 @@ function confirmDelete(connectorId: string): void {
   emit('deleteConnector', connectorId);
 }
 
+async function handleToggleBotMount(
+  connectorId: string,
+  botId: string,
+): Promise<void> {
+  if (effectiveBusyBotIds.value[botId]) return;
+  const bot = props.bots.find((b) => b.id === botId);
+  if (!bot) return;
+  const current = bot.connectorIds ?? [];
+  const connectorIds = current.includes(connectorId)
+    ? current.filter((id) => id !== connectorId)
+    : [...current, connectorId];
+  localError.value = null;
+  emit('setBotConnectors', { botId, connectorIds });
+  if (!props.setBotConnectors) return;
+  localBusyBotIds.value = { ...localBusyBotIds.value, [botId]: true };
+  try {
+    await props.setBotConnectors(botId, connectorIds);
+  } catch (err) {
+    localError.value =
+      err instanceof Error ? err.message : '更新 Bot 连接器挂载失败，请重试';
+  } finally {
+    const { [botId]: _removed, ...rest } = localBusyBotIds.value;
+    localBusyBotIds.value = rest;
+  }
+}
+
 async function handleQuickTemplate(
   template: ConnectorCatalogTemplate,
 ): Promise<void> {
@@ -444,6 +484,8 @@ async function handleReauthorize(connectorId: string): Promise<void> {
                   v-for="connector in props.connectors"
                   :key="connector.id"
                   :connector="connector"
+                  :bots="props.bots"
+                  :busy-bot-ids="effectiveBusyBotIds"
                   :can-test="Boolean(props.testConnector)"
                   :is-testing="Boolean(testingIds[connector.id])"
                   :test-result="testResults[connector.id]"
@@ -465,6 +507,7 @@ async function handleReauthorize(connectorId: string): Promise<void> {
                   @reauthorize="void handleReauthorize(connector.id)"
                   @revoke-o-auth="void props.revokeOAuth?.(connector.id)"
                   @toggle-tools="toggleToolsExpand(connector.id)"
+                  @toggle-bot-mount="(botId) => void handleToggleBotMount(connector.id, botId)"
                 />
               </div>
             </section>

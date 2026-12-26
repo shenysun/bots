@@ -67,6 +67,7 @@ import {
   type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type DeleteConnectorResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
   type FindCandidateTranscriptSessionsInput,
@@ -332,11 +333,16 @@ export class MySqlBotsRepository implements BotsRepository {
   findConnectorByIdForUser(id: string, userId: string): Promise<McpConnectorDto | null> { return this.connectors.findByIdForUser(id, userId); }
   createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto> { return this.connectors.create(input); }
   updateConnector(id: string, userId: string, patch: UpdateMcpConnectorPatch): Promise<McpConnectorDto | null> { return this.connectors.update(id, userId, patch); }
-  deleteConnector(id: string, userId: string): Promise<boolean> { return this.connectors.delete(id, userId); }
+  deleteConnector(id: string, userId: string): Promise<DeleteConnectorResult> { return this.connectors.delete(id, userId); }
   async setBotConnectors(botId: string, userId: string, connectorIds: readonly string[]): Promise<BotDto | null> {
     const row = await this.connectors.setBotConnectors(botId, userId, connectorIds);
     return row ? this.bots.hydrateDto(row) : null;
   }
+  async attachConnectorToBot(botId: string, userId: string, connectorId: string): Promise<BotDto | null> {
+    const row = await this.connectors.attachToBot(botId, userId, connectorId);
+    return row ? this.bots.hydrateDto(row) : null;
+  }
+  listBotIdsByConnectorId(userId: string, connectorId: string): Promise<string[]> { return this.connectors.listBotIdsByConnectorId(userId, connectorId); }
 
   listSkillsByUserId(userId: string): Promise<SkillDto[]> { return this.skills.listByUserId(userId); }
   listSkillsByIds(userId: string, ids: readonly string[]): Promise<SkillDto[]> { return this.skills.listByIds(userId, ids); }

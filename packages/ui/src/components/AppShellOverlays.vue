@@ -51,6 +51,8 @@ const props = defineProps<{
     input: CreateChannelPairingInput,
   ) => Promise<ChannelPairingCodeDto | null>;
   connectorError?: string | null;
+  busyConnectorBotIds?: Readonly<Record<string, boolean>>;
+  setBotConnectors?: (botId: string, connectorIds: string[]) => Promise<boolean>;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
   updateMemory?: (payload: MemoriesUpdateParams) => Promise<boolean>;
@@ -264,6 +266,9 @@ const emit = defineEmits<{
   <ConnectorModal
     :open="props.isConnectorModalOpen"
     :connectors="props.state.connectors"
+    :bots="props.state.bots"
+    :busy-bot-ids="props.busyConnectorBotIds"
+    :set-bot-connectors="props.setBotConnectors"
     :error="props.connectorError"
     :test-connector="props.testConnector"
     :save-connector-update="props.saveConnectorUpdate"

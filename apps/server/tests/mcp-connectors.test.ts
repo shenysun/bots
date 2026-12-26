@@ -1,3 +1,7 @@
+import {
+  COMPUTER_MCP_SERVER_NAME,
+  RESERVED_MCP_SERVER_SLUGS,
+} from '@bots/protocol';
 import { describe, expect, it } from 'vitest';
 import {
   buildExternalMcpRuntimeConfig,
@@ -66,10 +70,22 @@ describe('MCP Connector Crypto & Validation', () => {
   });
 
   it('reserves built-in MCP slugs and classifies read-only tool names', () => {
+    expect(COMPUTER_MCP_SERVER_NAME).toBe('computer');
+    expect(RESERVED_MCP_SERVER_SLUGS).toEqual([
+      'self_config',
+      'computer',
+      'artifacts',
+    ]);
     expect(() => deriveConnectorSlug('self_config')).toThrow(
       ConnectorValidationError,
     );
     expect(() => deriveConnectorSlug('computer')).toThrow(
+      ConnectorValidationError,
+    );
+    expect(() => deriveConnectorSlug('Artifacts')).toThrow(
+      ConnectorValidationError,
+    );
+    expect(() => deriveConnectorSlug('My Tool', 'artifacts')).toThrow(
       ConnectorValidationError,
     );
     expect(deriveConnectorSlug('GitHub MCP')).toBe('github_mcp');
@@ -129,7 +145,10 @@ describe('MCP Connector Repository & Runtime Approval Gate', () => {
     expect(updatedBot?.connectorIds).toEqual([created.id]);
 
     const deleted = await repo.deleteConnector(created.id, user.id);
-    expect(deleted).toBe(true);
+    expect(deleted).toEqual({
+      deleted: true,
+      affectedBotIds: [defaultBot.id],
+    });
 
     const refreshedBot = await repo.findBotByIdForUser(defaultBot.id, user.id);
     expect(refreshedBot?.connectorIds).toEqual([]);

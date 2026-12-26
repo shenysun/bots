@@ -9,11 +9,63 @@ import {
 } from '../db/schema.js';
 import { toMcpConnectorDto, toMcpConnectorRecord } from './mappers.js';
 import {
+  ConnectorNotFoundError,
   DuplicateConnectorSlugError,
   type CreateMcpConnectorInput,
+  type DeleteConnectorResult,
   type McpConnectorRecord,
   type UpdateMcpConnectorPatch,
 } from './types.js';
+
+export type MysqlTx = Parameters<Parameters<MySql2Database['transaction']>[0]>[0];
+
+export async function validateOwnedConnectorIdsTx(
+  tx: MysqlTx,
+  userId: string,
+  connectorIds: readonly string[],
+): Promise<string[]> {
+  const deduped = Array.from(new Set(connectorIds));
+  if (deduped.length === 0) {
+    return [];
+  }
+  const owned = await tx
+    .select({ id: botsMcpConnectors.id })
+    .from(botsMcpConnectors)
+    .where(
+      and(
+        eq(botsMcpConnectors.userId, userId),
+        isNull(botsMcpConnectors.deletedAt),
+        inArray(botsMcpConnectors.id, deduped),
+      ),
+    );
+  const ownedSet = new Set(owned.map((r) => r.id));
+  const missing = deduped.filter((id) => !ownedSet.has(id));
+  if (missing.length > 0) {
+    throw new ConnectorNotFoundError(missing);
+  }
+  return deduped;
+}
+
+export async function replaceBotConnectorsTx(
+  tx: MysqlTx,
+  botId: string,
+  userId: string,
+  connectorIds: readonly string[],
+): Promise<string[]> {
+  const validIds = await validateOwnedConnectorIdsTx(tx, userId, connectorIds);
+  await tx
+    .delete(botsBotConnectors)
+    .where(eq(botsBotConnectors.botId, botId));
+  if (validIds.length > 0) {
+    await tx.insert(botsBotConnectors).values(
+      validIds.map((connectorId) => ({
+        botId,
+        connectorId,
+      })),
+    );
+  }
+  return validIds;
+}
 
 export class MysqlConnectorStore {
   constructor(private readonly db: MySql2Database) {}
@@ -177,7 +229,10 @@ export class MysqlConnectorStore {
     });
   }
 
-  async delete(connectorId: string, userId: string): Promise<boolean> {
+  async delete(
+    connectorId: string,
+    userId: string,
+  ): Promise<DeleteConnectorResult> {
     return this.db.transaction(async (tx) => {
       const rows = await tx
         .select({ id: botsMcpConnectors.id })
@@ -191,8 +246,24 @@ export class MysqlConnectorStore {
         )
         .limit(1);
       if (!rows[0]) {
-        return false;
+        return { deleted: false, affectedBotIds: [] };
       }
+
+      const mountedRows = await tx
+        .select({ botId: botsBotConnectors.botId })
+        .from(botsBotConnectors)
+        .innerJoin(botsBots, eq(botsBotConnectors.botId, botsBots.id))
+        .where(
+          and(
+            eq(botsBotConnectors.connectorId, connectorId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        );
+      const affectedBotIds = Array.from(
+        new Set(mountedRows.map((r) => r.botId)),
+      );
+
       const now = new Date();
       await tx
         .update(botsMcpConnectors)
@@ -201,8 +272,26 @@ export class MysqlConnectorStore {
       await tx
         .delete(botsBotConnectors)
         .where(eq(botsBotConnectors.connectorId, connectorId));
-      return true;
+      return { deleted: true, affectedBotIds };
     });
+  }
+
+  async listBotIdsByConnectorId(
+    userId: string,
+    connectorId: string,
+  ): Promise<string[]> {
+    const rows = await this.db
+      .select({ botId: botsBotConnectors.botId })
+      .from(botsBotConnectors)
+      .innerJoin(botsBots, eq(botsBotConnectors.botId, botsBots.id))
+      .where(
+        and(
+          eq(botsBotConnectors.connectorId, connectorId),
+          eq(botsBots.userId, userId),
+          isNull(botsBots.deletedAt),
+        ),
+      );
+    return Array.from(new Set(rows.map((r) => r.botId)));
   }
 
   async loadBotConnectorIdsMap(
@@ -250,35 +339,38 @@ export class MysqlConnectorStore {
         return null;
       }
 
-      const deduped = Array.from(new Set(connectorIds));
-      let validIds: string[] = [];
-      if (deduped.length > 0) {
-        const owned = await tx
-          .select({ id: botsMcpConnectors.id })
-          .from(botsMcpConnectors)
-          .where(
-            and(
-              eq(botsMcpConnectors.userId, userId),
-              isNull(botsMcpConnectors.deletedAt),
-              inArray(botsMcpConnectors.id, deduped),
-            ),
-          );
-        const ownedSet = new Set(owned.map((r) => r.id));
-        validIds = deduped.filter((id) => ownedSet.has(id));
+      await replaceBotConnectorsTx(tx, botId, userId, connectorIds);
+      return bot;
+    });
+  }
+
+  async attachToBot(
+    botId: string,
+    userId: string,
+    connectorId: string,
+  ): Promise<typeof botsBots.$inferSelect | null> {
+    return this.db.transaction(async (tx) => {
+      const botRows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+      const bot = botRows[0];
+      if (!bot) {
+        return null;
       }
 
+      await validateOwnedConnectorIdsTx(tx, userId, [connectorId]);
       await tx
-        .delete(botsBotConnectors)
-        .where(eq(botsBotConnectors.botId, botId));
-      if (validIds.length > 0) {
-        await tx.insert(botsBotConnectors).values(
-          validIds.map((connectorId) => ({
-            botId,
-            connectorId,
-          })),
-        );
-      }
-
+        .insert(botsBotConnectors)
+        .values({ botId, connectorId })
+        .onDuplicateKeyUpdate({ set: { connectorId } });
       return bot;
     });
   }

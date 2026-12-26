@@ -1,16 +1,30 @@
 <script setup lang="ts">
-import type { ConnectorsTestResult, McpConnectorDto } from '@bots/protocol';
+import { computed } from 'vue';
+import type { BotDto, ConnectorsTestResult, McpConnectorDto } from '@bots/protocol';
+import {
+  resolveBotsMountingConnector,
+  resolveConnectorRuntimeState,
+} from '../utils/connectorRuntimeState.js';
 
-const props = defineProps<{
-  connector: McpConnectorDto;
-  canTest: boolean;
-  isTesting: boolean;
-  testResult?: ConnectorsTestResult;
-  toolsExpanded: boolean;
-  confirmingDelete: boolean;
-  canStartOAuth: boolean;
-  canRevokeOAuth: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    connector: McpConnectorDto;
+    bots?: readonly BotDto[];
+    busyBotIds?: Readonly<Record<string, boolean>>;
+    canTest: boolean;
+    isTesting: boolean;
+    testResult?: ConnectorsTestResult;
+    toolsExpanded: boolean;
+    confirmingDelete: boolean;
+    canStartOAuth: boolean;
+    canRevokeOAuth: boolean;
+  }>(),
+  {
+    bots: () => [],
+    busyBotIds: () => ({}),
+    testResult: undefined,
+  },
+);
 
 const emit = defineEmits<{
   test: [];
@@ -22,7 +36,18 @@ const emit = defineEmits<{
   reauthorize: [];
   revokeOAuth: [];
   toggleTools: [];
+  toggleBotMount: [botId: string];
 }>();
+
+const runtimeState = computed(() =>
+  resolveConnectorRuntimeState(props.connector),
+);
+const mountedBots = computed(() =>
+  resolveBotsMountingConnector(props.connector.id, props.bots),
+);
+const mountedBotIdSet = computed(
+  () => new Set(mountedBots.value.map((bot) => bot.id)),
+);
 </script>
 
 <template>
@@ -34,8 +59,10 @@ const emit = defineEmits<{
       <div class="min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
           <span
+            :data-testid="`connector-status-dot-${props.connector.id}`"
             class="w-2 h-2 rounded-pill shrink-0"
-            :class="props.connector.enabled ? 'bg-ok' : 'bg-ink-muted'"
+            :class="runtimeState.dotClass"
+            :title="runtimeState.label"
           />
           <span class="text-xs font-semibold text-ink truncate">
             {{ props.connector.name }}
@@ -44,33 +71,22 @@ const emit = defineEmits<{
             {{ props.connector.transport.toUpperCase() }}
           </span>
           <span
-            v-if="props.connector.authType === 'oauth2'"
-            :data-testid="`connector-oauth-badge-${props.connector.id}`"
-            class="rounded-pill px-1.5 py-0.5 text-[10px]"
-            :class="
-              props.connector.oauthStatus === 'connected'
-                ? 'bg-ok-soft text-ok-foreground'
-                : props.connector.oauthStatus === 'pending'
-                  ? 'bg-accent-soft text-accent'
-                  : props.connector.oauthStatus === 'none'
-                    ? 'bg-ink/[0.06] text-ink-muted'
-                    : 'bg-danger-soft text-danger-foreground'
-            "
+            :data-testid="`connector-status-badge-${props.connector.id}`"
+            class="rounded-pill px-1.5 py-0.5 text-[10px] font-medium"
+            :class="runtimeState.badgeClass"
           >
-            {{
-              props.connector.oauthStatus === 'connected'
-                ? 'OAuth 已授权'
-                : props.connector.oauthStatus === 'pending'
-                  ? '等待授权'
-                  : props.connector.oauthStatus === 'none'
-                    ? '未授权'
-                    : props.connector.oauthStatus === 'expired'
-                      ? 'OAuth 已过期'
-                      : '授权失败'
-            }}
+            <span
+              v-if="props.connector.authType === 'oauth2'"
+              :data-testid="`connector-oauth-badge-${props.connector.id}`"
+            >
+              {{ runtimeState.label }}
+            </span>
+            <template v-else>
+              {{ runtimeState.label }}
+            </template>
           </span>
           <span
-            v-else-if="props.connector.headerKeys.length > 0"
+            v-if="props.connector.authType !== 'oauth2' && props.connector.headerKeys.length > 0"
             class="rounded-pill bg-ink/[0.05] px-1.5 py-0.5 text-[10px] text-ink-muted"
           >
             已加密凭据 ({{ props.connector.headerKeys.join(', ') }})
@@ -79,6 +95,13 @@ const emit = defineEmits<{
         <div class="text-[11px] text-ink-muted truncate font-mono mt-0.5">
           {{ props.connector.url }}
         </div>
+        <p
+          v-if="runtimeState.detail"
+          :data-testid="`connector-status-detail-${props.connector.id}`"
+          class="text-[11px] text-danger-foreground leading-relaxed mt-1"
+        >
+          {{ runtimeState.detail }}
+        </p>
       </div>
 
       <div class="flex items-center gap-1.5 shrink-0">
@@ -121,6 +144,59 @@ const emit = defineEmits<{
           @click="emit('requestDelete')"
         >
           删除
+        </button>
+      </div>
+    </div>
+
+    <div
+      :data-testid="`connector-bot-scope-${props.connector.id}`"
+      class="pt-2 border-t border-hairline space-y-1.5"
+    >
+      <div class="flex items-center justify-between gap-2 text-[11px]">
+        <span class="text-ink-muted shrink-0">已挂载 Bot</span>
+        <span
+          v-if="mountedBots.length === 0"
+          :data-testid="`connector-mounted-empty-${props.connector.id}`"
+          class="text-ink-muted italic"
+        >
+          未挂载
+        </span>
+        <div
+          v-else
+          :data-testid="`connector-mounted-bots-${props.connector.id}`"
+          class="flex items-center gap-1 flex-wrap justify-end"
+        >
+          <span
+            v-for="bot in mountedBots"
+            :key="bot.id"
+            :data-testid="`connector-mounted-bot-badge-${props.connector.id}-${bot.id}`"
+            class="rounded-pill bg-ok-soft px-1.5 py-0.5 text-[10px] font-medium text-ok-foreground"
+          >
+            {{ bot.name }}
+          </span>
+        </div>
+      </div>
+
+      <div
+        v-if="props.bots.length > 0"
+        class="flex items-center gap-1.5 flex-wrap"
+      >
+        <button
+          v-for="bot in props.bots"
+          :key="bot.id"
+          type="button"
+          :aria-pressed="mountedBotIdSet.has(bot.id)"
+          :disabled="Boolean(props.busyBotIds[bot.id])"
+          :data-testid="`connector-bot-toggle-${props.connector.id}-${bot.id}`"
+          class="rounded-pill px-2 py-0.5 text-[11px] font-medium border transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          :class="
+            mountedBotIdSet.has(bot.id)
+              ? 'border-accent/40 bg-accent-soft text-accent'
+              : 'border-hairline bg-panel text-ink-secondary hover:text-ink'
+          "
+          @click="emit('toggleBotMount', bot.id)"
+        >
+          {{ mountedBotIdSet.has(bot.id) ? '✓ ' : '+ ' }}{{ bot.name }}
         </button>
       </div>
     </div>

@@ -61,6 +61,7 @@ import {
   type CreateSkillInput,
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
+  type DeleteConnectorResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
   type FindCandidateTranscriptSessionsInput,
@@ -97,7 +98,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly sessionsById = new Map<string, AuthSessionRecord>();
   private readonly sandboxes = new InMemorySandboxStore();
   private readonly desktopHosts = new InMemoryDesktopHostStore();
-  private readonly connectors = new InMemoryConnectorStore();
+  private readonly connectors: InMemoryConnectorStore;
   private readonly skills: InMemorySkillStore;
   private readonly bots: InMemoryBotsStore;
   private readonly attachments = new InMemoryAttachmentStore();
@@ -118,6 +119,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     });
     const isActiveBot = (botId: string, userId: string): boolean =>
       this.bots.hasActiveBot(botId, userId);
+    this.connectors = new InMemoryConnectorStore(isActiveBot);
     this.skills = new InMemorySkillStore(isActiveBot);
     this.groups = new InMemoryGroupsStore(isActiveBot);
     this.channels = new InMemoryChannelStore(
@@ -142,7 +144,7 @@ export class InMemoryBotsRepository implements BotsRepository {
       listAllSkillsByUserId: (userId) => this.skills.listByUserId(userId),
       listConnectorsByIds: (userId, ids) =>
         this.connectors.listRecordsByIds(userId, ids),
-      createDerivedBotSync: (input) => this.bots.createDerivedSync(input),
+      createDerivedBotSync: (input) => this.createDerivedBotSync(input),
       createSkillSync: (input) => this.skills.create(input),
       hydrateBotDto: (botId, userId) => this.bots.findByIdForUser(botId, userId),
     });
@@ -244,15 +246,42 @@ export class InMemoryBotsRepository implements BotsRepository {
     });
   }
 
+  private createDerivedBotSync(input: CreateDerivedBotInput): BotDto {
+    const validConnectorIds =
+      input.connectorIds !== undefined
+        ? this.connectors.validateOwnedConnectorIds(input.userId, input.connectorIds)
+        : undefined;
+    const bot = this.bots.createDerivedSync(input);
+    if (validConnectorIds !== undefined) {
+      this.connectors.setBotConnectorIds(bot.id, input.userId, validConnectorIds);
+      return this.bots.findByIdForUser(bot.id, input.userId) ?? bot;
+    }
+    return bot;
+  }
+
   async listBotsByUserId(userId: string): Promise<BotDto[]> { return this.bots.listByUserId(userId); }
   async listBotRecordsByUserId(userId: string): Promise<BotRecord[]> { return this.bots.listRecordsByUserId(userId); }
   async findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null> { return this.bots.findByIdForUser(botId, userId); }
   async findBotRecordByIdForUser(botId: string, userId: string): Promise<BotRecord | null> { return this.bots.findRecordByIdForUser(botId, userId); }
   async updateBotSdkSessionId(botId: string, userId: string, sdkSessionId: string): Promise<BotRecord | null> { return this.bots.updateSdkSessionId(botId, userId, sdkSessionId); }
-  async createDerivedBot(input: CreateDerivedBotInput): Promise<CreateDerivedBotResult> { return { bot: this.bots.createDerivedSync(input) }; }
-  async updateBot(botId: string, userId: string, patch: BotUpdatePatch): Promise<BotDto | null> { return this.bots.update(botId, userId, patch); }
+  async createDerivedBot(input: CreateDerivedBotInput): Promise<CreateDerivedBotResult> { return { bot: this.createDerivedBotSync(input) }; }
+  async updateBot(botId: string, userId: string, patch: BotUpdatePatch): Promise<BotDto | null> {
+    if (!this.bots.hasActiveBot(botId, userId)) return null;
+    const validConnectorIds =
+      patch.connectorIds !== undefined
+        ? this.connectors.validateOwnedConnectorIds(userId, patch.connectorIds)
+        : undefined;
+    const updated = this.bots.update(botId, userId, patch);
+    if (!updated) return null;
+    if (validConnectorIds !== undefined) {
+      this.connectors.setBotConnectorIds(botId, userId, validConnectorIds);
+      return this.bots.findByIdForUser(botId, userId);
+    }
+    return updated;
+  }
   async resetBotToDefaults(botId: string, userId: string): Promise<BotDto | null> {
     if (!this.bots.hasActiveBot(botId, userId)) return null;
+    this.connectors.clearBotConnectors(botId);
     this.skills.clearBotSkills(botId);
     return this.bots.resetToDefaults(botId, userId);
   }
@@ -261,6 +290,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     const now = new Date();
     const deleted = this.bots.softDelete(botId, userId, now);
     if (!deleted) return false;
+    this.connectors.clearBotConnectors(botId);
     this.skills.clearBotSkills(botId);
     await this.routines.cascadeDeleteRoutinesByTarget('bot', botId, userId, now);
     await this.channels.cascadeDeleteBindingsByTarget('bot', botId, userId);
@@ -314,12 +344,18 @@ export class InMemoryBotsRepository implements BotsRepository {
   async findConnectorByIdForUser(connectorId: string, userId: string): Promise<McpConnectorDto | null> { return this.connectors.findByIdForUser(connectorId, userId); }
   async createConnector(input: CreateMcpConnectorInput): Promise<McpConnectorDto> { return this.connectors.create(input); }
   async updateConnector(connectorId: string, userId: string, patch: UpdateMcpConnectorPatch): Promise<McpConnectorDto | null> { return this.connectors.update(connectorId, userId, patch); }
-  async deleteConnector(connectorId: string, userId: string): Promise<boolean> { return this.connectors.delete(connectorId, userId); }
+  async deleteConnector(connectorId: string, userId: string): Promise<DeleteConnectorResult> { return this.connectors.delete(connectorId, userId); }
   async setBotConnectors(botId: string, userId: string, connectorIds: readonly string[]): Promise<BotDto | null> {
     if (!this.bots.hasActiveBot(botId, userId)) return null;
     this.connectors.setBotConnectorIds(botId, userId, connectorIds);
     return this.bots.findByIdForUser(botId, userId);
   }
+  async attachConnectorToBot(botId: string, userId: string, connectorId: string): Promise<BotDto | null> {
+    if (!this.bots.hasActiveBot(botId, userId)) return null;
+    this.connectors.attachConnectorToBot(botId, userId, connectorId);
+    return this.bots.findByIdForUser(botId, userId);
+  }
+  async listBotIdsByConnectorId(userId: string, connectorId: string): Promise<string[]> { return this.connectors.listBotIdsByConnectorId(userId, connectorId); }
 
   async listSkillsByUserId(userId: string): Promise<SkillDto[]> { return this.skills.listByUserId(userId); }
   async listSkillsByIds(userId: string, skillIds: readonly string[]): Promise<SkillDto[]> { return this.skills.listByIds(userId, skillIds); }

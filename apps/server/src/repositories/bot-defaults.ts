@@ -35,6 +35,7 @@ export interface BotUpdatePatch {
   targetPreference?: TargetPreference;
   preferredMachineId?: string | null;
   modelTier?: ModelTier | null;
+  connectorIds?: readonly string[];
 }
 
 export interface CreateDerivedBotInput {
@@ -49,6 +50,7 @@ export interface CreateDerivedBotInput {
   targetPreference?: TargetPreference;
   preferredMachineId?: string | null;
   modelTier?: ModelTier | null;
+  connectorIds?: readonly string[];
 }
 
 export interface CreateDerivedBotResult {

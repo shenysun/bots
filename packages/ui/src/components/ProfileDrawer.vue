@@ -17,6 +17,7 @@ import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
 import ProfileArchiveAction from './ProfileArchiveAction.vue';
+import ProfileConnectorsSection from './ProfileConnectorsSection.vue';
 import ProfileRoutinesSummary from './ProfileRoutinesSummary.vue';
 import ProfileSkillsSection from './ProfileSkillsSection.vue';
 import SkillPreviewModal from './SkillPreviewModal.vue';
@@ -58,6 +59,7 @@ const emit = defineEmits<{
   editGroup: [group: GroupDto];
   selectSession: [sessionId: string];
   deleteBotMemory: [memoryId: string];
+  openConnectors: [];
   openRoutines: [];
   publishBot: [botId: string];
   archiveSession: [sessionId: string, archived: boolean];
@@ -460,29 +462,11 @@ const targetStatusLabel = computed(() => {
       </section>
 
       <!-- Mounted External MCP Connectors (Read-only) -->
-      <section
-        v-if="mountedConnectors.length > 0"
-        class="space-y-2"
-        data-testid="profile-drawer-connectors"
-      >
-        <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
-          已挂载连接器
-        </div>
-        <div class="flex flex-wrap gap-1.5">
-          <span
-            v-for="connector in mountedConnectors"
-            :key="connector.id"
-            :data-testid="`bot-connector-badge-${connector.id}`"
-            class="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-code px-2.5 py-1 text-[11px] font-medium text-ink"
-          >
-            <span
-              class="w-1.5 h-1.5 rounded-pill"
-              :class="connector.enabled ? 'bg-ok' : 'bg-ink-muted'"
-            />
-            {{ connector.name }}
-          </span>
-        </div>
-      </section>
+      <ProfileConnectorsSection
+        :mounted-connectors="mountedConnectors"
+        :total-count="props.connectors.length"
+        @open-connectors="emit('openConnectors')"
+      />
 
       <!-- Mounted Reusable Skills (Read-only, click to preview Markdown) -->
       <ProfileSkillsSection
