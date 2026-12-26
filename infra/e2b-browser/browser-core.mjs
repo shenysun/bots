@@ -12,10 +12,14 @@ import {
   DEFAULT_VIEWPORT,
   defaultResizeJpeg,
   EXECUTION_RESULT_MAX_BYTES,
+  extractMainFrameResponseMeta,
+  getOriginAndPathname,
+  isMainFrameDocumentResponse,
   MAX_RPC_BODY_BYTES,
   MAX_SNAPSHOT_BYTES,
   normalizeThreadId,
   performBrowserAction,
+  probeChallengeSignals,
   readJpegDimensions,
   SCREENSHOT_JPEG_QUALITY,
   SCREENSHOT_MAX_DIMENSION,
@@ -40,6 +44,15 @@ export {
   SCREENSHOT_MAX_DIMENSION,
 };
 
+const PROBING_ACT_ACTIONS = new Set([
+  'click',
+  'fill',
+  'type',
+  'press',
+  'select',
+  'wait',
+]);
+
 export function createBrowserDaemonHandler(options) {
   const profileDir = options.profileDir ?? DEFAULT_PROFILE_DIR;
   const maxTabs = options.maxTabs ?? DEFAULT_MAX_TABS;
@@ -57,7 +70,7 @@ export function createBrowserDaemonHandler(options) {
   let tabSeq = 0;
   let queue = Promise.resolve();
 
-  /** @type {Map<string, { tabId: string; page: any; claimedByThread: string | null }>} */
+  /** @type {Map<string, { tabId: string; page: any; claimedByThread: string | null; lastMainFrameResponse: { status?: number; wafHeaders: string[]; url: string } | null }>} */
   const tabs = new Map();
   /** @type {Map<string, string>} */
   const threadActiveTab = new Map();
@@ -80,7 +93,31 @@ export function createBrowserDaemonHandler(options) {
   function releaseTakeoverLock(tabId, liveSessionId) {
     if (takeoverLocks.get(tabId) === liveSessionId) {
       takeoverLocks.delete(tabId);
+      const entry = tabs.get(tabId);
+      if (entry) {
+        entry.lastMainFrameResponse = null;
+      }
     }
+  }
+
+  function recordMainFrameResponse(entry, response) {
+    const fallbackUrl =
+      typeof entry.page.url === 'function' ? entry.page.url() || '' : '';
+    const meta = extractMainFrameResponseMeta(response, fallbackUrl);
+    if (meta) {
+      entry.lastMainFrameResponse = meta;
+    }
+  }
+
+  async function probeEntryChallengeSignals(entry) {
+    if (entry.lastMainFrameResponse) {
+      const currentKey = getOriginAndPathname(entry.page.url?.() || '');
+      const cachedKey = getOriginAndPathname(entry.lastMainFrameResponse.url);
+      if (!currentKey || !cachedKey || currentKey !== cachedKey) {
+        entry.lastMainFrameResponse = null;
+      }
+    }
+    return probeChallengeSignals(entry.page, entry.lastMainFrameResponse);
   }
 
   function assertTabNotTakenOver(tabId) {
@@ -181,11 +218,17 @@ export function createBrowserDaemonHandler(options) {
       tabId,
       page,
       claimedByThread,
+      lastMainFrameResponse: null,
     };
     tabs.set(tabId, entry);
     if (typeof page.on === 'function') {
       page.on('close', () => {
         removeTab(tabId);
+      });
+      page.on('response', (response) => {
+        if (isMainFrameDocumentResponse(page, response)) {
+          recordMainFrameResponse(entry, response);
+        }
       });
     }
     return entry;
@@ -347,17 +390,21 @@ export function createBrowserDaemonHandler(options) {
 
     if (action === 'new_tab') {
       const entry = await openNewTab(threadId);
+      let challengeSignals;
       if (args.url) {
-        await entry.page.goto(args.url, {
+        const response = await entry.page.goto(args.url, {
           waitUntil: 'domcontentloaded',
           timeout: DEFAULT_NAV_TIMEOUT_MS,
         });
+        recordMainFrameResponse(entry, response);
+        challengeSignals = await probeEntryChallengeSignals(entry);
       }
       return {
         url: entry.page.url() || 'about:blank',
         title: (await entry.page.title().catch(() => '')) || '',
         activeTabId: entry.tabId,
         tabs: await buildTabSummaries(entry.tabId),
+        ...(challengeSignals ? { challengeSignals } : {}),
       };
     }
 
@@ -404,25 +451,29 @@ export function createBrowserDaemonHandler(options) {
       assertTabNotTakenOver(entry.tabId);
     }
     if (action === 'goto') {
-      await entry.page.goto(args.url, {
+      const response = await entry.page.goto(args.url, {
         waitUntil: 'domcontentloaded',
         timeout: DEFAULT_NAV_TIMEOUT_MS,
       });
+      recordMainFrameResponse(entry, response);
     } else if (action === 'back') {
-      await entry.page.goBack({
+      const response = await entry.page.goBack({
         waitUntil: 'domcontentloaded',
         timeout: DEFAULT_NAV_TIMEOUT_MS,
       });
+      recordMainFrameResponse(entry, response);
     } else if (action === 'forward') {
-      await entry.page.goForward({
+      const response = await entry.page.goForward({
         waitUntil: 'domcontentloaded',
         timeout: DEFAULT_NAV_TIMEOUT_MS,
       });
+      recordMainFrameResponse(entry, response);
     } else if (action === 'reload') {
-      await entry.page.reload({
+      const response = await entry.page.reload({
         waitUntil: 'domcontentloaded',
         timeout: DEFAULT_NAV_TIMEOUT_MS,
       });
+      recordMainFrameResponse(entry, response);
     } else if (action !== 'list_tabs') {
       throw new BrowserDaemonError(
         'VALIDATION_ERROR',
@@ -430,21 +481,31 @@ export function createBrowserDaemonHandler(options) {
       );
     }
 
+    const challengeSignals =
+      action !== 'list_tabs'
+        ? await probeEntryChallengeSignals(entry)
+        : undefined;
+
     return {
       url: entry.page.url() || 'about:blank',
       title: (await entry.page.title().catch(() => '')) || '',
       activeTabId: entry.tabId,
       tabs: await buildTabSummaries(entry.tabId),
+      ...(challengeSignals ? { challengeSignals } : {}),
     };
   }
 
   async function handleSnapshot(args = {}) {
     const { entry } = await resolveTab(args);
+    if (args.clearChallengeCache === true) {
+      entry.lastMainFrameResponse = null;
+    }
     const rawSnapshot = await entry.page.ariaSnapshot({
       mode: 'ai',
       timeout: DEFAULT_NAV_TIMEOUT_MS,
     });
     const { snapshot, truncated } = truncateSnapshot(rawSnapshot);
+    const challengeSignals = await probeEntryChallengeSignals(entry);
     return {
       url: entry.page.url() || 'about:blank',
       title: (await entry.page.title().catch(() => '')) || '',
@@ -452,6 +513,7 @@ export function createBrowserDaemonHandler(options) {
       tabs: await buildTabSummaries(entry.tabId),
       snapshot,
       truncated,
+      ...(challengeSignals ? { challengeSignals } : {}),
     };
   }
 
@@ -465,11 +527,15 @@ export function createBrowserDaemonHandler(options) {
       60_000,
     );
     await performBrowserAction(entry.page, args, timeout);
+    const challengeSignals = PROBING_ACT_ACTIONS.has(args.action)
+      ? await probeEntryChallengeSignals(entry)
+      : undefined;
     return {
       action: args.action,
       url: entry.page.url() || 'about:blank',
       title: (await entry.page.title().catch(() => '')) || '',
       activeTabId: entry.tabId,
+      ...(challengeSignals ? { challengeSignals } : {}),
     };
   }
 

@@ -305,3 +305,277 @@ export async function defaultResizeJpeg(context, buffer, maxDimension) {
   }
   return { buffer, width: dims.width, height: dims.height };
 }
+
+export const MAX_CHALLENGE_SIGNAL_ITEMS = 16;
+
+// Must stay in exact parity with BrowserChallenge*Schema in @bots/protocol.
+export const ALLOWED_WAF_HEADERS = Object.freeze([
+  'cf-mitigated:challenge', 'server:cloudflare', 'server:ddos-guard',
+  'server:akamaighost', 'x-amzn-waf-action:captcha', 'x-amzn-waf-action:challenge',
+  'x-datadome:protected', 'x-px-blocked', 'x-sucuri-block',
+]);
+export const ALLOWED_CHALLENGE_FRAMES = Object.freeze([
+  'cloudflare_turnstile', 'recaptcha_bframe', 'hcaptcha_challenge',
+  'datadome', 'arkose', 'aws_waf', 'incapsula',
+]);
+export const ALLOWED_DOM_MARKERS = Object.freeze([
+  'cf_challenge_running', 'cf_challenge_form', 'cf_turnstile',
+  'recaptcha_widget', 'hcaptcha_widget', 'datadome_captcha',
+  'px_captcha', 'aws_waf_captcha', 'arkose_enforcement', 'incapsula_incident',
+]);
+
+const ALLOWED_WAF_HEADER_SET = new Set(ALLOWED_WAF_HEADERS);
+const ALLOWED_CHALLENGE_FRAME_SET = new Set(ALLOWED_CHALLENGE_FRAMES);
+const ALLOWED_DOM_MARKER_SET = new Set(ALLOWED_DOM_MARKERS);
+
+const DOM_MARKER_SPECS = {
+  interstitials: [
+    ['cf_challenge_running', ['#challenge-running', '#cf-challenge-running', '#challenge-stage', '.cf-browser-verification']],
+    ['cf_challenge_form', ['form#challenge-form', '#challenge-form', '#cf-please-wait']],
+    ['datadome_captcha', ['#datadome-captcha', '#dd-captcha', '.datadome-captcha', '[data-datadome-captcha]']],
+    ['px_captcha', ['#px-captcha', '.px-captcha-container', '#px-captcha-wrapper', '[data-px-captcha]']],
+    ['aws_waf_captcha', ['aws-waf-captcha', '#aws-waf-captcha', '[data-aws-waf-captcha]']],
+    ['incapsula_incident', ['#incapsula-incident', '#incapsula_incident', '.incapsula-incident', '[data-incapsula-incident]']],
+  ],
+  widgets: [
+    ['cf_turnstile', ['.cf-turnstile', '[data-turnstile-widget]', 'cf-turnstile']],
+    ['recaptcha_widget', ['.g-recaptcha', '#g-recaptcha']],
+    ['hcaptcha_widget', ['.h-captcha', '#h-captcha']],
+    ['arkose_enforcement', ['#arkose-enforcement', '#FunCaptcha', '.arkose-enforcement', '[data-arkose-enforcement]']],
+  ],
+};
+
+export function extractAllowlistedWafHeaders(headers) {
+  if (!headers || typeof headers !== 'object') return [];
+  const found = new Set();
+  for (const [rawKey, rawVal] of Object.entries(headers)) {
+    const key = String(rawKey).toLowerCase().trim();
+    const val = String(rawVal ?? '').toLowerCase().trim();
+    if (!val) continue;
+    const truthy = val !== '0' && val !== 'false';
+    if (key === 'cf-mitigated' && val.includes('challenge')) found.add('cf-mitigated:challenge');
+    else if (key === 'server') {
+      if (val.includes('cloudflare')) found.add('server:cloudflare');
+      if (val.includes('ddos-guard')) found.add('server:ddos-guard');
+      if (val.includes('akamaighost')) found.add('server:akamaighost');
+    } else if (key === 'x-amzn-waf-action') {
+      if (val.includes('captcha')) found.add('x-amzn-waf-action:captcha');
+      if (val.includes('challenge')) found.add('x-amzn-waf-action:challenge');
+    } else if (key === 'x-datadome' && val.includes('protected')) found.add('x-datadome:protected');
+    else if (key === 'x-px-blocked' && truthy) found.add('x-px-blocked');
+    else if (key === 'x-sucuri-block' && truthy) found.add('x-sucuri-block');
+  }
+  return Array.from(found).filter((t) => ALLOWED_WAF_HEADER_SET.has(t)).slice(0, MAX_CHALLENGE_SIGNAL_ITEMS);
+}
+
+const matchesDomain = (host, domain) => host === domain || host.endsWith(`.${domain}`);
+
+export function matchChallengeFrameUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname.toLowerCase();
+  const hash = parsed.hash.toLowerCase();
+  if (matchesDomain(host, 'challenges.cloudflare.com') || pathname === '/cdn-cgi/challenge-platform' || pathname.startsWith('/cdn-cgi/challenge-platform/')) {
+    return 'cloudflare_turnstile';
+  }
+  if ((host === 'www.google.com' || host === 'google.com' || host === 'www.recaptcha.net' || host === 'recaptcha.net') && pathname.includes('/recaptcha/') && pathname.includes('/bframe')) {
+    return 'recaptcha_bframe';
+  }
+  if (matchesDomain(host, 'hcaptcha.com') && (pathname.includes('/captcha') || hash.includes('challenge'))) {
+    return 'hcaptcha_challenge';
+  }
+  if (matchesDomain(host, 'captcha-delivery.com') || (matchesDomain(host, 'datadome.co') && (pathname.includes('/captcha') || pathname.includes('/interstitial')))) {
+    return 'datadome';
+  }
+  if (matchesDomain(host, 'arkoselabs.com') || matchesDomain(host, 'funcaptcha.com')) return 'arkose';
+  if (matchesDomain(host, 'awswaf.com')) return 'aws_waf';
+  if (pathname === '/_incapsula_resource' || pathname.startsWith('/_incapsula_resource/')) return 'incapsula';
+  return null;
+}
+
+export function getOriginAndPathname(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname || parsed.origin === 'null') {
+      return null;
+    }
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+export function isMainFrameDocumentResponse(page, response) {
+  if (!response || typeof response !== 'object') return false;
+  try {
+    if (typeof response.frame === 'function') {
+      const frame = response.frame();
+      if (typeof page?.mainFrame === 'function') {
+        if (frame !== page.mainFrame()) return false;
+      } else if (frame && typeof frame.parentFrame === 'function' && frame.parentFrame() !== null) {
+        return false;
+      }
+    }
+    const req = typeof response.request === 'function' ? response.request() : null;
+    if (req) {
+      if (typeof req.isNavigationRequest === 'function' && !req.isNavigationRequest()) return false;
+      if (typeof req.resourceType === 'function' && req.resourceType() !== 'document') return false;
+    }
+    const status = typeof response.status === 'function' ? response.status() : response.status;
+    return !(typeof status === 'number' && status >= 300 && status < 400);
+  } catch {
+    return false;
+  }
+}
+
+export function extractMainFrameResponseMeta(response, fallbackUrl = '') {
+  if (!response || typeof response !== 'object') return null;
+  const read = (fn) => {
+    try { return fn(); } catch { return undefined; }
+  };
+  const rawStatus = read(() => (typeof response.status === 'function' ? response.status() : response.status));
+  const status = typeof rawStatus === 'number' && Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599 ? rawStatus : undefined;
+  const rawHeaders = read(() => (typeof response.headers === 'function' ? response.headers() : response.headers));
+  const wafHeaders = extractAllowlistedWafHeaders(rawHeaders && typeof rawHeaders === 'object' ? rawHeaders : null);
+  const rawUrl = read(() => (typeof response.url === 'function' ? response.url() : response.url));
+  const url = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : typeof fallbackUrl === 'string' ? fallbackUrl : '';
+  if (status === undefined && wafHeaders.length === 0) return null;
+  return { ...(status !== undefined ? { status } : {}), wafHeaders, url };
+}
+
+// Self-contained browser-context visibility check for ElementHandle.evaluate.
+function isElementVisibleInDom(el) {
+  if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+  for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    const s = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(cur) : cur.style;
+    if (!s) continue;
+    if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
+    const opacity = Number.parseFloat(s.opacity);
+    if (Number.isFinite(opacity) && opacity <= 0) return false;
+  }
+  const rect = el.getBoundingClientRect();
+  return Boolean(rect && rect.width > 0 && rect.height > 0);
+}
+
+// Self-contained browser-context zero-sleep read-only DOM probe.
+function probeDomInPage(specs) {
+  if (typeof document === 'undefined' || !document) return { domMarkers: [], iframeSrcs: [] };
+  const hasVisibleStyle = (el) => {
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const s = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(cur) : cur.style;
+      if (!s) continue;
+      if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
+      const opacity = Number.parseFloat(s.opacity);
+      if (Number.isFinite(opacity) && opacity <= 0) return false;
+    }
+    return true;
+  };
+  const isVisible = (el) => {
+    if (!el || typeof el.getBoundingClientRect !== 'function' || !hasVisibleStyle(el)) return false;
+    const rect = el.getBoundingClientRect();
+    return Boolean(rect && rect.width > 0 && rect.height > 0);
+  };
+  const isInvisibleAttr = (el) =>
+    typeof el.getAttribute === 'function' && String(el.getAttribute('data-size') ?? '').toLowerCase() === 'invisible';
+  const matchAny = (selectors, predicate) => {
+    for (const sel of selectors) {
+      let nodes;
+      try { nodes = document.querySelectorAll(sel); } catch { continue; }
+      for (const node of nodes) {
+        if (predicate(node)) return true;
+      }
+    }
+    return false;
+  };
+  const domMarkers = [];
+  for (const [token, selectors] of specs.interstitials) {
+    if (matchAny(selectors, hasVisibleStyle)) domMarkers.push(token);
+  }
+  for (const [token, selectors] of specs.widgets) {
+    if (matchAny(selectors, (el) => !isInvisibleAttr(el) && isVisible(el))) domMarkers.push(token);
+  }
+  const iframeSrcs = [];
+  try {
+    for (const iframe of document.querySelectorAll('iframe[src]')) {
+      if (!isVisible(iframe)) continue;
+      const src = (typeof iframe.src === 'string' && iframe.src) || (typeof iframe.getAttribute === 'function' ? iframe.getAttribute('src') : '');
+      if (typeof src === 'string' && src) iframeSrcs.push(src);
+    }
+  } catch {
+    // Ignore DOM query errors on restricted documents.
+  }
+  return { domMarkers, iframeSrcs };
+}
+
+export async function probeChallengeSignals(page, cachedResponse) {
+  const currentUrl = page && typeof page.url === 'function' ? String(page.url() ?? '') : '';
+  const currentKey = getOriginAndPathname(currentUrl);
+  const cachedKey = cachedResponse ? getOriginAndPathname(cachedResponse.url) : null;
+  const usable = cachedResponse && currentKey && cachedKey && currentKey === cachedKey ? cachedResponse : null;
+
+  const httpStatus = usable?.status;
+  const wafHeaders = (usable?.wafHeaders ?? []).filter((t) => ALLOWED_WAF_HEADER_SET.has(t)).slice(0, MAX_CHALLENGE_SIGNAL_ITEMS);
+  const domMarkerSet = new Set();
+  const frameSet = new Set();
+
+  if (page && typeof page.evaluate === 'function') {
+    try {
+      const probed = await page.evaluate(probeDomInPage, DOM_MARKER_SPECS);
+      for (const marker of Array.isArray(probed?.domMarkers) ? probed.domMarkers : []) {
+        if (ALLOWED_DOM_MARKER_SET.has(marker)) domMarkerSet.add(marker);
+      }
+      for (const src of Array.isArray(probed?.iframeSrcs) ? probed.iframeSrcs : []) {
+        const token = matchChallengeFrameUrl(src);
+        if (token && ALLOWED_CHALLENGE_FRAME_SET.has(token)) frameSet.add(token);
+      }
+    } catch {
+      // Safe fallback on execution context errors or minimal fake pages.
+    }
+  }
+
+  if (page && typeof page.frames === 'function') {
+    try {
+      const mainFrame = typeof page.mainFrame === 'function' ? page.mainFrame() : null;
+      for (const frame of Array.isArray(page.frames()) ? page.frames() : []) {
+        if (!frame || frame === mainFrame || frame.parentFrame?.() === null) continue;
+        const token = matchChallengeFrameUrl(typeof frame.url === 'function' ? frame.url() : '');
+        if (!token || frameSet.has(token) || typeof frame.frameElement !== 'function') continue;
+        let el = null;
+        try {
+          el = await frame.frameElement();
+          if (!el) continue;
+          const visible =
+            typeof el.evaluate === 'function'
+              ? Boolean(await el.evaluate(isElementVisibleInDom))
+              : typeof el.boundingBox === 'function'
+                ? Boolean(((b) => b && b.width > 0 && b.height > 0)(await el.boundingBox()))
+                : false;
+          if (visible && ALLOWED_CHALLENGE_FRAME_SET.has(token)) frameSet.add(token);
+        } catch {
+          // Ignore detached or cross-origin restricted frames.
+        } finally {
+          await el?.dispose?.().catch(() => undefined);
+        }
+      }
+    } catch {
+      // Safe fallback when frames() throws on closed/minimal pages.
+    }
+  }
+
+  const challengeFrames = Array.from(frameSet).slice(0, MAX_CHALLENGE_SIGNAL_ITEMS);
+  const domMarkers = Array.from(domMarkerSet).slice(0, MAX_CHALLENGE_SIGNAL_ITEMS);
+  const signals = {};
+  if (httpStatus !== undefined) signals.httpStatus = httpStatus;
+  if (wafHeaders.length > 0) signals.wafHeaders = wafHeaders;
+  if (challengeFrames.length > 0) signals.challengeFrames = challengeFrames;
+  if (domMarkers.length > 0) signals.domMarkers = domMarkers;
+  return Object.keys(signals).length > 0 ? signals : undefined;
+}

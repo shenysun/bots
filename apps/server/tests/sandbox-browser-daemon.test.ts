@@ -32,16 +32,22 @@ interface FakePage {
   snapshotText: string;
   screenshotBuffer: Buffer;
   readonly actions: Array<Record<string, unknown>>;
+  nextResponse?: unknown;
+  evaluateSpy?: ReturnType<typeof vi.fn>;
   url(): string;
   title(): Promise<string>;
-  goto(url: string, opts?: Record<string, unknown>): Promise<void>;
-  goBack(opts?: Record<string, unknown>): Promise<void>;
-  goForward(opts?: Record<string, unknown>): Promise<void>;
-  reload(opts?: Record<string, unknown>): Promise<void>;
+  goto(url: string, opts?: Record<string, unknown>): Promise<unknown>;
+  goBack(opts?: Record<string, unknown>): Promise<unknown>;
+  goForward(opts?: Record<string, unknown>): Promise<unknown>;
+  reload(opts?: Record<string, unknown>): Promise<unknown>;
   bringToFront(): Promise<void>;
   close(): Promise<void>;
   isClosed(): boolean;
-  on(event: string, listener: () => void): void;
+  on(event: string, listener: (...args: unknown[]) => void): void;
+  off?(event: string, listener: (...args: unknown[]) => void): void;
+  emit?(event: string, ...args: unknown[]): void;
+  mainFrame?(): unknown;
+  evaluate?(fn: (...args: unknown[]) => unknown, ...args: unknown[]): Promise<unknown>;
   ariaSnapshot(opts?: { mode?: string; timeout?: number }): Promise<string>;
   getByRef(ref: string): FakeLocator;
   keyboard: {
@@ -59,6 +65,7 @@ interface FakeContext {
   closed: boolean;
   pages(): FakePage[];
   newPage(): Promise<FakePage>;
+  newCDPSession?(): Promise<unknown>;
   close(): Promise<void>;
   on(event: string, listener: () => void): void;
 }
@@ -74,6 +81,13 @@ interface BrowserDaemonHandler {
     method: string;
     args?: Record<string, unknown>;
   }): Promise<DaemonRpcResponse>;
+  startLiveSession(
+    cmd: Record<string, unknown>,
+    onEvent: (event: Record<string, unknown>) => void,
+  ): Promise<{
+    sendCommand: (cmd: Record<string, unknown>) => Promise<void>;
+    stop: (reason?: string) => Promise<void>;
+  }>;
   getHealth(): { ok: boolean; profileDir: string; openTabs: number; running: boolean };
   dispose(): Promise<void>;
 }
@@ -103,7 +117,7 @@ async function loadBrowserCore(): Promise<BrowserCoreModule> {
 }
 
 function createFakePage(id: string): FakePage {
-  const listeners = new Map<string, Array<() => void>>();
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
   const actions: Array<Record<string, unknown>> = [];
 
   const makeLocator = (ref: string): FakeLocator => ({
@@ -148,15 +162,19 @@ function createFakePage(id: string): FakePage {
       page.currentUrl = url;
       page.currentTitle = `Title:${url}`;
       actions.push({ op: 'goto', url });
+      return page.nextResponse;
     },
     async goBack() {
       actions.push({ op: 'back' });
+      return page.nextResponse;
     },
     async goForward() {
       actions.push({ op: 'forward' });
+      return page.nextResponse;
     },
     async reload() {
       actions.push({ op: 'reload' });
+      return page.nextResponse;
     },
     async bringToFront() {
       actions.push({ op: 'bringToFront' });
@@ -169,10 +187,19 @@ function createFakePage(id: string): FakePage {
     isClosed() {
       return page.closed;
     },
-    on(event: string, listener: () => void) {
+    on(event: string, listener: (...args: unknown[]) => void) {
       const list = listeners.get(event) ?? [];
       list.push(listener);
       listeners.set(event, list);
+    },
+    off(event: string, listener: (...args: unknown[]) => void) {
+      listeners.set(
+        event,
+        (listeners.get(event) ?? []).filter((fn) => fn !== listener),
+      );
+    },
+    emit(event: string, ...args: unknown[]) {
+      for (const fn of listeners.get(event) ?? []) fn(...args);
     },
     async ariaSnapshot(opts?: { mode?: string; timeout?: number }) {
       actions.push({ op: 'ariaSnapshot', mode: opts?.mode });
@@ -223,6 +250,14 @@ function createFakeLauncher() {
           const next = createFakePage(`p-${++pageSeq}`);
           openPages.push(next);
           return next;
+        },
+        async newCDPSession() {
+          return {
+            on: () => undefined,
+            off: () => undefined,
+            send: async () => ({}),
+            detach: async () => undefined,
+          };
         },
         async close() {
           if (ctx.closed) return;
@@ -647,5 +682,103 @@ describe('Cloud Sandbox browser daemon core', () => {
       await handler.dispose();
       rmSync(socketPath, { force: true });
     }
+  });
+
+  it('captures main-frame responses, scopes probing to page-loading/interactive/snapshot actions, and ignores subresources', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const { launchPersistentContext, contexts } = createFakeLauncher();
+    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+
+    await handler.handleRpc({ method: 'browser_navigate', args: { action: 'list_tabs', threadId: 't-probe' } });
+    const page = contexts[0]!.openPages[0]!;
+    const mainFrame = { parentFrame: () => null };
+    const subFrame = { parentFrame: () => mainFrame };
+    page.mainFrame = () => mainFrame;
+    const evalSpy = vi.fn(async () => ({ domMarkers: ['cf_challenge_running'], iframeSrcs: [] }));
+    page.evaluate = evalSpy;
+    page.nextResponse = {
+      status: () => 403,
+      url: () => 'https://cf.example.com/wall',
+      headers: () => ({ 'cf-mitigated': 'challenge', server: 'cloudflare', 'set-cookie': 'secret=1', authorization: 'Bearer secret' }),
+    };
+
+    const gotoRes = await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://cf.example.com/wall', threadId: 't-probe' } });
+    expect(gotoRes.result?.challengeSignals).toEqual({
+      httpStatus: 403,
+      wafHeaders: ['cf-mitigated:challenge', 'server:cloudflare'],
+      domMarkers: ['cf_challenge_running'],
+    });
+
+    // Subframe and non-document fetch responses must not overwrite cached main-frame metadata
+    page.emit?.('response', {
+      status: () => 503, url: () => 'https://cf.example.com/wall', frame: () => subFrame,
+      headers: () => ({ 'x-datadome': 'protected' }),
+      request: () => ({ isNavigationRequest: () => true, resourceType: () => 'document' }),
+    });
+    page.emit?.('response', {
+      status: () => 429, url: () => 'https://cf.example.com/wall', frame: () => mainFrame,
+      headers: () => ({ 'x-px-blocked': '1' }),
+      request: () => ({ isNavigationRequest: () => false, resourceType: () => 'fetch' }),
+    });
+    const snap = await handler.handleRpc({ method: 'browser_snapshot', args: { threadId: 't-probe' } });
+    expect(snap.result?.challengeSignals).toMatchObject({ httpStatus: 403, wafHeaders: ['cf-mitigated:challenge', 'server:cloudflare'] });
+
+    // Non-probing actions omit probing entirely
+    evalSpy.mockClear();
+    const nonProbing = await Promise.all([
+      handler.handleRpc({ method: 'browser_navigate', args: { action: 'list_tabs', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_navigate', args: { action: 'new_tab', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_navigate', args: { action: 'switch_tab', tabId: 'tab-1', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_act', args: { action: 'hover', ref: 'e1', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_act', args: { action: 'scroll', direction: 'down', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_screenshot', args: { threadId: 't-probe' } }),
+    ]);
+    for (const r of nonProbing) {
+      expect(r.ok).toBe(true);
+      expect(r.result?.challengeSignals).toBeUndefined();
+    }
+    expect(evalSpy).not.toHaveBeenCalled();
+
+    const clickRes = await handler.handleRpc({ method: 'browser_act', args: { action: 'click', ref: 'e1', threadId: 't-probe' } });
+    const reloadRes = await handler.handleRpc({ method: 'browser_navigate', args: { action: 'reload', threadId: 't-probe' } });
+    expect(clickRes.result?.challengeSignals).toBeDefined();
+    expect(reloadRes.result?.challengeSignals).toBeDefined();
+    expect(evalSpy).toHaveBeenCalledTimes(2);
+    await handler.dispose();
+  });
+
+  it('clears cached lastMainFrameResponse on origin/path change, releaseTakeoverLock, and snapshot clearChallengeCache: true', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const { launchPersistentContext, contexts } = createFakeLauncher();
+    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+
+    await handler.handleRpc({ method: 'browser_navigate', args: { action: 'list_tabs', threadId: 't-clr' } });
+    const page = contexts[0]!.openPages[0]!;
+    const cfResp = { status: () => 403, url: () => 'https://bank.example.com/challenge', headers: () => ({ 'cf-mitigated': 'challenge' }) };
+    page.nextResponse = cfResp;
+    const nav = await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://bank.example.com/challenge', threadId: 't-clr' } });
+    const tabId = nav.result!.activeTabId as string;
+    expect(nav.result?.challengeSignals).toEqual({ httpStatus: 403, wafHeaders: ['cf-mitigated:challenge'] });
+
+    // 1) clearChallengeCache: true synchronously clears cached 403 even without Live View
+    const cleared = await handler.handleRpc({ method: 'browser_snapshot', args: { threadId: 't-clr', tabId, clearChallengeCache: true } });
+    expect(cleared.result?.challengeSignals).toBeUndefined();
+
+    // 2) releaseTakeoverLock clears cached 403 when takeover ends
+    page.emit?.('response', cfResp);
+    const live = await handler.startLiveSession(
+      { type: 'start', liveSessionId: 'live-clr', threadId: 't-clr', tabId, mode: 'takeover' },
+      () => undefined,
+    );
+    await live.stop('handoff_completed');
+    const postTakeover = await handler.handleRpc({ method: 'browser_snapshot', args: { threadId: 't-clr', tabId } });
+    expect(postTakeover.result?.challengeSignals).toBeUndefined();
+
+    // 3) Origin or pathname change clears cached 403
+    page.emit?.('response', cfResp);
+    page.currentUrl = 'https://bank.example.com/dashboard';
+    const postPath = await handler.handleRpc({ method: 'browser_snapshot', args: { threadId: 't-clr', tabId } });
+    expect(postPath.result?.challengeSignals).toBeUndefined();
+    await handler.dispose();
   });
 });
