@@ -107,15 +107,19 @@ Connect ==
                     execCount, inFlightResults, releasingGen, revokeEpoch,
                     helloStage, helloStartEpoch, resurrectedDuringOrAfterRevoke>>
 
-\* Split-phase handleHello: enters waitForRelease before DB upsert.
+\* Split-phase handleHello: moves to waiting when a release is active and
+\* EnableReleaseFence is TRUE, or directly to upserting capturing revokeEpoch.
 HelloStart ==
   /\ helloStage = "idle"
   /\ nextGen < MaxGen
-  /\ helloStage' = "waiting"
+  /\ IF releasingGen > 0 /\ EnableReleaseFence
+     THEN /\ helloStage' = "waiting"
+          /\ UNCHANGED helloStartEpoch
+     ELSE /\ helloStage' = "upserting"
+          /\ helloStartEpoch' = revokeEpoch
   /\ UNCHANGED <<activeGen, nextGen, pendingCall, pendingGen, settledByGen,
                  inFlightOnHost, tombstones, execCount, inFlightResults,
-                 releasingGen, revokeEpoch, helloStartEpoch,
-                 resurrectedDuringOrAfterRevoke>>
+                 releasingGen, revokeEpoch, resurrectedDuringOrAfterRevoke>>
 
 \* waitForRelease settles (releasingGen = 0), captures revokeEpochBefore,
 \* and begins async upsertDesktopHost.

@@ -82,6 +82,7 @@ export class MachineRegistry {
   >();
   private readonly releasingByKey = new Map<string, Promise<void>>();
   private readonly revokeEpochByKey = new Map<string, number>();
+  private readonly helloSeqByKey = new Map<string, number>();
   private nextGeneration = 0;
 
   register(input: {
@@ -150,6 +151,37 @@ export class MachineRegistry {
     return this.revokeEpochByKey.get(keyOf(userId, machineId)) ?? 0;
   }
 
+  bumpRevokeEpoch(userId: string, machineId: string): number {
+    const key = keyOf(userId, machineId);
+    const next = (this.revokeEpochByKey.get(key) ?? 0) + 1;
+    this.revokeEpochByKey.set(key, next);
+    return next;
+  }
+
+  beginHello(userId: string, machineId: string): number {
+    const key = keyOf(userId, machineId);
+    const next = (this.helloSeqByKey.get(key) ?? 0) + 1;
+    this.helloSeqByKey.set(key, next);
+    return next;
+  }
+
+  isLatestHello(userId: string, machineId: string, helloSeq: number): boolean {
+    return this.helloSeqByKey.get(keyOf(userId, machineId)) === helloSeq;
+  }
+
+  canCleanupAbortedHello(
+    userId: string,
+    machineId: string,
+    helloSeq: number,
+  ): boolean {
+    const key = keyOf(userId, machineId);
+    return (
+      !this.releasingByKey.has(key) &&
+      !this.connectionsByKey.has(key) &&
+      this.helloSeqByKey.get(key) === helloSeq
+    );
+  }
+
   isReleasing(userId: string, machineId: string): boolean {
     return this.releasingByKey.has(keyOf(userId, machineId));
   }
@@ -177,6 +209,7 @@ export class MachineRegistry {
       readonly code?: number;
       readonly reason?: string;
       readonly closeTimeoutMs?: number;
+      readonly beforeRelease?: () => Promise<void>;
     } = {},
   ): Promise<RegisteredMachineConnection | null> {
     const key = keyOf(userId, machineId);
@@ -206,6 +239,7 @@ export class MachineRegistry {
 
     try {
       await closeSocketAndWait(current.socket, code, reason, closeTimeoutMs);
+      await options.beforeRelease?.();
     } finally {
       if (this.connectionsByKey.get(key) === current) {
         this.connectionsByKey.delete(key);

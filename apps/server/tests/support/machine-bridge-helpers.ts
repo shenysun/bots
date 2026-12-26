@@ -164,3 +164,57 @@ export async function waitUntil(
   }
   throw new Error('Timed out waiting for condition');
 }
+
+export interface AsyncGate {
+  readonly entered: Promise<void>;
+  readonly wait: () => Promise<void>;
+  readonly markEntered: () => void;
+  readonly release: () => void;
+}
+
+export function createAsyncGate(): AsyncGate {
+  let markEntered!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((r) => {
+    markEntered = r;
+  });
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  return { entered, wait: () => gate, markEntered, release };
+}
+
+export async function sendRawMachineHello(
+  machineWsUrl: string,
+  ticket: string,
+  machineId: string,
+  cleanupSockets: WebSocket[],
+  label = 'Racing Mac',
+): Promise<{ ws: WebSocket; receivedAck: () => boolean }> {
+  const ws = new WebSocket(`${machineWsUrl}?ticket=${encodeURIComponent(ticket)}`);
+  cleanupSockets.push(ws);
+  let acked = false;
+  ws.on('message', (raw) => {
+    if (
+      (JSON.parse(raw.toString()) as ServerToMachineFrame).type ===
+      'machine.hello.ack'
+    ) {
+      acked = true;
+    }
+  });
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve());
+    ws.once('error', reject);
+  });
+  ws.send(
+    JSON.stringify({
+      type: 'machine.hello',
+      machineId,
+      label,
+      platform: 'darwin',
+      arch: 'arm64',
+      appVersion: '0.1.0',
+    }),
+  );
+  return { ws, receivedAck: () => acked };
+}

@@ -171,6 +171,14 @@ async function handleHello(
     clearTimeout(state.helloTimer);
     state.helloTimer = null;
   }
+  if (state.closed || state.socket.readyState !== state.socket.OPEN) {
+    return;
+  }
+
+  const helloSeq = state.deps.machineRegistry.beginHello(
+    state.conn.userId,
+    frame.machineId,
+  );
 
   await state.deps.machineRegistry.waitForRelease(
     state.conn.userId,
@@ -208,9 +216,10 @@ async function handleHello(
       frame.machineId,
     );
     if (
-      !state.deps.machineRegistry.getConnection(
+      state.deps.machineRegistry.canCleanupAbortedHello(
         state.conn.userId,
         frame.machineId,
+        helloSeq,
       )
     ) {
       const deleted = await state.deps.repository.deleteDesktopHost(

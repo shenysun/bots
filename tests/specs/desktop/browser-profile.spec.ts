@@ -112,6 +112,54 @@ async function sendAndAwaitReply(
   ).trim();
 }
 
+async function sendWithCrossClientApproval(options: {
+  readonly webPage: Page;
+  readonly desktopPage: Page;
+  readonly prompt: string;
+  readonly approveOn: 'web' | 'desktop';
+  readonly decisionTestId: 'approval-deny' | 'approval-allow-session';
+  readonly expectedAssistantCount: number;
+  readonly timeout?: number;
+}): Promise<string> {
+  const {
+    webPage,
+    desktopPage,
+    prompt,
+    approveOn,
+    decisionTestId,
+    expectedAssistantCount,
+    timeout = 15_000,
+  } = options;
+  const webCard = webPage.getByTestId('execution-approval-card');
+  const desktopCard = desktopPage.getByTestId('execution-approval-card');
+
+  await webPage.getByTestId('chat-input').fill(prompt);
+  await webPage.getByTestId('chat-send-btn').click();
+
+  await expect(webCard).toBeVisible({ timeout });
+  await expect(webCard).toContainText('浏览器操作');
+  await expect(desktopCard).toBeVisible({ timeout });
+  await expect(desktopCard).toContainText('浏览器操作');
+
+  const actorCard = approveOn === 'web' ? webCard : desktopCard;
+  await actorCard.getByTestId(decisionTestId).click();
+
+  await expect(webCard).toBeHidden({ timeout });
+  await expect(desktopCard).toBeHidden({ timeout });
+
+  const assistantMessages = webPage.getByTestId('assistant-message');
+  await expect(assistantMessages).toHaveCount(expectedAssistantCount, {
+    timeout,
+  });
+  await expect(webPage.getByTestId('streaming-turn')).toBeHidden({ timeout });
+  return (
+    (await assistantMessages
+      .nth(expectedAssistantCount - 1)
+      .getByTestId('assistant-message-text')
+      .textContent()) ?? ''
+  ).trim();
+}
+
 function extractAriaRef(
   snapshotReply: string,
   label: string,
@@ -226,67 +274,26 @@ test.describe('Desktop Browser Profile Automation (G3 / S8)', () => {
       expect(Number(screenshotMatch![2])).toBeGreaterThan(0);
 
       // 3. With no intervening snapshot, trigger browser_act fill and deny on Web.
-      await webPage
-        .getByTestId('chat-input')
-        .fill(`[e2e:browser-act] fill | ${usernameRef} | ${FIXTURE_USERNAME}`);
-      await webPage.getByTestId('chat-send-btn').click();
-
-      await expect(webApprovalCard).toBeVisible({ timeout: 15_000 });
-      await expect(webApprovalCard).toContainText('浏览器操作');
-      await expect(firstDesktopApprovalCard).toBeVisible({ timeout: 15_000 });
-      await expect(firstDesktopApprovalCard).toContainText('浏览器操作');
-
-      await webApprovalCard.getByTestId('approval-deny').click();
-
-      await expect(webApprovalCard).toBeHidden({ timeout: 15_000 });
-      await expect(firstDesktopApprovalCard).toBeHidden({ timeout: 15_000 });
-
-      const deniedMessages = webPage.getByTestId('assistant-message');
-      await expect(deniedMessages).toHaveCount(++assistantCount, {
-        timeout: 15_000,
+      const fillUsernamePrompt = `[e2e:browser-act] fill | ${usernameRef} | ${FIXTURE_USERNAME}`;
+      const deniedReply = await sendWithCrossClientApproval({
+        webPage,
+        desktopPage: firstWin,
+        prompt: fillUsernamePrompt,
+        approveOn: 'web',
+        decisionTestId: 'approval-deny',
+        expectedAssistantCount: ++assistantCount,
       });
-      await expect(webPage.getByTestId('streaming-turn')).toBeHidden({
-        timeout: 15_000,
-      });
-      const deniedReply = (
-        (await deniedMessages
-          .nth(assistantCount - 1)
-          .getByTestId('assistant-message-text')
-          .textContent()) ?? ''
-      ).trim();
       expect(deniedReply).toContain('Browser act failed (APPROVAL_DENIED)');
 
       // 4. Retry fill in the same Thread, approve allow_for_session on Desktop, then finish login with zero extra approvals.
-      await webPage
-        .getByTestId('chat-input')
-        .fill(`[e2e:browser-act] fill | ${usernameRef} | ${FIXTURE_USERNAME}`);
-      await webPage.getByTestId('chat-send-btn').click();
-
-      await expect(webApprovalCard).toBeVisible({ timeout: 15_000 });
-      await expect(webApprovalCard).toContainText('浏览器操作');
-      await expect(firstDesktopApprovalCard).toBeVisible({ timeout: 15_000 });
-      await expect(firstDesktopApprovalCard).toContainText('浏览器操作');
-
-      await firstDesktopApprovalCard
-        .getByTestId('approval-allow-session')
-        .click();
-
-      await expect(webApprovalCard).toBeHidden({ timeout: 15_000 });
-      await expect(firstDesktopApprovalCard).toBeHidden({ timeout: 15_000 });
-
-      const approvedMessages = webPage.getByTestId('assistant-message');
-      await expect(approvedMessages).toHaveCount(++assistantCount, {
-        timeout: 15_000,
+      const usernameFillReply = await sendWithCrossClientApproval({
+        webPage,
+        desktopPage: firstWin,
+        prompt: fillUsernamePrompt,
+        approveOn: 'desktop',
+        decisionTestId: 'approval-allow-session',
+        expectedAssistantCount: ++assistantCount,
       });
-      await expect(webPage.getByTestId('streaming-turn')).toBeHidden({
-        timeout: 15_000,
-      });
-      const usernameFillReply = (
-        (await approvedMessages
-          .nth(assistantCount - 1)
-          .getByTestId('assistant-message-text')
-          .textContent()) ?? ''
-      ).trim();
       expect(usernameFillReply).toContain(
         `Browser acted: fill on ${fixtureServer.url}/login`,
       );

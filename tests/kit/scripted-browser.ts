@@ -116,13 +116,7 @@ function buildBrowserActInput(
     input.ref = directive.ref;
   }
   if (directive.value !== undefined) {
-    if (directive.action === 'press') {
-      input.key = directive.value;
-    } else if (directive.action === 'select') {
-      input.value = directive.value;
-    } else {
-      input.text = directive.value;
-    }
+    input.text = directive.value;
   }
   return input;
 }

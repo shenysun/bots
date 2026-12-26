@@ -7,18 +7,17 @@ import {
   createBotsClient,
   type BotsClient,
 } from '@bots/client-core';
-import type {
-  DesktopHostDto,
-  ServerToMachineFrame,
-} from '@bots/protocol';
+import type { DesktopHostDto } from '@bots/protocol';
 import { buildServer, type BotsServerContext } from '../src/app.js';
 import { parseServerEnv } from '../src/config/env.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { MySqlBotsRepository } from '../src/repositories/mysql-repository.js';
 import {
+  createAsyncGate,
   createBearerBridge,
   createMemoryMachineCredentials,
   createNodeMachineWsAdapter,
+  sendRawMachineHello,
   waitForClose,
   waitForMachineFrame,
   waitUntil,
@@ -549,51 +548,24 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
   function pauseNextUpsertDesktopHost(
     repository: BotsServerContext['repository'],
     targetMachineId: string,
-  ): { entered: Promise<void>; release: () => void } {
-    let markEntered!: () => void;
-    let release!: () => void;
-    const entered = new Promise<void>((r) => { markEntered = r; });
-    const gate = new Promise<void>((r) => { release = r; });
+    options?: { readonly afterWrite?: boolean },
+  ) {
+    const gate = createAsyncGate();
     const original = repository.upsertDesktopHost.bind(repository);
     repository.upsertDesktopHost = async (input) => {
       if (input.machineId !== targetMachineId) return original(input);
       repository.upsertDesktopHost = original;
-      markEntered();
-      await gate;
+      if (options?.afterWrite) {
+        const record = await original(input);
+        gate.markEntered();
+        await gate.wait();
+        return record;
+      }
+      gate.markEntered();
+      await gate.wait();
       return original(input);
     };
-    return { entered, release };
-  }
-
-  async function sendRawMachineHello(
-    machineWsUrl: string,
-    ticket: string,
-    machineId: string,
-    label = 'Racing Mac',
-  ): Promise<{ ws: WebSocket; receivedAck: () => boolean }> {
-    const ws = new WebSocket(`${machineWsUrl}?ticket=${encodeURIComponent(ticket)}`);
-    cleanupSockets.push(ws);
-    let acked = false;
-    ws.on('message', (raw) => {
-      if ((JSON.parse(raw.toString()) as ServerToMachineFrame).type === 'machine.hello.ack') {
-        acked = true;
-      }
-    });
-    await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve());
-      ws.once('error', reject);
-    });
-    ws.send(
-      JSON.stringify({
-        type: 'machine.hello',
-        machineId,
-        label,
-        platform: 'darwin',
-        arch: 'arm64',
-        appVersion: '0.1.0',
-      }),
-    );
-    return { ws, receivedAck: () => acked };
+    return gate;
   }
 
   it('aborts an in-flight machine.hello racing active-socket machines.remove without resurrecting the desktop host', async () => {
@@ -614,6 +586,7 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
       machineWsUrl,
       await issueMachineTicket(baseUrl, token),
       machineId,
+      cleanupSockets,
     );
     const wsBClose = waitForClose(wsB);
     await upsertGate.entered;
@@ -651,6 +624,7 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
       machineWsUrl,
       await issueMachineTicket(baseUrl, token),
       machineId,
+      cleanupSockets,
       'First Connect Mac',
     );
     const wsBClose = waitForClose(wsB);
@@ -707,5 +681,111 @@ describe('Machine Bridge (/ws/machine) & Cross-End Remote Use Sync', () => {
         client.getState().machines.find((m) => m.machineId === machineId)?.online ===
         true,
     );
+  });
+
+  it('prevents a stale aborted machine.hello cleanup from deleting an in-flight post-revoke reconnect host row', async () => {
+    const { baseUrl, machineWsUrl, client, token, userId } =
+      await startRegisteredClient('stale-cleanup-vs-fresh');
+    const machineId = `machine-stale-cleanup-${randomUUID()}`;
+    const { ws: wsA } = await connectRawMachine(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+      'Original Mac',
+    );
+    const wsAClose = waitForClose(wsA);
+
+    const repo = serverCtx!.repository;
+    const staleGate = pauseNextUpsertDesktopHost(repo, machineId, { afterWrite: true });
+    const { ws: wsB, receivedAck: staleAck } = await sendRawMachineHello(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+      cleanupSockets,
+      'Stale Racing Mac',
+    );
+    const wsBClose = waitForClose(wsB);
+    await staleGate.entered;
+
+    await client.removeMachine(machineId);
+    expect(await wsAClose).toBe(4001);
+    expect(await repo.findDesktopHost(userId, machineId)).toBeNull();
+
+    // Fresh post-revoke reconnect writes its DB row but pauses before registerHelloConnection.
+    const freshGate = pauseNextUpsertDesktopHost(repo, machineId, { afterWrite: true });
+    const { ws: wsC } = await sendRawMachineHello(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+      cleanupSockets,
+      'Fresh Post-Revoke Mac',
+    );
+    const wsCAck = waitForMachineFrame(wsC, (f) => f.type === 'machine.hello.ack');
+    await freshGate.entered;
+    expect(serverCtx!.machineRegistry.getConnection(userId, machineId)).toBeNull();
+
+    // Release stale wsB while wsC is still unregistered; wsB must abort without deleting wsC's row.
+    staleGate.release();
+    expect(await wsBClose).toBe(4001);
+    expect(staleAck()).toBe(false);
+    expect((await repo.findDesktopHost(userId, machineId))?.label).toBe(
+      'Fresh Post-Revoke Mac',
+    );
+
+    freshGate.release();
+    expect((await wsCAck).type).toBe('machine.hello.ack');
+    expect(serverCtx!.machineRegistry.isOnline(userId, machineId)).toBe(true);
+    expect((await repo.findDesktopHost(userId, machineId))?.label).toBe(
+      'Fresh Post-Revoke Mac',
+    );
+  });
+
+  it('fences an in-flight machine.hello during the offline deleteDesktopHost pre-revoke window', async () => {
+    const { baseUrl, machineWsUrl, client, token, userId } =
+      await startRegisteredClient('offline-pre-revoke');
+    const machineId = `machine-offline-window-${randomUUID()}`;
+    const repo = serverCtx!.repository;
+    await repo.upsertDesktopHost({
+      userId,
+      machineId,
+      label: 'Offline Mac',
+      platform: 'darwin',
+      arch: 'arm64',
+      appVersion: '0.1.0',
+    });
+
+    const upsertGate = pauseNextUpsertDesktopHost(repo, machineId);
+    const { ws: wsB, receivedAck } = await sendRawMachineHello(
+      machineWsUrl,
+      await issueMachineTicket(baseUrl, token),
+      machineId,
+      cleanupSockets,
+      'Window Racing Mac',
+    );
+    const wsBClose = waitForClose(wsB);
+    await upsertGate.entered;
+
+    const deleteGate = createAsyncGate();
+    const originalDelete = repo.deleteDesktopHost.bind(repo);
+    repo.deleteDesktopHost = async (u, m) => {
+      if (m !== machineId) return originalDelete(u, m);
+      repo.deleteDesktopHost = originalDelete;
+      const result = await originalDelete(u, m);
+      deleteGate.markEntered();
+      await deleteGate.wait();
+      return result;
+    };
+
+    const removePromise = client.removeMachine(machineId);
+    await deleteGate.entered;
+
+    upsertGate.release();
+    expect(await wsBClose).toBe(4001);
+    expect(receivedAck()).toBe(false);
+
+    deleteGate.release();
+    await removePromise;
+    expect(serverCtx!.machineRegistry.getConnection(userId, machineId)).toBeNull();
+    expect(await repo.findDesktopHost(userId, machineId)).toBeNull();
   });
 });
