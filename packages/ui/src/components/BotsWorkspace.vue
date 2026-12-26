@@ -2,13 +2,13 @@
 import { provide, ref } from 'vue';
 import type { BotsClient, FetchAttachmentBlobResult, UploadAttachmentOptions } from '@bots/client-core';
 import type {
-  AttachmentDto, ConnectorsOAuthStartParams, ConnectorsOAuthStartResult,
-  ConnectorsTestResult, ExecutionApprovalDecision, McpConnectorApprovalMode,
-  McpConnectorTransport, MemoriesUpdateParams, MemoryScope,
+  AttachmentDto, ExecutionApprovalDecision,
+  MemoriesUpdateParams, MemoryScope,
 } from '@bots/protocol';
 import { useBotsClient } from '../composables/useBotsClient.js';
 import { DESKTOP_HOST_MODE_KEY, type DesktopHostModeControl } from '../composables/useDesktopHostMode.js';
 import { useChannelActions } from '../composables/useChannelActions.js';
+import { useConnectorActions } from '../composables/useConnectorActions.js';
 import { useDigestActions } from '../composables/useDigestActions.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useTheme } from '../composables/useTheme.js';
@@ -26,7 +26,6 @@ if (props.desktopHostMode) {
 useTheme();
 const state = useBotsClient(props.client);
 const machineError = ref<string | null>(null);
-const connectorError = ref<string | null>(null);
 const memoryError = ref<string | null>(null);
 const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
 const skillError = ref<string | null>(null);
@@ -35,6 +34,11 @@ const {
   channelError, handleCreateChannel, handleTestChannel, handleToggleChannel,
   handleDeleteChannel, handleCreatePairingCode, handleToggleBindingNotify, handleUnbindChannel,
 } = useChannelActions(() => props.client);
+const {
+  connectorError, busyConnectorBotIds, handleCreateConnector, handleUpdateConnector,
+  handleDeleteConnector, handleTestConnector, handleStartConnectorOAuth,
+  handleRevokeConnectorOAuth, handleSetBotConnectors,
+} = useConnectorActions(() => props.client);
 const {
   routineUi, handleRefreshRoutines, handleToggleRoutineWriteGuard,
   handleToggleRoutine, handleRunRoutineNow, handleRotateRoutineWebhook, handleDeleteRoutine,
@@ -290,104 +294,6 @@ async function handleRemoveMachine(machineId: string): Promise<void> {
   }
 }
 
-async function handleCreateConnector(payload: {
-  name: string;
-  slug?: string;
-  transport?: McpConnectorTransport;
-  url: string;
-  headers?: Record<string, string>;
-  approvalMode: McpConnectorApprovalMode;
-  mountBotId?: string;
-  sessionId?: string;
-}): Promise<boolean> {
-  connectorError.value = null;
-  try {
-    const created = await props.client.createConnector(payload);
-    if (created.authType === 'oauth2' && created.oauthStatus !== 'connected') {
-      const clientOrigin =
-        typeof window !== 'undefined' && window.location?.origin
-          ? window.location.origin
-          : undefined;
-      const started = await props.client.startConnectorOAuth({
-        connectorId: created.id,
-        ...(payload.mountBotId ? { mountBotId: payload.mountBotId } : {}),
-        ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
-        ...(clientOrigin ? { clientOrigin } : {}),
-      });
-      if (typeof window !== 'undefined') {
-        window.open(started.authorizationUrl, '_blank', 'noopener,noreferrer');
-      }
-    }
-    return true;
-  } catch (err) {
-    connectorError.value =
-      err instanceof Error ? err.message : '添加连接器失败，请重试';
-    return false;
-  }
-}
-
-async function handleUpdateConnector(payload: {
-  connectorId: string;
-  name?: string;
-  transport?: McpConnectorTransport;
-  url?: string;
-  headers?: Record<string, string>;
-  approvalMode?: McpConnectorApprovalMode;
-  enabled?: boolean;
-  onSuccess?: () => void;
-}): Promise<boolean> {
-  connectorError.value = null;
-  try {
-    const { onSuccess, ...rpcParams } = payload;
-    await props.client.updateConnector(rpcParams);
-    onSuccess?.();
-    return true;
-  } catch (err) {
-    connectorError.value =
-      err instanceof Error ? err.message : '更新连接器失败，请重试';
-    return false;
-  }
-}
-
-async function handleDeleteConnector(connectorId: string): Promise<void> {
-  connectorError.value = null;
-  try {
-    await props.client.deleteConnector(connectorId);
-  } catch (err) {
-    connectorError.value =
-      err instanceof Error ? err.message : '删除连接器失败，请重试';
-  }
-}
-
-function handleTestConnector(
-  input:
-    | { connectorId: string }
-    | {
-        transport?: McpConnectorTransport;
-        url: string;
-        headers?: Record<string, string>;
-      },
-): Promise<ConnectorsTestResult> {
-  return props.client.testConnector(input);
-}
-
-function handleStartConnectorOAuth(
-  input: ConnectorsOAuthStartParams,
-): Promise<ConnectorsOAuthStartResult> {
-  connectorError.value = null;
-  return props.client.startConnectorOAuth(input);
-}
-
-async function handleRevokeConnectorOAuth(connectorId: string): Promise<void> {
-  connectorError.value = null;
-  try {
-    await props.client.revokeConnectorOAuth(connectorId);
-  } catch (err) {
-    connectorError.value =
-      err instanceof Error ? err.message : '取消授权失败，请重试';
-  }
-}
-
 async function handleRefreshActivity(): Promise<void> {
   await Promise.allSettled([props.client.refreshAttention(), props.client.refreshActivity(), props.client.refreshPushStatus(), handleRefreshDigest()]);
 }
@@ -511,6 +417,8 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :create-channel="handleCreateChannel"
     :create-pairing-code="handleCreatePairingCode"
     :connector-error="connectorError"
+    :busy-connector-bot-ids="busyConnectorBotIds"
+    :set-bot-connectors="handleSetBotConnectors"
     :memory-error="memoryError"
     :deleting-memory-ids="deletingMemoryIds"
     :update-memory="handleUpdateMemory"

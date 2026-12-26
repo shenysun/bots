@@ -45,6 +45,8 @@ export interface AppShellProps {
     input: CreateChannelPairingInput,
   ) => Promise<ChannelPairingCodeDto | null>;
   connectorError?: string | null;
+  busyConnectorBotIds?: Readonly<Record<string, boolean>>;
+  setBotConnectors?: (botId: string, connectorIds: string[]) => Promise<boolean>;
   memoryError?: string | null;
   deletingMemoryIds?: Readonly<Record<string, boolean>>;
   updateMemory?: (payload: MemoriesUpdateParams) => Promise<boolean>;

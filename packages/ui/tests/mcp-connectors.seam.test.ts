@@ -1,10 +1,14 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
-import type { McpConnectorDto, ToolCallProjection } from '@bots/protocol';
+import type { BotsClient } from '@bots/client-core';
+import type { BotDto, McpConnectorDto, ToolCallProjection } from '@bots/protocol';
+import AppShell from '../src/components/AppShell.vue';
 import ConnectorModal from '../src/components/ConnectorModal.vue';
 import ConnectorSetupCard from '../src/components/ConnectorSetupCard.vue';
 import ExecutionApprovalCard from '../src/components/ExecutionApprovalCard.vue';
 import ProfileDrawer from '../src/components/ProfileDrawer.vue';
+import { useConnectorActions } from '../src/composables/useConnectorActions.js';
+import { createTestClientState } from './support/test-client-state.js';
 
 describe('MCP Connectors UI Seam', () => {
   const sampleConnector: McpConnectorDto = {
@@ -551,5 +555,213 @@ describe('MCP Connectors UI Seam', () => {
     await flushPromises();
     expect(failingSave).toHaveBeenCalledTimes(1);
     expect(testConnector).toHaveBeenCalledTimes(1);
+  });
+
+  it('serializes handleSetBotConnectors per botId in useConnectorActions and captures errors', async () => {
+    let resolveBotA!: () => void;
+    let resolveBotB!: () => void;
+    const setBotConnectors = vi.fn((botId: string) => {
+      if (botId === 'bot-a') {
+        return new Promise<BotDto>((resolve) => {
+          resolveBotA = () => resolve({} as BotDto);
+        });
+      }
+      if (botId === 'bot-b') {
+        return new Promise<BotDto>((resolve) => {
+          resolveBotB = () => resolve({} as BotDto);
+        });
+      }
+      return Promise.reject(new Error('Connector not found'));
+    });
+
+    const fakeClient = { setBotConnectors } as unknown as BotsClient;
+    const actions = useConnectorActions(() => fakeClient);
+
+    const firstA = actions.handleSetBotConnectors('bot-a', ['conn-1']);
+    expect(actions.busyConnectorBotIds.value['bot-a']).toBe(true);
+
+    // Concurrent update for the same botId is dropped before invoking RPC
+    const dupA = await actions.handleSetBotConnectors('bot-a', ['conn-1', 'conn-2']);
+    expect(dupA).toBe(false);
+    expect(setBotConnectors).toHaveBeenCalledTimes(1);
+
+    // Concurrent update for a different botId proceeds independently
+    const firstB = actions.handleSetBotConnectors('bot-b', ['conn-2']);
+    expect(actions.busyConnectorBotIds.value['bot-b']).toBe(true);
+    expect(setBotConnectors).toHaveBeenCalledTimes(2);
+
+    resolveBotA();
+    expect(await firstA).toBe(true);
+    expect(actions.busyConnectorBotIds.value['bot-a']).toBeUndefined();
+
+    resolveBotB();
+    expect(await firstB).toBe(true);
+    expect(actions.busyConnectorBotIds.value['bot-b']).toBeUndefined();
+
+    // Error path captures message and releases busy lock
+    const failed = await actions.handleSetBotConnectors('bot-err', ['missing']);
+    expect(failed).toBe(false);
+    expect(actions.connectorError.value).toBe('Connector not found');
+    expect(actions.busyConnectorBotIds.value['bot-err']).toBeUndefined();
+  });
+
+  const makeBot = (overrides: Partial<BotDto> = {}): BotDto => ({
+    id: 'bot-a',
+    userId: 'user-1',
+    name: 'Prime',
+    description: '',
+    avatar: 'sparkles',
+    systemPrompt: 'Prime',
+    memoryNotes: '',
+    executionEnabled: true,
+    webSearchEnabled: true,
+    targetPreference: 'auto',
+    connectorIds: [],
+    skillIds: [],
+    isDefault: true,
+    createdAt: '2026-12-09T00:00:00.000Z',
+    updatedAt: '2026-12-09T00:00:00.000Z',
+    ...overrides,
+  });
+
+  it('renders truthful runtime status dots/badges, mounted Bot badges or 未挂载, and conflict detail in ConnectorModal', () => {
+    const botA = makeBot({ id: 'bot-a', name: 'Prime', connectorIds: ['conn-expired'] });
+    const botB = makeBot({ id: 'bot-b', name: 'Ops Bot', isDefault: false, connectorIds: [] });
+
+    const expiredOAuth: McpConnectorDto = {
+      ...sampleConnector,
+      id: 'conn-expired',
+      name: 'Notion',
+      slug: 'notion',
+      authType: 'oauth2',
+      oauthStatus: 'expired',
+      enabled: true,
+    };
+    const conflictConnector: McpConnectorDto = {
+      ...sampleConnector,
+      id: 'conn-conflict',
+      name: 'Legacy Artifacts',
+      slug: 'artifacts',
+      authType: 'headers',
+      oauthStatus: 'none',
+      enabled: true,
+    };
+
+    const wrapper = mount(ConnectorModal, {
+      props: {
+        open: true,
+        connectors: [expiredOAuth, conflictConnector],
+        bots: [botA, botB],
+      },
+    });
+
+    // Expired OAuth connector: danger dot (NOT green bg-ok) + unified label + mounted badge for Prime only
+    const expiredDot = wrapper.get('[data-testid="connector-status-dot-conn-expired"]');
+    expect(expiredDot.classes()).toContain('bg-danger');
+    expect(expiredDot.classes()).not.toContain('bg-ok');
+    expect(wrapper.get('[data-testid="connector-status-badge-conn-expired"]').text().trim()).toBe('OAuth 已过期');
+    expect(wrapper.find('[data-testid="connector-mounted-bot-badge-conn-expired-bot-a"]').text().trim()).toBe('Prime');
+    expect(wrapper.find('[data-testid="connector-mounted-bot-badge-conn-expired-bot-b"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="connector-bot-toggle-conn-expired-bot-a"]').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.get('[data-testid="connector-bot-toggle-conn-expired-bot-b"]').attributes('aria-pressed')).toBe('false');
+
+    // Reserved-slug conflict connector: danger dot (NOT green bg-ok) + conflict label + detail + 未挂载
+    const conflictDot = wrapper.get('[data-testid="connector-status-dot-conn-conflict"]');
+    expect(conflictDot.classes()).toContain('bg-danger');
+    expect(conflictDot.classes()).not.toContain('bg-ok');
+    expect(wrapper.get('[data-testid="connector-status-badge-conn-conflict"]').text().trim()).toBe('名称冲突');
+    expect(wrapper.get('[data-testid="connector-status-detail-conn-conflict"]').text()).toContain('内置');
+    expect(wrapper.get('[data-testid="connector-mounted-empty-conn-conflict"]').text().trim()).toBe('未挂载');
+  });
+
+  it('emits per-Bot scope toggles, serializes in-flight updates per botId, and shows inline error feedback in ConnectorModal', async () => {
+    const botA = makeBot({ id: 'bot-a', name: 'Prime', connectorIds: ['conn-1'] });
+    const botB = makeBot({ id: 'bot-b', name: 'Ops Bot', isDefault: false, connectorIds: [] });
+    const secondConnector: McpConnectorDto = {
+      ...sampleConnector,
+      id: 'conn-2',
+      name: 'Linear',
+      slug: 'linear',
+      url: 'https://mcp.linear.app/mcp',
+    };
+
+    let resolveA!: (ok: boolean) => void;
+    const setBotConnectors = vi.fn((botId: string) => {
+      if (botId === 'bot-a') {
+        return new Promise<boolean>((resolve) => {
+          resolveA = resolve;
+        });
+      }
+      return Promise.reject(new Error('挂载更新失败：连接器不存在'));
+    });
+
+    const wrapper = mount(ConnectorModal, {
+      props: {
+        open: true,
+        connectors: [sampleConnector, secondConnector],
+        bots: [botA, botB],
+        setBotConnectors,
+      },
+    });
+
+    // Click toggle OFF for botA on conn-1 -> emits [] and locks all botA toggles across cards
+    await wrapper.get('[data-testid="connector-bot-toggle-conn-1-bot-a"]').trigger('click');
+    expect(wrapper.emitted('setBotConnectors')?.[0]).toEqual([{ botId: 'bot-a', connectorIds: [] }]);
+    expect(setBotConnectors).toHaveBeenCalledWith('bot-a', []);
+    expect(wrapper.get('[data-testid="connector-bot-toggle-conn-1-bot-a"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="connector-bot-toggle-conn-2-bot-a"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[data-testid="connector-bot-toggle-conn-1-bot-b"]').attributes('disabled')).toBeUndefined();
+
+    // Concurrent click on another connector for botA is blocked while in flight
+    await wrapper.get('[data-testid="connector-bot-toggle-conn-2-bot-a"]').trigger('click');
+    expect(setBotConnectors).toHaveBeenCalledTimes(1);
+
+    // Different bot (botB) can still toggle independently; rejection displays inline error
+    await wrapper.get('[data-testid="connector-bot-toggle-conn-2-bot-b"]').trigger('click');
+    await flushPromises();
+    expect(setBotConnectors).toHaveBeenCalledWith('bot-b', ['conn-2']);
+    expect(wrapper.get('[data-testid="connector-modal-error"]').text()).toContain('挂载更新失败：连接器不存在');
+
+    resolveA(true);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="connector-bot-toggle-conn-1-bot-a"]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('wires bots, busyConnectorBotIds, and setBotConnectors through AppShell into ConnectorModal', async () => {
+    const botA = makeBot({ id: 'bot-a', name: 'Prime', connectorIds: [] });
+    const setBotConnectors = vi.fn(async () => true);
+    const state = createTestClientState({
+      user: {
+        id: 'user-1',
+        email: 'tester@example.com',
+        displayName: 'Tester',
+        createdAt: '2026-12-09T00:00:00.000Z',
+      },
+      bots: [botA],
+      selectedSessionId: botA.id,
+      connectors: [sampleConnector],
+    });
+
+    const wrapper = mount(AppShell, {
+      attachTo: document.body,
+      props: {
+        state,
+        busyConnectorBotIds: {},
+        setBotConnectors,
+      },
+    });
+    try {
+      await wrapper.get('[data-testid="open-connectors-modal-btn"]').trigger('click');
+      await flushPromises();
+      expect(wrapper.find('[data-testid="connector-modal"]').exists()).toBe(true);
+      await wrapper.get('[data-testid="connector-bot-toggle-conn-1-bot-a"]').trigger('click');
+      await flushPromises();
+      expect(setBotConnectors).toHaveBeenCalledWith('bot-a', ['conn-1']);
+
+      await wrapper.setProps({ busyConnectorBotIds: { 'bot-a': true } });
+      expect(wrapper.get('[data-testid="connector-bot-toggle-conn-1-bot-a"]').attributes('disabled')).toBeDefined();
+    } finally {
+      wrapper.unmount();
+    }
   });
 });
