@@ -128,6 +128,7 @@ export function listEligibleDigestDmBindings(
     if (!channel.enabled) continue;
     for (const binding of channel.bindings) {
       if (binding.externalChatType !== 'dm') continue;
+      if (binding.inboundOnly === true) continue;
       options.push(toDmBindingOption(channel, binding));
     }
   }
@@ -138,6 +139,7 @@ export type SavedDigestBindingStatus =
   | { readonly kind: 'none' }
   | { readonly kind: 'eligible'; readonly option: DigestDmBindingOption }
   | { readonly kind: 'channel_disabled'; readonly option: DigestDmBindingOption }
+  | { readonly kind: 'binding_inbound_only'; readonly option: DigestDmBindingOption }
   | { readonly kind: 'missing' };
 
 export function resolveSavedDigestBindingStatus(
@@ -154,6 +156,9 @@ export function resolveSavedDigestBindingStatus(
         return { kind: 'missing' };
       }
       const option = toDmBindingOption(channel, binding);
+      if (channel.enabled && binding.inboundOnly === true) {
+        return { kind: 'binding_inbound_only', option };
+      }
       return channel.enabled
         ? { kind: 'eligible', option }
         : { kind: 'channel_disabled', option };
