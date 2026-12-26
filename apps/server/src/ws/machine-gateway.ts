@@ -1,4 +1,5 @@
 import {
+  MachineToolErrorCodeSchema,
   MachineToServerFrameSchema,
   type MachineHelloFrame,
   type MachineToServerFrame,
@@ -65,10 +66,50 @@ export async function broadcastMachinesUpdated(
   registry.broadcastToUser(userId, 'machines.updated', { machines });
 }
 
-function parseMachineFrame(raw: WebSocket.RawData): MachineToServerFrame | null {
+function normalizeInboundMachineFrame(rawJson: unknown): unknown {
+  if (
+    typeof rawJson !== 'object' ||
+    rawJson === null ||
+    Array.isArray(rawJson)
+  ) {
+    return rawJson;
+  }
+  const frame = rawJson as Record<string, unknown>;
+  if (
+    frame.type !== 'machine.call.result' ||
+    frame.ok !== false ||
+    typeof frame.error !== 'object' ||
+    frame.error === null ||
+    Array.isArray(frame.error)
+  ) {
+    return rawJson;
+  }
+  const error = frame.error as Record<string, unknown>;
+  if (
+    typeof error.code === 'string' &&
+    error.code.trim().length > 0 &&
+    !MachineToolErrorCodeSchema.safeParse(error.code).success
+  ) {
+    return {
+      ...frame,
+      error: {
+        ...error,
+        code: 'EXECUTION_ERROR',
+      },
+    };
+  }
+  return rawJson;
+}
+
+export function parseMachineFrame(
+  raw: WebSocket.RawData | string,
+): MachineToServerFrame | null {
   const text = typeof raw === 'string' ? raw : raw.toString('utf8');
   try {
-    const parsed = MachineToServerFrameSchema.safeParse(JSON.parse(text));
+    const rawJson: unknown = JSON.parse(text);
+    const parsed = MachineToServerFrameSchema.safeParse(
+      normalizeInboundMachineFrame(rawJson),
+    );
     return parsed.success ? parsed.data : null;
   } catch {
     return null;

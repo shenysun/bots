@@ -127,6 +127,29 @@ describe('Run Trace formatting helpers', () => {
       formatToolErrorSummary({
         status: 'error',
         isError: true,
+        output: JSON.stringify({
+          ok: false,
+          code: 'NETWORK_BLOCKED',
+          message:
+            'Network egress to "169.254.169.254" is blocked by cloud_sandbox policy (matched 169.254.0.0/16).',
+        }),
+      }),
+    ).toBe(
+      'Network egress to "169.254.169.254" is blocked by cloud_sandbox policy (matched 169.254.0.0/16).',
+    );
+
+    expect(
+      formatToolErrorSummary({
+        status: 'error',
+        isError: true,
+        output: { ok: false, code: 'NETWORK_BLOCKED' },
+      }),
+    ).toBe('NETWORK_BLOCKED');
+
+    expect(
+      formatToolErrorSummary({
+        status: 'error',
+        isError: true,
         output: '[Stopped by user]',
       }),
     ).toBeNull();

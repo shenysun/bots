@@ -5,9 +5,9 @@ import {
 import type { z } from 'zod';
 import type { MachineCallCoordinator } from '../ws/machine-call-coordinator.js';
 import {
-  assertBrowserHttpUrl,
   assertCommandLength,
   assertPathLength,
+  assertSafeBrowserUrl,
   assertToolArgsBudget,
   assertWriteContentBudget,
   resolveShellTimeoutMs,
@@ -179,7 +179,7 @@ function buildBrowserNavigateArgs(
   input: BrowserNavigateInput,
 ): Record<string, unknown> {
   if (input.url !== undefined) {
-    assertBrowserHttpUrl(input.url);
+    assertSafeBrowserUrl(input.url, 'desktop_metadata_only');
   }
   return {
     ...(input.action !== undefined ? { action: input.action } : {}),

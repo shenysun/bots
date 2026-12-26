@@ -23,6 +23,7 @@ export interface E2eServerLauncherOptions {
 }
 
 const E2E_BROWSER_CLIENT_PATH = '/opt/bots-browser/browser-client.mjs';
+const E2E_BROWSER_EGRESS_GUARD_PATH = '/opt/bots-browser/egress-guard.mjs';
 const E2E_FALLBACK_JPEG_BASE64 = Buffer.from([
   0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01,
   0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
@@ -92,6 +93,7 @@ function createE2eSandboxDriver(): InMemoryCloudSandboxDriver {
   driver.createSandbox = async () => {
     const instance = await baseCreate();
     await instance.writeFileText(E2E_BROWSER_CLIENT_PATH, '// e2e stub');
+    await instance.writeFileText(E2E_BROWSER_EGRESS_GUARD_PATH, '// e2e stub');
     return instance;
   };
   return driver;

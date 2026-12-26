@@ -164,5 +164,48 @@ describe.skipIf(!hasE2bContractEnv)(
         await lifecycleRepo.close();
       }
     }, 120_000);
+
+    it('enforces default SSRF denyOut CIDRs on create and reconnect updateNetwork while allowing public HTTPS', async () => {
+      const sandbox = await driver.createSandbox({
+        template: process.env.E2B_TEMPLATE,
+        timeoutMs: 120_000,
+      });
+
+      try {
+        // Confirms E2B accepts DEFAULT_SANDBOX_DENY_OUT_CIDRS and honors omit-allowOut semantics.
+        const publicRes = await sandbox.runCommand(
+          'curl -sS -I --max-time 15 https://example.com',
+          { cwd: '/home/user', timeoutMs: 20_000 },
+        );
+        expect(publicRes.exitCode).toBe(0);
+        expect(publicRes.stdout).toMatch(/^HTTP\//m);
+
+        const metadataRes = await sandbox.runCommand(
+          'curl -sS --connect-timeout 5 --max-time 10 http://169.254.169.254/latest/meta-data/',
+          { cwd: '/home/user', timeoutMs: 15_000 },
+        );
+        expect(metadataRes.exitCode).not.toBe(0);
+
+        const rfc1918Res = await sandbox.runCommand(
+          'curl -sS --connect-timeout 5 --max-time 10 http://10.0.0.1/',
+          { cwd: '/home/user', timeoutMs: 15_000 },
+        );
+        expect(rfc1918Res.exitCode).not.toBe(0);
+
+        // Verifies connectSandbox succeeds when enforcing updateNetwork with default denyOut.
+        const reconnected = await driver.connectSandbox(sandbox.sandboxId, {
+          timeoutMs: 120_000,
+        });
+        expect(reconnected.sandboxId).toBe(sandbox.sandboxId);
+
+        const metadataAfterReconnect = await reconnected.runCommand(
+          'curl -sS --connect-timeout 5 --max-time 10 http://169.254.169.254/latest/meta-data/',
+          { cwd: '/home/user', timeoutMs: 15_000 },
+        );
+        expect(metadataAfterReconnect.exitCode).not.toBe(0);
+      } finally {
+        await sandbox.kill().catch(() => undefined);
+      }
+    }, 90_000);
   },
 );

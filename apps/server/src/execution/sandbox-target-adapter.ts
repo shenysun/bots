@@ -6,8 +6,8 @@ import {
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  assertBrowserHttpUrl,
   assertCommandLength,
+  assertSafeBrowserUrl,
   assertToolArgsBudget,
   assertWriteContentBudget,
   IGNORED_WALK_DIRS,
@@ -58,6 +58,8 @@ import {
 
 export const SANDBOX_BROWSER_CLIENT_PATH =
   '/opt/bots-browser/browser-client.mjs';
+export const SANDBOX_BROWSER_EGRESS_GUARD_PATH =
+  '/opt/bots-browser/egress-guard.mjs';
 const SANDBOX_BROWSER_COMMAND_TIMEOUT_MS = 65_000;
 
 type SandboxBrowserMethod =
@@ -427,7 +429,7 @@ export function createBotExecutionTarget(
       input: BrowserNavigateInput,
     ): Promise<BrowserNavigateResult> {
       if (input.url !== undefined) {
-        assertBrowserHttpUrl(input.url);
+        assertSafeBrowserUrl(input.url, 'cloud_sandbox');
       }
       return invokeSandboxBrowser(
         'browser_navigate',
@@ -488,6 +490,15 @@ export function createBotExecutionTarget(
         throw new ExecutionTargetError(
           'BROWSER_UNAVAILABLE',
           'Cloud Sandbox browser daemon is not installed in the active sandbox template. Configure sandbox.e2b.template using infra/e2b-browser/e2b.Dockerfile.',
+        );
+      }
+      const hasEgressGuard = await instance.exists(
+        SANDBOX_BROWSER_EGRESS_GUARD_PATH,
+      );
+      if (!hasEgressGuard) {
+        throw new ExecutionTargetError(
+          'BROWSER_UNAVAILABLE',
+          'Cloud Sandbox browser template is missing /opt/bots-browser/egress-guard.mjs (SSRF egress guard). Rebuild sandbox.e2b.template from infra/e2b-browser/e2b.Dockerfile.',
         );
       }
       onDispatched?.();
