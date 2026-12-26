@@ -5,6 +5,8 @@ import {
   BotListingSkillSnapshotSchema,
   BotListingSummaryDtoSchema,
   ErrorCodeSchema,
+  ListingSafetyFindingSchema,
+  ListingSecretBlockedDetailsSchema,
   ListingsInstallResultSchema,
   ListingsPreviewResultSchema,
   ListingsPublishParamsSchema,
@@ -206,5 +208,86 @@ describe('Bot Listing protocol schemas', () => {
       'listings.install',
     ];
     expect(methodKeys).toHaveLength(6);
+  });
+
+  it('validates ListingSafetyFindingSchema, ListingSecretBlockedDetailsSchema, and optional safetyFindings on preview', () => {
+    const promptFinding = {
+      kind: 'api_key',
+      severity: 'block',
+      location: 'systemPrompt',
+      count: 1,
+      hint: 'Provider API key or token',
+    };
+    const bundledSkillFinding = {
+      kind: 'email',
+      severity: 'warn',
+      location: 'bundledSkill',
+      skillSlug: 'release-checklist',
+      field: 'content',
+      count: 2,
+      hint: 'Email address',
+    };
+
+    expect(ListingSafetyFindingSchema.safeParse(promptFinding).success).toBe(
+      true,
+    );
+    expect(
+      ListingSafetyFindingSchema.safeParse(bundledSkillFinding).success,
+    ).toBe(true);
+
+    // Reject malformed findings
+    expect(
+      ListingSafetyFindingSchema.safeParse({
+        ...promptFinding,
+        severity: 'error',
+      }).success,
+    ).toBe(false);
+    expect(
+      ListingSafetyFindingSchema.safeParse({
+        ...promptFinding,
+        location: 'avatar',
+      }).success,
+    ).toBe(false);
+    expect(
+      ListingSafetyFindingSchema.safeParse({
+        ...bundledSkillFinding,
+        field: 'slug',
+      }).success,
+    ).toBe(false);
+    expect(
+      ListingSafetyFindingSchema.safeParse({
+        ...promptFinding,
+        count: 0,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      ListingSecretBlockedDetailsSchema.safeParse({
+        findings: [promptFinding],
+      }).success,
+    ).toBe(true);
+    expect(
+      ListingSecretBlockedDetailsSchema.safeParse({
+        findings: [],
+      }).success,
+    ).toBe(false);
+
+    const snapshot = {
+      name: 'PR Reviewer',
+      description: 'Reviews pull requests',
+      avatar: 'bot',
+      systemPrompt: 'You are a careful PR reviewer.',
+      executionEnabled: true,
+      webSearchEnabled: false,
+      targetPreference: 'auto' as const,
+      bundledSkills: [],
+      connectorDeclarations: [],
+    };
+    expect(
+      ListingsPreviewResultSchema.safeParse({
+        snapshot,
+        safetyFindings: [promptFinding, bundledSkillFinding],
+      }).success,
+    ).toBe(true);
   });
 });

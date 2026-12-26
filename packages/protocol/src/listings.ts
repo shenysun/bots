@@ -10,6 +10,7 @@ import {
   SKILL_NAME_MAX_LENGTH,
   SkillContentSchema,
   SkillDtoSchema,
+  SkillSafetyKindSchema,
   SkillSlugSchema,
 } from './skills.js';
 
@@ -93,12 +94,56 @@ export const ListingsGetResultSchema = z.object({
   listing: BotListingDetailDtoSchema,
 });
 
+export const ListingSafetySeveritySchema = z.enum(['block', 'warn']);
+
+export type ListingSafetySeverity = z.infer<typeof ListingSafetySeveritySchema>;
+
+export const ListingSafetyLocationSchema = z.enum([
+  'name',
+  'description',
+  'systemPrompt',
+  'bundledSkill',
+]);
+
+export type ListingSafetyLocation = z.infer<typeof ListingSafetyLocationSchema>;
+
+export const ListingSafetySkillFieldSchema = z.enum([
+  'name',
+  'description',
+  'content',
+]);
+
+export type ListingSafetySkillField = z.infer<
+  typeof ListingSafetySkillFieldSchema
+>;
+
+export const ListingSafetyFindingSchema = z.object({
+  kind: SkillSafetyKindSchema,
+  severity: ListingSafetySeveritySchema,
+  location: ListingSafetyLocationSchema,
+  skillSlug: z.string().trim().min(1).optional(),
+  field: ListingSafetySkillFieldSchema.optional(),
+  count: z.number().int().positive(),
+  hint: z.string().trim().min(1).max(200),
+});
+
+export type ListingSafetyFinding = z.infer<typeof ListingSafetyFindingSchema>;
+
+export const ListingSecretBlockedDetailsSchema = z.object({
+  findings: z.array(ListingSafetyFindingSchema).min(1),
+});
+
+export type ListingSecretBlockedDetails = z.infer<
+  typeof ListingSecretBlockedDetailsSchema
+>;
+
 export const ListingsPreviewParamsSchema = z.object({
   botId: z.string().trim().min(1),
 });
 
 export const ListingsPreviewResultSchema = z.object({
   snapshot: BotListingSnapshotSchema,
+  safetyFindings: z.array(ListingSafetyFindingSchema).optional(),
 });
 
 export const ListingsPublishParamsSchema = z.object({

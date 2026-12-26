@@ -34,10 +34,8 @@ import type {
   MemoriesUpdateResultSchema,
 } from './memories.js';
 import type {
-  SkillsDeleteParamsSchema,
-  SkillsDeleteResultSchema,
-  SkillsListResultSchema,
   SkillsUpdatedPayloadSchema,
+  SkillsWsMethodMap,
 } from './skills.js';
 import type {
   BotsSetConnectorsParamsSchema,
@@ -379,7 +377,7 @@ export const MachinesUpdatedPayloadSchema = z.object({
   machines: z.array(DesktopHostDtoSchema),
 });
 
-export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, ListingsWsMethodMap, ArtifactStateWsMethodMap, ArtifactSharesWsMethodMap, ActivityWsMethodMap, DigestWsMethodMap, BrowserLiveWsMethodMap, SessionsWsMethodMap {
+export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, ListingsWsMethodMap, SkillsWsMethodMap, ArtifactStateWsMethodMap, ArtifactSharesWsMethodMap, ActivityWsMethodMap, DigestWsMethodMap, BrowserLiveWsMethodMap, SessionsWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;
@@ -487,14 +485,6 @@ export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, L
   'artifacts.delete': {
     params: z.infer<typeof ArtifactsDeleteParamsSchema>;
     result: z.infer<typeof ArtifactsDeleteResultSchema>;
-  };
-  'skills.list': {
-    params: Record<string, never>;
-    result: z.infer<typeof SkillsListResultSchema>;
-  };
-  'skills.delete': {
-    params: z.infer<typeof SkillsDeleteParamsSchema>;
-    result: z.infer<typeof SkillsDeleteResultSchema>;
   };
   'chat.stop': {
     params: z.infer<typeof ChatStopParamsSchema>;
