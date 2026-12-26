@@ -6,7 +6,12 @@ import {
   BrowserChallengeSignalsSchema,
   BrowserChallengeWafHeaderSchema,
 } from '@bots/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createFakeLauncher,
+  DEFAULT_GUARD_OPTS,
+  loadBrowserCore,
+} from './support/fake-sandbox-browser.js';
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -467,6 +472,7 @@ describe('Cloud Sandbox browser challenge probe helpers', () => {
 
     const pages = [makePage()];
     const handler = core.createBrowserDaemonHandler({
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
       launchPersistentContext: async () => ({
         pages: () => pages.filter((p) => !p.closed),
         newPage: async () => {
@@ -568,6 +574,111 @@ describe('Cloud Sandbox browser challenge probe helpers', () => {
     });
     expect(closed.ok).toBe(true);
     expect(closed.result?.challengeSignals).toBeUndefined();
+
+    await handler.dispose();
+  });
+
+  it('captures main-frame responses, scopes probing to page-loading/interactive/snapshot actions, and ignores subresources', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const { launchPersistentContext, contexts } = createFakeLauncher();
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
+
+    await handler.handleRpc({ method: 'browser_navigate', args: { action: 'list_tabs', threadId: 't-probe' } });
+    const page = contexts[0]!.openPages[0]!;
+    const mainFrame = { parentFrame: () => null };
+    const subFrame = { parentFrame: () => mainFrame };
+    page.mainFrame = () => mainFrame;
+    const evalSpy = vi.fn(async () => ({ domMarkers: ['cf_challenge_running'], iframeSrcs: [] }));
+    page.evaluate = evalSpy;
+    page.nextResponse = {
+      status: () => 403,
+      url: () => 'https://cf.example.com/wall',
+      headers: () => ({ 'cf-mitigated': 'challenge', server: 'cloudflare', 'set-cookie': 'secret=1', authorization: 'Bearer secret' }),
+    };
+
+    const gotoRes = await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://cf.example.com/wall', threadId: 't-probe' } });
+    expect(gotoRes.result?.challengeSignals).toEqual({
+      httpStatus: 403,
+      wafHeaders: ['cf-mitigated:challenge', 'server:cloudflare'],
+      domMarkers: ['cf_challenge_running'],
+    });
+
+    // Subframe and non-document fetch responses must not overwrite cached main-frame metadata
+    page.emit?.('response', {
+      status: () => 503, url: () => 'https://cf.example.com/wall', frame: () => subFrame,
+      headers: () => ({ 'x-datadome': 'protected' }),
+      request: () => ({ isNavigationRequest: () => true, resourceType: () => 'document' }),
+    });
+    page.emit?.('response', {
+      status: () => 429, url: () => 'https://cf.example.com/wall', frame: () => mainFrame,
+      headers: () => ({ 'x-px-blocked': '1' }),
+      request: () => ({ isNavigationRequest: () => false, resourceType: () => 'fetch' }),
+    });
+    const snap = await handler.handleRpc({ method: 'browser_snapshot', args: { threadId: 't-probe' } });
+    expect(snap.result?.challengeSignals).toMatchObject({ httpStatus: 403, wafHeaders: ['cf-mitigated:challenge', 'server:cloudflare'] });
+
+    // Non-probing actions omit probing entirely
+    evalSpy.mockClear();
+    const nonProbing = await Promise.all([
+      handler.handleRpc({ method: 'browser_navigate', args: { action: 'list_tabs', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_navigate', args: { action: 'new_tab', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_navigate', args: { action: 'switch_tab', tabId: 'tab-1', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_act', args: { action: 'hover', ref: 'e1', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_act', args: { action: 'scroll', direction: 'down', threadId: 't-probe' } }),
+      handler.handleRpc({ method: 'browser_screenshot', args: { threadId: 't-probe' } }),
+    ]);
+    for (const r of nonProbing) {
+      expect(r.ok).toBe(true);
+      expect(r.result?.challengeSignals).toBeUndefined();
+    }
+    expect(evalSpy).not.toHaveBeenCalled();
+
+    const clickRes = await handler.handleRpc({ method: 'browser_act', args: { action: 'click', ref: 'e1', threadId: 't-probe' } });
+    const reloadRes = await handler.handleRpc({ method: 'browser_navigate', args: { action: 'reload', threadId: 't-probe' } });
+    expect(clickRes.result?.challengeSignals).toBeDefined();
+    expect(reloadRes.result?.challengeSignals).toBeDefined();
+    expect(evalSpy).toHaveBeenCalledTimes(2);
+    await handler.dispose();
+  });
+
+  it('clears cached lastMainFrameResponse on origin/path change, releaseTakeoverLock, and snapshot clearChallengeCache: true', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const { launchPersistentContext, contexts } = createFakeLauncher();
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
+
+    await handler.handleRpc({ method: 'browser_navigate', args: { action: 'list_tabs', threadId: 't-clr' } });
+    const page = contexts[0]!.openPages[0]!;
+    const cfResp = { status: () => 403, url: () => 'https://bank.example.com/challenge', headers: () => ({ 'cf-mitigated': 'challenge' }) };
+    page.nextResponse = cfResp;
+    const nav = await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://bank.example.com/challenge', threadId: 't-clr' } });
+    const tabId = nav.result!.activeTabId as string;
+    expect(nav.result?.challengeSignals).toEqual({ httpStatus: 403, wafHeaders: ['cf-mitigated:challenge'] });
+
+    // 1) clearChallengeCache: true synchronously clears cached 403 even without Live View
+    const cleared = await handler.handleRpc({ method: 'browser_snapshot', args: { threadId: 't-clr', tabId, clearChallengeCache: true } });
+    expect(cleared.result?.challengeSignals).toBeUndefined();
+
+    // 2) releaseTakeoverLock clears cached 403 when takeover ends
+    page.emit?.('response', cfResp);
+    const live = await handler.startLiveSession(
+      { type: 'start', liveSessionId: 'live-clr', threadId: 't-clr', tabId, mode: 'takeover' },
+      () => undefined,
+    );
+    await live.stop('handoff_completed');
+    const postTakeover = await handler.handleRpc({ method: 'browser_snapshot', args: { threadId: 't-clr', tabId } });
+    expect(postTakeover.result?.challengeSignals).toBeUndefined();
+
+    // 3) Origin or pathname change clears cached 403
+    page.emit?.('response', cfResp);
+    page.currentUrl = 'https://bank.example.com/dashboard';
+    const postPath = await handler.handleRpc({ method: 'browser_snapshot', args: { threadId: 't-clr', tabId } });
+    expect(postPath.result?.challengeSignals).toBeUndefined();
 
     await handler.dispose();
   });

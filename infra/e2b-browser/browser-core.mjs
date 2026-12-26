@@ -12,19 +12,29 @@ import {
   DEFAULT_VIEWPORT,
   defaultResizeJpeg,
   EXECUTION_RESULT_MAX_BYTES,
+  extractBlockedResponseReason,
   extractMainFrameResponseMeta,
   getOriginAndPathname,
+  isEgressBlockedResponse,
   isMainFrameDocumentResponse,
+  isMainFrameNavigationRequest,
+  isProxyBlockError,
   MAX_RPC_BODY_BYTES,
   MAX_SNAPSHOT_BYTES,
   normalizeThreadId,
   performBrowserAction,
   probeChallengeSignals,
   readJpegDimensions,
+  resetTabToBlank,
   SCREENSHOT_JPEG_QUALITY,
   SCREENSHOT_MAX_DIMENSION,
   truncateSnapshot,
 } from './browser-helpers.mjs';
+import {
+  assertSafeNavigationUrl,
+  checkBrowserEgressUrl,
+  createEgressGuardProxy,
+} from './egress-guard.mjs';
 
 export {
   assertHttpUrl,
@@ -58,9 +68,13 @@ export function createBrowserDaemonHandler(options) {
   const maxTabs = options.maxTabs ?? DEFAULT_MAX_TABS;
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const launchPersistentContext = options.launchPersistentContext;
+  const createGuardProxy = options.createGuardProxy ?? createEgressGuardProxy;
+  const guardProxyOptions = options.guardProxyOptions;
+  const egressPolicy = guardProxyOptions?.policy ?? 'cloud_sandbox';
   const resizeJpeg = options.resizeJpeg;
 
   let context = null;
+  let guardProxy = null;
   let launching = null;
   let releasing = null;
   let closeGeneration = 0;
@@ -177,12 +191,14 @@ export function createBrowserDaemonHandler(options) {
     }
     closeGeneration += 1;
     const target = context;
+    const targetProxy = guardProxy;
     const inFlightLaunch = launching;
     const sessionsToStop = [...activeLiveSessions];
-    if (!target && !inFlightLaunch && sessionsToStop.length === 0) {
+    if (!target && !targetProxy && !inFlightLaunch && sessionsToStop.length === 0) {
       resetContextState();
       return;
     }
+    guardProxy = null;
     resetContextState();
     const releasePromise = (async () => {
       try {
@@ -190,12 +206,18 @@ export function createBrowserDaemonHandler(options) {
           await session.stop('browser_closed').catch(() => undefined);
         }
         if (target) {
-          await target.close();
+          await target.close().catch(() => undefined);
+        }
+        if (targetProxy) {
+          await targetProxy.close().catch(() => undefined);
         }
         if (inFlightLaunch) {
-          const launchedCtx = await inFlightLaunch.catch(() => null);
-          if (launchedCtx && launchedCtx !== target) {
-            await launchedCtx.close();
+          const launchedResult = await inFlightLaunch.catch(() => null);
+          if (launchedResult?.ctx && launchedResult.ctx !== target) {
+            await launchedResult.ctx.close().catch(() => undefined);
+          }
+          if (launchedResult?.proxy && launchedResult.proxy !== targetProxy) {
+            await launchedResult.proxy.close().catch(() => undefined);
           }
         }
       } catch {
@@ -226,7 +248,10 @@ export function createBrowserDaemonHandler(options) {
         removeTab(tabId);
       });
       page.on('response', (response) => {
-        if (isMainFrameDocumentResponse(page, response)) {
+        if (
+          !isEgressBlockedResponse(response) &&
+          isMainFrameDocumentResponse(page, response)
+        ) {
           recordMainFrameResponse(entry, response);
         }
       });
@@ -251,21 +276,46 @@ export function createBrowserDaemonHandler(options) {
       return context;
     }
     const launchGen = closeGeneration;
-    const launchPromise = Promise.resolve().then(() =>
-      launchPersistentContext(profileDir, {
-        headless: true,
-        viewport: DEFAULT_VIEWPORT,
-      }),
-    );
+    const launchPromise = (async () => {
+      let proxy;
+      try {
+        proxy = await createGuardProxy(guardProxyOptions);
+      } catch (err) {
+        throw new BrowserDaemonError(
+          'BROWSER_UNAVAILABLE',
+          `Failed to start SSRF egress guard proxy: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      if (closeGeneration !== launchGen || releasing) {
+        await proxy.close().catch(() => undefined);
+        throw new BrowserDaemonError(
+          'EXECUTION_ERROR',
+          'Browser was closed during launch.',
+        );
+      }
+      let launchedCtx;
+      try {
+        launchedCtx = await launchPersistentContext(profileDir, {
+          headless: true,
+          viewport: DEFAULT_VIEWPORT,
+          proxy: {
+            server: proxy.url,
+            bypass: '<-loopback>',
+          },
+        });
+      } catch (err) {
+        await proxy.close().catch(() => undefined);
+        throw new BrowserDaemonError(
+          'BROWSER_UNAVAILABLE',
+          `Failed to launch headless Chromium: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      return { ctx: launchedCtx, proxy };
+    })();
     launching = launchPromise;
-    let launched;
+    let launchedResult;
     try {
-      launched = await launchPromise;
-    } catch (err) {
-      throw new BrowserDaemonError(
-        'BROWSER_UNAVAILABLE',
-        `Failed to launch headless Chromium: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      launchedResult = await launchPromise;
     } finally {
       if (launching === launchPromise) {
         launching = null;
@@ -274,17 +324,40 @@ export function createBrowserDaemonHandler(options) {
     if (closeGeneration !== launchGen || releasing) {
       if (releasing) {
         await releasing;
+      } else {
+        await launchedResult.ctx.close().catch(() => undefined);
+        await launchedResult.proxy.close().catch(() => undefined);
       }
       throw new BrowserDaemonError(
         'EXECUTION_ERROR',
         'Browser was closed during launch.',
       );
     }
+    const launched = launchedResult.ctx;
     context = launched;
+    guardProxy = launchedResult.proxy;
     if (typeof launched.on === 'function') {
       launched.on('close', () => {
         if (context === launched) {
+          clearIdleTimer();
           resetContextState();
+          const staleProxy = guardProxy;
+          guardProxy = null;
+          if (staleProxy) {
+            const prevReleasing = releasing;
+            const proxyRelease = (async () => {
+              if (prevReleasing) {
+                await prevReleasing.catch(() => undefined);
+              }
+              await staleProxy.close().catch(() => undefined);
+            })();
+            releasing = proxyRelease;
+            void proxyRelease.finally(() => {
+              if (releasing === proxyRelease) {
+                releasing = null;
+              }
+            });
+          }
         }
       });
     }
@@ -374,12 +447,98 @@ export function createBrowserDaemonHandler(options) {
     return summaries;
   }
 
+  async function assertPostNavPageAllowed(page, hintUrl, sinceSeq = 0) {
+    const currentUrl = page.url?.() || '';
+    if (currentUrl.startsWith('http://') || currentUrl.startsWith('https://')) {
+      const urlCheck = checkBrowserEgressUrl(currentUrl, egressPolicy);
+      if (!urlCheck.allowed) {
+        await resetTabToBlank(page);
+        throw new BrowserDaemonError('NETWORK_BLOCKED', urlCheck.reason);
+      }
+      return;
+    }
+    if (currentUrl.startsWith('chrome-error://')) {
+      const block =
+        guardProxy?.consumeRecentBlock(hintUrl, { sinceSeq }) ??
+        guardProxy?.consumeRecentBlock(undefined, { sinceSeq }) ??
+        null;
+      if (block) {
+        await resetTabToBlank(page);
+        throw new BrowserDaemonError('NETWORK_BLOCKED', block.reason);
+      }
+    }
+  }
+
+  async function runGuardedNavigation(page, hintUrl, navFn) {
+    const blockSeq = guardProxy?.getBlockSeq?.() ?? 0;
+    let failedNavUrl = '';
+    const canListen =
+      typeof page.on === 'function' && typeof page.off === 'function';
+    const onRequestFailed = (req) => {
+      if (!isMainFrameNavigationRequest(req, page)) return;
+      const errorText =
+        typeof req.failure === 'function' ? req.failure()?.errorText ?? '' : '';
+      if (isProxyBlockError(errorText)) {
+        failedNavUrl = typeof req.url === 'function' ? req.url() : '';
+      }
+    };
+    if (canListen) {
+      page.on('requestfailed', onRequestFailed);
+    }
+
+    let response;
+    try {
+      response = await navFn();
+    } catch (err) {
+      if (canListen) {
+        page.off('requestfailed', onRequestFailed);
+      }
+      if (err instanceof BrowserDaemonError) {
+        throw err;
+      }
+      if (isProxyBlockError(err) || failedNavUrl) {
+        const block =
+          (failedNavUrl
+            ? guardProxy?.consumeRecentBlock(failedNavUrl, { sinceSeq: blockSeq })
+            : null) ??
+          guardProxy?.consumeRecentBlock(hintUrl, { sinceSeq: blockSeq }) ??
+          guardProxy?.consumeRecentBlock(undefined, { sinceSeq: blockSeq }) ??
+          null;
+        if (block) {
+          await resetTabToBlank(page, { waitForErrorCommit: true });
+          throw new BrowserDaemonError('NETWORK_BLOCKED', block.reason);
+        }
+      }
+      throw err;
+    }
+
+    if (canListen) {
+      page.off('requestfailed', onRequestFailed);
+    }
+
+    if (isEgressBlockedResponse(response)) {
+      const reason = await extractBlockedResponseReason(
+        response,
+        guardProxy,
+        hintUrl,
+        blockSeq,
+      );
+      await resetTabToBlank(page);
+      throw new BrowserDaemonError('NETWORK_BLOCKED', reason);
+    }
+    await assertPostNavPageAllowed(page, hintUrl, blockSeq);
+    return response;
+  }
+
   async function handleNavigate(args = {}) {
     const action = args.action ?? (args.url ? 'goto' : 'list_tabs');
     const threadId = normalizeThreadId(args.threadId);
 
     if ((action === 'goto' || action === 'new_tab') && args.url !== undefined) {
-      assertHttpUrl(args.url);
+      await assertSafeNavigationUrl(args.url, {
+        lookup: guardProxyOptions?.lookup,
+        policy: egressPolicy,
+      });
     }
     if (action === 'goto' && !args.url) {
       throw new BrowserDaemonError(
@@ -392,10 +551,12 @@ export function createBrowserDaemonHandler(options) {
       const entry = await openNewTab(threadId);
       let challengeSignals;
       if (args.url) {
-        const response = await entry.page.goto(args.url, {
-          waitUntil: 'domcontentloaded',
-          timeout: DEFAULT_NAV_TIMEOUT_MS,
-        });
+        const response = await runGuardedNavigation(entry.page, args.url, () =>
+          entry.page.goto(args.url, {
+            waitUntil: 'domcontentloaded',
+            timeout: DEFAULT_NAV_TIMEOUT_MS,
+          }),
+        );
         recordMainFrameResponse(entry, response);
         challengeSignals = await probeEntryChallengeSignals(entry);
       }
@@ -451,28 +612,36 @@ export function createBrowserDaemonHandler(options) {
       assertTabNotTakenOver(entry.tabId);
     }
     if (action === 'goto') {
-      const response = await entry.page.goto(args.url, {
-        waitUntil: 'domcontentloaded',
-        timeout: DEFAULT_NAV_TIMEOUT_MS,
-      });
+      const response = await runGuardedNavigation(entry.page, args.url, () =>
+        entry.page.goto(args.url, {
+          waitUntil: 'domcontentloaded',
+          timeout: DEFAULT_NAV_TIMEOUT_MS,
+        }),
+      );
       recordMainFrameResponse(entry, response);
     } else if (action === 'back') {
-      const response = await entry.page.goBack({
-        waitUntil: 'domcontentloaded',
-        timeout: DEFAULT_NAV_TIMEOUT_MS,
-      });
+      const response = await runGuardedNavigation(entry.page, entry.page.url(), () =>
+        entry.page.goBack({
+          waitUntil: 'domcontentloaded',
+          timeout: DEFAULT_NAV_TIMEOUT_MS,
+        }),
+      );
       recordMainFrameResponse(entry, response);
     } else if (action === 'forward') {
-      const response = await entry.page.goForward({
-        waitUntil: 'domcontentloaded',
-        timeout: DEFAULT_NAV_TIMEOUT_MS,
-      });
+      const response = await runGuardedNavigation(entry.page, entry.page.url(), () =>
+        entry.page.goForward({
+          waitUntil: 'domcontentloaded',
+          timeout: DEFAULT_NAV_TIMEOUT_MS,
+        }),
+      );
       recordMainFrameResponse(entry, response);
     } else if (action === 'reload') {
-      const response = await entry.page.reload({
-        waitUntil: 'domcontentloaded',
-        timeout: DEFAULT_NAV_TIMEOUT_MS,
-      });
+      const response = await runGuardedNavigation(entry.page, entry.page.url(), () =>
+        entry.page.reload({
+          waitUntil: 'domcontentloaded',
+          timeout: DEFAULT_NAV_TIMEOUT_MS,
+        }),
+      );
       recordMainFrameResponse(entry, response);
     } else if (action !== 'list_tabs') {
       throw new BrowserDaemonError(
@@ -526,14 +695,145 @@ export function createBrowserDaemonHandler(options) {
         : DEFAULT_ACT_TIMEOUT_MS,
       60_000,
     );
-    await performBrowserAction(entry.page, args, timeout);
+    const page = entry.page;
+    const blockSeq = guardProxy?.getBlockSeq?.() ?? 0;
+    const canListen =
+      typeof page.on === 'function' && typeof page.off === 'function';
+    let activeNavRequests = 0;
+    let pendingRedirect = false;
+    let blockedNav = null;
+    let notifyNavIdle = null;
+
+    const maybeNotifyIdle = () => {
+      if ((blockedNav || (activeNavRequests === 0 && !pendingRedirect)) && notifyNavIdle) {
+        const fn = notifyNavIdle;
+        notifyNavIdle = null;
+        fn();
+      }
+    };
+
+    const onRequest = (req) => {
+      if (!isMainFrameNavigationRequest(req, page)) return;
+      pendingRedirect = false;
+      activeNavRequests += 1;
+    };
+    const onResponse = (res) => {
+      const req = typeof res?.request === 'function' ? res.request() : null;
+      if (!isMainFrameNavigationRequest(req, page)) return;
+      if (isEgressBlockedResponse(res)) {
+        blockedNav = {
+          response: res,
+          url: typeof res.url === 'function' ? res.url() : '',
+        };
+      }
+      const status = typeof res?.status === 'function' ? res.status() : 200;
+      activeNavRequests = Math.max(0, activeNavRequests - 1);
+      pendingRedirect = !blockedNav && status >= 300 && status < 400;
+      maybeNotifyIdle();
+    };
+    const onRequestFailed = (req) => {
+      if (!isMainFrameNavigationRequest(req, page)) return;
+      activeNavRequests = Math.max(0, activeNavRequests - 1);
+      pendingRedirect = false;
+      const errorText =
+        typeof req.failure === 'function' ? req.failure()?.errorText ?? '' : '';
+      if (isProxyBlockError(errorText)) {
+        blockedNav = {
+          failedUrl: typeof req.url === 'function' ? req.url() : '',
+        };
+      }
+      maybeNotifyIdle();
+    };
+
+    if (canListen) {
+      page.on('request', onRequest);
+      page.on('response', onResponse);
+      page.on('requestfailed', onRequestFailed);
+    }
+
+    const resolveBlockedNav = async () => {
+      if (!blockedNav) return;
+      if (blockedNav.response) {
+        const reason = await extractBlockedResponseReason(
+          blockedNav.response,
+          guardProxy,
+          blockedNav.url,
+          blockSeq,
+        );
+        await resetTabToBlank(page);
+        throw new BrowserDaemonError('NETWORK_BLOCKED', reason);
+      }
+      if (blockedNav.failedUrl) {
+        const block =
+          guardProxy?.consumeRecentBlock(blockedNav.failedUrl, {
+            sinceSeq: blockSeq,
+          }) ??
+          guardProxy?.consumeRecentBlock(undefined, { sinceSeq: blockSeq }) ??
+          null;
+        if (block) {
+          await resetTabToBlank(page, { waitForErrorCommit: true });
+          throw new BrowserDaemonError('NETWORK_BLOCKED', block.reason);
+        }
+      }
+    };
+
+    let title = '';
+    try {
+      try {
+        await performBrowserAction(page, args, timeout);
+      } catch (err) {
+        await resolveBlockedNav();
+        if (isProxyBlockError(err)) {
+          const block =
+            guardProxy?.consumeRecentBlock(page.url?.(), {
+              sinceSeq: blockSeq,
+            }) ??
+            guardProxy?.consumeRecentBlock(undefined, { sinceSeq: blockSeq }) ??
+            null;
+          if (block) {
+            await resetTabToBlank(page);
+            throw new BrowserDaemonError('NETWORK_BLOCKED', block.reason);
+          }
+        }
+        throw err;
+      }
+
+      // Reading title crosses Chromium IPC, ensuring click-triggered main-frame navigation requests surface.
+      title = (await page.title().catch(() => '')) || '';
+
+      if (canListen && !blockedNav && (activeNavRequests > 0 || pendingRedirect)) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            notifyNavIdle = null;
+            resolve();
+          }, Math.min(timeout, 5_000));
+          notifyNavIdle = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          maybeNotifyIdle();
+        });
+        title = (await page.title().catch(() => '')) || '';
+      }
+
+      await resolveBlockedNav();
+      await assertPostNavPageAllowed(page, page.url?.(), blockSeq);
+    } finally {
+      if (canListen) {
+        page.off('request', onRequest);
+        page.off('response', onResponse);
+        page.off('requestfailed', onRequestFailed);
+      }
+    }
+
     const challengeSignals = PROBING_ACT_ACTIONS.has(args.action)
       ? await probeEntryChallengeSignals(entry)
       : undefined;
+
     return {
       action: args.action,
-      url: entry.page.url() || 'about:blank',
-      title: (await entry.page.title().catch(() => '')) || '',
+      url: page.url() || 'about:blank',
+      title,
       activeTabId: entry.tabId,
       ...(challengeSignals ? { challengeSignals } : {}),
     };

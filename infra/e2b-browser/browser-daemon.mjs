@@ -9,6 +9,7 @@ import {
   DEFAULT_MAX_TABS,
   DEFAULT_PROFILE_DIR,
 } from './browser-core.mjs';
+import { createEgressGuardProxy } from './egress-guard.mjs';
 
 const socketPath =
   process.env.BOTS_BROWSER_SOCKET?.trim() || '/tmp/bots-browser-daemon.sock';
@@ -33,6 +34,7 @@ const handler = createBrowserDaemonHandler({
     Number.isFinite(idleTimeoutMs) && idleTimeoutMs >= 0
       ? idleTimeoutMs
       : DEFAULT_IDLE_TIMEOUT_MS,
+  createGuardProxy: createEgressGuardProxy,
   launchPersistentContext: (dir, opts) =>
     chromium.launchPersistentContext(dir, {
       ...opts,

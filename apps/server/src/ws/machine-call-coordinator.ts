@@ -24,6 +24,7 @@ export interface MachineCallInput {
   readonly expectedGeneration?: number;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
+  readonly onDispatched?: () => void;
 }
 
 export interface MachineCallCoordinatorDeps {
@@ -286,6 +287,7 @@ export class MachineCallCoordinator {
         args: input.args,
         ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
       });
+      input.onDispatched?.();
     });
   }
 

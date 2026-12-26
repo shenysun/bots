@@ -16,10 +16,12 @@ import {
 } from '../execution/approval-coordinator.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
 import type { AutoHandoffSuppressionHooks } from '../execution/handoff-registry.js';
+import { ExecutionTargetError } from '../execution/types.js';
 import {
   COMPUTER_MCP_SERVER_NAME,
   type HumanHandoffRequest,
 } from '../mcp/computer-mcp.js';
+import type { SelfConfigToolResult } from '../mcp/self-config-mcp.js';
 import type { ActiveRun, OpenedRun } from './run-state.js';
 import type { ApprovalAlertNotice, RunTurnDeps } from './run-turn.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -96,6 +98,7 @@ function createApprovalCallbacks(
         summary: notice.summary,
         input: notice.input,
         expiresAt: notice.expiresAt,
+        ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
       });
       deps.machineRegistry?.broadcastToUser(notice.userId, {
         type: 'machine.approval.requested',
@@ -169,6 +172,45 @@ export function buildRoutineWriteApprovalGate(
   };
 }
 
+export function buildGuardRoutineWrite(
+  run: OpenedRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): ((tool: string, args: Record<string, unknown>) => Promise<SelfConfigToolResult | null>) | undefined {
+  if (!run.routineMeta) {
+    return undefined;
+  }
+  const approvalGate = buildRoutineWriteApprovalGate(run, deps, sink);
+  return async (tool, args) => {
+    const enabled = await deps.repository.getRoutineWriteGuardEnabled(run.userId);
+    if (enabled === false) {
+      return null;
+    }
+    if (enabled === null) {
+      deps.logger?.warn(
+        { userId: run.userId, runId: run.runId, tool },
+        'Routine Write Guard user lookup returned null; failing closed',
+      );
+    }
+    if (!approvalGate) {
+      return {
+        ok: false,
+        code: 'APPROVAL_UNAVAILABLE',
+        message: 'Routine Write Guard requires interactive approval, but the approval gate is unavailable.',
+      };
+    }
+    try {
+      await approvalGate({ tool, args });
+      return null;
+    } catch (err) {
+      if (err instanceof ExecutionTargetError) {
+        return { ok: false, code: err.code, message: err.message };
+      }
+      throw err;
+    }
+  };
+}
+
 export function buildApprovalGate(
   run: ActiveRun,
   deps: RunTurnDeps,
@@ -184,6 +226,7 @@ export function buildApprovalGate(
     const meta = getTargetMeta();
     const label = meta.machineLabel ?? 'Desktop Host';
     const machineId = meta.machineId ?? 'unknown';
+    const taintSource = run.taintTracker.getSource();
     await coordinator.requestApproval({
       userId: run.userId,
       sessionId: run.sessionId,
@@ -191,6 +234,7 @@ export function buildApprovalGate(
       machineId,
       machineLabel: label,
       tool,
+      ...(taintSource ? { taintSource } : {}),
       args,
       signal,
       ...callbacks,
@@ -382,11 +426,16 @@ export async function resolveExternalMcpSetup(
     connectorsBySlug: runtime.connectorsBySlug,
     approvalCoordinator: deps.approvalCoordinator,
     resolveToolReadOnlyHint: createConnectorToolHintResolver(runtime.servers),
+    getTaintSource: () => run.taintTracker.getSource(),
+    onExternalContentRead: (source) => {
+      run.taintTracker.markTainted(source);
+    },
     onRequested: (notice) => {
       const toolCallId = findMatchingToolCallId(
         sink.getToolCalls(),
         notice.toolName,
         notice.approvalId,
+        notice.serverName,
       );
       toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
       sink.emit({
@@ -400,6 +449,7 @@ export async function resolveExternalMcpSetup(
         summary: notice.summary,
         input: notice.input,
         expiresAt: notice.expiresAt,
+        ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
       });
       deps.machineRegistry?.broadcastToUser(run.userId, {
         type: 'machine.approval.requested',

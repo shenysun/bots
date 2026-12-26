@@ -142,7 +142,10 @@ class FakeStreamingSandboxInstance implements SandboxInstance {
     return [];
   }
   async exists(targetPath: string): Promise<boolean> {
-    return targetPath.includes('browser-client.mjs');
+    return (
+      targetPath.includes('browser-client.mjs') ||
+      targetPath.includes('egress-guard.mjs')
+    );
   }
   async pause(): Promise<void> {
     this.paused = true;

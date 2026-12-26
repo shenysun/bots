@@ -139,8 +139,12 @@ _Avoid_: 远程桌面, 人工审批表单, 永久挂起
 _Avoid_: 本地直连, 内网穿透
 
 **Execution Approval（执行审批）**:
-Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件/命令/浏览器操作、受保护的外部 MCP 工具调用，以及开启 `Routine Write Guard` 时的后台 `Routine` 记忆或人设写入）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
+Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件/命令/浏览器操作、受保护的外部 MCP 工具调用、处于 `Tainted Turn` 时的受控副作用调用，以及开启 `Routine Write Guard` 时的后台 `Routine` 记忆或人设写入）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
 _Avoid_: 系统原生模态弹窗, 权限设置表单, 静态目录白名单
+
+**Tainted Turn（受污染轮次）**:
+在单轮执行期间已摄入不可信外部内容（Webhook `Trigger` 载荷、网页检索与抓取、浏览器页面内容或外部 `MCP Connector` 返回）的运行轮次；进入受污染状态后，该轮次（含同一运行内的 `Group` 接力与自动续跑）临时绕过会话级免审批豁免并收紧外部连接器自动放行，强制经单次 `Execution Approval` 确认，直至用户发起新的可信对话轮次。
+_Avoid_: 污染标签表, 线程永久锁定, 内容过滤器
 
 **callId**:
 服务端每次向 Desktop Host 下发单次工具执行请求时分配的全局唯一调用标识，贯穿派发、取消、结果回传与幂等去重全生命周期。

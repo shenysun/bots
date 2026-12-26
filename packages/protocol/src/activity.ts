@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { ExecutionApprovalCategorySchema } from './domain.js';
+import {
+  ExecutionApprovalCategorySchema,
+  TaintSourceSchema,
+} from './domain.js';
 import { RoutineTargetTypeSchema } from './routines.js';
 
 export const AttentionItemSchema = z.object({
@@ -14,6 +17,7 @@ export const AttentionItemSchema = z.object({
   summary: z.string(),
   expiresAt: z.string(),
   createdAt: z.string(),
+  taintSource: TaintSourceSchema.optional(),
 });
 export type AttentionItem = z.infer<typeof AttentionItemSchema>;
 

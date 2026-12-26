@@ -1,3 +1,4 @@
+import type { TaintSource } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
@@ -23,9 +24,10 @@ import type { InferenceRunner } from './types.js';
  */
 export type RunSeed = Omit<
   ActiveRun,
-  'userMessage' | 'controller' | 'buffer' | 'projection'
+  'userMessage' | 'controller' | 'buffer' | 'projection' | 'taintTracker'
 > & {
   readonly userMessageId?: string;
+  readonly initialTaintSource?: TaintSource;
 };
 
 export interface TrackedRun {

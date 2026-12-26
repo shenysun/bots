@@ -1,8 +1,12 @@
 import type {
   BrowserContextLike,
+  BrowserFrameLike,
   BrowserLocatorLike,
   BrowserPageLike,
-} from '../../src/main/executor/browser-controller.js';
+  BrowserRequestLike,
+  BrowserRouteHandler,
+  BrowserRouteLike,
+} from '../../src/main/executor/browser-helpers.js';
 
 export interface FakePageOptions {
   url?: string;
@@ -185,8 +189,18 @@ export class FakePage implements BrowserPageLike {
   };
 }
 
+export interface FakeRouteDispatchResult {
+  readonly aborted: boolean;
+  readonly errorCode?: string;
+  readonly continued: boolean;
+}
+
 export class FakeContext implements BrowserContextLike {
   readonly openPages: FakePage[] = [];
+  readonly routeHandlers: Array<{
+    readonly url: string;
+    readonly handler: BrowserRouteHandler;
+  }> = [];
   private readonly closeListeners = new Set<() => void>();
   closed = false;
   closeHandler?: () => Promise<void>;
@@ -205,6 +219,51 @@ export class FakeContext implements BrowserContextLike {
     const page = new FakePage();
     this.openPages.push(page);
     return page;
+  }
+
+  async route(url: string, handler: BrowserRouteHandler): Promise<void> {
+    this.routeHandlers.push({ url, handler });
+  }
+
+  async dispatchRequest(
+    page: FakePage,
+    url: string,
+    options?: {
+      readonly isNavigationRequest?: boolean;
+      readonly isSubFrame?: boolean;
+    },
+  ): Promise<FakeRouteDispatchResult> {
+    const handler = this.routeHandlers.at(-1)?.handler;
+    if (!handler) {
+      return { aborted: false, continued: true };
+    }
+    let aborted = false;
+    let errorCode: string | undefined;
+    let continued = false;
+    const route: BrowserRouteLike = {
+      abort: async (code?: string) => {
+        aborted = true;
+        errorCode = code;
+      },
+      continue: async () => {
+        continued = true;
+      },
+    };
+    const parentFrame: BrowserFrameLike = {
+      page: () => page,
+      parentFrame: () => null,
+    };
+    const frame: BrowserFrameLike = {
+      page: () => page,
+      parentFrame: () => (options?.isSubFrame ? parentFrame : null),
+    };
+    const request: BrowserRequestLike = {
+      url: () => url,
+      isNavigationRequest: () => options?.isNavigationRequest ?? true,
+      frame: () => frame,
+    };
+    await handler(route, request);
+    return { aborted, errorCode, continued };
   }
 
   on(event: 'close', listener: () => void): void {

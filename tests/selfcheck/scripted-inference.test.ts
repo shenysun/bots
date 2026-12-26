@@ -9,6 +9,9 @@ import { ScriptedInferenceRunner } from '../kit/scripted-inference.js';
 function createRequest(
   userMessage: string,
   invokeSelfConfig: InferenceRunRequest['selfConfigTools']['invoke'],
+  overrides: Partial<
+    Pick<InferenceRunRequest, 'canUseTool' | 'onExternalContentRead' | 'signal'>
+  > = {},
 ): InferenceRunRequest {
   const sessionStore: BotsSessionStore = {
     append: vi.fn(async () => {}),
@@ -54,6 +57,7 @@ function createRequest(
         message: 'ok',
       })),
     },
+    ...overrides,
   };
 }
 
@@ -153,6 +157,148 @@ describe('ScriptedInferenceRunner routine write directives', () => {
     const completed = events.find((e) => e.type === 'completed');
     expect(completed?.type === 'completed' && completed.message.content).toBe(
       'Updated bot persona: Always answer in bullet points.',
+    );
+  });
+});
+
+type CanUseToolFn = NonNullable<InferenceRunRequest['canUseTool']>;
+
+describe('ScriptedInferenceRunner external MCP directives', () => {
+  it('emits tool_started before awaiting request.canUseTool for [e2e:mcp-call] and reports allow', async () => {
+    const order: string[] = [];
+    const canUseTool = vi.fn<CanUseToolFn>(async (toolName, input, options) => {
+      order.push('canUseTool');
+      expect(toolName).toBe('mcp__deploy_mcp__deploy_release');
+      expect(input).toEqual({});
+      expect(options.mcpServer).toEqual({
+        name: 'deploy_mcp',
+        source: 'dynamic',
+      });
+      expect(options.toolUseID).toBeTruthy();
+      expect(options.requestId).toBeTruthy();
+      return { behavior: 'allow', updatedInput: input };
+    });
+    const runner = new ScriptedInferenceRunner(0);
+    const events: InferenceStreamEvent[] = [];
+    for await (const event of runner.runTurn(
+      createRequest(
+        '[e2e:mcp-call] deploy_mcp | deploy_release',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { canUseTool },
+      ),
+    )) {
+      if (event.type === 'tool_started') {
+        order.push('tool_started');
+      } else if (event.type === 'tool_completed') {
+        order.push('tool_completed');
+      }
+      events.push(event);
+    }
+
+    expect(order).toEqual(['tool_started', 'canUseTool', 'tool_completed']);
+    expect(canUseTool).toHaveBeenCalledTimes(1);
+    const started = events.find((e) => e.type === 'tool_started');
+    expect(started).toMatchObject({
+      name: 'mcp__deploy_mcp__deploy_release',
+      input: {},
+    });
+    expect(events.find((e) => e.type === 'tool_completed')).toMatchObject({
+      name: 'mcp__deploy_mcp__deploy_release',
+      isError: false,
+    });
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      'MCP call allowed: mcp__deploy_mcp__deploy_release',
+    );
+  });
+
+  it('reports denial cleanly for [e2e:mcp-call] when request.canUseTool denies', async () => {
+    const canUseTool = vi.fn<CanUseToolFn>(async () => ({
+      behavior: 'deny',
+      message: 'User denied the approval request',
+    }));
+    const runner = new ScriptedInferenceRunner(0);
+    const events = await collectEvents(
+      runner,
+      createRequest(
+        '[e2e:mcp-call] deploy_mcp | deploy_release',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { canUseTool },
+      ),
+    );
+
+    expect(events.find((e) => e.type === 'tool_completed')).toMatchObject({
+      name: 'mcp__deploy_mcp__deploy_release',
+      isError: true,
+    });
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      'MCP call denied (mcp__deploy_mcp__deploy_release): User denied the approval request',
+    );
+  });
+
+  it('calls request.onExternalContentRead before tool_started and canUseTool for [e2e:taint-mcp-call]', async () => {
+    const order: string[] = [];
+    const onExternalContentRead = vi.fn((source: string) => {
+      order.push(`taint:${source}`);
+    });
+    const canUseTool = vi.fn<CanUseToolFn>(async (toolName, input, options) => {
+      order.push('canUseTool');
+      expect(toolName).toBe('mcp__deploy_mcp__deploy_release');
+      expect(options.mcpServer).toEqual({
+        name: 'deploy_mcp',
+        source: 'dynamic',
+      });
+      return { behavior: 'allow', updatedInput: input };
+    });
+    const runner = new ScriptedInferenceRunner(0);
+    const events: InferenceStreamEvent[] = [];
+    for await (const event of runner.runTurn(
+      createRequest(
+        '[e2e:taint-mcp-call] browser | deploy_mcp | deploy_release',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { canUseTool, onExternalContentRead },
+      ),
+    )) {
+      if (event.type === 'tool_started') {
+        order.push('tool_started');
+      } else if (event.type === 'tool_completed') {
+        order.push('tool_completed');
+      }
+      events.push(event);
+    }
+
+    expect(order).toEqual([
+      'taint:browser',
+      'tool_started',
+      'canUseTool',
+      'tool_completed',
+    ]);
+    expect(onExternalContentRead).toHaveBeenCalledWith('browser');
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      'MCP call allowed: mcp__deploy_mcp__deploy_release',
+    );
+  });
+
+  it('rejects invalid taint sources for [e2e:taint-mcp-call] without calling hooks', async () => {
+    const onExternalContentRead = vi.fn();
+    const canUseTool = vi.fn();
+    const runner = new ScriptedInferenceRunner(0);
+    const events = await collectEvents(
+      runner,
+      createRequest(
+        '[e2e:taint-mcp-call] bogus | deploy_mcp | deploy_release',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { canUseTool, onExternalContentRead },
+      ),
+    );
+
+    expect(onExternalContentRead).not.toHaveBeenCalled();
+    expect(canUseTool).not.toHaveBeenCalled();
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toContain(
+      'VALIDATION_ERROR',
     );
   });
 });

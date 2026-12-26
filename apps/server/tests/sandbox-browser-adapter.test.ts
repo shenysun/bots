@@ -4,6 +4,7 @@ import { createBotExecutionTarget } from '../src/execution/sandbox-target-adapte
 import { ExecutionTargetError } from '../src/execution/types.js';
 
 const CLIENT_PATH = '/opt/bots-browser/browser-client.mjs';
+const EGRESS_GUARD_PATH = '/opt/bots-browser/egress-guard.mjs';
 
 function decodeClientCommand(command: string): {
   method: string;
@@ -40,6 +41,32 @@ describe('SandboxTargetAdapter browser integration', () => {
     expect(runWithRecovery).not.toHaveBeenCalled();
   });
 
+  it('rejects private, loopback, metadata, and embedded IPv6 SSRF URLs with NETWORK_BLOCKED before runWithRecovery', async () => {
+    const runWithRecovery = vi.fn();
+    const target = createBotExecutionTarget('bot-1', runWithRecovery);
+
+    for (const blockedUrl of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.1/',
+      'http://127.0.0.1:8080/',
+      'http://localhost./',
+      'http://[::1]:3000/',
+      'http://[fd00:ec2::254]/latest/meta-data/',
+      'http://[::ffff:169.254.169.254]/latest/meta-data/',
+      'http://[64:ff9b::169.254.169.254]/latest/meta-data/',
+      'http://[2002:a9fe:a9fe::1]/',
+      'http://[2001::1]/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+    ]) {
+      await expect(
+        target.browserNavigate({ action: 'goto', url: blockedUrl }),
+        `expected ${blockedUrl} to be blocked`,
+      ).rejects.toMatchObject({ code: 'NETWORK_BLOCKED' });
+    }
+
+    expect(runWithRecovery).not.toHaveBeenCalled();
+  });
+
   it('returns BROWSER_UNAVAILABLE when the active sandbox template lacks the browser daemon', async () => {
     const driver = new InMemoryCloudSandboxDriver();
     const sandbox = await driver.createSandbox();
@@ -52,6 +79,37 @@ describe('SandboxTargetAdapter browser integration', () => {
       target.browserNavigate({ action: 'goto', url: 'https://example.com' }),
     ).rejects.toMatchObject({ code: 'BROWSER_UNAVAILABLE' });
     await expect(target.browserSnapshot({})).rejects.toMatchObject({
+      code: 'BROWSER_UNAVAILABLE',
+    });
+    expect(
+      driver.getInstance(sandbox.sandboxId)?.executedCommands,
+    ).toHaveLength(0);
+  });
+
+  it('fails closed with BROWSER_UNAVAILABLE when legacy template has browser-client.mjs but lacks egress-guard.mjs', async () => {
+    const driver = new InMemoryCloudSandboxDriver();
+    const sandbox = await driver.createSandbox();
+    await sandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+    const target = createBotExecutionTarget('bot-1', async (op) => ({
+      result: await op(sandbox, { recreated: false }),
+      recreated: false,
+    }));
+
+    await expect(
+      target.browserNavigate({ action: 'goto', url: 'https://example.com' }),
+    ).rejects.toMatchObject({
+      code: 'BROWSER_UNAVAILABLE',
+      message: expect.stringMatching(/egress-guard\.mjs.*e2b\.Dockerfile/i),
+    });
+    await expect(target.browserSnapshot({})).rejects.toMatchObject({
+      code: 'BROWSER_UNAVAILABLE',
+    });
+    await expect(target.browserScreenshot({})).rejects.toMatchObject({
+      code: 'BROWSER_UNAVAILABLE',
+    });
+    await expect(
+      target.browserAct({ action: 'click', ref: 'e1' }),
+    ).rejects.toMatchObject({
       code: 'BROWSER_UNAVAILABLE',
     });
     expect(
@@ -156,6 +214,7 @@ describe('SandboxTargetAdapter browser integration', () => {
 
     const sandbox = await driver.createSandbox();
     await sandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+    await sandbox.writeFileText(EGRESS_GUARD_PATH, '// egress guard\n');
 
     const target = createBotExecutionTarget('bot-1', async (op) => ({
       result: await op(sandbox, { recreated: false }),
@@ -221,10 +280,12 @@ describe('SandboxTargetAdapter browser integration', () => {
 
     const expiredSandbox = await driver.createSandbox();
     await expiredSandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+    await expiredSandbox.writeFileText(EGRESS_GUARD_PATH, '// egress guard\n');
     driver.expireSandbox(expiredSandbox.sandboxId);
 
     const freshSandbox = await driver.createSandbox();
     await freshSandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+    await freshSandbox.writeFileText(EGRESS_GUARD_PATH, '// egress guard\n');
 
     let attempts = 0;
     const target = createBotExecutionTarget('bot-1', async (op) => {
@@ -268,6 +329,7 @@ describe('SandboxTargetAdapter browser integration', () => {
     }));
     const sandbox = await driver.createSandbox();
     await sandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+    await sandbox.writeFileText(EGRESS_GUARD_PATH, '// egress guard\n');
 
     const target = createBotExecutionTarget('bot-1', async (op) => ({
       result: await op(sandbox, { recreated: false }),
@@ -376,6 +438,7 @@ describe('SandboxTargetAdapter browser integration', () => {
 
     const sandbox = await driver.createSandbox();
     await sandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+    await sandbox.writeFileText(EGRESS_GUARD_PATH, '// egress guard\n');
     const target = createBotExecutionTarget('bot-1', async (op) => ({
       result: await op(sandbox, { recreated: false }),
       recreated: false,

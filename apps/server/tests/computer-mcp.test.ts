@@ -10,7 +10,10 @@ import {
   toComputerMcpResult,
   type ComputerMachinesSnapshot,
 } from '../src/mcp/computer-mcp.js';
-import type { ExecutionTarget } from '../src/execution/types.js';
+import {
+  ExecutionTargetError,
+  type ExecutionTarget,
+} from '../src/execution/types.js';
 import {
   computeAllowedTools,
   computeDisallowedTools,
@@ -396,5 +399,206 @@ describe('computer MCP', () => {
     });
     expect(unavailable.ok).toBe(false);
     expect(unavailable.code).toBe('BROWSER_UNAVAILABLE');
+  });
+
+  it('calls onExternalContentRead("browser") with exact pre/post timing for browser tools only', async () => {
+    const events: string[] = [];
+    let browserActBehavior:
+      | 'ok'
+      | 'exec_err'
+      | 'denied'
+      | 'timeout'
+      | 'sandbox_unavailable'
+      | 'pre_abort'
+      | 'mid_flight_abort' = 'ok';
+    const target: ExecutionTarget = {
+      shell: async () => {
+        events.push('target:shell');
+        return {
+          stdout: 'ok',
+          stderr: '',
+          exitCode: 0,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          cwd: '/w',
+        };
+      },
+      readFile: async () => {
+        events.push('target:read_file');
+        return { path: 'a.txt', content: 'hi', startLine: 1, endLine: 1, totalLines: 1, truncated: false };
+      },
+      writeFile: async () => { throw new Error('unused'); },
+      editFile: async () => { throw new Error('unused'); },
+      listDirectory: async () => { throw new Error('unused'); },
+      findFiles: async () => { throw new Error('unused'); },
+      searchContent: async () => { throw new Error('unused'); },
+      browserNavigate: async () => {
+        events.push('target:browser_navigate');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }] };
+      },
+      browserSnapshot: async () => {
+        events.push('target:browser_snapshot');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }], snapshot: '', truncated: false };
+      },
+      browserScreenshot: async () => {
+        events.push('target:browser_screenshot');
+        return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }], mimeType: 'image/jpeg', width: 100, height: 100, base64: 'AA==' };
+      },
+      browserAct: async (_input, hooks) => {
+        events.push('target:browser_act');
+        if (browserActBehavior === 'denied') {
+          throw new ExecutionTargetError('APPROVAL_DENIED', 'Denied');
+        }
+        if (browserActBehavior === 'timeout') {
+          throw new ExecutionTargetError('APPROVAL_TIMEOUT', 'Timed out');
+        }
+        if (browserActBehavior === 'sandbox_unavailable') {
+          throw new ExecutionTargetError('SANDBOX_UNAVAILABLE', 'Offline');
+        }
+        if (browserActBehavior === 'pre_abort') {
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
+        }
+        if (browserActBehavior === 'mid_flight_abort') {
+          hooks?.onDispatched?.();
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
+        }
+        if (browserActBehavior === 'exec_err') {
+          hooks?.onDispatched?.();
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Selector missing');
+        }
+        hooks?.onDispatched?.();
+        return { action: 'click', url: 'https://example.com', title: 'Ex', activeTabId: 't1' };
+      },
+    };
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+      onExternalContentRead: (source) => {
+        events.push(`taint:${source}`);
+      },
+    });
+
+    // Validation errors on browser_navigate and browser_act must NOT taint
+    const badNav = await dispatcher.invoke('browser_navigate', { url: 'file:///etc/passwd' });
+    expect(badNav.ok).toBe(false);
+    const badAct = await dispatcher.invoke('browser_act', { action: 'evaluate', text: '1+1' });
+    expect(badAct.code).toBe('VALIDATION_ERROR');
+    expect(events).toEqual([]);
+
+    // Non-browser tools must NOT taint
+    await dispatcher.invoke('shell', { command: 'ls' });
+    await dispatcher.invoke('read_file', { path: 'a.txt' });
+    expect(events).toEqual(['target:shell', 'target:read_file']);
+
+    // Read-only browser tools taint BEFORE target invocation
+    events.length = 0;
+    await dispatcher.invoke('browser_navigate', { url: 'https://example.com' });
+    await dispatcher.invoke('browser_snapshot', {});
+    await dispatcher.invoke('browser_screenshot', {});
+    expect(events).toEqual([
+      'taint:browser', 'target:browser_navigate',
+      'taint:browser', 'target:browser_snapshot',
+      'taint:browser', 'target:browser_screenshot',
+    ]);
+
+    // browser_act taints AFTER target execution (success, post-dispatch error, mid-flight abort)
+    events.length = 0;
+    browserActBehavior = 'ok';
+    await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    events.length = 0;
+    browserActBehavior = 'exec_err';
+    const actErr = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(actErr.ok).toBe(false);
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    events.length = 0;
+    browserActBehavior = 'mid_flight_abort';
+    const actMidAbort = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(actMidAbort.ok).toBe(false);
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    // Pre-execution failures NEVER taint a clean turn
+    for (const [mode, expectedCode] of [
+      ['denied', 'APPROVAL_DENIED'],
+      ['timeout', 'APPROVAL_TIMEOUT'],
+      ['sandbox_unavailable', 'SANDBOX_UNAVAILABLE'],
+      ['pre_abort', 'EXECUTION_ERROR'],
+    ] as const) {
+      events.length = 0;
+      browserActBehavior = mode;
+      const res = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+      expect(res.code).toBe(expectedCode);
+      expect(events).toEqual(['target:browser_act']);
+    }
+  });
+
+  it('surfaces NETWORK_BLOCKED from browser tools through computer-mcp with clear reason', async () => {
+    const blockedReason =
+      'Network egress to "169.254.169.254" is blocked by cloud_sandbox policy (matched 169.254.0.0/16).';
+    const target: ExecutionTarget = {
+      shell: async () => {
+        throw new Error('unused');
+      },
+      readFile: async () => {
+        throw new Error('unused');
+      },
+      writeFile: async () => {
+        throw new Error('unused');
+      },
+      editFile: async () => {
+        throw new Error('unused');
+      },
+      listDirectory: async () => {
+        throw new Error('unused');
+      },
+      findFiles: async () => {
+        throw new Error('unused');
+      },
+      searchContent: async () => {
+        throw new Error('unused');
+      },
+      browserNavigate: async () => {
+        throw new ExecutionTargetError('NETWORK_BLOCKED', blockedReason);
+      },
+      browserSnapshot: async () => {
+        throw new Error('unused');
+      },
+      browserScreenshot: async () => {
+        throw new Error('unused');
+      },
+      browserAct: async () => {
+        throw new Error('unused');
+      },
+    };
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+      threadId: 'thread-ssrf',
+    });
+
+    const result = await dispatcher.invoke('browser_navigate', {
+      action: 'goto',
+      url: 'http://169.254.169.254/latest/meta-data/',
+    });
+    expect(result).toEqual({
+      ok: false,
+      code: 'NETWORK_BLOCKED',
+      message: blockedReason,
+    });
+
+    const mcp = toComputerMcpResult(result);
+    expect(mcp.isError).toBe(true);
+    expect(mcp.content).toHaveLength(1);
+    expect(
+      JSON.parse((mcp.content[0] as { type: 'text'; text: string }).text),
+    ).toEqual({
+      ok: false,
+      code: 'NETWORK_BLOCKED',
+      message: blockedReason,
+    });
   });
 });

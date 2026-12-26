@@ -4,6 +4,7 @@ import type {
   ExecutionApprovalCategory,
   ModelTier,
   RoutineTriggerMeta,
+  TaintSource,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -13,7 +14,6 @@ import {
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
-import { ExecutionTargetError } from '../execution/types.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { HandoffRegistry } from '../execution/handoff-registry.js';
 import type {
@@ -31,7 +31,6 @@ import {
 import {
   createSelfConfigMcpServer,
   createSelfConfigToolDispatcher,
-  type SelfConfigToolResult,
 } from '../mcp/self-config-mcp.js';
 import { recallTurnMemoriesWithTimeout } from '../memory/memory-prompt.js';
 import type { MemoryProvider } from '../memory/types.js';
@@ -52,8 +51,8 @@ import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
   buildApprovalGate,
   buildAutoHandoffSuppressionHooks,
+  buildGuardRoutineWrite,
   buildHumanHandoffGate,
-  buildRoutineWriteApprovalGate,
   resolveExternalMcpSetup,
   type LiveApprovalSink,
 } from './run-turn-approvals.js';
@@ -118,6 +117,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
     botId: string;
     routineMeta?: RoutineTriggerMeta;
     routineModelTier?: ModelTier | null;
+    taintSource?: TaintSource;
   }) => void;
 }
 
@@ -368,45 +368,6 @@ function buildListMachinesQuery(
   };
 }
 
-function buildGuardRoutineWrite(
-  run: OpenedRun,
-  deps: RunTurnDeps,
-  sink: LiveApprovalSink,
-): ((tool: string, args: Record<string, unknown>) => Promise<SelfConfigToolResult | null>) | undefined {
-  if (!run.routineMeta) {
-    return undefined;
-  }
-  const approvalGate = buildRoutineWriteApprovalGate(run, deps, sink);
-  return async (tool, args) => {
-    const enabled = await deps.repository.getRoutineWriteGuardEnabled(run.userId);
-    if (enabled === false) {
-      return null;
-    }
-    if (enabled === null) {
-      deps.logger?.warn(
-        { userId: run.userId, runId: run.runId, tool },
-        'Routine Write Guard user lookup returned null; failing closed',
-      );
-    }
-    if (!approvalGate) {
-      return {
-        ok: false,
-        code: 'APPROVAL_UNAVAILABLE',
-        message: 'Routine Write Guard requires interactive approval, but the approval gate is unavailable.',
-      };
-    }
-    try {
-      await approvalGate({ tool, args });
-      return null;
-    } catch (err) {
-      if (err instanceof ExecutionTargetError) {
-        return { ok: false, code: err.code, message: err.message };
-      }
-      throw err;
-    }
-  };
-}
-
 function buildTurnRunnerInput(
   run: OpenedRun,
   deps: RunTurnDeps,
@@ -449,6 +410,7 @@ function buildTurnRunnerInput(
       continuationState.requested = true;
     },
     onConnectorSetupPrompted: (info: { sessionId: string; botId: string }) => {
+      const taintSource = run.taintTracker.getSource();
       deps.onConnectorSetupPrompted?.({
         userId: run.userId,
         ...info,
@@ -456,6 +418,7 @@ function buildTurnRunnerInput(
         ...(run.routineModelTier !== undefined
           ? { routineModelTier: run.routineModelTier }
           : {}),
+        ...(taintSource ? { taintSource } : {}),
       });
     },
     ...(guardRoutineWrite ? { guardRoutineWrite } : {}),
@@ -464,6 +427,9 @@ function buildTurnRunnerInput(
   const hasMountedSkills = (run.mountedSkillSlugs?.length ?? 0) > 0;
   const requestHumanHandoff = buildHumanHandoffGate(run, deps, sink);
   const autoHandoffSuppression = buildAutoHandoffSuppressionHooks(run, deps);
+  const onExternalContentRead = (source: TaintSource) => {
+    run.taintTracker.markTainted(source);
+  };
   const computerCtx = {
     executionEnabled,
     target: run.resolvedExecutionTarget?.target,
@@ -471,6 +437,7 @@ function buildTurnRunnerInput(
     listMachines: buildListMachinesQuery(run, deps),
     ...(requestHumanHandoff ? { requestHumanHandoff } : {}),
     ...(autoHandoffSuppression ? { autoHandoffSuppression } : {}),
+    onExternalContentRead,
   };
   const artifactCtx = { userId: run.userId, authorBotId: run.bot.id, sourceSessionId: run.sessionId, runId: run.runId, repository: deps.repository, registry: deps.registry };
   return {
@@ -490,6 +457,7 @@ function buildTurnRunnerInput(
     claudeConfigDir: run.claudeConfigDir,
     sessionStore: deps.sessionStore,
     signal: run.controller.signal,
+    onExternalContentRead,
     disallowedTools: computeDisallowedTools(run.bot.webSearchEnabled, executionEnabled),
     allowedTools: computeAllowedTools(run.bot.webSearchEnabled, executionEnabled),
     ...(hasMountedSkills ? { mountedSkillSlugs: run.mountedSkillSlugs } : {}),

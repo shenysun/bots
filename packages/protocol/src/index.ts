@@ -8,6 +8,7 @@ export * from './chat-send.js';
 export * from './auth.js';
 export * from './ws.js';
 export * from './execution.js';
+export * from './egress.js';
 export * from './machine.js';
 export * from './self-config.js';
 export * from './mcp.js';

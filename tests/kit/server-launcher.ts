@@ -28,6 +28,7 @@ export interface E2eServerLauncherOptions {
 }
 
 const E2E_BROWSER_CLIENT_PATH = '/opt/bots-browser/browser-client.mjs';
+const E2E_BROWSER_EGRESS_GUARD_PATH = '/opt/bots-browser/egress-guard.mjs';
 const DEFAULT_E2E_TAB_ID = 'e2e-tab-1';
 const BOT_WALL_CHALLENGE_SIGNALS: BrowserChallengeSignals = {
   httpStatus: 403,
@@ -218,6 +219,7 @@ export function createE2eSandboxDriver(): InMemoryCloudSandboxDriver {
   driver.createSandbox = async () => {
     const instance = await baseCreate();
     await instance.writeFileText(E2E_BROWSER_CLIENT_PATH, '// e2e stub');
+    await instance.writeFileText(E2E_BROWSER_EGRESS_GUARD_PATH, '// e2e stub');
     return instance;
   };
   return driver;
