@@ -59,6 +59,7 @@ import {
 import {
   resolveEffectiveModel,
   type ModelTierMap,
+  type ModelTierPreflight,
 } from './model-tiers.js';
 import { materializeSkillsToConfigDir } from './skill-materializer.js';
 import {
@@ -88,6 +89,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly registry: WsConnectionRegistry;
   readonly model: string;
   readonly modelTiers?: ModelTierMap;
+  readonly modelTierPreflight?: ModelTierPreflight;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
@@ -397,6 +399,7 @@ function buildTurnRunnerInput(
     attachmentStorage: deps.attachmentStorage,
     routineRuntime: deps.routineRuntime,
     modelTiers: deps.modelTiers,
+    modelTierPreflight: deps.modelTierPreflight,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.leases.dropByBotId(mutatedBotId);

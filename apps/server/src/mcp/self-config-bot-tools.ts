@@ -1,13 +1,9 @@
-import {
-  ModelTierSchema,
-  TargetPreferenceSchema,
-  type ModelTier,
-} from '@bots/protocol';
+import { ModelTierSchema, TargetPreferenceSchema } from '@bots/protocol';
 import { z } from 'zod';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import { captureChannelBroadcastOnChange } from '../channels/channel-broadcast.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
-import type { ModelTierMap } from '../orchestrator/model-tiers.js';
+import { formatModelTierSelectionWarning } from '../orchestrator/model-tiers.js';
 import { DefaultBotProtectedError } from '../repositories/types.js';
 import { broadcastDigestSettingsIfChanged } from '../routines/digest-wiring.js';
 import { captureRoutineBroadcastOnChange } from '../routines/routine-broadcast.js';
@@ -79,14 +75,6 @@ const UpdateSelfBotSchema = z
 const CreateBotSchema = z.object(CreateBotShape);
 const ResetSelfBotSchema = z.object(ResetSelfBotShape);
 const DeleteBotSchema = z.object(DeleteBotShape);
-
-export function unmappedTierWarning(
-  tier: ModelTier | null | undefined,
-  modelTiers: ModelTierMap | undefined,
-): string {
-  if (!tier || modelTiers?.[tier]) return '';
-  return ` Note: modelTier "${tier}" is not configured on this server; turns will fall back to the default model.`;
-}
 
 export async function handleUpdateSelfBot(
   rawArgs: unknown,
@@ -161,7 +149,7 @@ export async function handleUpdateSelfBot(
   return {
     ok: true,
     code: 'BOT_UPDATED',
-    message: `Updated Bot "${updated.name}".${unmappedTierWarning(parsed.data.modelTier, ctx.modelTiers)}`,
+    message: `Updated Bot "${updated.name}".${formatModelTierSelectionWarning(parsed.data.modelTier, ctx.modelTiers, ctx.modelTierPreflight)}`,
     data: { bot: updated },
   };
 }
@@ -203,7 +191,7 @@ export async function handleCreateBot(
   return {
     ok: true,
     code: 'BOT_CREATED',
-    message: `Created derived Bot "${finalBot.name}".${unmappedTierWarning(parsed.data.modelTier, ctx.modelTiers)}`,
+    message: `Created derived Bot "${finalBot.name}".${formatModelTierSelectionWarning(parsed.data.modelTier, ctx.modelTiers, ctx.modelTierPreflight)}`,
     data: { bot: finalBot },
   };
 }
