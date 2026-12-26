@@ -213,6 +213,9 @@ describe('computer MCP', () => {
           activeTabId: 'tab-1',
         };
       },
+      deletePath: async () => {
+        throw new Error('unused');
+      },
     };
 
     const dispatcher = createComputerToolDispatcher({
@@ -342,6 +345,7 @@ describe('computer MCP', () => {
       },
       browserScreenshot: async () => { throw new Error('unused'); },
       browserAct: async () => { throw new Error('unused'); },
+      deletePath: async () => { throw new Error('unused'); },
     };
 
     const handoffRequests: Array<{ reason: string; prompt: string; tabId: string }> = [];
@@ -465,6 +469,7 @@ describe('computer MCP', () => {
         hooks?.onDispatched?.();
         return { action: 'click', url: 'https://example.com', title: 'Ex', activeTabId: 't1' };
       },
+      deletePath: async () => { throw new Error('unused'); },
     };
 
     const dispatcher = createComputerToolDispatcher({
@@ -566,6 +571,9 @@ describe('computer MCP', () => {
         throw new Error('unused');
       },
       browserAct: async () => {
+        throw new Error('unused');
+      },
+      deletePath: async () => {
         throw new Error('unused');
       },
     };

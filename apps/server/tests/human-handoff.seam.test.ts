@@ -89,6 +89,7 @@ function makeBrowserTarget(urls: Array<{ url: string; title: string }>): Executi
     },
     browserScreenshot: async () => { throw new Error('unused'); },
     browserAct: async () => { throw new Error('unused'); },
+    deletePath: async () => { throw new Error('unused'); },
   };
 }
 

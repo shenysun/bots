@@ -110,7 +110,8 @@ export const MODELS = [
       {
         file: 'apps/server/src/execution/desktop-target-adapter.ts',
         description: 'Approval gate precedes coordinator.call side effect',
-        pattern: 'await options.approvalGate?.({ tool, args, signal: combinedSignal });\n  const rawResult = await options.coordinator.call({',
+        pattern:
+          'await options.approvalGate?.({\n    tool,\n    args,\n    signal: combinedSignal,\n    ...(opts?.destructivePreview\n      ? { destructivePreview: opts.destructivePreview }\n      : {}),\n  });\n  const rawResult = await options.coordinator.call({',
       },
       {
         file: 'packages/protocol/src/domain.ts',
