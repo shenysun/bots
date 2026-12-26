@@ -13,6 +13,7 @@ import {
 import { reduceChannelsUpdated } from './bots-client-channels.js';
 import { reduceDigestSettings } from './bots-client-digest.js';
 import { handleMemoriesUpdatedBroadcast } from './bots-client-memories.js';
+import { reduceSecretsUpdated } from './bots-client-secrets.js';
 import { reduceSkillsUpdated } from './bots-client-skills.js';
 import {
   reduceRoutineNoticePosted,
@@ -124,6 +125,9 @@ export function bindBotsClientWsEvents(
     }),
     ws.onEvent('connectors.updated', (payload) => {
       updateState({ connectors: payload.connectors });
+    }),
+    ws.onEvent('secrets.updated', (payload) => {
+      updateState(reduceSecretsUpdated(payload.secrets));
     }),
     ws.onEvent('connectors.oauth.completed', (payload) => {
       updateState({ lastConnectorOAuthResult: payload });

@@ -3,6 +3,7 @@ import type {
   ActivityTriggerKind,
   BotDto,
   ExecutionApprovalCategory,
+  ExecutionSecretTargetScope,
   GroupDto,
   TaintSource,
 } from '@bots/protocol';
@@ -26,6 +27,24 @@ export const TAINT_SOURCE_LABELS: Record<TaintSource, string> = {
 export function formatTaintBanner(source: TaintSource): string {
   return `本轮已读取外部内容（${TAINT_SOURCE_LABELS[source]}），已临时暂停本会话自动放行，请单次确认。`;
 }
+
+export const SECRET_TARGET_SCOPE_LABELS: Record<
+  ExecutionSecretTargetScope,
+  string
+> = {
+  both: '云端与桌面',
+  cloud_sandbox: '仅云端沙箱',
+  desktop_host: '仅桌面宿主',
+};
+
+export function formatSecretTargetScope(
+  scope: ExecutionSecretTargetScope,
+): string {
+  return SECRET_TARGET_SCOPE_LABELS[scope];
+}
+
+export const EXECUTION_SECRET_VISIBILITY_NOTICE =
+  '已挂载密钥的名称、运行范围与说明会对对应 Bot 可见（用于提示其声明所需环境变量），密钥值仅写不回显且不会进入模型上下文；请勿在名称或说明中填写敏感值。';
 
 export interface ActivityStatusMeta {
   readonly label: string;

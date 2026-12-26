@@ -153,6 +153,7 @@ const {
   editingGroup,
   toggleMobileDrawer,
   toggleProfileDrawer,
+  openSettingsDrawer,
   toggleSettingsDrawer,
   openConnectorsModal,
   openMarketplaceModal,
@@ -174,6 +175,7 @@ const {
   onRefreshRoutines: () => emit('refreshRoutines'),
   onRefreshActivity: () => emit('refreshActivity'),
   onRefreshSkills: () => emit('refreshSkills'),
+  onRefreshSecrets: () => void props.secretsUi?.refreshSecrets?.(),
   onProfileWillOpen: () => artifactPreview.closePreview(),
 });
 
@@ -468,6 +470,7 @@ const liveView = useBrowserLiveView({
       :group="activeGroup"
       :group-members="activeGroupMembers"
       :connectors="props.state.connectors"
+      :secrets="props.state.secrets"
       :skills="props.state.skills"
       :routines="props.state.routines"
       :bot-memories="activeBot ? (props.state.botMemoriesByBotId[activeBot.id] ?? []) : []"
@@ -481,6 +484,7 @@ const liveView = useBrowserLiveView({
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
       @open-connectors="openConnectorsModal"
+      @open-secrets="openSettingsDrawer"
       @archive-session="(id, archived) => emit('archiveSession', id, archived)"
       @open-routines="openRoutinesDrawer"
       @publish-bot="openPublishListingDialog"
@@ -513,6 +517,7 @@ const liveView = useBrowserLiveView({
       :deleting-skill-ids="props.deletingSkillIds"
       :routine-ui="props.routineUi"
       :digest-ui="props.digestUi"
+      :secrets-ui="props.secretsUi"
       :pending-approval-ids="props.pendingApprovalIds"
       :approval-errors="props.approvalErrors"
       :push-busy="props.pushBusy"

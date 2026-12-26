@@ -24,6 +24,7 @@ import type {
   MemoryScope,
 } from '@bots/protocol';
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
+import type { SecretsUiControl } from '../composables/useSecretActions.js';
 import type { DigestUiState } from './ActivityDigestView.vue';
 import ActivityDrawer from './ActivityDrawer.vue';
 import ConnectorModal from './ConnectorModal.vue';
@@ -60,6 +61,7 @@ const props = defineProps<{
   deletingSkillIds?: Readonly<Record<string, boolean>>;
   routineUi?: RoutineUiFeedback;
   digestUi?: DigestUiState;
+  secretsUi?: SecretsUiControl;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
   approvalErrors?: Readonly<Record<string, string | undefined>>;
   pushBusy?: boolean;
@@ -242,6 +244,8 @@ const emit = defineEmits<{
     :deleting-memory-ids="props.deletingMemoryIds"
     :update-user-memory="props.updateMemory ? (memoryId, content) => props.updateMemory!({ scope: 'user', memoryId, content }) : undefined"
     :skills="props.state.skills"
+    :secrets="props.state.secrets"
+    :secrets-ui="props.secretsUi"
     :bots="props.state.bots"
     :groups="props.state.groups"
     :channels="props.state.channels"
