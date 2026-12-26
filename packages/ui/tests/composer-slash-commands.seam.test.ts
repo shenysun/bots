@@ -353,6 +353,55 @@ describe('Composer Slash Command Palette UI Seam', () => {
     expect(wrapper.find('[data-testid="composer-slash-help"]').exists()).toBe(true);
   });
 
+  it('opens local /help via Enter or Send button while disconnected and strips leading whitespace on Stage 2 chip commit', async () => {
+    const state = createTestClientState({
+      user: USER,
+      bots: [BOT_PRIME],
+      selectedSessionId: BOT_PRIME.id,
+      wsStatus: 'disconnected',
+      skills: [SKILL_RELEASE],
+      machines: [MACHINE_ONLINE],
+      modelTierStatuses: MODEL_TIER_STATUSES,
+    });
+    const wrapper = mount(AppShell, { props: { state }, attachTo: document.body });
+    wrappers.push(wrapper);
+
+    // 1. /help submit via Enter while disconnected opens local help strip without emitting sendMessage
+    const input = await typeDraft(wrapper, '/help');
+    await input.trigger('keydown', { key: 'Escape' });
+    await input.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(wrapper.emitted('sendMessage')).toBeUndefined();
+    expect((input.element as HTMLTextAreaElement).value).toBe('');
+    expect(wrapper.find('[data-testid="composer-slash-help"]').exists()).toBe(true);
+
+    // Dismiss and verify clicking/submitting Send button on /help also works while disconnected
+    await wrapper.get('[data-testid="composer-slash-help-dismiss"]').trigger('click');
+    await flushPromises();
+    await typeDraft(wrapper, '  /help  ');
+    const sendBtn = wrapper.get('[data-testid="chat-send-btn"]');
+    expect((sendBtn.element as HTMLButtonElement).disabled).toBe(false);
+    await sendBtn.trigger('submit');
+    await flushPromises();
+    expect(wrapper.emitted('sendMessage')).toBeUndefined();
+    expect((input.element as HTMLTextAreaElement).value).toBe('');
+    expect(wrapper.find('[data-testid="composer-slash-help"]').exists()).toBe(true);
+
+    // 2. Committing a Stage 2 chip from leading whitespace leaves no stray spaces in draft
+    await typeDraft(wrapper, '  /tier ');
+    await input.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="composer-slash-chip-tier"]').text()).toContain('Fast');
+    expect((input.element as HTMLTextAreaElement).value).toBe('');
+
+    // Also when trailing prose exists after the caret
+    await typeDraft(wrapper, '  /tier de  check logs', '  /tier de'.length);
+    await input.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="composer-slash-chip-tier"]').text()).toContain('Deep');
+    expect((input.element as HTMLTextAreaElement).value).toBe('check logs');
+  });
+
   it('unions group mounted skills and keeps slash palette mutually exclusive with @mention', async () => {
     const state = createTestClientState({
       user: USER,

@@ -23,11 +23,8 @@ import { resolveSessionScope, type SessionScope } from './session-scope.js';
 import { unarchiveSessionIfArchived } from './session-unarchive.js';
 import { resolveEffectiveTimezone } from './system-prompt.js';
 import { bindTurnAttachments, prepareTurnAttachments } from './turn-attachments.js';
-import {
-  buildOrchestratorRunTurnDeps,
-  buildThreadLaunchSeed,
-  validateTurnOverridesForScope,
-} from './turn-overrides.js';
+import { buildOrchestratorRunTurnDeps, buildThreadLaunchSeed } from './orchestrator-deps.js';
+import { validateTurnOverridesForScope } from './turn-overrides.js';
 import type { InferenceStreamEvent } from './types.js';
 import { ChatRunSweeper } from './zombie-sweeper.js';
 

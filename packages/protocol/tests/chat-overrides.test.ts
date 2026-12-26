@@ -34,14 +34,11 @@ describe('TurnOverrides protocol schemas', () => {
     ).toEqual({ targetPreference: 'cloud_only' });
 
     expect(
-      TurnTargetOverrideSchema.parse({
+      TurnTargetOverrideSchema.safeParse({
         targetPreference: 'cloud_only',
         preferredMachineId: null,
-      }),
-    ).toEqual({
-      targetPreference: 'cloud_only',
-      preferredMachineId: null,
-    });
+      }).success,
+    ).toBe(false);
 
     expect(
       TurnTargetOverrideSchema.parse({

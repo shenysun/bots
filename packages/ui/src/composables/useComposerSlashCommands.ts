@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, type Ref } from 'vue';
+import { computed, ref, type Ref } from 'vue';
 import type {
   TurnModelTierOverride,
   TurnOverrides,
@@ -12,6 +12,10 @@ import {
   type SlashAutocompleteCandidate,
   type SlashQuery,
 } from '../utils/slashCommands.js';
+import {
+  focusTextareaAt,
+  handleAutocompleteListboxKeydown,
+} from './composerAutocomplete.js';
 
 export interface UseComposerSlashCommandsOptions {
   readonly context: () => ComposerSlashContext;
@@ -93,16 +97,6 @@ export function useComposerSlashCommands(
     slashActiveIndex.value = 0;
   }
 
-  async function focusTextareaAt(caretIndex: number): Promise<void> {
-    await nextTick();
-    const el = options.textareaRef.value;
-    if (el) {
-      el.focus();
-      el.setSelectionRange(caretIndex, caretIndex);
-    }
-    options.onTextUpdated();
-  }
-
   async function selectSlashCandidate(
     candidate: SlashAutocompleteCandidate,
   ): Promise<void> {
@@ -119,7 +113,11 @@ export function useComposerSlashCommands(
         options.draft.value = (before + after.replace(/^[ \t]+/, '')).trimStart();
         activeSlashQuery.value = null;
         slashActiveIndex.value = 0;
-        await focusTextareaAt(options.draft.value.length);
+        await focusTextareaAt(
+          options.textareaRef,
+          options.draft.value.length,
+          options.onTextUpdated,
+        );
         return;
       }
 
@@ -127,7 +125,7 @@ export function useComposerSlashCommands(
       const nextText = before + insertion + after;
       const nextCaret = before.length + insertion.length;
       options.draft.value = nextText;
-      await focusTextareaAt(nextCaret);
+      await focusTextareaAt(options.textareaRef, nextCaret, options.onTextUpdated);
       refreshSlashQuery();
       return;
     }
@@ -143,10 +141,15 @@ export function useComposerSlashCommands(
       modelTier.value = candidate.modelTier;
     }
 
-    options.draft.value = before + after.replace(/^[ \t]+/, '');
+    const prefix = before.trim() ? before : '';
+    options.draft.value = prefix + after.replace(/^[ \t]+/, '');
     activeSlashQuery.value = null;
     slashActiveIndex.value = 0;
-    await focusTextareaAt(before.length);
+    await focusTextareaAt(
+      options.textareaRef,
+      prefix.length,
+      options.onTextUpdated,
+    );
   }
 
   function handleSlashKeydown(event: KeyboardEvent): boolean {
@@ -159,31 +162,14 @@ export function useComposerSlashCommands(
       }
       return false;
     }
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      slashActiveIndex.value = (slashActiveIndex.value + 1) % candidates.length;
-      return true;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      slashActiveIndex.value =
-        (slashActiveIndex.value - 1 + candidates.length) % candidates.length;
-      return true;
-    }
-    if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
-      event.preventDefault();
-      const chosen = candidates[slashActiveIndex.value] ?? candidates[0];
-      if (chosen) {
-        void selectSlashCandidate(chosen);
-      }
-      return true;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      activeSlashQuery.value = null;
-      return true;
-    }
-    return false;
+    return handleAutocompleteListboxKeydown(event, {
+      candidates,
+      activeIndex: slashActiveIndex,
+      onSelect: (chosen) => void selectSlashCandidate(chosen),
+      onDismiss: () => {
+        activeSlashQuery.value = null;
+      },
+    });
   }
 
   function resolveSubmit(

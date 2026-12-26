@@ -117,7 +117,12 @@ const autocompleteAriaLabel = computed(() =>
   activeAutocompleteMode.value === 'slash' ? '斜杠指令建议' : '提及群组成员',
 );
 
+const isLocalHelpCommand = computed(
+  () => draft.value.trim().toLowerCase() === '/help',
+);
+
 const canSend = computed(() => {
+  if (isLocalHelpCommand.value) return true;
   if (!props.sessionId || props.wsStatus !== 'connected') return false;
   if (attachments.hasUploadingAttachment.value) return false;
   return (
@@ -180,6 +185,11 @@ function appendVoiceTranscript(text: string): void {
 }
 
 function submitDraft(): void {
+  if (isLocalHelpCommand.value) {
+    slash.resolveSubmit(draft.value, false);
+    draft.value = '';
+    return;
+  }
   if (!canSend.value) return;
   const attachmentIds = [...attachments.readyAttachmentIds.value];
   const resolution = slash.resolveSubmit(draft.value, attachmentIds.length > 0);

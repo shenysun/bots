@@ -61,8 +61,8 @@ export interface EnqueuePendingMessageInput {
 }
 
 export interface PendingCoordinatorHost {
-  readonly registry: WsConnectionRegistry;
-  readonly logger: FastifyBaseLogger;
+  readonly registry: Pick<WsConnectionRegistry, 'broadcastToUser'>;
+  readonly logger: Pick<FastifyBaseLogger, 'error'>;
   hasActiveRun(sessionId: string): boolean;
   activeRunOf(sessionId: string): TrackedRun | undefined;
   validatePending?(pending: StoredPendingMessage): Promise<void>;
@@ -97,6 +97,7 @@ export function toPendingChatMessageDto(
 export class PendingMessageCoordinator {
   private readonly slots = new Map<string, StoredPendingMessage>();
   private readonly suppressAutoDrainRunIds = new Set<string>();
+  private readonly drainingSessions = new Set<string>();
   private disposing = false;
 
   constructor(private readonly host: PendingCoordinatorHost) {}
@@ -153,13 +154,10 @@ export class PendingMessageCoordinator {
 
   scheduleDrain(sessionId: string, runId: string): void {
     if (this.disposing || this.suppressAutoDrainRunIds.delete(runId)) return;
-    if (!this.slots.has(sessionId)) return;
-    queueMicrotask(() => {
-      if (this.disposing || this.host.hasActiveRun(sessionId)) return;
-      const pending = this.take(sessionId);
-      if (!pending) return;
-      void this.drainPending(pending);
-    });
+    if (!this.slots.has(sessionId) || this.drainingSessions.has(sessionId)) {
+      return;
+    }
+    this.enqueueDrainMicrotask(sessionId);
   }
 
   async interruptAndSend(sessionId: string): Promise<ChatPendingInterruptResult> {
@@ -205,6 +203,7 @@ export class PendingMessageCoordinator {
   dispose(): void {
     this.disposing = true;
     this.slots.clear();
+    this.drainingSessions.clear();
   }
 
   private take(sessionId: string): StoredPendingMessage | null {
@@ -249,31 +248,82 @@ export class PendingMessageCoordinator {
     }
   }
 
+  private enqueueDrainMicrotask(sessionId: string): void {
+    queueMicrotask(() => {
+      if (
+        this.disposing ||
+        this.host.hasActiveRun(sessionId) ||
+        this.drainingSessions.has(sessionId)
+      ) {
+        return;
+      }
+      const pending = this.slots.get(sessionId);
+      if (!pending) return;
+      void this.drainPending(pending);
+    });
+  }
+
   private async drainPending(pending: StoredPendingMessage): Promise<void> {
-    let cleared = false;
+    const { sessionId } = pending;
+    if (this.drainingSessions.has(sessionId)) return;
+    this.drainingSessions.add(sessionId);
+    let took = false;
     try {
       await this.host.validatePending?.(pending);
       if (this.disposing) return;
-      cleared = true;
-      this.broadcast(pending.userId, pending.sessionId, null);
+      if (
+        this.slots.get(sessionId) !== pending ||
+        this.host.hasActiveRun(sessionId)
+      ) {
+        return;
+      }
+      this.slots.delete(sessionId);
+      took = true;
+      this.broadcast(pending.userId, sessionId, null);
       await this.dispatch(pending);
     } catch (err) {
       if (err instanceof SessionNotFoundError) {
-        if (!cleared) this.broadcast(pending.userId, pending.sessionId, null);
+        if (!took && this.slots.get(sessionId) === pending) {
+          this.slots.delete(sessionId);
+          this.broadcast(pending.userId, sessionId, null);
+        }
         return;
       }
-      if (err instanceof InvalidTurnOverrideError || err instanceof InvalidAttachmentError) {
-        this.broadcast(pending.userId, pending.sessionId, null, {
-          code: 'VALIDATION_ERROR',
-          message: err.message,
-        });
+      if (
+        err instanceof InvalidTurnOverrideError ||
+        err instanceof InvalidAttachmentError
+      ) {
+        const error = { code: 'VALIDATION_ERROR' as const, message: err.message };
+        if (!took) {
+          if (this.slots.get(sessionId) === pending) {
+            this.slots.delete(sessionId);
+            this.broadcast(pending.userId, sessionId, null, error);
+          }
+        } else if (!this.slots.has(sessionId)) {
+          this.broadcast(pending.userId, sessionId, null, error);
+        }
         return;
       }
-      if (!cleared) this.broadcast(pending.userId, pending.sessionId, null);
+      if (!took && this.slots.get(sessionId) === pending) {
+        this.slots.delete(sessionId);
+        this.broadcast(pending.userId, sessionId, null);
+      }
       this.host.logger.error(
-        { err, sessionId: pending.sessionId },
+        { err, sessionId },
         'Failed to dispatch pending chat message',
       );
+    } finally {
+      this.drainingSessions.delete(sessionId);
+      // If a newer pending slot arrived and the session is already idle, drain it now.
+      const current = this.slots.get(sessionId);
+      if (
+        !this.disposing &&
+        current &&
+        current !== pending &&
+        !this.host.hasActiveRun(sessionId)
+      ) {
+        this.enqueueDrainMicrotask(sessionId);
+      }
     }
   }
 

@@ -2,7 +2,6 @@ import type { ClientState } from '@bots/client-core';
 import type {
   BotDto,
   DesktopHostDto,
-  ModelTier,
   ModelTierStatuses,
   SkillDto,
   TurnModelTierOverride,
@@ -441,10 +440,6 @@ export function formatTurnTargetChip(
   return formatTargetPreference(target.targetPreference);
 }
 
-export function formatTurnModelTierChip(modelTier: TurnModelTierOverride): string {
-  return formatModelTier(modelTier as ModelTier | null);
-}
-
 export function formatTurnOverrideTags(
   overrides: TurnOverrides,
   machines?: readonly DesktopHostDto[],
@@ -462,7 +457,7 @@ export function formatTurnOverrideTags(
   if (overrides.modelTier !== undefined) {
     tags.push({
       kind: 'tier',
-      label: `/tier ${formatTurnModelTierChip(overrides.modelTier)}`,
+      label: `/tier ${formatModelTier(overrides.modelTier)}`,
     });
   }
   return tags;

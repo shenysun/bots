@@ -5,20 +5,10 @@ import type {
   TurnTargetOverride,
 } from '@bots/protocol';
 import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
-import type { AttachmentRecord } from '../repositories/attachment-types.js';
 import type { BotsRepository } from '../repositories/types.js';
-import { extractInlineMentionBotIds } from './group-router.js';
-import { evaluateModelTierPreflight } from './model-tiers.js';
-import type { ChatSendInput } from './pending-messages.js';
-import type { RunTurnDeps } from './run-turn.js';
+import { resolveExplicitAddressedGroupMembers } from './group-router.js';
 import { InvalidTurnOverrideError } from './session-errors.js';
-import type { SessionLeaseManager } from './session-leases.js';
-import type { RunSeed, SessionOrchestratorOptions } from './session-orchestrator-types.js';
 import type { SessionScope } from './session-scope.js';
-import {
-  buildBotSystemPrompt,
-  resolveEffectiveTimezone,
-} from './system-prompt.js';
 
 export interface EffectiveTargetPrefs {
   readonly targetPreference: TargetPreference;
@@ -53,54 +43,6 @@ export function resolveEffectiveTargetPrefs(
       typeof targetOverride.preferredMachineId === 'string' &&
       targetPreference === 'prefer_desktop',
   };
-}
-
-function dedupeMembersByIds(
-  candidateIds: readonly string[],
-  members: readonly BotDto[],
-): BotDto[] {
-  const byId = new Map(members.map((bot) => [bot.id, bot]));
-  const seen = new Set<string>();
-  const resolved: BotDto[] = [];
-  for (const id of candidateIds) {
-    if (seen.has(id)) continue;
-    const bot = byId.get(id);
-    if (!bot) continue;
-    seen.add(id);
-    resolved.push(bot);
-  }
-  return resolved;
-}
-
-/**
- * Returns the explicitly addressed members for a Group message (`@all`,
- * `mentionBotIds`, or inline `@BotName`), or `null` when auto-routing applies.
- */
-export function resolveExplicitAddressedGroupMembers(
-  members: readonly BotDto[],
-  content?: string,
-  mentionBotIds?: readonly string[],
-  mentionAll?: boolean,
-): BotDto[] | null {
-  if (mentionAll) {
-    return [...members];
-  }
-  if (mentionBotIds && mentionBotIds.length > 0) {
-    const explicit = dedupeMembersByIds(mentionBotIds, members);
-    if (explicit.length > 0) {
-      return explicit;
-    }
-  }
-  if (content) {
-    const inlineIds = extractInlineMentionBotIds(content, members);
-    if (inlineIds.length > 0) {
-      const explicit = dedupeMembersByIds(inlineIds, members);
-      if (explicit.length > 0) {
-        return explicit;
-      }
-    }
-  }
-  return null;
 }
 
 export interface ValidateTurnOverridesInput {
@@ -240,80 +182,4 @@ export function buildTurnOverrideRuntimeLines(input: {
   }
 
   return lines;
-}
-
-export function buildOrchestratorRunTurnDeps(
-  options: SessionOrchestratorOptions,
-  leases: SessionLeaseManager,
-  onConnectorSetupPrompted: RunTurnDeps['onConnectorSetupPrompted'],
-): RunTurnDeps {
-  const modelTiers =
-    options.modelTiers ?? options.modelTierPreflight?.tiers ?? {};
-  const modelTierPreflight =
-    options.modelTierPreflight ??
-    evaluateModelTierPreflight(options.model, modelTiers);
-  return {
-    repository: options.repository,
-    sessionStore: options.sessionStore,
-    runner: options.runner,
-    registry: options.registry,
-    model: options.model,
-    modelTiers,
-    modelTierPreflight,
-    leases,
-    cloudSandboxManager: options.cloudSandboxManager,
-    executionTargetRouter: options.executionTargetRouter,
-    approvalCoordinator: options.approvalCoordinator,
-    handoffRegistry: options.handoffRegistry,
-    machineRegistry: options.machineRegistry,
-    connectorEncryptionKey: options.connectorEncryptionKey,
-    connectorOAuthService: options.connectorOAuthService,
-    memoryProvider: options.memoryProvider,
-    attachmentStorage: options.attachmentStorage,
-    attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
-    routineRuntime: options.routineRuntime,
-    logger: options.logger,
-    onApprovalRequested: options.onApprovalRequested,
-    onConnectorSetupPrompted,
-  };
-}
-
-export function buildThreadLaunchSeed(input: {
-  readonly runId: string;
-  readonly sessionId: string;
-  readonly userId: string;
-  readonly scope: Extract<SessionScope, { kind: 'dm' }>;
-  readonly sendInput: ChatSendInput;
-  readonly userMessageId: string;
-  readonly boundAttachments: readonly AttachmentRecord[];
-}): RunSeed {
-  const { runId, sessionId, userId, scope, sendInput, userMessageId, boundAttachments } = input;
-  const clientTimezone = resolveEffectiveTimezone(sendInput.clientTimezone);
-  const runtimeContextExtraLines = buildTurnOverrideRuntimeLines({
-    turnOverrides: sendInput.turnOverrides,
-    bot: scope.bot,
-  });
-  return {
-    runId,
-    sessionId,
-    userId,
-    botId: scope.bot.id,
-    bot: scope.bot,
-    clientTimezone,
-    systemPrompt: buildBotSystemPrompt(scope.bot, {
-      clientTimezone,
-      runtimeContextExtraLines,
-    }),
-    prompt: sendInput.content,
-    userMessageId,
-    routineMeta: sendInput.routineMeta,
-    ...(sendInput.routineModelTier !== undefined
-      ? { routineModelTier: sendInput.routineModelTier }
-      : {}),
-    ...(sendInput.turnOverrides
-      ? { turnOverrides: sendInput.turnOverrides }
-      : {}),
-    ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
-    sdkSessionId: scope.botRecord.sdkSessionId,
-  };
 }

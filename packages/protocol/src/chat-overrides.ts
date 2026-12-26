@@ -13,8 +13,7 @@ export const TurnTargetOverrideSchema = z
   .refine(
     (val) =>
       val.targetPreference !== 'cloud_only' ||
-      val.preferredMachineId === undefined ||
-      val.preferredMachineId === null,
+      val.preferredMachineId === undefined,
     {
       message:
         'preferredMachineId cannot be specified when targetPreference is cloud_only',

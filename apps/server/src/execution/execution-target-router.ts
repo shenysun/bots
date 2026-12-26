@@ -7,7 +7,10 @@ import {
   type ExecutionTargetStatus,
   type TurnTargetOverride,
 } from '@bots/protocol';
-import { resolveEffectiveTargetPrefs } from '../orchestrator/turn-overrides.js';
+import {
+  resolveEffectiveTargetPrefs,
+  type EffectiveTargetPrefs,
+} from '../orchestrator/turn-overrides.js';
 import type {
   BotsRepository,
   DesktopHostRecord,
@@ -99,6 +102,24 @@ function compareCandidates(
   return idDiff !== 0 ? idDiff : b.conn.generation - a.conn.generation;
 }
 
+function selectDesktopCandidate(
+  candidates: readonly ConnectedDesktopCandidate[],
+  effective: Pick<
+    EffectiveTargetPrefs,
+    'preferredMachineId' | 'strictPreferredMachine'
+  >,
+): ConnectedDesktopCandidate | null {
+  return effective.strictPreferredMachine
+    ? (candidates.find(
+        (c) => c.record.machineId === effective.preferredMachineId,
+      ) ?? null)
+    : pickPreferredMachine(
+        candidates,
+        effective.preferredMachineId,
+        (c) => c.record.machineId,
+      );
+}
+
 function isSocketOpen(conn: RegisteredMachineConnection | null): conn is RegisteredMachineConnection {
   return conn !== null && conn.socket.readyState === conn.socket.OPEN;
 }
@@ -130,18 +151,10 @@ export class ExecutionTargetRouter {
     }
 
     const { candidates, records } = await this.listOnlineCandidates(userId);
-    const authorizedCandidates = candidates.filter(
-      (c) => c.record.remoteUseEnabled,
+    const activeDesktop = selectDesktopCandidate(
+      candidates.filter((c) => c.record.remoteUseEnabled),
+      effective,
     );
-    const activeDesktop = effective.strictPreferredMachine
-      ? (authorizedCandidates.find(
-          (c) => c.record.machineId === effective.preferredMachineId,
-        ) ?? null)
-      : pickPreferredMachine(
-          authorizedCandidates,
-          effective.preferredMachineId,
-          (c) => c.record.machineId,
-        );
     if (activeDesktop) {
       return this.buildDesktopTarget(userId, activeDesktop, signal, approvalGate);
     }
@@ -150,18 +163,10 @@ export class ExecutionTargetRouter {
       return this.buildCloudTarget(userId, bot.id);
     }
 
-    const disabledCandidates = candidates.filter(
-      (c) => !c.record.remoteUseEnabled,
+    const onlineDisabled = selectDesktopCandidate(
+      candidates.filter((c) => !c.record.remoteUseEnabled),
+      effective,
     );
-    const onlineDisabled = effective.strictPreferredMachine
-      ? (disabledCandidates.find(
-          (c) => c.record.machineId === effective.preferredMachineId,
-        ) ?? null)
-      : pickPreferredMachine(
-          disabledCandidates,
-          effective.preferredMachineId,
-          (c) => c.record.machineId,
-        );
     const pinnedOfflineRecord =
       effective.strictPreferredMachine && !onlineDisabled
         ? (records.find((r) => r.machineId === effective.preferredMachineId) ??

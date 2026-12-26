@@ -101,6 +101,37 @@ function dedupeValidBots(
 }
 
 /**
+ * Returns the explicitly addressed members for a Group message (`@all`,
+ * `mentionBotIds`, or inline `@BotName`), or `null` when auto-routing applies.
+ */
+export function resolveExplicitAddressedGroupMembers(
+  members: readonly BotDto[],
+  content?: string,
+  mentionBotIds?: readonly string[],
+  mentionAll?: boolean,
+): BotDto[] | null {
+  if (mentionAll) {
+    return [...members];
+  }
+  if (mentionBotIds && mentionBotIds.length > 0) {
+    const explicit = dedupeValidBots(mentionBotIds, members);
+    if (explicit.length > 0) {
+      return explicit;
+    }
+  }
+  if (content) {
+    const inlineIds = extractInlineMentionBotIds(content, members);
+    if (inlineIds.length > 0) {
+      const explicit = dedupeValidBots(inlineIds, members);
+      if (explicit.length > 0) {
+        return explicit;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Resolves the ordered list of Bots that should respond to a group message.
  * Explicit `@mentions` (`mentionAll`, `mentionBotIds`, or inline `@Name`)
  * bypass the router entirely.
@@ -123,26 +154,15 @@ export async function resolveGroupResponders(input: {
     return [];
   }
 
-  // 1. Explicit @all bypasses router.
-  if (input.mentionAll) {
-    return [...members];
-  }
-
-  // 2. Explicit structured @mentionBotIds bypasses router.
-  if (input.mentionBotIds && input.mentionBotIds.length > 0) {
-    const explicit = dedupeValidBots(input.mentionBotIds, members);
-    if (explicit.length > 0) {
-      return explicit;
-    }
-  }
-
-  // 3. Inline @BotName mentions in text bypass router.
-  const inlineIds = extractInlineMentionBotIds(userMessage, members);
-  if (inlineIds.length > 0) {
-    const explicit = dedupeValidBots(inlineIds, members);
-    if (explicit.length > 0) {
-      return explicit;
-    }
+  // 1-3. Explicit @all, structured @mentionBotIds, or inline @BotName bypass router.
+  const explicit = resolveExplicitAddressedGroupMembers(
+    members,
+    userMessage,
+    input.mentionBotIds,
+    input.mentionAll,
+  );
+  if (explicit !== null) {
+    return explicit;
   }
 
   // 4. Single-member group needs no routing.

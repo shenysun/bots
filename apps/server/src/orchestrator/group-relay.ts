@@ -22,6 +22,7 @@ import {
   loadGroupMessages,
 } from './group-history.js';
 import {
+  resolveExplicitAddressedGroupMembers,
   resolveGroupResponders,
   type GroupResponderRouter,
 } from './group-router.js';
@@ -42,10 +43,7 @@ import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
 import type { TrackedRun } from './session-orchestrator-types.js';
 import { bindTurnAttachments } from './turn-attachments.js';
-import {
-  buildTurnOverrideRuntimeLines,
-  resolveExplicitAddressedGroupMembers,
-} from './turn-overrides.js';
+import { buildTurnOverrideRuntimeLines } from './turn-overrides.js';
 import type { InferenceStreamEvent } from './types.js';
 
 export interface GroupRelayHost extends RunSettlementHost {
