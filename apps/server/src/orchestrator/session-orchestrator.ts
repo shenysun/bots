@@ -3,7 +3,11 @@ import type { ChatMessageDto, ModelTier, RoutineTriggerMeta, WsMethodMap } from 
 import { toAttachmentDto, type AttachmentRecord } from '../repositories/attachment-types.js';
 import { AutoContinuationCoordinator, dispatchScopeContinuationTurn } from './auto-continuation.js';
 import { launchGroupChatTurn, prepareGroupRelay } from './group-relay.js';
-import { PendingMessageCoordinator, type ChatSendInput } from './pending-messages.js';
+import {
+  PendingMessageCoordinator,
+  type ChatSendInput,
+  type RoutineBudgetOverride,
+} from './pending-messages.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
   announceStaleChatRun, executeAndSettleThreadRun,
@@ -67,7 +71,7 @@ export class SessionOrchestrator {
     this.leases = new SessionLeaseManager(options.leaseTtlMs);
     this.runDeps = buildOrchestratorRunTurnDeps(options, this.leases, (info) =>
       this.continuation.recordConnectorSetupPrompt(
-        info.userId, info.sessionId, info.botId, info.routineMeta, info.routineModelTier,
+        info.userId, info.sessionId, info.botId, info.routineMeta, info.routineModelTier, info.routineBudget,
       ),
     );
     this.pending = new PendingMessageCoordinator({
@@ -297,6 +301,7 @@ export class SessionOrchestrator {
       prepared, content: input.content, uniqueAttIds,
       routineMeta: input.routineMeta,
       ...(input.routineModelTier !== undefined ? { routineModelTier: input.routineModelTier } : {}),
+      ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
       ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
       clientTimezone: resolveEffectiveTimezone(input.clientTimezone),
       runDeps: this.runDeps, host: this.groupRelayHost(),
@@ -411,6 +416,7 @@ export class SessionOrchestrator {
             ? {
                 depth: run.continuationDepth ?? 0, botId: run.botId,
                 ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
+                ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
                 ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
               }
             : undefined,
@@ -430,6 +436,7 @@ export class SessionOrchestrator {
       readonly depth: number;
       readonly botId: string;
       readonly routineModelTier?: ModelTier | null;
+      readonly routineBudget?: RoutineBudgetOverride;
       readonly routineMeta?: RoutineTriggerMeta;
     },
   ): void {
@@ -441,6 +448,7 @@ export class SessionOrchestrator {
       this.continuation.scheduleSelfConfigContinuation({
         userId, sessionId, depth: continuation.depth, preferredBotId: continuation.botId,
         ...(continuation.routineModelTier !== undefined ? { routineModelTier: continuation.routineModelTier } : {}),
+        ...(continuation.routineBudget ? { routineBudget: continuation.routineBudget } : {}),
         ...(continuation.routineMeta ? { routineMeta: continuation.routineMeta } : {}),
       });
     }

@@ -4,6 +4,7 @@ import type {
   ChatMessageDto,
   ModelTier,
   RoutineTriggerMeta,
+  RunBudgetStopInfo,
   SubagentTaskProjection,
   ToolCallProjection,
   TurnOverrides,
@@ -22,6 +23,8 @@ import {
   resolveToolExecutionTarget,
 } from '../transcript/tool-target.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
+import type { RunBudgetGuard } from './run-budget-guard.js';
+import type { RoutineBudgetOverride } from './pending-messages.js';
 import type { InferenceStreamEvent } from './types.js';
 
 /**
@@ -49,6 +52,10 @@ export interface ActiveRun {
   readonly continuationDepth?: number;
   /** Server-internal Routine model tier override (never exposed on public chat.send). */
   readonly routineModelTier?: ModelTier | null;
+  /** Server-internal Routine budget override (never exposed on public chat.send). */
+  readonly routineBudget?: RoutineBudgetOverride;
+  /** Optional shared RunBudgetGuard injected for multi-step relays. */
+  readonly runBudgetGuard?: RunBudgetGuard;
   /** Ephemeral per-turn Composer overrides (never persisted onto Bot rows). */
   readonly turnOverrides?: TurnOverrides;
   /** Routine provenance for background/manual Routine runs and their continuations. */
@@ -78,8 +85,8 @@ export function isOpenedRun(run: ActiveRun): run is OpenedRun {
 }
 
 export type StreamOutcome =
-  | { readonly kind: 'completed'; readonly message: ChatMessageDto }
-  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'completed'; readonly message: ChatMessageDto; readonly estimatedCostUsd?: number }
+  | { readonly kind: 'cancelled'; readonly budgetStop?: RunBudgetStopInfo; readonly estimatedCostUsd?: number }
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /** Everything a run has generated so far, rebuilt from its stream events. */

@@ -1,5 +1,6 @@
 import type {
   ExecutionTargetRef,
+  RunBudgetStopInfo,
   ToolCallProjection,
   TurnRunTrace,
 } from '@bots/protocol';
@@ -107,15 +108,16 @@ export function computeDurationMs(
 }
 
 /**
- * Computes turn-level `TurnRunTrace` summary from ordered `toolCalls`.
- * Returns `undefined` when `toolCalls.length === 0`.
+ * Computes turn-level `TurnRunTrace` summary from ordered `toolCalls` and an
+ * optional `budgetStop`. Returns `undefined` when both are absent.
  */
 export function buildTurnRunTrace(
   toolCalls: readonly ToolCallProjection[],
   fallbackStartedAt?: string,
   fallbackCompletedAt?: string,
+  budgetStop?: RunBudgetStopInfo,
 ): TurnRunTrace | undefined {
-  if (toolCalls.length === 0) {
+  if (toolCalls.length === 0 && !budgetStop) {
     return undefined;
   }
 
@@ -148,5 +150,6 @@ export function buildTurnRunTrace(
     ...(startedAt !== undefined ? { startedAt } : {}),
     ...(completedAt !== undefined ? { completedAt } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(budgetStop ? { budgetStop: { ...budgetStop } } : {}),
   };
 }

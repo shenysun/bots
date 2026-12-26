@@ -44,6 +44,8 @@ export function buildOrchestratorRunTurnDeps(
     attachmentStorage: options.attachmentStorage,
     attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
     routineRuntime: options.routineRuntime,
+    budgetDefaults: options.budgetDefaults,
+    loopThresholds: options.loopThresholds,
     logger: options.logger,
     onApprovalRequested: options.onApprovalRequested,
     onConnectorSetupPrompted,
@@ -89,6 +91,9 @@ export function buildThreadLaunchSeed(input: {
     routineMeta: sendInput.routineMeta,
     ...(sendInput.routineModelTier !== undefined
       ? { routineModelTier: sendInput.routineModelTier }
+      : {}),
+    ...(sendInput.routineBudget
+      ? { routineBudget: sendInput.routineBudget }
       : {}),
     ...(sendInput.turnOverrides
       ? { turnOverrides: sendInput.turnOverrides }

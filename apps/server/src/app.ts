@@ -28,6 +28,7 @@ import type { MemoryProvider } from './memory/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
 import { AnthropicHttpGroupResponderRouter, type GroupResponderRouter } from './orchestrator/group-router.js';
 import { evaluateModelTierPreflightFromEnv, type ModelTierPreflight } from './orchestrator/model-tiers.js';
+import type { LoopBreakerThresholds, RunBudgetServerDefaults } from './orchestrator/run-budget-guard.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import { InMemoryBotsRepository } from './repositories/memory-repository.js';
@@ -95,6 +96,8 @@ export interface BuildServerOptions {
   digestNowMs?: () => number;
   telegramPollTimeoutSec?: number;
   telegramBackoffBaseMs?: number;
+  budgetDefaults?: Partial<RunBudgetServerDefaults>;
+  loopThresholds?: LoopBreakerThresholds;
 }
 
 export interface BotsServerContext {
@@ -208,37 +211,18 @@ async function registerPluginsAndRoutes(
     ...(buildCommit ? { buildCommit } : {}),
   }));
   registerAuthRoutes(app, {
-    env,
-    repository,
-    wsTicketStore: ctx.wsTicketStore,
-    registry: ctx.registry,
+    env, repository, wsTicketStore: ctx.wsTicketStore, registry: ctx.registry,
     onSessionRevoked: async (sessionId, reason) => {
       await ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
       await options.onSessionRevoked?.(sessionId, reason);
     },
     pushService: ctx.pushService,
   });
-  registerAttachmentRoutes(app, {
-    env,
-    repository,
-    attachmentStorage: ctx.attachmentStorage,
-    nowMs: options.attachmentNowMs,
-  });
-  registerVoiceRoutes(app, {
-    env,
-    repository,
-    sttProvider: ctx.sttProvider,
-    nowMs: options.voiceNowMs,
-  });
+  registerAttachmentRoutes(app, { env, repository, attachmentStorage: ctx.attachmentStorage, nowMs: options.attachmentNowMs });
+  registerVoiceRoutes(app, { env, repository, sttProvider: ctx.sttProvider, nowMs: options.voiceNowMs });
   registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
-  await registerRoutineWebhookRoutes(app, {
-    repository,
-    routineDispatcher: ctx.routineDispatcher,
-    routineScheduler: ctx.routineScheduler,
-  });
-  registerArtifactShareRoutes(app, {
-    repository,
-  });
+  await registerRoutineWebhookRoutes(app, { repository, routineDispatcher: ctx.routineDispatcher, routineScheduler: ctx.routineScheduler });
+  registerArtifactShareRoutes(app, { repository });
   registerWsGateway(app, {
     repository,
     wsTicketStore: ctx.wsTicketStore,
@@ -328,6 +312,14 @@ function createServerOrchestrator(
         fetchFn: options.groupRouterFetchFn,
       }),
     routineRuntime: infra.routineRuntime,
+    budgetDefaults: {
+      interactiveMaxSteps: env.BOTS_RUN_INTERACTIVE_MAX_STEPS,
+      interactiveMaxSpendUsd: env.BOTS_RUN_INTERACTIVE_MAX_SPEND_USD ?? null,
+      routineMaxSteps: env.BOTS_RUN_ROUTINE_MAX_STEPS,
+      routineMaxSpendUsd: env.BOTS_RUN_ROUTINE_MAX_SPEND_USD,
+      ...options.budgetDefaults,
+    },
+    ...(options.loopThresholds ? { loopThresholds: options.loopThresholds } : {}),
     onApprovalRequested: infra.onApprovalRequested,
   });
 }

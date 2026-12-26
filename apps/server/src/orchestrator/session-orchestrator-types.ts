@@ -13,6 +13,10 @@ import type { WsConnectionRegistry } from '../ws/connection.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
 import type { GroupResponderRouter } from './group-router.js';
 import type { ModelTierMap, ModelTierPreflight } from './model-tiers.js';
+import type {
+  LoopBreakerThresholds,
+  RunBudgetServerDefaults,
+} from './run-budget-guard.js';
 import type { ActiveRun } from './run-state.js';
 import type { ApprovalAlertNotice } from './run-turn.js';
 import type { InferenceRunner } from './types.js';
@@ -65,5 +69,7 @@ export interface SessionOrchestratorOptions {
   attachmentMaxPerMessage?: number;
   groupResponderRouter?: GroupResponderRouter;
   routineRuntime?: RoutineRuntimeConfig;
+  budgetDefaults?: Partial<RunBudgetServerDefaults>;
+  loopThresholds?: LoopBreakerThresholds;
   onApprovalRequested?: (notice: ApprovalAlertNotice) => void;
 }

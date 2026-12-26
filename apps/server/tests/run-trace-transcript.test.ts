@@ -456,18 +456,11 @@ describe('projectTranscriptToMessages Run Trace projection', () => {
 });
 
 describe('deliverSettledSessionMessages conditional turn-traces loading', () => {
-  it('skips loading turn-traces on text-only 1v1 threads (zero extra reads)', async () => {
+  it('skips loading turn-traces when a 1v1 thread has no transcript entries, and loads them for non-empty threads (ADR-0023)', async () => {
     const repo = new InMemoryBotsRepository();
     const sessionStore = new BotsSessionStore(repo);
     const botId = 'bot-text-only';
     const sdkSessionId = 'sdk-text-only';
-    await sessionStore.append(
-      { projectKey: HOST_TRANSCRIPT_PROJECT_KEY, sessionId: sdkSessionId },
-      [
-        userText('u1', 'Hello', '2026-04-01T10:00:00.000Z'),
-        assistantBlocks('a1', [{ type: 'text', text: 'Hi there!' }], '2026-04-01T10:00:01.000Z'),
-      ],
-    );
 
     const loadSpy = vi.spyOn(repo, 'loadTranscriptEntries');
     let delivered: ChatMessageDto[] = [];
@@ -485,10 +478,37 @@ describe('deliverSettledSessionMessages conditional turn-traces loading', () => 
       },
     );
 
-    expect(delivered).toHaveLength(2);
+    expect(delivered).toHaveLength(0);
     expect(
       loadSpy.mock.calls.some(([arg]) => arg.subpath === TURN_TRACES_SUBPATH),
     ).toBe(false);
+
+    await sessionStore.append(
+      { projectKey: HOST_TRANSCRIPT_PROJECT_KEY, sessionId: sdkSessionId },
+      [
+        userText('u1', 'Hello', '2026-04-01T10:00:00.000Z'),
+        assistantBlocks('a1', [{ type: 'text', text: 'Hi there!' }], '2026-04-01T10:00:01.000Z'),
+      ],
+    );
+
+    await deliverSettledSessionMessages(
+      {
+        repository: repo,
+        sessionStore,
+        runLog: new RunEventLog(64),
+        activeRunOf: () => undefined,
+      },
+      botId,
+      makeThreadScope(botId, sdkSessionId),
+      (msgs) => {
+        delivered = msgs;
+      },
+    );
+
+    expect(delivered).toHaveLength(2);
+    expect(
+      loadSpy.mock.calls.some(([arg]) => arg.subpath === TURN_TRACES_SUBPATH),
+    ).toBe(true);
   });
 
   it('hydrates turn-traces when tool_use blocks exist and retries if runLog advances concurrently', async () => {

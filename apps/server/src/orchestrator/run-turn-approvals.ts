@@ -14,10 +14,18 @@ import {
   type RequestApprovalInput,
 } from '../execution/approval-coordinator.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
+import { ExecutionTargetError } from '../execution/types.js';
 import {
   COMPUTER_MCP_SERVER_NAME,
   type HumanHandoffRequest,
 } from '../mcp/computer-mcp.js';
+import type { SelfConfigToolResult } from '../mcp/self-config-mcp.js';
+import {
+  resolveEffectiveRunBudget,
+  RunBudgetGuard,
+  type RunBudgetApprovalDecision,
+  type RunBudgetApprovalRequest,
+} from './run-budget-guard.js';
 import type { ActiveRun, OpenedRun } from './run-state.js';
 import type { ApprovalAlertNotice, RunTurnDeps } from './run-turn.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -71,16 +79,25 @@ function createApprovalCallbacks(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
   serverName = COMPUTER_MCP_SERVER_NAME,
+  preferredToolCallId?: string,
 ): Pick<RequestApprovalInput, 'onRequested' | 'onResolved'> {
   const toolCallIdByApprovalId = new Map<string, string>();
   return {
     onRequested: (notice) => {
-      const toolCallId = findMatchingToolCallId(
-        sink.getToolCalls(),
-        notice.tool,
-        notice.approvalId,
-        serverName,
-      );
+      const toolCalls = sink.getToolCalls();
+      const matchedPreferred =
+        preferredToolCallId &&
+        toolCalls.some((tc) => tc.id === preferredToolCallId)
+          ? preferredToolCallId
+          : undefined;
+      const toolCallId =
+        matchedPreferred ??
+        findMatchingToolCallId(
+          toolCalls,
+          notice.tool,
+          notice.approvalId,
+          serverName,
+        );
       toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
       sink.emit({
         type: 'tool_approval_requested',
@@ -133,6 +150,101 @@ function createApprovalCallbacks(
   };
 }
 
+export function stripSyntheticBudgetApprovalToolCalls(
+  toolCalls: readonly ToolCallProjection[],
+): ToolCallProjection[] {
+  return toolCalls.filter(
+    (tc) =>
+      !(tc.name === 'run_budget' && tc.approval?.category === 'run_budget'),
+  );
+}
+
+export function buildRunBudgetApprovalGate(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+):
+  | ((request: RunBudgetApprovalRequest) => Promise<RunBudgetApprovalDecision>)
+  | undefined {
+  const coordinator = deps.approvalCoordinator;
+  if (!coordinator) {
+    return undefined;
+  }
+  const machineId = run.routineMeta
+    ? `routine:${run.routineMeta.routineId}`
+    : `bot:${run.botId}`;
+  const machineLabel = sanitizeApprovalSummaryText(
+    run.routineMeta ? `Routine: ${run.routineMeta.routineName}` : run.bot.name,
+  );
+  return async (request) => {
+    const callbacks = createApprovalCallbacks(
+      deps,
+      sink,
+      COMPUTER_MCP_SERVER_NAME,
+      request.toolUseId,
+    );
+    const signal = AbortSignal.any([run.controller.signal, request.signal]);
+    try {
+      await coordinator.requestApproval({
+        userId: run.userId,
+        sessionId: run.sessionId,
+        runId: run.runId,
+        machineId,
+        machineLabel,
+        tool: 'run_budget',
+        category: 'run_budget',
+        args: {
+          reason: request.reason,
+          toolName: request.toolName,
+          ...(request.toolUseId ? { toolUseId: request.toolUseId } : {}),
+          ...(request.agentId ? { agentId: request.agentId } : {}),
+          laneId: request.laneId,
+          stepsUsed: request.stepsUsed,
+          stepCap: request.stepCap,
+          stepGrant: request.stepGrant,
+          ...(request.consecutiveCount !== undefined
+            ? { consecutiveCount: request.consecutiveCount }
+            : {}),
+          summary: request.summary,
+        },
+        signal,
+        ...callbacks,
+      });
+      return 'continue';
+    } catch (err) {
+      if (err instanceof ExecutionTargetError) {
+        return 'stop';
+      }
+      return 'stop';
+    }
+  };
+}
+
+export function createTurnRunBudgetGuard(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): RunBudgetGuard {
+  if (run.runBudgetGuard) {
+    return run.runBudgetGuard;
+  }
+  const effective = resolveEffectiveRunBudget({
+    isRoutine: run.routineMeta !== undefined,
+    bot: {
+      maxSteps: run.bot.maxSteps ?? null,
+      maxSpendUsd: run.bot.maxSpendUsd ?? null,
+    },
+    routine: run.routineBudget ?? null,
+    defaults: deps.budgetDefaults,
+  });
+  return new RunBudgetGuard({
+    maxSteps: effective.maxSteps,
+    maxSpendUsd: effective.maxSpendUsd,
+    loopThresholds: deps.loopThresholds,
+    requestApproval: buildRunBudgetApprovalGate(run, deps, sink),
+  });
+}
+
 export function buildRoutineWriteApprovalGate(
   run: ActiveRun,
   deps: RunTurnDeps,
@@ -163,6 +275,53 @@ export function buildRoutineWriteApprovalGate(
       signal: run.controller.signal,
       ...callbacks,
     });
+  };
+}
+
+export function buildGuardRoutineWrite(
+  run: OpenedRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+):
+  | ((
+      tool: string,
+      args: Record<string, unknown>,
+    ) => Promise<SelfConfigToolResult | null>)
+  | undefined {
+  if (!run.routineMeta) {
+    return undefined;
+  }
+  const approvalGate = buildRoutineWriteApprovalGate(run, deps, sink);
+  return async (tool, args) => {
+    const enabled = await deps.repository.getRoutineWriteGuardEnabled(
+      run.userId,
+    );
+    if (enabled === false) {
+      return null;
+    }
+    if (enabled === null) {
+      deps.logger?.warn(
+        { userId: run.userId, runId: run.runId, tool },
+        'Routine Write Guard user lookup returned null; failing closed',
+      );
+    }
+    if (!approvalGate) {
+      return {
+        ok: false,
+        code: 'APPROVAL_UNAVAILABLE',
+        message:
+          'Routine Write Guard requires interactive approval, but the approval gate is unavailable.',
+      };
+    }
+    try {
+      await approvalGate({ tool, args });
+      return null;
+    } catch (err) {
+      if (err instanceof ExecutionTargetError) {
+        return { ok: false, code: err.code, message: err.message };
+      }
+      throw err;
+    }
   };
 }
 

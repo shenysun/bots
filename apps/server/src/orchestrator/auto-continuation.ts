@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { BotsRepository } from '../repositories/types.js';
 import { launchGroupChatTurn, prepareGroupRelay, type GroupRelayHost } from './group-relay.js';
 import type { GroupResponderRouter } from './group-router.js';
+import type { RoutineBudgetOverride } from './pending-messages.js';
 import type { RunTurnDeps } from './run-turn.js';
 import type { RunSeed, TrackedRun } from './session-orchestrator-types.js';
 import type { SessionScope } from './session-scope.js';
@@ -41,6 +42,7 @@ export interface AutoContinuationDispatchInput {
   readonly depth: number;
   readonly preferredBotId?: string;
   readonly routineModelTier?: ModelTier | null;
+  readonly routineBudget?: RoutineBudgetOverride;
   readonly routineMeta?: RoutineTriggerMeta;
 }
 
@@ -59,6 +61,7 @@ interface RecordedSetupPrompt {
   readonly userMessageSeq: number;
   readonly routineMeta?: RoutineTriggerMeta;
   readonly routineModelTier?: ModelTier | null;
+  readonly routineBudget?: RoutineBudgetOverride;
 }
 
 /**
@@ -92,6 +95,7 @@ export class AutoContinuationCoordinator {
     botId: string,
     routineMeta?: RoutineTriggerMeta,
     routineModelTier?: ModelTier | null,
+    routineBudget?: RoutineBudgetOverride,
   ): void {
     this.pendingSetupBySession.set(sessionId, {
       userId,
@@ -99,6 +103,7 @@ export class AutoContinuationCoordinator {
       userMessageSeq: this.getUserMessageSeq(sessionId),
       ...(routineMeta ? { routineMeta } : {}),
       ...(routineModelTier !== undefined ? { routineModelTier } : {}),
+      ...(routineBudget ? { routineBudget } : {}),
     });
   }
 
@@ -120,6 +125,7 @@ export class AutoContinuationCoordinator {
     readonly depth: number;
     readonly preferredBotId?: string;
     readonly routineModelTier?: ModelTier | null;
+    readonly routineBudget?: RoutineBudgetOverride;
     readonly routineMeta?: RoutineTriggerMeta;
   }): void {
     if (this.disposing || input.depth >= MAX_AUTO_CONTINUATION_DEPTH) {
@@ -146,6 +152,7 @@ export class AutoContinuationCoordinator {
           ...(input.routineModelTier !== undefined
             ? { routineModelTier: input.routineModelTier }
             : {}),
+          ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
           ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
         })
         .catch((err: unknown) => {
@@ -195,6 +202,10 @@ export class AutoContinuationCoordinator {
       recorded && recorded.userId === userId
         ? recorded.routineModelTier
         : undefined;
+    const recordedRoutineBudget =
+      recorded && recorded.userId === userId
+        ? recorded.routineBudget
+        : undefined;
     try {
       return await this.host.dispatchContinuationTurn({
         userId,
@@ -204,6 +215,9 @@ export class AutoContinuationCoordinator {
         preferredBotId: botId,
         ...(recordedRoutineModelTier !== undefined
           ? { routineModelTier: recordedRoutineModelTier }
+          : {}),
+        ...(recordedRoutineBudget
+          ? { routineBudget: recordedRoutineBudget }
           : {}),
         ...(recordedRoutineMeta ? { routineMeta: recordedRoutineMeta } : {}),
       });
@@ -247,6 +261,7 @@ export async function dispatchScopeContinuationTurn(
         readonly depth: number;
         readonly botId: string;
         readonly routineModelTier?: ModelTier | null;
+        readonly routineBudget?: RoutineBudgetOverride;
         readonly routineMeta?: RoutineTriggerMeta;
       },
     ): void;
@@ -285,6 +300,7 @@ export async function dispatchScopeContinuationTurn(
       ...(input.routineModelTier !== undefined
         ? { routineModelTier: input.routineModelTier }
         : {}),
+      ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
       ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
       runDeps: deps.runDeps,
       host: deps.groupRelayHost(),
@@ -307,6 +323,7 @@ export async function dispatchScopeContinuationTurn(
     ...(input.routineModelTier !== undefined
       ? { routineModelTier: input.routineModelTier }
       : {}),
+    ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
     ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
     sdkSessionId: scope.botRecord.sdkSessionId,
   });

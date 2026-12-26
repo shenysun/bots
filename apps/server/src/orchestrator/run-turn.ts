@@ -4,6 +4,7 @@ import type {
   ExecutionApprovalCategory,
   ModelTier,
   RoutineTriggerMeta,
+  RunBudgetStopInfo,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -13,7 +14,6 @@ import {
 import type { AttachmentStorage } from '../attachments/types.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
-import { ExecutionTargetError } from '../execution/types.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
 import type { HandoffRegistry } from '../execution/handoff-registry.js';
 import type {
@@ -31,7 +31,6 @@ import {
 import {
   createSelfConfigMcpServer,
   createSelfConfigToolDispatcher,
-  type SelfConfigToolResult,
 } from '../mcp/self-config-mcp.js';
 import { recallTurnMemoriesWithTimeout } from '../memory/memory-prompt.js';
 import type { MemoryProvider } from '../memory/types.js';
@@ -41,6 +40,11 @@ import {
   computeAllowedTools,
   computeDisallowedTools,
 } from './claude-sdk-runner.js';
+import type { RoutineBudgetOverride } from './pending-messages.js';
+import type {
+  LoopBreakerThresholds,
+  RunBudgetServerDefaults,
+} from './run-budget-guard.js';
 import {
   mergeProjectionToolCalls,
   toAssistantMessage,
@@ -51,9 +55,11 @@ import {
 import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
   buildApprovalGate,
+  buildGuardRoutineWrite,
   buildHumanHandoffGate,
-  buildRoutineWriteApprovalGate,
+  createTurnRunBudgetGuard,
   resolveExternalMcpSetup,
+  stripSyntheticBudgetApprovalToolCalls,
   type LiveApprovalSink,
 } from './run-turn-approvals.js';
 import {
@@ -105,6 +111,8 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
   readonly routineRuntime?: RoutineRuntimeConfig;
+  readonly budgetDefaults?: Partial<RunBudgetServerDefaults>;
+  readonly loopThresholds?: LoopBreakerThresholds;
   readonly logger?: FastifyBaseLogger;
   readonly onApprovalRequested?: (notice: ApprovalAlertNotice) => void;
   readonly onConnectorSetupPrompted?: (info: {
@@ -113,6 +121,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
     botId: string;
     routineMeta?: RoutineTriggerMeta;
     routineModelTier?: ModelTier | null;
+    routineBudget?: RoutineBudgetOverride;
   }) => void;
 }
 
@@ -357,45 +366,6 @@ function buildListMachinesQuery(
   };
 }
 
-function buildGuardRoutineWrite(
-  run: OpenedRun,
-  deps: RunTurnDeps,
-  sink: LiveApprovalSink,
-): ((tool: string, args: Record<string, unknown>) => Promise<SelfConfigToolResult | null>) | undefined {
-  if (!run.routineMeta) {
-    return undefined;
-  }
-  const approvalGate = buildRoutineWriteApprovalGate(run, deps, sink);
-  return async (tool, args) => {
-    const enabled = await deps.repository.getRoutineWriteGuardEnabled(run.userId);
-    if (enabled === false) {
-      return null;
-    }
-    if (enabled === null) {
-      deps.logger?.warn(
-        { userId: run.userId, runId: run.runId, tool },
-        'Routine Write Guard user lookup returned null; failing closed',
-      );
-    }
-    if (!approvalGate) {
-      return {
-        ok: false,
-        code: 'APPROVAL_UNAVAILABLE',
-        message: 'Routine Write Guard requires interactive approval, but the approval gate is unavailable.',
-      };
-    }
-    try {
-      await approvalGate({ tool, args });
-      return null;
-    } catch (err) {
-      if (err instanceof ExecutionTargetError) {
-        return { ok: false, code: err.code, message: err.message };
-      }
-      throw err;
-    }
-  };
-}
-
 function buildTurnRunnerInput(
   run: OpenedRun,
   deps: RunTurnDeps,
@@ -438,9 +408,8 @@ function buildTurnRunnerInput(
         userId: run.userId,
         ...info,
         ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
-        ...(run.routineModelTier !== undefined
-          ? { routineModelTier: run.routineModelTier }
-          : {}),
+        ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
+        ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
       });
     },
     ...(guardRoutineWrite ? { guardRoutineWrite } : {}),
@@ -497,6 +466,9 @@ async function pumpTurn(
 ): Promise<TurnResult> {
   let run = initial;
   let completedMessage: ChatMessageDto | null = null;
+  let budgetStop: RunBudgetStopInfo | undefined;
+  let estimatedCostUsd: number | undefined;
+  const budgetGuard = createTurnRunBudgetGuard(run, deps, sink);
 
   try {
     const [externalMcp, multimodal] = await Promise.all([
@@ -511,20 +483,20 @@ async function pumpTurn(
         : Promise.resolve(undefined),
     ]);
     const stream = deps.runner.runTurn({
-      ...buildTurnRunnerInput(
-        run,
-        deps,
-        sink,
-        mutatedBotIds,
-        continuationState,
-        multimodal,
-      ),
+      ...buildTurnRunnerInput(run, deps, sink, mutatedBotIds, continuationState, multimodal),
       ...externalMcp,
+      runBudgetGuard: budgetGuard,
+      maxBudgetUsd: budgetGuard.getRemainingSpendUsd(),
+      budgetApprovalTimeoutMs: deps.approvalCoordinator?.timeoutMs,
     });
     for await (const event of stream) {
       run = getLatestRun();
-      if (event.type === 'completed') {
+      if (event.type === 'budget_stopped') {
+        budgetStop = event.budgetStop;
+        if (event.estimatedCostUsd !== undefined) estimatedCostUsd = event.estimatedCostUsd;
+      } else if (event.type === 'completed') {
         completedMessage = event.message;
+        if (event.estimatedCostUsd !== undefined) estimatedCostUsd = event.estimatedCostUsd;
       } else if (event.type === 'session_id') {
         await bindSession(run, event.sessionId, deps);
         run = onSessionBound(event.sessionId);
@@ -534,26 +506,38 @@ async function pumpTurn(
     }
   } catch (error) {
     run = getLatestRun();
-    // A stop aborts the stream, which surfaces as an error: it is a cancel.
+    const latchedStop = budgetStop ?? budgetGuard.getBudgetStop() ?? undefined;
+    if (latchedStop) {
+      return {
+        kind: 'cancelled', run, budgetStop: latchedStop, mutatedBotIds,
+        ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+      };
+    }
     return run.controller.signal.aborted
       ? { kind: 'cancelled', run, mutatedBotIds }
       : { kind: 'failed', run, error, mutatedBotIds };
   }
 
   run = getLatestRun();
+  const latchedStop = budgetStop ?? budgetGuard.getBudgetStop() ?? undefined;
+  if (latchedStop) {
+    return {
+      kind: 'cancelled', run, budgetStop: latchedStop, mutatedBotIds,
+      ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+    };
+  }
   if (run.controller.signal.aborted) {
     return { kind: 'cancelled', run, mutatedBotIds };
   }
-  const fallback = toAssistantMessage(run.projection, randomUUID());
+  const realToolCalls = stripSyntheticBudgetApprovalToolCalls(run.projection.toolCalls);
+  const fallback = toAssistantMessage({ ...run.projection, toolCalls: realToolCalls }, randomUUID());
   const finalMessage: ChatMessageDto =
     completedMessage === null
       ? fallback
-      : mergeProjectionToolCalls(completedMessage, run.projection.toolCalls);
+      : mergeProjectionToolCalls(completedMessage, realToolCalls);
   return {
-    kind: 'completed',
-    run,
-    message: finalMessage,
-    mutatedBotIds,
+    kind: 'completed', run, message: finalMessage, mutatedBotIds,
+    ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
     continuationRequested: continuationState.requested,
   };
 }
