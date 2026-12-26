@@ -74,6 +74,16 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(guardCol?.default).toBe(true);
     expect(getTableConfig(botsAuthSessions).name).toBe('bots_auth_sessions');
     expect(getTableConfig(botsBots).name).toBe('bots_bots');
+    const botArchivedCol = getTableConfig(botsBots).columns.find(
+      (col) => col.name === 'archived_at',
+    );
+    expect(botArchivedCol).toBeDefined();
+    expect(botArchivedCol?.notNull).toBe(false);
+    const groupArchivedCol = getTableConfig(botsGroups).columns.find(
+      (col) => col.name === 'archived_at',
+    );
+    expect(groupArchivedCol).toBeDefined();
+    expect(groupArchivedCol?.notNull).toBe(false);
     expect(getTableConfig(botsTranscriptEntries).name).toBe(
       'bots_transcript_entries',
     );

@@ -172,6 +172,7 @@ export class MySqlBotsRepository implements BotsRepository {
           ...DEFAULT_PRIME_BOT_CONFIG,
           isDefault: true,
           sdkSessionId: null,
+          archivedAt: null,
           deletedAt: null,
           createdAt: now,
           updatedAt: now,
@@ -292,12 +293,14 @@ export class MySqlBotsRepository implements BotsRepository {
   createDerivedBot(input: CreateDerivedBotInput): Promise<CreateDerivedBotResult> { return this.bots.createDerived(input); }
   updateBot(botId: string, userId: string, patch: BotUpdatePatch): Promise<BotDto | null> { return this.bots.update(botId, userId, patch); }
   resetBotToDefaults(botId: string, userId: string): Promise<BotDto | null> { return this.bots.resetToDefaults(botId, userId); }
+  setBotArchived(botId: string, userId: string, archived: boolean): Promise<BotDto | null> { return this.bots.setArchived(botId, userId, archived); }
   deleteBot(botId: string, userId: string): Promise<boolean> { return this.bots.delete(botId, userId); }
 
   listGroupsByUserId(userId: string): Promise<GroupDto[]> { return this.groups.listByUserId(userId); }
   findGroupByIdForUser(groupId: string, userId: string): Promise<GroupDto | null> { return this.groups.findByIdForUser(groupId, userId); }
   createGroup(input: CreateGroupInput): Promise<GroupDto> { return this.groups.create(input); }
   updateGroup(groupId: string, userId: string, patch: GroupUpdatePatch): Promise<GroupDto | null> { return this.groups.update(groupId, userId, patch); }
+  setGroupArchived(groupId: string, userId: string, archived: boolean): Promise<GroupDto | null> { return this.groups.setArchived(groupId, userId, archived); }
   deleteGroup(groupId: string, userId: string): Promise<boolean> { return this.groups.delete(groupId, userId); }
   removeBotFromGroups(botId: string, userId: string): Promise<RemoveBotFromGroupsResult> { return this.groups.removeBotFromGroups(botId, userId); }
 

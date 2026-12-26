@@ -222,8 +222,8 @@ export class EmailAlreadyExistsError extends Error {
 }
 
 export class DefaultBotProtectedError extends Error {
-  constructor() {
-    super('Default main Bot cannot be deleted');
+  constructor(message = 'Default main Bot cannot be deleted') {
+    super(message);
     this.name = 'DefaultBotProtectedError';
   }
 }
@@ -345,6 +345,11 @@ export interface BotsRepository
     patch: BotUpdatePatch,
   ): Promise<BotDto | null>;
   resetBotToDefaults(botId: string, userId: string): Promise<BotDto | null>;
+  setBotArchived(
+    botId: string,
+    userId: string,
+    archived: boolean,
+  ): Promise<BotDto | null>;
   deleteBot(botId: string, userId: string): Promise<boolean>;
 
   listGroupsByUserId(userId: string): Promise<GroupDto[]>;
@@ -357,6 +362,11 @@ export interface BotsRepository
     groupId: string,
     userId: string,
     patch: GroupUpdatePatch,
+  ): Promise<GroupDto | null>;
+  setGroupArchived(
+    groupId: string,
+    userId: string,
+    archived: boolean,
   ): Promise<GroupDto | null>;
   deleteGroup(groupId: string, userId: string): Promise<boolean>;
   removeBotFromGroups(

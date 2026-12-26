@@ -151,6 +151,7 @@ export class MySqlBotHelpers {
       modelTier: input.modelTier ?? null,
       isDefault: false,
       sdkSessionId: null,
+      archivedAt: null,
       deletedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -243,6 +244,59 @@ export class MySqlBotHelpers {
       const map = await this.connectors.loadBotConnectorIdsMap([botId]);
       return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? [], []);
     });
+  }
+
+  async setArchived(
+    botId: string,
+    userId: string,
+    archived: boolean,
+  ): Promise<BotDto | null> {
+    const updatedRow = await this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(botsBots)
+        .where(
+          and(
+            eq(botsBots.id, botId),
+            eq(botsBots.userId, userId),
+            isNull(botsBots.deletedAt),
+          ),
+        )
+        .limit(1);
+      const existing = rows[0];
+      if (!existing) {
+        return null;
+      }
+      if (existing.isDefault) {
+        if (archived) {
+          throw new DefaultBotProtectedError(
+            'Default main Bot cannot be archived',
+          );
+        }
+        if (existing.archivedAt !== null) {
+          await tx
+            .update(botsBots)
+            .set({ archivedAt: null })
+            .where(eq(botsBots.id, botId));
+        }
+        return { ...existing, archivedAt: null };
+      }
+
+      const nextArchivedAt = archived
+        ? (existing.archivedAt ?? new Date())
+        : null;
+      if (
+        (existing.archivedAt?.getTime() ?? null) !==
+        (nextArchivedAt?.getTime() ?? null)
+      ) {
+        await tx
+          .update(botsBots)
+          .set({ archivedAt: nextArchivedAt })
+          .where(eq(botsBots.id, botId));
+      }
+      return { ...existing, archivedAt: nextArchivedAt };
+    });
+    return updatedRow ? this.hydrateDto(updatedRow) : null;
   }
 
   async delete(botId: string, userId: string): Promise<boolean> {
