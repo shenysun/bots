@@ -165,6 +165,10 @@ async function loadBrowserCore() {
   };
 }
 
+const PUBLIC_GUARD_OPTS = {
+  lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+};
+
 // Minimal valid 1x1 JPEG header + EOI so readJpegDimensions returns width=1, height=1.
 const TINY_JPEG_BASE64 = Buffer.from([
   0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01,
@@ -181,6 +185,7 @@ describe('browser-core CDP live screencast', () => {
 
       const handler = createBrowserDaemonHandler({
         idleTimeoutMs: 500,
+        guardProxyOptions: PUBLIC_GUARD_OPTS,
         launchPersistentContext: async () => ctx,
       });
 
@@ -293,6 +298,7 @@ describe('browser-core CDP live screencast', () => {
     const ctx = createFakeContext(cdp);
     const handler = createBrowserDaemonHandler({
       idleTimeoutMs: 60_000,
+      guardProxyOptions: PUBLIC_GUARD_OPTS,
       launchPersistentContext: async () => ctx,
     });
     const server = createBrowserDaemonServer(handler);
@@ -381,6 +387,7 @@ describe('browser-core CDP live screencast', () => {
     const ctx = createFakeContext(cdp);
     const handler = createBrowserDaemonHandler({
       idleTimeoutMs: 60_000,
+      guardProxyOptions: PUBLIC_GUARD_OPTS,
       launchPersistentContext: async () => ctx,
     });
 
@@ -600,6 +607,7 @@ describe('browser-core CDP live screencast', () => {
     const ctx = createFakeContext(cdp);
     const handler = createBrowserDaemonHandler({
       idleTimeoutMs: 60_000,
+      guardProxyOptions: PUBLIC_GUARD_OPTS,
       launchPersistentContext: async () => ctx,
     });
     const server = createBrowserDaemonServer(handler);

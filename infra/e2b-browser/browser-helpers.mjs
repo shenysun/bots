@@ -23,6 +23,131 @@ export class BrowserDaemonError extends Error {
   }
 }
 
+const PROXY_BLOCK_ERROR_RE =
+  /ERR_TUNNEL_CONNECTION_FAILED|ERR_PROXY_CONNECTION_FAILED|ERR_ABORTED|ERR_BLOCKED_BY_CLIENT|ERR_HTTP_RESPONSE_CODE_FAILURE/i;
+
+export function isProxyBlockError(err) {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return PROXY_BLOCK_ERROR_RE.test(message);
+}
+
+export function isEgressBlockedResponse(response) {
+  if (!response || typeof response.status !== 'function') {
+    return false;
+  }
+  if (response.status() !== 403) {
+    return false;
+  }
+  const headers =
+    typeof response.headers === 'function' ? response.headers() : null;
+  if (!headers || typeof headers !== 'object') {
+    return false;
+  }
+  for (const [key, val] of Object.entries(headers)) {
+    if (
+      key.toLowerCase() === 'x-bots-egress-blocked' &&
+      String(val).trim() === '1'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isMainFrameNavigationRequest(req, page) {
+  if (
+    !req ||
+    typeof req.isNavigationRequest !== 'function' ||
+    !req.isNavigationRequest()
+  ) {
+    return false;
+  }
+  try {
+    const frame = typeof req.frame === 'function' ? req.frame() : null;
+    if (!frame) return true;
+    if (typeof frame.parentFrame === 'function') {
+      return frame.parentFrame() === null;
+    }
+    if (page && typeof page.mainFrame === 'function') {
+      return frame === page.mainFrame();
+    }
+  } catch {
+    return true;
+  }
+  return true;
+}
+
+export async function extractBlockedResponseReason(
+  response,
+  guardProxy,
+  hintUrl,
+) {
+  let reason = '';
+  if (response && typeof response.text === 'function') {
+    try {
+      const body = await response.text();
+      const parsed = JSON.parse(body);
+      if (
+        typeof parsed?.error?.message === 'string' &&
+        parsed.error.message.trim().length > 0
+      ) {
+        reason = parsed.error.message.trim();
+      }
+    } catch {
+      // Ignore non-JSON or unavailable response bodies.
+    }
+  }
+  const resUrl = typeof response?.url === 'function' ? response.url() : '';
+  const block =
+    guardProxy?.consumeRecentBlock(resUrl || hintUrl) ??
+    guardProxy?.consumeRecentBlock() ??
+    null;
+  return (
+    reason ||
+    block?.reason ||
+    'Network egress was blocked by cloud_sandbox policy.'
+  );
+}
+
+export async function resetTabToBlank(page, options = {}) {
+  if (!page || (typeof page.isClosed === 'function' && page.isClosed())) {
+    return;
+  }
+  if (typeof page.goto !== 'function') {
+    return;
+  }
+  // When a Chromium navigation throws (e.g. ERR_TUNNEL_CONNECTION_FAILED), Chromium
+  // asynchronously commits chrome-error://chromewebdata/. Let that commit land before
+  // navigating to about:blank so it cannot interrupt the next caller navigation.
+  if (
+    options.waitForErrorCommit &&
+    typeof page.waitForEvent === 'function' &&
+    typeof page.mainFrame === 'function' &&
+    !String(page.url?.() ?? '').startsWith('chrome-error://')
+  ) {
+    const mainFrame = page.mainFrame();
+    await page
+      .waitForEvent('framenavigated', {
+        predicate: (frame) => frame === mainFrame,
+        timeout: 250,
+      })
+      .catch(() => undefined);
+  }
+  if (typeof page.url === 'function' && page.url() === 'about:blank') {
+    return;
+  }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await page.goto('about:blank', { waitUntil: 'load', timeout: 5_000 });
+      return;
+    } catch {
+      if (typeof page.isClosed === 'function' && page.isClosed()) {
+        return;
+      }
+    }
+  }
+}
+
 export function assertHttpUrl(rawUrl) {
   let parsed;
   try {

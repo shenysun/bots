@@ -78,12 +78,32 @@ interface BrowserDaemonHandler {
   dispose(): Promise<void>;
 }
 
+interface FakeGuardProxy {
+  url: string;
+  port: number;
+  consumeRecentBlock(hint?: string): {
+    host: string;
+    target: string;
+    method: string;
+    reason: string;
+    timestampMs: number;
+  } | null;
+  close(): Promise<void>;
+}
+
+const PUBLIC_DNS_LOOKUP = async () => [{ address: '93.184.216.34', family: 4 }];
+const DEFAULT_GUARD_OPTS = { lookup: PUBLIC_DNS_LOOKUP };
+
 interface BrowserCoreModule {
   readJpegDimensions(buffer: Buffer): { width: number; height: number };
   createBrowserDaemonHandler(options: {
     profileDir?: string;
     maxTabs?: number;
     idleTimeoutMs?: number;
+    createGuardProxy?: (
+      options?: Record<string, unknown>,
+    ) => Promise<FakeGuardProxy>;
+    guardProxyOptions?: Record<string, unknown>;
     launchPersistentContext: (
       profileDir: string,
       options: Record<string, unknown>,
@@ -250,7 +270,10 @@ describe('Cloud Sandbox browser daemon core', () => {
   it('lazily launches headless persistent context at /home/user/.bots-browser, isolates default tabs per thread, and enforces 10-tab cap + http/https guard', async () => {
     const { createBrowserDaemonHandler } = await loadBrowserCore();
     const { launchPersistentContext, contexts } = createFakeLauncher();
-    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
 
     expect(launchPersistentContext).not.toHaveBeenCalled();
 
@@ -317,7 +340,10 @@ describe('Cloud Sandbox browser daemon core', () => {
   it('captures Playwright native ariaSnapshot (mode=ai) and executes browser_act actions via getByRef with Desktop parity', async () => {
     const { createBrowserDaemonHandler } = await loadBrowserCore();
     const { launchPersistentContext, contexts } = createFakeLauncher();
-    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
 
     await handler.handleRpc({
       method: 'browser_navigate',
@@ -432,6 +458,7 @@ describe('Cloud Sandbox browser daemon core', () => {
     const hugeBuffer = Buffer.alloc(3_500_000, 0x41); // ~4.67 MiB as base64
     const handler = createBrowserDaemonHandler({
       launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
       resizeJpeg: async () => ({
         buffer: hugeBuffer,
         width: 1280,
@@ -459,7 +486,10 @@ describe('Cloud Sandbox browser daemon core', () => {
         }),
     );
 
-    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
     const navPromise = handler.handleRpc({
       method: 'browser_navigate',
       args: { action: 'goto', url: 'https://inflight.example.com', threadId: 't-1' },
@@ -492,6 +522,7 @@ describe('Cloud Sandbox browser daemon core', () => {
     }));
     const handler = createBrowserDaemonHandler({
       launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
       resizeJpeg,
     });
 
@@ -538,6 +569,7 @@ describe('Cloud Sandbox browser daemon core', () => {
       const { launchPersistentContext, contexts } = createFakeLauncher();
       const handler = createBrowserDaemonHandler({
         launchPersistentContext,
+        guardProxyOptions: DEFAULT_GUARD_OPTS,
         idleTimeoutMs: 15 * 60 * 1000,
       });
 
@@ -576,7 +608,10 @@ describe('Cloud Sandbox browser daemon core', () => {
     const { createBrowserDaemonHandler, createBrowserDaemonServer } =
       await loadBrowserCore();
     const { launchPersistentContext } = createFakeLauncher();
-    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
     const server = createBrowserDaemonServer(handler);
     const socketPath = path.join(
       os.tmpdir(),
@@ -628,6 +663,7 @@ describe('Cloud Sandbox browser daemon core', () => {
         profileDir: '/home/user/.bots-browser',
         openTabs: 0,
       });
+      expect('egressGuard' in health.body).toBe(false);
 
       const rpc = await requestUnix(
         'POST',
@@ -647,5 +683,109 @@ describe('Cloud Sandbox browser daemon core', () => {
       await handler.dispose();
       rmSync(socketPath, { force: true });
     }
+  });
+
+  it('starts the egress guard proxy before Chromium, fails closed on bind error, and maps blocked navigations/actions to NETWORK_BLOCKED', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const { launchPersistentContext: launchFail } = createFakeLauncher();
+    const failingHandler = createBrowserDaemonHandler({
+      launchPersistentContext: launchFail,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+      createGuardProxy: async () => { throw new Error('listen EADDRINUSE 127.0.0.1'); },
+    });
+    const failed = await failingHandler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://example.com', threadId: 't-fail' } });
+    expect(failed).toMatchObject({ ok: false, error: { code: 'BROWSER_UNAVAILABLE' } });
+    expect(launchFail).not.toHaveBeenCalled();
+
+    const { launchPersistentContext, contexts } = createFakeLauncher();
+    const recentBlocks: Array<{ host: string; target: string; method: string; reason: string; timestampMs: number }> = [];
+    const closeProxy = vi.fn(async () => undefined);
+    const createGuardProxy = vi.fn(async () => ({
+      url: 'http://127.0.0.1:43210',
+      port: 43210,
+      consumeRecentBlock: () => recentBlocks.pop() ?? null,
+      close: closeProxy,
+    }));
+    const handler = createBrowserDaemonHandler({ launchPersistentContext, createGuardProxy, guardProxyOptions: DEFAULT_GUARD_OPTS });
+
+    // Pre-navigation fast-fail on goto and new_tab without launching Chromium
+    for (const action of ['goto', 'new_tab'] as const) {
+      const blocked = await handler.handleRpc({ method: 'browser_navigate', args: { action, url: 'http://169.254.169.254/latest/meta-data/', threadId: 't-nav' } });
+      expect(blocked).toMatchObject({ ok: false, error: { code: 'NETWORK_BLOCKED' } });
+    }
+    expect(launchPersistentContext).not.toHaveBeenCalled();
+
+    // Launch verifies proxy wiring + <-loopback> bypass + no egressGuard field in health
+    expect((await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://ok.example/', threadId: 't-nav' } })).ok).toBe(true);
+    expect(createGuardProxy).toHaveBeenCalledWith(DEFAULT_GUARD_OPTS);
+    expect(contexts[0]?.launchOptions.proxy).toEqual({ server: 'http://127.0.0.1:43210', bypass: '<-loopback>' });
+    expect('egressGuard' in handler.getHealth()).toBe(false);
+
+    // 403 x-bots-egress-blocked across goto, back, forward, reload resets tab to about:blank
+    const page = contexts[0]!.openPages[0]!;
+    const blockedRes = {
+      status: () => 403,
+      headers: () => ({ 'x-bots-egress-blocked': '1' }),
+      url: () => 'http://127.0.0.1/secret',
+      text: async () => JSON.stringify({ error: { code: 'NETWORK_BLOCKED', message: 'Blocked by proxy' } }),
+    };
+    const origGoto = page.goto.bind(page);
+    const castPage = page as unknown as Record<string, unknown>;
+    castPage.goto = async (url: string) => (url === 'about:blank' ? origGoto(url) : ((page.currentUrl = url), blockedRes));
+    castPage.goBack = async () => blockedRes;
+    castPage.goForward = async () => blockedRes;
+    castPage.reload = async () => blockedRes;
+
+    for (const args of [
+      { action: 'goto', url: 'https://redir.example/to-local', threadId: 't-nav' },
+      { action: 'back', threadId: 't-nav' },
+      { action: 'forward', threadId: 't-nav' },
+      { action: 'reload', threadId: 't-nav' },
+    ]) {
+      expect(await handler.handleRpc({ method: 'browser_navigate', args })).toMatchObject({ ok: false, error: { code: 'NETWORK_BLOCKED' } });
+      expect(page.currentUrl).toBe('about:blank');
+    }
+
+    // Correlated ERR_TUNNEL_CONNECTION_FAILED -> NETWORK_BLOCKED; uncorrelated -> EXECUTION_ERROR
+    castPage.goto = async (url: string) => {
+      if (url === 'about:blank') return origGoto(url);
+      throw new Error('page.goto: net::ERR_TUNNEL_CONNECTION_FAILED');
+    };
+    recentBlocks.push({ host: '127.0.0.1', target: '127.0.0.1:443', method: 'CONNECT', reason: 'CONNECT blocked', timestampMs: Date.now() });
+    expect(await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://tunnel.example/', threadId: 't-nav' } })).toMatchObject({
+      ok: false,
+      error: { code: 'NETWORK_BLOCKED', message: expect.stringContaining('CONNECT blocked') },
+    });
+    expect(await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://tunnel.example/', threadId: 't-nav' } })).toMatchObject({
+      ok: false,
+      error: { code: 'EXECUTION_ERROR' },
+    });
+
+    // browser_act click triggering proxy-blocked navigation surfaces NETWORK_BLOCKED
+    const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+    castPage.on = (ev: string, fn: (...args: unknown[]) => void) => {
+      const set = listeners.get(ev) ?? new Set();
+      set.add(fn);
+      listeners.set(ev, set);
+    };
+    castPage.off = (ev: string, fn: (...args: unknown[]) => void) => listeners.get(ev)?.delete(fn);
+    const origGetByRef = page.getByRef.bind(page);
+    castPage.getByRef = (ref: string) => ({
+      ...origGetByRef(ref),
+      async click() {
+        page.currentUrl = 'http://127.0.0.1/secret';
+        const req = { isNavigationRequest: () => true, frame: () => ({ parentFrame: () => null }), url: () => 'http://127.0.0.1/secret' };
+        for (const fn of listeners.get('request') ?? []) fn(req);
+        for (const fn of listeners.get('response') ?? []) fn({ ...blockedRes, request: () => req });
+      },
+    });
+    expect(await handler.handleRpc({ method: 'browser_act', args: { action: 'click', ref: 'e1', threadId: 't-nav' } })).toMatchObject({
+      ok: false,
+      error: { code: 'NETWORK_BLOCKED' },
+    });
+    expect(page.currentUrl).toBe('about:blank');
+
+    await handler.dispose();
+    expect(closeProxy).toHaveBeenCalledTimes(1);
   });
 });
