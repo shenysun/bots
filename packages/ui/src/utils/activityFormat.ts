@@ -2,6 +2,9 @@ import type {
   ActivityItemStatus,
   ActivityTriggerKind,
   BotDto,
+  DestructiveActionPreview,
+  DestructiveDeleteMode,
+  DestructivePreviewTargetKind,
   ExecutionApprovalCategory,
   GroupDto,
   TaintSource,
@@ -26,6 +29,64 @@ export const TAINT_SOURCE_LABELS: Record<TaintSource, string> = {
 
 export function formatTaintBanner(source: TaintSource): string {
   return `本轮已读取外部内容（${TAINT_SOURCE_LABELS[source]}），已临时暂停本会话自动放行，请单次确认。`;
+}
+
+export const DESTRUCTIVE_MODE_LABELS: Record<DestructiveDeleteMode, string> = {
+  trash: '移至废纸篓 · 可恢复',
+  permanent: '永久删除 · 不可恢复',
+};
+
+export const DESTRUCTIVE_PERMANENT_BANNER =
+  '永久删除 · 不可恢复：文件将直接删除，无法从废纸篓恢复';
+
+export const DESTRUCTIVE_TRUNCATED_WARNING =
+  '扫描已达上限，实际影响范围更大';
+
+export const DESTRUCTIVE_TARGET_KIND_LABELS: Record<
+  DestructivePreviewTargetKind,
+  string
+> = {
+  file: '文件',
+  dir: '目录',
+  symlink: '符号链接',
+};
+
+export function formatDestructiveApproveLabel(
+  mode: DestructiveDeleteMode,
+): string {
+  return mode === 'permanent' ? '确认永久删除' : '移至废纸篓';
+}
+
+export function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'] as const;
+  let value = bytes / 1024;
+  let unitIdx = 0;
+  while (value >= 1024 && unitIdx < units.length - 1) {
+    value /= 1024;
+    unitIdx += 1;
+  }
+  const formatted =
+    value >= 100
+      ? String(Math.round(value))
+      : value.toFixed(1).replace(/\.0$/, '');
+  return `${formatted} ${units[unitIdx]}`;
+}
+
+export function formatDestructiveImpactSummary(
+  preview: DestructiveActionPreview,
+): string {
+  const prefix = preview.truncated ? '至少 ' : '';
+  const parts = [
+    `${prefix}${preview.fileCount} 个文件`,
+    `${prefix}${preview.dirCount} 个目录`,
+  ];
+  if (preview.symlinkCount > 0) {
+    parts.push(`${prefix}${preview.symlinkCount} 个符号链接`);
+  }
+  parts.push(`${prefix}${formatByteSize(preview.totalBytes)}`);
+  return parts.join(' · ');
 }
 
 export interface ActivityStatusMeta {

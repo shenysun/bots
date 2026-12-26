@@ -8,6 +8,7 @@ import type {
   MachineBrowserScreenshotResultSchema,
   MachineBrowserSnapshotArgsSchema,
   MachineBrowserSnapshotResultSchema,
+  MachineDeletePathResultSchema,
 } from '@bots/protocol';
 import type { z } from 'zod';
 
@@ -144,6 +145,13 @@ export type BrowserScreenshotResult = z.infer<
 export type BrowserActInput = z.infer<typeof MachineBrowserActArgsSchema>;
 export type BrowserActResult = z.infer<typeof MachineBrowserActResultSchema>;
 
+export interface DeletePathInput {
+  paths: readonly string[];
+  permanent?: boolean;
+}
+
+export type DeletePathResult = z.infer<typeof MachineDeletePathResultSchema>;
+
 export interface BrowserActHooks {
   readonly onDispatched?: () => void;
 }
@@ -169,6 +177,7 @@ export interface ExecutionTarget {
     input: BrowserActInput,
     hooks?: BrowserActHooks,
   ): Promise<BrowserActResult>;
+  deletePath(input: DeletePathInput): Promise<DeletePathResult>;
 }
 
 export interface SandboxCommandOptions {

@@ -180,6 +180,7 @@ function registerHelloConnection(
     connectionId: state.conn.connectionId,
     socket: state.socket,
     defaultCwd: frame.defaultCwd,
+    capabilities: frame.capabilities,
     now: state.now(),
   });
   if (superseded) {
