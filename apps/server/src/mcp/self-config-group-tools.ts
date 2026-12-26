@@ -66,6 +66,7 @@ export async function handleListBots(
         preferredMachineId: b.preferredMachineId ?? null,
         modelTier: b.modelTier ?? null,
         connectorIds: b.connectorIds ?? [],
+        archivedAt: b.archivedAt ?? null,
       })),
     },
   };

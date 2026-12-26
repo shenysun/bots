@@ -322,7 +322,7 @@ const handlers: Record<string, RequestHandler> = {
       return;
     }
     reply.ok(
-      await orchestrator.startChatTurn({ userId: conn.userId, ...params }),
+      await orchestrator.startChatTurn({ userId: conn.userId, ...params, autoUnarchive: true }),
     );
   },
 

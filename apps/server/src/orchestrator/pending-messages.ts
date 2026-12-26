@@ -14,6 +14,7 @@ import type { TrackedRun } from './session-orchestrator-types.js';
 type ChatSendParams = WsMethodMap['chat.send']['params'];
 export type ChatSendInput = ChatSendParams & {
   readonly userId: string;
+  readonly autoUnarchive?: boolean;
   readonly routineMeta?: RoutineTriggerMeta;
   readonly routineModelTier?: ModelTier | null;
   readonly rejectIfPending?: boolean;

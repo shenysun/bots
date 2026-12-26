@@ -213,7 +213,13 @@ export class ExecutionTargetRouter {
       return this.deps.repository.findBotByIdForUser(botId, userId);
     }
     const bots = await this.deps.repository.listBotsByUserId(userId);
-    return bots.find((b) => b.isDefault) ?? bots[0] ?? null;
+    return (
+      bots.find((b) => b.isDefault && !b.archivedAt) ??
+      bots.find((b) => !b.archivedAt) ??
+      bots.find((b) => b.isDefault) ??
+      bots[0] ??
+      null
+    );
   }
 
   private async listOnlineCandidates(

@@ -20,6 +20,7 @@ import { SessionLeaseManager } from './session-leases.js';
 import { deliverSettledSessionMessages } from './session-messages.js';
 import type { RunSeed, SessionOrchestratorOptions, TrackedRun } from './session-orchestrator-types.js';
 import { resolveSessionScope, type SessionScope } from './session-scope.js';
+import { unarchiveSessionIfArchived } from './session-unarchive.js';
 import { buildBotSystemPrompt, resolveEffectiveTimezone } from './system-prompt.js';
 import { bindTurnAttachments, prepareTurnAttachments } from './turn-attachments.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -201,6 +202,12 @@ export class SessionOrchestrator {
     const { uniqueIds, pendingRecords } = await prepareTurnAttachments(
       this.deps.repository, userId, input.attachmentIds, this.deps.attachmentMaxPerMessage,
     );
+
+    if (input.autoUnarchive === true) {
+      await unarchiveSessionIfArchived(
+        this.deps.repository, this.deps.registry, userId, scope,
+      );
+    }
 
     if (input.routineMeta) {
       const active = this.activeRuns.get(sessionId);
