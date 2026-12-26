@@ -1,3 +1,4 @@
+import { DEFAULT_SANDBOX_DENY_OUT_CIDRS } from '@bots/protocol';
 import {
   CommandExitError,
   FileNotFoundError,
@@ -7,6 +8,8 @@ import {
   SandboxNotRunningError,
   SandboxUnreachableError,
   TimeoutError,
+  type SandboxNetworkOpts,
+  type SandboxNetworkUpdate,
 } from 'e2b';
 import {
   ExecutionTargetError,
@@ -23,6 +26,13 @@ export interface E2bSandboxDriverOptions {
   apiKey?: string;
   template?: string;
   defaultTimeoutMs?: number;
+}
+
+// Single owner of E2B sandbox network config: updateNetwork replaces all egress fields atomically.
+function buildSandboxNetworkConfig(): SandboxNetworkOpts & SandboxNetworkUpdate {
+  return {
+    denyOut: [...DEFAULT_SANDBOX_DENY_OUT_CIDRS],
+  };
 }
 
 function isSandboxExpiredError(err: unknown): boolean {
@@ -254,6 +264,7 @@ export class E2bSandboxDriver implements SandboxDriver {
     const timeoutMs = opts?.timeoutMs ?? this.options.defaultTimeoutMs;
     const sandboxOpts = {
       apiKey,
+      network: buildSandboxNetworkConfig(),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     };
 
@@ -274,6 +285,7 @@ export class E2bSandboxDriver implements SandboxDriver {
         apiKey,
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
+      await sandbox.updateNetwork(buildSandboxNetworkConfig());
       return new E2bSandboxInstance(sandbox);
     } catch (err) {
       if (isSandboxExpiredError(err)) {
