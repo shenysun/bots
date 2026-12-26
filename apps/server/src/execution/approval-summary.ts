@@ -1,3 +1,5 @@
+import type { ExecutionApprovalCategory } from '@bots/protocol';
+
 const MAX_SUMMARY_CHARS = 120;
 const MAX_PREVIEW_FIELD_CHARS = 1_024;
 const MAX_PREVIEW_JSON_CHARS = 4_096;
@@ -27,7 +29,14 @@ export function sanitizeApprovalSummaryText(
 export function summarizeApprovalToolCall(
   tool: string,
   args: Record<string, unknown>,
+  category?: ExecutionApprovalCategory,
 ): string {
+  if (
+    (category === 'human_handoff' || tool === 'browser_request_handoff') &&
+    typeof args.reason === 'string'
+  ) {
+    return sanitizeApprovalSummaryText(args.reason);
+  }
   if (tool === 'shell' && typeof args.command === 'string') {
     return sanitizeApprovalSummaryText(args.command);
   }
@@ -49,9 +58,6 @@ export function summarizeApprovalToolCall(
     return sanitizeApprovalSummaryText(
       detail ? `browser_act ${args.action} ${detail}` : `browser_act ${args.action}`,
     );
-  }
-  if (tool === 'browser_request_handoff' && typeof args.reason === 'string') {
-    return sanitizeApprovalSummaryText(args.reason);
   }
   if (tool === 'memory_save') {
     const scope = typeof args.scope === 'string' ? args.scope : 'user';

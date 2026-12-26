@@ -19,6 +19,7 @@ import {
   assertBrowserHttpUrl,
   assertToolArgsBudget,
 } from '../execution/guards.js';
+import type { AutoHandoffSuppressionHooks } from '../execution/handoff-registry.js';
 import {
   ExecutionTargetError,
   type ExecutionTarget,
@@ -162,7 +163,10 @@ export interface HumanHandoffRequest {
   readonly prompt: string;
   readonly tabId: string;
   readonly url: string;
-  readonly title: string;
+  readonly title?: string;
+  readonly sourceTool?: BrowserToolName;
+  readonly toolCallId?: string;
+  readonly origin?: string;
 }
 
 export interface ComputerToolContext {
@@ -171,6 +175,7 @@ export interface ComputerToolContext {
   readonly threadId?: string;
   readonly listMachines?: () => Promise<ComputerMachinesSnapshot>;
   readonly requestHumanHandoff?: (req: HumanHandoffRequest) => Promise<void>;
+  readonly autoHandoffSuppression?: AutoHandoffSuppressionHooks;
 }
 
 export interface ComputerToolImageBlock {

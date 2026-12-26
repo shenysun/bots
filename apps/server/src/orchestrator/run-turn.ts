@@ -51,6 +51,7 @@ import {
 import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
   buildApprovalGate,
+  buildAutoHandoffSuppressionHooks,
   buildHumanHandoffGate,
   buildRoutineWriteApprovalGate,
   resolveExternalMcpSetup,
@@ -98,6 +99,10 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
   readonly handoffRegistry?: HandoffRegistry;
+  readonly awaitHandoffTeardown?: (
+    approvalId: string,
+    reason?: string,
+  ) => Promise<void>;
   readonly machineRegistry?: MachineRegistry;
   readonly connectorEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
@@ -241,6 +246,12 @@ async function openRun(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
 ): Promise<OpenedRun> {
+  if ((run.continuationDepth ?? 0) === 0) {
+    deps.handoffRegistry?.clearAutoHandoffSuppressionsForThread(
+      run.userId,
+      run.sessionId,
+    );
+  }
   const [resolvedExecutionTarget, mountedSkills] = await Promise.all([
     resolveTurnExecutionTarget(run, deps, sink),
     run.bot.skillIds.length > 0
@@ -448,12 +459,14 @@ function buildTurnRunnerInput(
   const executionEnabled = Boolean(run.resolvedExecutionTarget);
   const hasMountedSkills = (run.mountedSkillSlugs?.length ?? 0) > 0;
   const requestHumanHandoff = buildHumanHandoffGate(run, deps, sink);
+  const autoHandoffSuppression = buildAutoHandoffSuppressionHooks(run, deps);
   const computerCtx = {
     executionEnabled,
     target: run.resolvedExecutionTarget?.target,
     threadId: run.sessionId,
     listMachines: buildListMachinesQuery(run, deps),
     ...(requestHumanHandoff ? { requestHumanHandoff } : {}),
+    ...(autoHandoffSuppression ? { autoHandoffSuppression } : {}),
   };
   const artifactCtx = { userId: run.userId, authorBotId: run.bot.id, sourceSessionId: run.sessionId, runId: run.runId, repository: deps.repository, registry: deps.registry };
   return {

@@ -56,6 +56,7 @@ export interface SessionOrchestratorOptions {
   executionTargetRouter?: ExecutionTargetRouter;
   approvalCoordinator?: ApprovalCoordinator;
   handoffRegistry?: HandoffRegistry;
+  awaitHandoffTeardown?: (approvalId: string, reason?: string) => Promise<void>;
   machineRegistry?: MachineRegistry;
   connectorEncryptionKey?: Buffer;
   connectorOAuthService?: ConnectorOAuthService;

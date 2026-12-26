@@ -354,7 +354,7 @@ export class ApprovalCoordinator {
       input.timeoutMs ??
       (category === 'human_handoff' ? HANDOFF_TIMEOUT_MS : this.approvalTimeoutMs);
     const expiresAt = new Date(createdAtMs + timeoutMs).toISOString();
-    const summary = summarizeApprovalToolCall(input.tool, input.args);
+    const summary = summarizeApprovalToolCall(input.tool, input.args, category);
     const inputPreview = sanitizeApprovalInputPreview(input.args);
 
     return new Promise<void>((resolve, reject) => {

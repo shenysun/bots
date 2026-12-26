@@ -214,4 +214,70 @@ describe('Approval summary extraction & routine_write coordinator rules', () => 
     ]);
     coordinator.dispose();
   });
+
+  it('summarizes args.reason for category human_handoff regardless of source browser tool name', async () => {
+    expect(
+      summarizeApprovalToolCall(
+        'browser_navigate',
+        { reason: 'Cloudflare verification required on shop.example.com' },
+        'human_handoff',
+      ),
+    ).toBe('Cloudflare verification required on shop.example.com');
+    expect(
+      summarizeApprovalToolCall(
+        'browser_act',
+        {
+          action: 'click',
+          ref: 'e1',
+          reason: 'AWS WAF verification required on shop.example.com',
+        },
+        'human_handoff',
+      ),
+    ).toBe('AWS WAF verification required on shop.example.com');
+    expect(
+      summarizeApprovalToolCall(
+        'browser_act',
+        { action: 'click', ref: 'e1' },
+        'browser_action',
+      ),
+    ).toBe('browser_act click ref=e1');
+
+    const coordinator = new ApprovalCoordinator({ approvalTimeoutMs: 5_000 });
+    let requestedSummary = '';
+    let approvalId = '';
+    const pending = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      machineId: 'cloud_sandbox',
+      machineLabel: 'Cloud Sandbox',
+      tool: 'browser_act',
+      category: 'human_handoff',
+      args: {
+        action: 'click',
+        reason: 'Cloudflare verification required on shop.example.com',
+      },
+      onRequested: (ev) => {
+        requestedSummary = ev.summary;
+        approvalId = ev.approvalId;
+      },
+    });
+
+    expect(requestedSummary).toBe(
+      'Cloudflare verification required on shop.example.com',
+    );
+    expect(coordinator.listPendingByUser('u-1')[0]?.summary).toBe(
+      'Cloudflare verification required on shop.example.com',
+    );
+
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-1',
+      approvalId,
+      decision: 'allow_once',
+    });
+    await expect(pending).resolves.toBeUndefined();
+    coordinator.dispose();
+  });
 });
