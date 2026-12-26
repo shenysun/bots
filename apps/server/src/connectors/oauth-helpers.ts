@@ -15,6 +15,10 @@ import type {
   McpConnectorRecord,
 } from '../repositories/types.js';
 import type { WsConnectionRegistry } from '../ws/connection.js';
+import {
+  decryptConnectorSecretJson,
+  encryptConnectorSecretJson,
+} from './crypto.js';
 import type { PendingOAuthFlowStore } from './oauth-flow-store.js';
 import { validateConnectorUrl } from './validation.js';
 
@@ -256,4 +260,99 @@ export async function revokeRemoteOAuthToken(options: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function readStoredConnectorOAuthState(
+  record: McpConnectorRecord,
+  encryptionKey: Buffer,
+): StoredConnectorOAuthState {
+  if (!record.encryptedOAuthState) {
+    return {};
+  }
+  try {
+    return (
+      decryptConnectorSecretJson<StoredConnectorOAuthState>(
+        record.encryptedOAuthState,
+        encryptionKey,
+      ) ?? {}
+    );
+  } catch {
+    return {};
+  }
+}
+
+export async function releaseConnectorBotLeases(
+  options: Pick<ConnectorOAuthServiceOptions, 'repository' | 'onBotMounted'>,
+  userId: string,
+  connectorId: string,
+  excludeBotId?: string,
+): Promise<void> {
+  if (!options.onBotMounted) return;
+  const affectedBotIds = await options.repository.listBotIdsByConnectorId(
+    userId,
+    connectorId,
+  );
+  const targetBotIds = excludeBotId
+    ? affectedBotIds.filter((id) => id !== excludeBotId)
+    : affectedBotIds;
+  if (targetBotIds.length === 0) return;
+  await Promise.all(targetBotIds.map((botId) => options.onBotMounted!(botId)));
+}
+
+export async function revokeConnectorAuthorization(params: {
+  readonly options: ConnectorOAuthServiceOptions;
+  readonly safeFetch: FetchLike;
+  readonly userId: string;
+  readonly connectorId: string;
+  readonly broadcastConnectorsUpdated: (userId: string) => Promise<void>;
+}): Promise<McpConnectorDto | null> {
+  const { options, safeFetch, userId, connectorId, broadcastConnectorsUpdated } =
+    params;
+  const [record] = await options.repository.listConnectorRecordsByIds(userId, [
+    connectorId,
+  ]);
+  if (!record) return null;
+
+  const oauthState = readStoredConnectorOAuthState(
+    record,
+    options.encryptionKey,
+  );
+  const meta = oauthState.authorizationServerMetadata;
+  const revocationEndpoint =
+    meta && 'revocation_endpoint' in meta
+      ? meta.revocation_endpoint
+      : undefined;
+  const tokenToRevoke =
+    oauthState.tokens?.refresh_token ?? oauthState.tokens?.access_token;
+  await revokeRemoteOAuthToken({
+    revocationEndpoint:
+      typeof revocationEndpoint === 'string' ? revocationEndpoint : undefined,
+    token: tokenToRevoke,
+    clientId: oauthState.clientInformation?.client_id,
+    clientSecret:
+      oauthState.clientInformation &&
+      'client_secret' in oauthState.clientInformation
+        ? oauthState.clientInformation.client_secret
+        : undefined,
+    fetchFn: safeFetch,
+  });
+
+  const updated = await options.repository.updateConnector(
+    connectorId,
+    userId,
+    {
+      oauthStatus: 'none',
+      oauthExpiresAt: null,
+      encryptedOAuthState: encryptConnectorSecretJson(
+        { ...oauthState, tokens: undefined, lastError: undefined },
+        options.encryptionKey,
+      ),
+    },
+  );
+  if (updated) {
+    // State-before-Broadcast: release affected Bot leases before emitting events.
+    await releaseConnectorBotLeases(options, userId, connectorId);
+    await broadcastConnectorsUpdated(userId);
+  }
+  return updated;
 }

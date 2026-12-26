@@ -52,6 +52,28 @@ export interface ConnectorHandlerContext {
   };
 }
 
+async function releaseAffectedBotLeases(
+  ctx: ConnectorHandlerContext,
+  botIds: readonly string[],
+): Promise<void> {
+  if (botIds.length === 0 || !ctx.orchestrator) return;
+  await Promise.all(
+    botIds.map((botId) => ctx.orchestrator!.releaseLeasesForBot(botId)),
+  );
+}
+
+async function releaseConnectorBotLeases(
+  ctx: ConnectorHandlerContext,
+  connectorId: string,
+): Promise<void> {
+  if (!ctx.orchestrator) return;
+  const affectedBotIds = await ctx.repository.listBotIdsByConnectorId(
+    ctx.conn.userId,
+    connectorId,
+  );
+  await releaseAffectedBotLeases(ctx, affectedBotIds);
+}
+
 async function broadcastConnectorsUpdated(
   ctx: ConnectorHandlerContext,
 ): Promise<void> {
@@ -292,6 +314,7 @@ export async function handleConnectorsUpdate(
     recordConnectorToolHints(connector, probedTools);
   }
 
+  await releaseConnectorBotLeases(ctx, connector.id);
   await broadcastConnectorsUpdated(ctx);
   ctx.reply.ok({ connector });
 }
@@ -305,7 +328,7 @@ export async function handleConnectorsDelete(
   );
   if (!params) return;
 
-  const { deleted } = await ctx.repository.deleteConnector(
+  const { deleted, affectedBotIds } = await ctx.repository.deleteConnector(
     params.connectorId,
     ctx.conn.userId,
   );
@@ -314,6 +337,7 @@ export async function handleConnectorsDelete(
     return;
   }
 
+  await releaseAffectedBotLeases(ctx, affectedBotIds);
   await broadcastConnectorsUpdated(ctx);
   const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
   ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots });
@@ -348,6 +372,7 @@ export async function handleBotsSetConnectors(
     return;
   }
 
+  await ctx.orchestrator?.releaseLeasesForBot(bot.id);
   const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
   ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', { bots });
   ctx.reply.ok({ bot });
@@ -385,6 +410,7 @@ export async function handleConnectorsTest(
       oauthFallbackError: 'OAuth 授权无效，请先重新授权。',
     });
     if (transportUpdated) {
+      await releaseConnectorBotLeases(ctx, record.id);
       await broadcastConnectorsUpdated(ctx);
     }
     ctx.reply.ok(result);
@@ -463,6 +489,7 @@ export async function handleConnectorsOAuthStart(
           ? { approvalMode: params.approvalMode }
           : {}),
       });
+      await releaseConnectorBotLeases(ctx, existing.id);
       connectorId = existing.id;
     } else {
       const created = await ctx.repository.createConnector({

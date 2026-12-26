@@ -95,7 +95,7 @@ export async function resolveExternalMcpRuntimeConfig(
     }
     let headers: Record<string, string>;
     if (record.authType === 'oauth2') {
-      if (!oauthService) {
+      if (!oauthService || record.oauthStatus !== 'connected') {
         continue;
       }
       try {

@@ -113,27 +113,41 @@ const SetupConnectorSchema = z.object(SetupConnectorShape);
 export async function handleListConnectors(
   ctx: SelfConfigToolContext,
 ): Promise<SelfConfigToolResult> {
-  const [connectors, bot] = await Promise.all([
+  const [connectors, bots] = await Promise.all([
     ctx.repository.listConnectorsByUserId(ctx.userId),
-    ctx.repository.findBotByIdForUser(ctx.currentBotId, ctx.userId),
+    ctx.repository.listBotsByUserId(ctx.userId),
   ]);
-  const mountedSet = new Set(bot?.connectorIds ?? []);
+  const mountedBotIdsByConnectorId = new Map<string, string[]>();
+  for (const bot of bots) {
+    for (const connectorId of bot.connectorIds ?? []) {
+      const list = mountedBotIdsByConnectorId.get(connectorId);
+      if (list) {
+        list.push(bot.id);
+      } else {
+        mountedBotIdsByConnectorId.set(connectorId, [bot.id]);
+      }
+    }
+  }
   return {
     ok: true,
     code: 'CONNECTORS_LISTED',
     message: `Found ${connectors.length} connector(s).`,
     data: {
-      connectors: connectors.map((c) => ({
-        id: c.id,
-        name: c.name,
-        slug: c.slug,
-        transport: c.transport,
-        authType: c.authType,
-        oauthStatus: c.oauthStatus,
-        enabled: c.enabled,
-        approvalMode: c.approvalMode,
-        mountedOnCurrentBot: mountedSet.has(c.id),
-      })),
+      connectors: connectors.map((c) => {
+        const mountedBotIds = mountedBotIdsByConnectorId.get(c.id) ?? [];
+        return {
+          id: c.id,
+          name: c.name,
+          slug: c.slug,
+          transport: c.transport,
+          authType: c.authType,
+          oauthStatus: c.oauthStatus,
+          enabled: c.enabled,
+          approvalMode: c.approvalMode,
+          mountedOnCurrentBot: mountedBotIds.includes(ctx.currentBotId),
+          mountedBotIds,
+        };
+      }),
     },
   };
 }
