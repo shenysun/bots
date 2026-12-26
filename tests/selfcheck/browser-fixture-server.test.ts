@@ -90,6 +90,7 @@ describe('browser-fixture-server', () => {
     expect(setCookie).toMatch(/^fixture_auth_session=[A-Za-z0-9_-]+;/);
     expect(setCookie).toContain('HttpOnly');
     expect(setCookie).toContain('Path=/');
+    expect(setCookie).toContain('Max-Age=3600');
     expect(scanTextForSecrets(setCookie!, 'Set-Cookie')).toEqual([]);
 
     const cookiePair = setCookie!.split(';')[0]!;
