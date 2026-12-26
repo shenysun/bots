@@ -117,8 +117,12 @@ export function resolveEffectiveModel(
   tiers: ModelTierMap,
   botTier: ModelTier | null | undefined,
   routineTier: ModelTier | null | undefined,
+  turnModelTier?: ModelTier | null,
 ): string {
-  const selectedTier = routineTier ?? botTier;
+  if (turnModelTier === null) {
+    return defaultModel;
+  }
+  const selectedTier = turnModelTier ?? routineTier ?? botTier;
   return (selectedTier ? tiers[selectedTier] : undefined) ?? defaultModel;
 }
 

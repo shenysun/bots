@@ -67,6 +67,10 @@ import {
   computeBotConfigFingerprint,
   resolveEffectiveTimezone,
 } from './system-prompt.js';
+import {
+  buildTurnOverrideRuntimeLines,
+  resolveEffectiveTargetPrefs,
+} from './turn-overrides.js';
 import type { InferenceRunner, InferenceStreamEvent } from './types.js';
 
 /** Immediate approval alert payload fired on every requested approval. */
@@ -193,6 +197,7 @@ async function resolveTurnExecutionTarget(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
 ): Promise<ResolvedExecutionTarget | null> {
+  const targetOverride = run.turnOverrides?.target;
   if (deps.executionTargetRouter) {
     let resolvedMeta: { machineId?: string; machineLabel?: string } = {};
     const target = await deps.executionTargetRouter.resolveForTurn({
@@ -200,6 +205,7 @@ async function resolveTurnExecutionTarget(
       bot: run.bot,
       signal: run.controller.signal,
       approvalGate: buildApprovalGate(run, deps, sink, () => resolvedMeta),
+      ...(targetOverride ? { targetOverride } : {}),
     });
     if (target) {
       resolvedMeta = {
@@ -209,9 +215,10 @@ async function resolveTurnExecutionTarget(
     }
     return target;
   }
+  const effectiveTarget = resolveEffectiveTargetPrefs(run.bot, targetOverride);
   if (
     run.bot.executionEnabled &&
-    run.bot.targetPreference !== 'prefer_desktop' &&
+    effectiveTarget.targetPreference !== 'prefer_desktop' &&
     deps.cloudSandboxManager
   ) {
     return {
@@ -268,13 +275,22 @@ async function openRun(
   const hasRecalledMemories =
     recalledMemories.userMemories.length > 0 ||
     recalledMemories.botMemories.length > 0;
+  const runtimeContextExtraLines = buildTurnOverrideRuntimeLines({
+    turnOverrides: run.turnOverrides,
+    bot: run.bot,
+    resolvedExecutionTarget,
+  });
   const baseSystemPrompt =
-    resolvedExecutionTarget || accountConnectors.length > 0 || hasRecalledMemories
+    resolvedExecutionTarget ||
+    accountConnectors.length > 0 ||
+    hasRecalledMemories ||
+    runtimeContextExtraLines.length > 0
       ? buildBotSystemPrompt(run.bot, {
           workspaceContext: resolvedExecutionTarget?.promptContext,
           accountConnectors,
           recalledMemories,
           clientTimezone: run.clientTimezone,
+          runtimeContextExtraLines,
         })
       : run.systemPrompt;
   const systemPrompt = run.systemPromptSuffix
@@ -328,9 +344,13 @@ function buildListMachinesQuery(
           ...rest,
           online: false,
         }));
+    const effectiveTarget = resolveEffectiveTargetPrefs(
+      run.bot,
+      run.turnOverrides?.target,
+    );
     return {
       executionEnabled: run.bot.executionEnabled,
-      targetPreference: run.bot.targetPreference,
+      targetPreference: effectiveTarget.targetPreference,
       activeTarget: summarizeActiveComputerTarget(run.resolvedExecutionTarget),
       machines,
     };
@@ -447,6 +467,7 @@ function buildTurnRunnerInput(
       deps.modelTiers ?? {},
       run.bot.modelTier,
       run.routineModelTier,
+      run.turnOverrides?.modelTier,
     ),
     resumeSessionId: run.sdkSessionId,
     claudeConfigDir: run.claudeConfigDir,
