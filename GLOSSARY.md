@@ -138,8 +138,12 @@ _Avoid_: 远程桌面, 人工审批表单, 永久挂起
 连接云端服务与在线 Desktop Host 的反向受控通道，使云端 Bot 能在授权边界内操作用户本机环境。
 _Avoid_: 本地直连, 内网穿透
 
+**Execution Secret（执行密钥）**:
+归属于用户账号、静态加密存储的只写命名凭证，由用户在界面显式挂载至特定 `Bot` 并可限制生效 `Execution Target` 范围；`Bot` 仅可见已挂载密钥的名称与用途说明，真实值仅在单次远端 `shell` 执行边界作为临时进程环境变量注入，并在输出截断、幂等墓碑缓存与回传模型及 `Thread` 记录前完成脱敏替换。
+_Avoid_: 明文环境变量表, 全局密钥池, 占位符宏替换
+
 **Execution Approval（执行审批）**:
-Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件/命令/浏览器操作、受保护的外部 MCP 工具调用、处于 `Tainted Turn` 时的受控副作用调用，以及开启 `Routine Write Guard` 时的后台 `Routine` 记忆或人设写入）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
+Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件/命令/浏览器操作、携带 `Execution Secret` 的 `Desktop Host` 命令及 `Tainted Turn` 下的 `Cloud Sandbox` 密钥命令、受保护的外部 MCP 工具调用、处于 `Tainted Turn` 时的受控副作用调用，以及开启 `Routine Write Guard` 时的后台 `Routine` 记忆或人设写入）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
 _Avoid_: 系统原生模态弹窗, 权限设置表单, 静态目录白名单
 
 **Tainted Turn（受污染轮次）**:
