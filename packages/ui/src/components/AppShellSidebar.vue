@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, toRef } from 'vue';
 import type { ClientState } from '@bots/client-core';
-import type { GroupDto } from '@bots/protocol';
+import type { GroupDto, SessionsSearchResult } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import type { BotVisualState } from '../utils/botVisualState.js';
 import SidebarContent from './SidebarContent.vue';
@@ -16,13 +16,16 @@ const props = defineProps<{
   connectorCount: number;
   routineCount: number;
   attentionCount?: number;
+  searchSessions?: (query: string) => Promise<SessionsSearchResult>;
 }>();
 
 const emit = defineEmits<{
   selectSession: [sessionId: string];
+  selectSearchHit: [payload: { sessionId: string; messageId: string }];
   selectSpace: [artifactId: string];
   createGroup: [];
   editGroup: [group: GroupDto];
+  archiveSession: [sessionId: string, archived: boolean];
   openMarketplace: [];
   openConnectors: [];
   openRoutines: [];
@@ -72,10 +75,13 @@ useDialogFocusTrap({
         :connector-count="props.connectorCount"
         :routine-count="props.routineCount"
         :attention-count="props.attentionCount ?? 0"
+        :search-sessions="props.searchSessions"
         @select-session="(id) => emit('selectSession', id)"
+        @select-search-hit="(p) => emit('selectSearchHit', p)"
         @select-space="(id) => emit('selectSpace', id)"
         @create-group="emit('createGroup')"
         @edit-group="(g) => emit('editGroup', g)"
+        @archive-session="(id, archived) => emit('archiveSession', id, archived)"
         @open-marketplace="emit('openMarketplace')"
         @open-connectors="emit('openConnectors')"
         @open-routines="emit('openRoutines')"
@@ -127,10 +133,13 @@ useDialogFocusTrap({
       :routine-count="props.routineCount"
       :attention-count="props.attentionCount ?? 0"
       :show-close-button="true"
+      :search-sessions="props.searchSessions"
       @select-session="(id) => emit('selectSession', id)"
+      @select-search-hit="(p) => emit('selectSearchHit', p)"
       @select-space="(id) => emit('selectSpace', id)"
       @create-group="emit('createGroup')"
       @edit-group="(g) => emit('editGroup', g)"
+      @archive-session="(id, archived) => emit('archiveSession', id, archived)"
       @open-marketplace="emit('openMarketplace')"
       @open-connectors="emit('openConnectors')"
       @open-routines="emit('openRoutines')"

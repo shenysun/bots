@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type {
   ArtifactSummaryDto,
   BotDto,
   GroupDto,
+  SessionSearchHitDto,
+  SessionsSearchResult,
   UserDto,
 } from '@bots/protocol';
 import type { WsConnectionStatus } from '@bots/client-core';
-import BotAvatar from './BotAvatar.vue';
-import GroupAvatar from './GroupAvatar.vue';
 import SidebarFooter from './SidebarFooter.vue';
+import SidebarSearchHits from './SidebarSearchHits.vue';
+import SidebarSessionRow, { type SidebarSessionItem } from './SidebarSessionRow.vue';
 import SidebarSpacesSection from './SidebarSpacesSection.vue';
-import {
-  formatBotStateLabel,
-  type BotVisualState,
-} from '../utils/botVisualState.js';
+import type { BotVisualState } from '../utils/botVisualState.js';
 
 const props = withDefaults(
   defineProps<{
@@ -31,6 +30,7 @@ const props = withDefaults(
     routineCount?: number;
     attentionCount?: number;
     showCloseButton?: boolean;
+    searchSessions?: (query: string) => Promise<SessionsSearchResult>;
   }>(),
   {
     groups: () => [],
@@ -44,9 +44,11 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   selectSession: [sessionId: string];
+  selectSearchHit: [payload: { sessionId: string; messageId: string }];
   selectSpace: [artifactId: string];
   createGroup: [];
   editGroup: [group: GroupDto];
+  archiveSession: [sessionId: string, archived: boolean];
   openMarketplace: [];
   openConnectors: [];
   openRoutines: [];
@@ -56,10 +58,73 @@ const emit = defineEmits<{
   closeDrawer: [];
 }>();
 
-type FilterTab = 'all' | 'groups';
+type FilterTab = 'all' | 'groups' | 'archived';
+
+const SEARCH_DEBOUNCE_MS = 250;
 
 const searchQuery = ref('');
 const activeFilter = ref<FilterTab>('all');
+const messageHits = ref<SessionSearchHitDto[]>([]);
+const isSearchingMessages = ref(false);
+const searchTruncated = ref(false);
+const searchError = ref<string | null>(null);
+
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let searchRequestSeq = 0;
+
+function clearSearchTimer(): void {
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+}
+
+function resetMessageSearch(): void {
+  clearSearchTimer();
+  searchRequestSeq += 1;
+  messageHits.value = [];
+  isSearchingMessages.value = false;
+  searchTruncated.value = false;
+  searchError.value = null;
+}
+
+watch(searchQuery, (raw) => {
+  const trimmed = raw.trim();
+  if (!trimmed || !props.searchSessions) {
+    resetMessageSearch();
+    return;
+  }
+  clearSearchTimer();
+  searchRequestSeq += 1;
+  const seq = searchRequestSeq;
+  isSearchingMessages.value = true;
+  searchError.value = null;
+
+  const runSearch = props.searchSessions;
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    void runSearch(trimmed)
+      .then((res) => {
+        if (seq !== searchRequestSeq) return;
+        messageHits.value = res.results;
+        searchTruncated.value = res.truncated;
+        isSearchingMessages.value = false;
+      })
+      .catch((err) => {
+        if (seq !== searchRequestSeq) return;
+        messageHits.value = [];
+        searchTruncated.value = false;
+        searchError.value =
+          err instanceof Error && err.message ? err.message : '搜索消息失败';
+        isSearchingMessages.value = false;
+      });
+  }, SEARCH_DEBOUNCE_MS);
+});
+
+onBeforeUnmount(() => {
+  clearSearchTimer();
+  searchRequestSeq += 1;
+});
 
 const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
 
@@ -86,32 +151,52 @@ function resolveGroupMembers(group: GroupDto): BotDto[] {
   return members;
 }
 
-type FlatSessionItem =
-  | { readonly kind: 'bot'; readonly id: string; readonly bot: BotDto }
-  | {
-      readonly kind: 'group';
-      readonly id: string;
-      readonly group: GroupDto;
-      readonly members: BotDto[];
-    };
+const activeBots = computed(() => props.bots.filter((bot) => !bot.archivedAt));
+const archivedBots = computed(() => props.bots.filter((bot) => Boolean(bot.archivedAt)));
+const activeGroups = computed(() => props.groups.filter((group) => !group.archivedAt));
+const archivedGroups = computed(() => props.groups.filter((group) => Boolean(group.archivedAt)));
+const archivedCount = computed(() => archivedBots.value.length + archivedGroups.value.length);
 
-const filteredSessions = computed<FlatSessionItem[]>(() => {
+watch(
+  () => activeGroups.value.length,
+  (count) => {
+    if (count === 0 && activeFilter.value === 'groups') {
+      activeFilter.value = 'all';
+    }
+  },
+);
+
+const showFilterStrip = computed(
+  () => activeGroups.value.length > 0 || archivedCount.value > 0 || activeFilter.value === 'archived',
+);
+
+const filteredSessions = computed<SidebarSessionItem[]>(() => {
   const q = normalizedQuery.value;
-  const items: FlatSessionItem[] = [];
+  const items: SidebarSessionItem[] = [];
+  const botsPool = q
+    ? props.bots
+    : activeFilter.value === 'archived'
+      ? archivedBots.value
+      : activeFilter.value === 'all'
+        ? activeBots.value
+        : [];
+  const groupsPool = q
+    ? props.groups
+    : activeFilter.value === 'archived'
+      ? archivedGroups.value
+      : activeGroups.value;
 
-  if (activeFilter.value === 'all') {
-    for (const bot of props.bots) {
-      if (
-        !q ||
-        bot.name.toLowerCase().includes(q) ||
-        bot.description.toLowerCase().includes(q)
-      ) {
-        items.push({ kind: 'bot', id: bot.id, bot });
-      }
+  for (const bot of botsPool) {
+    if (
+      !q ||
+      bot.name.toLowerCase().includes(q) ||
+      bot.description.toLowerCase().includes(q)
+    ) {
+      items.push({ kind: 'bot', id: bot.id, bot });
     }
   }
 
-  for (const group of props.groups) {
+  for (const group of groupsPool) {
     const members = resolveGroupMembers(group);
     const matchesQuery =
       !q ||
@@ -126,6 +211,15 @@ const filteredSessions = computed<FlatSessionItem[]>(() => {
   return items;
 });
 
+const showMessageHitsSection = computed(
+  () =>
+    normalizedQuery.value.length > 0 &&
+    Boolean(props.searchSessions) &&
+    (isSearchingMessages.value ||
+      messageHits.value.length > 0 ||
+      Boolean(searchError.value)),
+);
+
 const hasActiveFilter = computed(
   () => normalizedQuery.value.length > 0 || activeFilter.value !== 'all',
 );
@@ -135,24 +229,15 @@ function resetFilters(): void {
   activeFilter.value = 'all';
 }
 
-function sessionStateOf(sessionId: string): BotVisualState {
-  return props.botStates?.[sessionId] ?? 'idle';
+function handleSelectHit(hit: SessionSearchHitDto): void {
+  emit('selectSearchHit', {
+    sessionId: hit.sessionId,
+    messageId: hit.messageId,
+  });
 }
 
-function stateBadgeClass(state: BotVisualState): string {
-  switch (state) {
-    case 'awaiting_approval':
-      return 'bg-warn-soft text-warn-foreground';
-    case 'working':
-    case 'thinking':
-      return 'bg-accent-soft text-accent';
-    case 'done':
-      return 'bg-ok-soft text-ok-foreground';
-    case 'error':
-      return 'bg-danger-soft text-danger-foreground';
-    default:
-      return '';
-  }
+function sessionStateOf(sessionId: string): BotVisualState {
+  return props.botStates?.[sessionId] ?? 'idle';
 }
 </script>
 
@@ -238,8 +323,8 @@ function stateBadgeClass(state: BotVisualState): string {
           v-model="searchQuery"
           data-testid="sidebar-search-input"
           type="search"
-          placeholder="搜索 Bot 或群组…"
-          aria-label="搜索 Bot 或群组"
+          placeholder="搜索会话或消息…"
+          aria-label="搜索会话或消息"
           class="w-full min-w-0 bg-transparent text-xs text-ink placeholder:text-ink-muted focus:outline-none"
         />
         <button
@@ -262,7 +347,7 @@ function stateBadgeClass(state: BotVisualState): string {
         </button>
       </label>
 
-      <div v-if="props.groups.length > 0" class="flex items-center gap-1.5 px-0.5">
+      <div v-if="showFilterStrip" class="flex items-center gap-1.5 px-0.5 flex-wrap">
         <button
           type="button"
           data-testid="filter-all-btn"
@@ -277,6 +362,7 @@ function stateBadgeClass(state: BotVisualState): string {
           全部
         </button>
         <button
+          v-if="activeGroups.length > 0"
           type="button"
           data-testid="filter-groups-btn"
           class="rounded-pill px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ease-liquid inline-flex items-center gap-1"
@@ -288,7 +374,22 @@ function stateBadgeClass(state: BotVisualState): string {
           @click="activeFilter = 'groups'"
         >
           <span>群组</span>
-          <span class="text-[10px] opacity-75">{{ props.groups.length }}</span>
+          <span class="text-[10px] opacity-75">{{ activeGroups.length }}</span>
+        </button>
+        <button
+          v-if="archivedCount > 0 || activeFilter === 'archived'"
+          type="button"
+          data-testid="filter-archived-btn"
+          class="rounded-pill px-2.5 py-1 text-[11px] font-medium transition-colors duration-150 ease-liquid inline-flex items-center gap-1"
+          :class="
+            activeFilter === 'archived'
+              ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm ring-1 ring-inset ring-white/40 dark:ring-white/10'
+              : 'text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink'
+          "
+          @click="activeFilter = 'archived'"
+        >
+          <span>已归档</span>
+          <span class="text-[10px] opacity-75">{{ archivedCount }}</span>
         </button>
       </div>
     </div>
@@ -301,7 +402,10 @@ function stateBadgeClass(state: BotVisualState): string {
         :active-space-id="props.activeSpaceId"
         @select-space="(id) => emit('selectSpace', id)"
       />
-      <section class="space-y-1.5">
+      <section
+        v-if="filteredSessions.length > 0 || !showMessageHitsSection"
+        class="space-y-1.5"
+      >
         <div
           class="px-2 text-[11px] font-medium uppercase tracking-wider text-ink-muted"
         >
@@ -326,117 +430,36 @@ function stateBadgeClass(state: BotVisualState): string {
           </button>
         </div>
         <div v-else class="space-y-1">
-          <template v-for="item in filteredSessions" :key="item.id">
-            <!-- Single Bot Row -->
-            <button
-              v-if="item.kind === 'bot'"
-              type="button"
-              data-testid="bot-item"
-              class="liquid-interactive w-full flex items-center justify-between gap-2 rounded-item px-2.5 py-2 text-left text-sm transition-[background-color,color,box-shadow] duration-200 ease-liquid"
-              :class="
-                !props.activeSpaceId && item.id === props.selectedSessionId
-                  ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm ring-1 ring-inset ring-white/40 dark:ring-white/10'
-                  : 'text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink'
-              "
-              @click="emit('selectSession', item.id)"
-            >
-              <div class="flex items-center gap-2.5 min-w-0">
-                <BotAvatar
-                  :bot-id="item.bot.id"
-                  :name="item.bot.name"
-                  :state="sessionStateOf(item.bot.id)"
-                  size="sm"
-                />
-                <span class="truncate font-medium text-[13px]">
-                  {{ item.bot.name }}
-                </span>
-              </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <span
-                  v-if="sessionStateOf(item.bot.id) !== 'idle'"
-                  class="rounded-pill px-1.5 py-0.5 text-[10px] font-medium"
-                  :class="stateBadgeClass(sessionStateOf(item.bot.id))"
-                >
-                  {{ formatBotStateLabel(sessionStateOf(item.bot.id)) }}
-                </span>
-                <span
-                  v-if="item.bot.isDefault"
-                  class="rounded-pill bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent"
-                >
-                  主 Bot
-                </span>
-              </div>
-            </button>
-
-            <!-- Group Row -->
-            <div
-              v-else
-              class="group/row relative flex items-center"
-            >
-              <button
-                type="button"
-                data-testid="group-item"
-                class="liquid-interactive w-full flex items-center justify-between gap-2 rounded-item pl-2.5 pr-12 md:pr-2.5 py-2 text-left text-sm transition-[background-color,color,box-shadow] duration-200 ease-liquid"
-                :class="
-                  item.id === props.selectedSessionId
-                    ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm ring-1 ring-inset ring-white/40 dark:ring-white/10'
-                    : 'text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink'
-                "
-                @click="emit('selectSession', item.id)"
-              >
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <GroupAvatar
-                    :name="item.group.name"
-                    :members="item.members"
-                    :active-bot-id="props.activeBotIdBySessionId?.[item.group.id] ?? null"
-                    :state="sessionStateOf(item.group.id)"
-                    size="sm"
-                  />
-                  <span class="truncate font-medium text-[13px]">
-                    {{ item.group.name }}
-                  </span>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <span
-                    v-if="sessionStateOf(item.group.id) !== 'idle'"
-                    class="rounded-pill px-1.5 py-0.5 text-[10px] font-medium"
-                    :class="stateBadgeClass(sessionStateOf(item.group.id))"
-                  >
-                    {{ formatBotStateLabel(sessionStateOf(item.group.id)) }}
-                  </span>
-                  <span
-                    class="hidden md:inline-flex [@media(hover:none)]:hidden md:group-hover/row:hidden md:group-focus-within/row:hidden rounded-pill bg-ink/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-ink-muted"
-                  >
-                    {{ item.members.length }}
-                  </span>
-                </div>
-              </button>
-              <button
-                type="button"
-                data-testid="edit-group-btn"
-                title="编辑群组"
-                aria-label="编辑群组"
-                class="inline-flex absolute right-1 md:right-2 w-11 h-11 md:w-7 md:h-7 rounded-pill items-center justify-center text-ink-muted hover:text-ink hover:bg-ink/[0.08] transition-all md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100 md:focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                @click.stop="emit('editGroup', item.group)"
-              >
-                <svg
-                  class="w-3.5 h-3.5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    d="M16.862 4.487a2.25 2.25 0 1 1 3.182 3.182L7.5 20.213 3 21l.787-4.5L16.862 4.487Z"
-                  />
-                </svg>
-              </button>
-            </div>
-          </template>
+          <SidebarSessionRow
+            v-for="item in filteredSessions"
+            :key="item.id"
+            :item="item"
+            :selected="
+              (item.kind === 'bot' ? !props.activeSpaceId : true) &&
+              item.id === props.selectedSessionId
+            "
+            :visual-state="sessionStateOf(item.id)"
+            :active-bot-id="
+              item.kind === 'group'
+                ? (props.activeBotIdBySessionId?.[item.id] ?? null)
+                : null
+            "
+            :show-archived-badge="normalizedQuery.length > 0"
+            @select="(id) => emit('selectSession', id)"
+            @edit-group="(g) => emit('editGroup', g)"
+            @toggle-archive="(id, archived) => emit('archiveSession', id, archived)"
+          />
         </div>
       </section>
+
+      <SidebarSearchHits
+        v-if="showMessageHitsSection"
+        :hits="messageHits"
+        :loading="isSearchingMessages"
+        :truncated="searchTruncated"
+        :error="searchError"
+        @select-hit="handleSelectHit"
+      />
     </div>
 
     <SidebarFooter

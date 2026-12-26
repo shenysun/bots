@@ -12,6 +12,7 @@ import { useChannelActions } from '../composables/useChannelActions.js';
 import { useDigestActions } from '../composables/useDigestActions.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useTheme } from '../composables/useTheme.js';
+import { useWorkspaceSkills } from '../composables/useWorkspaceSkills.js';
 import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
 import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
@@ -29,8 +30,9 @@ const machineError = ref<string | null>(null);
 const connectorError = ref<string | null>(null);
 const memoryError = ref<string | null>(null);
 const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
-const skillError = ref<string | null>(null);
-const deletingSkillIds = ref<Readonly<Record<string, boolean>>>({});
+const {
+  skillError, deletingSkillIds, handleRefreshSkills, handleDeleteSkill,
+} = useWorkspaceSkills(() => props.client);
 const {
   channelError, handleCreateChannel, handleTestChannel, handleToggleChannel,
   handleDeleteChannel, handleCreatePairingCode, handleToggleBindingNotify, handleUnbindChannel,
@@ -80,6 +82,20 @@ async function handleDevLogin(): Promise<void> {
 
 async function handleLogout(): Promise<void> {
   await props.client.logout();
+}
+
+async function handleArchiveSession(sessionId: string, archived: boolean): Promise<void> {
+  clearSessionActionError(sessionId);
+  try {
+    await props.client.archiveSession(sessionId, archived);
+  } catch (err) {
+    const message = err instanceof Error && err.message ? err.message : '更新归档状态失败，请重试';
+    setSessionActionError(sessionId, {
+      message,
+      retryLabel: '重试',
+      retry: () => handleArchiveSession(sessionId, archived),
+    });
+  }
 }
 
 async function handleSendMessage(
@@ -454,33 +470,6 @@ async function handleDeleteMemory(payload: {
     deletingMemoryIds.value = rest;
   }
 }
-
-async function handleRefreshSkills(): Promise<void> {
-  skillError.value = null;
-  try {
-    await props.client.refreshSkills();
-  } catch (err) {
-    skillError.value =
-      err instanceof Error ? err.message : '加载技能失败，请稍后重试';
-  }
-}
-
-async function handleDeleteSkill(skillId: string): Promise<void> {
-  skillError.value = null;
-  deletingSkillIds.value = {
-    ...deletingSkillIds.value,
-    [skillId]: true,
-  };
-  try {
-    await props.client.deleteSkill(skillId);
-  } catch (err) {
-    skillError.value =
-      err instanceof Error ? err.message : '删除技能失败，请重试';
-  } finally {
-    const { [skillId]: _removed, ...rest } = deletingSkillIds.value;
-    deletingSkillIds.value = rest;
-  }
-}
 </script>
 
 <template>
@@ -549,7 +538,9 @@ async function handleDeleteSkill(skillId: string): Promise<void> {
     :install-listing="(id) => props.client.installListing(id)"
     :open-browser-live="(params) => props.client.openBrowserLive(params)"
     :resolve-browser-live-ws-url="(wsPath, ticket) => props.client.resolveBrowserLiveWsUrl(wsPath, ticket)"
+    :search-sessions="(query) => props.client.searchSessions(query)"
     @select-session="(id) => void props.client.selectSession(id)"
+    @archive-session="handleArchiveSession"
     @send-message="handleSendMessage"
     @stop-run="handleStopRun"
     @interrupt-and-send="handleInterruptAndSend"

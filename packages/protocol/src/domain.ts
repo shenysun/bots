@@ -183,6 +183,7 @@ export const BotDtoSchema = z.object({
   connectorIds: z.array(z.string().min(1)).optional(),
   skillIds: z.array(z.string().min(1)).default([]),
   isDefault: z.boolean(),
+  archivedAt: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -195,6 +196,7 @@ export const GroupDtoSchema = z.object({
   name: z.string().min(1).max(100),
   description: z.string().max(500),
   memberBotIds: z.array(z.string().min(1)).min(1),
+  archivedAt: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

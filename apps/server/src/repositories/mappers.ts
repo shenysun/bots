@@ -66,6 +66,7 @@ export function toBotDto(
     connectorIds: [...connectorIds],
     skillIds: [...skillIds],
     isDefault: row.isDefault,
+    archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

@@ -155,6 +155,13 @@
       "when": 1798202578753,
       "tag": "0021_routine_write_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "5",
+      "when": 1798250191873,
+      "tag": "0022_session_archive",
+      "breakpoints": true
     }
   ]
 }

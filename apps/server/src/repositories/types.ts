@@ -158,6 +158,22 @@ export interface TranscriptEntryInsert {
   entryJson: string;
 }
 
+export interface TranscriptSearchTarget {
+  readonly sessionId: string;
+  readonly subpath: string;
+}
+
+export interface FindCandidateTranscriptSessionsInput {
+  readonly targets: ReadonlyArray<TranscriptSearchTarget>;
+  readonly query: string;
+  readonly limit: number;
+}
+
+export interface FindCandidateTranscriptSessionsResult {
+  readonly sessions: Array<{ sessionId: string; subpath: string }>;
+  readonly truncated: boolean;
+}
+
 export interface AuthSessionRecord {
   id: string;
   userId: string;
@@ -222,8 +238,8 @@ export class EmailAlreadyExistsError extends Error {
 }
 
 export class DefaultBotProtectedError extends Error {
-  constructor() {
-    super('Default main Bot cannot be deleted');
+  constructor(message = 'Default main Bot cannot be deleted') {
+    super(message);
     this.name = 'DefaultBotProtectedError';
   }
 }
@@ -326,6 +342,7 @@ export interface BotsRepository
   revokeSession(sessionId: string): Promise<void>;
 
   listBotsByUserId(userId: string): Promise<BotDto[]>;
+  listBotRecordsByUserId(userId: string): Promise<BotRecord[]>;
   findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null>;
   findBotRecordByIdForUser(
     botId: string,
@@ -345,6 +362,11 @@ export interface BotsRepository
     patch: BotUpdatePatch,
   ): Promise<BotDto | null>;
   resetBotToDefaults(botId: string, userId: string): Promise<BotDto | null>;
+  setBotArchived(
+    botId: string,
+    userId: string,
+    archived: boolean,
+  ): Promise<BotDto | null>;
   deleteBot(botId: string, userId: string): Promise<boolean>;
 
   listGroupsByUserId(userId: string): Promise<GroupDto[]>;
@@ -357,6 +379,11 @@ export interface BotsRepository
     groupId: string,
     userId: string,
     patch: GroupUpdatePatch,
+  ): Promise<GroupDto | null>;
+  setGroupArchived(
+    groupId: string,
+    userId: string,
+    archived: boolean,
   ): Promise<GroupDto | null>;
   deleteGroup(groupId: string, userId: string): Promise<boolean>;
   removeBotFromGroups(
@@ -378,6 +405,9 @@ export interface BotsRepository
   listTranscriptSessions(
     projectKey: string,
   ): Promise<Array<{ sessionId: string; mtime: number }>>;
+  findCandidateTranscriptSessions(
+    input: FindCandidateTranscriptSessionsInput,
+  ): Promise<FindCandidateTranscriptSessionsResult>;
   deleteTranscriptEntries(input: {
     sessionId: string;
     subpath: string;
