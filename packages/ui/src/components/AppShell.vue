@@ -509,6 +509,7 @@ const liveView = useBrowserLiveView({
       @close="isProfileDrawerOpen = false"
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
+      @open-connectors="openConnectorsModal"
       @open-routines="openRoutinesDrawer"
       @publish-bot="openPublishListingDialog"
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
