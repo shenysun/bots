@@ -21,6 +21,18 @@ export const LlmModelIdSchema = z
       'Model identifier must not contain whitespace or ASCII control characters',
   });
 
+const STRICT_LLM_ENV_FIELDS = {
+  BOTS_LLM_MODEL: LlmModelIdSchema.default('claude-sonnet-4-6'),
+  BOTS_LLM_TIER_FAST: LlmModelIdSchema.optional(),
+  BOTS_LLM_TIER_BALANCED: LlmModelIdSchema.optional(),
+  BOTS_LLM_TIER_DEEP: LlmModelIdSchema.optional(),
+  BOTS_GROUP_ROUTER_MODEL: LlmModelIdSchema.optional(),
+};
+
+export const STRICT_LLM_ENV_KEYS: ReadonlySet<string> = new Set(
+  Object.keys(STRICT_LLM_ENV_FIELDS),
+);
+
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().min(1).default('0.0.0.0'),
@@ -46,11 +58,7 @@ const BaseEnvSchema = z.object({
   PUBLIC_BASE_URL: z.string().trim().min(1).optional(),
   WS_TICKET_TTL_MS: z.coerce.number().int().positive().default(60_000),
   SESSION_TTL_MS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60 * 1000),
-  BOTS_LLM_MODEL: LlmModelIdSchema.default('claude-sonnet-4-6'),
-  BOTS_LLM_TIER_FAST: LlmModelIdSchema.optional(),
-  BOTS_LLM_TIER_BALANCED: LlmModelIdSchema.optional(),
-  BOTS_LLM_TIER_DEEP: LlmModelIdSchema.optional(),
-  BOTS_GROUP_ROUTER_MODEL: LlmModelIdSchema.optional(),
+  ...STRICT_LLM_ENV_FIELDS,
   BOTS_SESSION_LEASE_TTL_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
   BOTS_RUN_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().positive().default(5_000),
   BOTS_RUN_STALE_THRESHOLD_MS: z.coerce.number().int().positive().default(30_000),

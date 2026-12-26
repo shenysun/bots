@@ -5,6 +5,7 @@ import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import {
   LlmModelIdSchema,
+  STRICT_LLM_ENV_KEYS,
   parseServerEnv,
   type ParseServerEnvOptions,
   type ServerEnv,
@@ -18,14 +19,6 @@ const OptionalNonEmptyStringSchema = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
   z.string().trim().min(1).optional(),
 );
-
-const STRICT_LLM_ENV_KEYS = new Set([
-  'BOTS_LLM_MODEL',
-  'BOTS_GROUP_ROUTER_MODEL',
-  'BOTS_LLM_TIER_FAST',
-  'BOTS_LLM_TIER_BALANCED',
-  'BOTS_LLM_TIER_DEEP',
-]);
 
 const BotsYamlConfigSchema = z
   .object({

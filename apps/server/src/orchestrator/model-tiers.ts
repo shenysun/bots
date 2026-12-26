@@ -34,34 +34,34 @@ export interface StartupWarningStream {
 const MODEL_TIERS: readonly ModelTier[] = ['fast', 'balanced', 'deep'];
 
 const NON_CHAT_MODEL_PATTERNS: readonly RegExp[] = [
-  /(?:^|[-_.])embeddings?(?:$|[-_.0-9])/,
-  /(?:^|[-_.])whisper(?:$|[-_.0-9])/,
-  /(?:^|[-_.])tts(?:$|[-_.0-9])/,
-  /(?:^|[-_.])dall-e(?:$|[-_.0-9])/,
-  /(?:^|[-_.])moderation(?:$|[-_.0-9])/,
-  /(?:^|[-_.])rerank(?:er)?(?:$|[-_.0-9])/,
+  /(?:^|[-_.])embed(?:dings?)?(?:$|[-_.:0-9])/,
+  /(?:^|[-_.])whisper(?:$|[-_.:0-9])/,
+  /(?:^|[-_.])tts(?:$|[-_.:0-9])/,
+  /(?:^|[-_.])dall-e(?:$|[-_.:0-9])/,
+  /(?:^|[-_.])moderation(?:$|[-_.:0-9])/,
+  /(?:^|[-_.])rerank(?:er)?(?:$|[-_.:0-9])/,
 ];
 
 const MISSING_TOOL_USE_PATTERNS: readonly RegExp[] = [
-  /^o1-mini(?:$|[._-])/,
-  /^o1-preview(?:$|[._-])/,
-  /^claude-2(?:$|[._-])/,
-  /^claude-instant(?:$|[._-])/,
-  /^gpt-3\.5-turbo-instruct(?:$|[._-])/,
+  /^o1-mini(?:$|[._:-])/,
+  /^o1-preview(?:$|[._:-])/,
+  /^claude-2(?:$|[._:-])/,
+  /^claude-instant(?:$|[._:-])/,
+  /^gpt-3\.5-turbo-instruct(?:$|[._:-])/,
 ];
 
 const MISSING_VISION_PATTERNS: readonly RegExp[] = [
-  /^deepseek-chat(?:$|[._-])/,
-  /^deepseek-reasoner(?:$|[._-])/,
-  /^deepseek-r1(?:$|[._-])/,
-  /^o1-mini(?:$|[._-])/,
-  /^o1-preview(?:$|[._-])/,
-  /^o3-mini(?:$|[._-])/,
-  /^claude-2(?:$|[._-])/,
-  /^claude-instant(?:$|[._-])/,
-  /^qwen-coder(?:$|[._-])/,
-  /^qwen2\.5-coder(?:$|[._-])/,
-  /^codestral(?:$|[._-])/,
+  /^deepseek-chat(?:$|[._:-])/,
+  /^deepseek-reasoner(?:$|[._:-])/,
+  /^deepseek-r1(?:$|[._:-])/,
+  /^o1-mini(?:$|[._:-])/,
+  /^o1-preview(?:$|[._:-])/,
+  /^o3-mini(?:$|[._:-])/,
+  /^claude-2(?:$|[._:-])/,
+  /^claude-instant(?:$|[._:-])/,
+  /^qwen-coder(?:$|[._:-])/,
+  /^qwen2\.5-coder(?:$|[._:-])/,
+  /^codestral(?:$|[._:-])/,
 ];
 
 const CAPABILITY_WARNING_DESCRIPTIONS: Readonly<

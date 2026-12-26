@@ -63,8 +63,11 @@ export class SessionOrchestrator {
     const options = this.deps;
     this.instanceId = options.instanceId ?? randomUUID();
     this.leases = new SessionLeaseManager(options.leaseTtlMs);
-    const modelTiers = options.modelTiers ?? {};
-    const modelTierPreflight = evaluateModelTierPreflight(options.model, modelTiers);
+    const modelTiers =
+      options.modelTiers ?? options.modelTierPreflight?.tiers ?? {};
+    const modelTierPreflight =
+      options.modelTierPreflight ??
+      evaluateModelTierPreflight(options.model, modelTiers);
     this.runDeps = {
       repository: options.repository, sessionStore: options.sessionStore,
       runner: options.runner, registry: options.registry,

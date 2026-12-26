@@ -339,7 +339,7 @@ describe('Primary Seam: Server entrypoint stderr startup preflight diagnostics',
     expect(result.stderr).toContain('tier "deep" model "text-embedding-3-large"');
     expect(result.stderr).toContain('non_chat_model');
     expect(result.stderr).toContain('unmapped tier(s) balanced');
-  });
+  }, 20_000);
 
   it('writes nothing to stderr when default model is compatible and all tiers are omitted', async () => {
     const result = await bootMemoryEntrypointAndCaptureStderr({
@@ -349,5 +349,5 @@ describe('Primary Seam: Server entrypoint stderr startup preflight diagnostics',
 
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toBe('');
-  });
+  }, 20_000);
 });

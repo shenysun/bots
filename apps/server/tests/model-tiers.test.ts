@@ -233,6 +233,68 @@ describe('Model Tier preflight evaluator', () => {
     }
   });
 
+  it('classifies colon-tagged proxy and local model IDs consistently and leaves healthy colon-tagged models unwarned', () => {
+    const colonNonChatIds = [
+      'nomic-embed-text:latest',
+      'text-embedding:latest',
+      'whisper:large-v3',
+      'tts:latest',
+      'dall-e:latest',
+      'moderation:latest',
+      'rerank:v2',
+    ];
+    for (const modelId of colonNonChatIds) {
+      const report = evaluateModelTierPreflight(modelId, {});
+      expect(report.defaultWarnings, modelId).toEqual(['non_chat_model']);
+    }
+
+    const colonNoToolNoVisionIds = [
+      'o1-mini:2024-09-12',
+      'openrouter/openai/o1-preview:beta',
+      'claude-2:latest',
+      'claude-instant:latest',
+    ];
+    for (const modelId of colonNoToolNoVisionIds) {
+      const report = evaluateModelTierPreflight(modelId, {});
+      expect(report.defaultWarnings, modelId).toEqual([
+        'missing_tool_use',
+        'missing_vision',
+      ]);
+    }
+
+    const colonNoToolOnlyIds = ['gpt-3.5-turbo-instruct:latest'];
+    for (const modelId of colonNoToolOnlyIds) {
+      const report = evaluateModelTierPreflight(modelId, {});
+      expect(report.defaultWarnings, modelId).toEqual(['missing_tool_use']);
+    }
+
+    const colonNoVisionOnlyIds = [
+      'openrouter/deepseek/deepseek-r1:free',
+      'deepseek-chat:latest',
+      'deepseek-reasoner:latest',
+      'o3-mini:high',
+      'qwen-coder:latest',
+      'qwen2.5-coder:32b',
+      'codestral:latest',
+    ];
+    for (const modelId of colonNoVisionOnlyIds) {
+      const report = evaluateModelTierPreflight(modelId, {});
+      expect(report.defaultWarnings, modelId).toEqual(['missing_vision']);
+    }
+
+    const colonCompatibleIds = [
+      'openrouter/anthropic/claude-sonnet-4-6:beta',
+      'llama3.3:70b',
+      'custom-proxy/my-chat-model:free',
+      'o1:high',
+      'o3:latest',
+    ];
+    for (const modelId of colonCompatibleIds) {
+      const report = evaluateModelTierPreflight(modelId, {});
+      expect(report.defaultWarnings, modelId).toEqual([]);
+    }
+  });
+
   it('writes startup warnings line-by-line to a stream and stays silent when empty', () => {
     const write = vi.fn();
     writeModelTierStartupWarnings([], { write });

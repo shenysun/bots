@@ -300,7 +300,7 @@ function createServerOrchestrator(
     runner: inferenceRunnerOf(options),
     registry: infra.registry,
     model: env.BOTS_LLM_MODEL,
-    modelTiers: infra.modelTierPreflight.tiers,
+    modelTierPreflight: infra.modelTierPreflight,
     logger: infra.app.log,
     leaseTtlMs: env.BOTS_SESSION_LEASE_TTL_MS,
     heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,
