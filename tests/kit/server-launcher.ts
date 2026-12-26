@@ -140,7 +140,9 @@ export function createE2eSandboxDriver(): InMemoryCloudSandboxDriver {
         action === 'reload' ||
         action === 'back' ||
         action === 'forward' ||
-        (action === 'new_tab' && typeof args.url === 'string');
+        (action === 'new_tab' &&
+          typeof args.url === 'string' &&
+          args.url.trim().length > 0);
       result = {
         url: state.url,
         title: state.title,
@@ -173,12 +175,14 @@ export function createE2eSandboxDriver(): InMemoryCloudSandboxDriver {
       };
     } else if (method === 'browser_act') {
       const parsedAction = BrowserActActionSchema.safeParse(args.action);
+      const action = parsedAction.success ? parsedAction.data : 'click';
+      const isPassiveAction = action === 'hover' || action === 'scroll';
       result = {
-        action: parsedAction.success ? parsedAction.data : 'click',
+        action,
         url: state.url,
         title: state.title,
         activeTabId: state.tabId,
-        ...(state.challengeSignals
+        ...(!isPassiveAction && state.challengeSignals
           ? { challengeSignals: state.challengeSignals }
           : {}),
       };

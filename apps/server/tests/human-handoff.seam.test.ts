@@ -320,6 +320,7 @@ describe('Human Handoff server seam', () => {
 
     // Two concurrent auto-handoffs without explicit toolCallId on same-named running calls
     const p1 = gate({
+      autoTriggered: true,
       sourceTool: 'browser_navigate',
       origin: 'https://first.example.com',
       reason: 'Cloudflare verification required on first.example.com',
@@ -329,6 +330,7 @@ describe('Human Handoff server seam', () => {
       title: 'Just a moment...',
     });
     const p2 = gate({
+      autoTriggered: true,
       sourceTool: 'browser_navigate',
       origin: 'https://second.example.com',
       reason: 'Cloudflare verification required on second.example.com',
@@ -339,6 +341,7 @@ describe('Human Handoff server seam', () => {
     });
     // Explicit toolCallId binds directly
     const p3 = gate({
+      autoTriggered: true,
       sourceTool: 'browser_act',
       toolCallId: 'tc-explicit-3',
       origin: 'https://third.example.com',
@@ -473,6 +476,7 @@ describe('Human Handoff server seam', () => {
     const gate = buildHumanHandoffGate(run, deps, sink)!;
 
     const pending = gate({
+      autoTriggered: true,
       sourceTool: 'browser_navigate',
       origin: 'https://Shop.Example.com:443/checkout?token=secret123#frag-99',
       reason:
@@ -588,6 +592,7 @@ describe('Human Handoff server seam', () => {
 
     let resumed = false;
     const resumePromise = gate({
+      autoTriggered: true,
       sourceTool: 'browser_navigate',
       origin: 'https://example.com',
       reason: 'Cloudflare verification required on example.com',

@@ -225,6 +225,7 @@ function buildStepRun(
       userContent: baseRun.userMessage.content,
     }),
     sdkSessionId: null,
+    isGroupRelayStep: true,
     projection: EMPTY_RUN_PROJECTION,
   };
 }

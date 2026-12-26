@@ -214,11 +214,7 @@ function sanitizeAutoHandoffText(raw: string): string {
 function buildHumanHandoffApprovalArgs(
   req: HumanHandoffRequest,
 ): Record<string, unknown> {
-  const isAutoTriggered =
-    (req.sourceTool !== undefined &&
-      req.sourceTool !== 'browser_request_handoff') ||
-    req.origin !== undefined;
-  if (!isAutoTriggered) {
+  if (req.autoTriggered !== true) {
     return {
       reason: req.reason,
       prompt: req.prompt,

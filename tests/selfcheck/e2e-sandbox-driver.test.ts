@@ -87,6 +87,41 @@ describe('createE2eSandboxDriver', () => {
     );
     expect(screenshot.mimeType).toBe('image/jpeg');
 
+    // Non-page-loading browser_navigate actions omit challengeSignals even while blocked.
+    for (const navArgs of [
+      { action: 'list_tabs' },
+      { action: 'switch_tab', tabId: cfWall.activeTabId },
+      { action: 'close_tab', tabId: cfWall.activeTabId },
+      { action: 'new_tab' },
+    ]) {
+      const nonLoadingNav = MachineBrowserNavigateResultSchema.parse(
+        await runBrowserClient(sandboxA, 'browser_navigate', navArgs),
+      );
+      expect(nonLoadingNav.challengeSignals).toBeUndefined();
+    }
+
+    // Passive browser_act actions (hover, scroll) omit challengeSignals while interactive actions keep them.
+    for (const actArgs of [
+      { action: 'hover', ref: 'e1', tabId: cfWall.activeTabId },
+      { action: 'scroll', direction: 'down', tabId: cfWall.activeTabId },
+    ]) {
+      const passiveAct = MachineBrowserActResultSchema.parse(
+        await runBrowserClient(sandboxA, 'browser_act', actArgs),
+      );
+      expect(passiveAct.challengeSignals).toBeUndefined();
+    }
+    const blockedClick = MachineBrowserActResultSchema.parse(
+      await runBrowserClient(sandboxA, 'browser_act', {
+        action: 'click',
+        ref: 'e1',
+        tabId: cfWall.activeTabId,
+      }),
+    );
+    expect(blockedClick.challengeSignals).toEqual({
+      httpStatus: 403,
+      wafHeaders: ['cf-mitigated:challenge'],
+    });
+
     // Post-handoff browser_snapshot with clearChallengeCache: true transitions to unblocked dashboard.
     const unblockedSnap = MachineBrowserSnapshotResultSchema.parse(
       await runBrowserClient(sandboxA, 'browser_snapshot', {

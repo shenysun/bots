@@ -1,5 +1,6 @@
 import {
   normalizeChallengeOrigin,
+  type BrowserChallengeProvider,
   type ExecutionApprovalOutcome,
   type HandoffRegistryEntry,
 } from '@bots/protocol';
@@ -18,7 +19,7 @@ export interface AutoHandoffSuppressionRecord {
   readonly tabId: string;
   readonly origin: string;
   readonly reason: AutoHandoffSuppressionReason;
-  readonly provider?: string;
+  readonly provider?: BrowserChallengeProvider;
   readonly suppressedAt: string;
 }
 
@@ -28,7 +29,7 @@ export interface SuppressAutoHandoffInput {
   readonly tabId: string;
   readonly origin: string;
   readonly reason: AutoHandoffSuppressionReason;
-  readonly provider?: string;
+  readonly provider?: BrowserChallengeProvider;
 }
 
 export interface AutoHandoffSuppressionHooks {
@@ -37,7 +38,7 @@ export interface AutoHandoffSuppressionHooks {
     readonly tabId: string;
     readonly origin: string;
     readonly reason: AutoHandoffSuppressionReason;
-    readonly provider?: string;
+    readonly provider?: BrowserChallengeProvider;
   }): AutoHandoffSuppressionRecord | undefined;
 }
 
@@ -249,6 +250,14 @@ export class HandoffRegistry {
   ): void {
     for (const [key, record] of [...this.autoHandoffSuppressions.entries()]) {
       if (record.userId === userId && record.threadId === threadId) {
+        this.autoHandoffSuppressions.delete(key);
+      }
+    }
+  }
+
+  clearAutoHandoffSuppressionsForUser(userId: string): void {
+    for (const [key, record] of [...this.autoHandoffSuppressions.entries()]) {
+      if (record.userId === userId) {
         this.autoHandoffSuppressions.delete(key);
       }
     }

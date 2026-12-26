@@ -246,7 +246,7 @@ async function openRun(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
 ): Promise<OpenedRun> {
-  if ((run.continuationDepth ?? 0) === 0) {
+  if ((run.continuationDepth ?? 0) === 0 && !run.isGroupRelayStep) {
     deps.handoffRegistry?.clearAutoHandoffSuppressionsForThread(
       run.userId,
       run.sessionId,
@@ -437,9 +437,13 @@ function buildTurnRunnerInput(
       await deps.executionTargetRouter?.broadcastStatus(run.userId);
     },
     onGroupDeleted: async (deletedGroupId: string) => {
-      if (deletedGroupId !== run.sessionId) {
-        await deps.leases.drop(deletedGroupId);
-      }
+      if (deletedGroupId !== run.sessionId) await deps.leases.drop(deletedGroupId);
+      deps.approvalCoordinator?.invalidateSession(run.userId, deletedGroupId, 'Group deleted');
+      deps.handoffRegistry?.settleBySession(run.userId, deletedGroupId);
+    },
+    onSessionInvalidated: (invalidatedSessionId: string) => {
+      deps.approvalCoordinator?.invalidateSession(run.userId, invalidatedSessionId, 'Session invalidated');
+      deps.handoffRegistry?.settleBySession(run.userId, invalidatedSessionId);
     },
     onContinuationRequested: () => {
       continuationState.requested = true;

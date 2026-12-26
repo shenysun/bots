@@ -1,4 +1,7 @@
-import type { BrowserChallengeSignals } from '@bots/protocol';
+import type {
+  BrowserChallengeProvider,
+  BrowserChallengeSignals,
+} from '@bots/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { HandoffRegistry } from '../src/execution/handoff-registry.js';
 import {
@@ -57,7 +60,7 @@ function makeSuppressionHooks(registry: HandoffRegistry) {
       tabId: string;
       origin: string;
       reason: 'denied' | 'timed_out' | 'still_blocked';
-      provider?: string;
+      provider?: BrowserChallengeProvider;
     }) =>
       registry.suppressAutoHandoff({
         userId: 'user-1',
@@ -296,6 +299,7 @@ describe('computer browser auto-handoff seam', () => {
     expect(navRes.data).not.toHaveProperty('challengeSignals');
     expect(navRes.data).not.toHaveProperty('stillBlocked');
     expect(handoffRequests[0]).toEqual({
+      autoTriggered: true,
       sourceTool: 'browser_navigate',
       toolCallId: 'tc-nav-1',
       origin: 'https://shop.example.com',
@@ -329,6 +333,7 @@ describe('computer browser auto-handoff seam', () => {
     });
     expect(actRes.data).not.toHaveProperty('challengeSignals');
     expect(handoffRequests[1]).toMatchObject({
+      autoTriggered: true,
       sourceTool: 'browser_act',
       toolCallId: 'tc-act-1',
       origin: 'https://pay.example.com',
@@ -357,6 +362,7 @@ describe('computer browser auto-handoff seam', () => {
     expect(snapRes.data).not.toHaveProperty('challengeSignals');
     expect(handoffRequests).toHaveLength(3);
     expect(handoffRequests[2]).toMatchObject({
+      autoTriggered: true,
       sourceTool: 'browser_snapshot',
       toolCallId: 'tc-snap-1',
       origin: 'https://portal.example.com',
@@ -566,6 +572,7 @@ describe('computer browser auto-handoff seam', () => {
     expect(res.data).not.toHaveProperty('challengeSignals');
     expect(handoffRequests).toHaveLength(1);
     expect(handoffRequests[0]?.toolCallId).toBe('tc-manual-1');
+    expect(handoffRequests[0]?.autoTriggered).toBeUndefined();
     expect(snapshotInputs).toEqual([
       { threadId: 'thread-7' },
       { threadId: 'thread-7', tabId: 'tab-bank', clearChallengeCache: true },

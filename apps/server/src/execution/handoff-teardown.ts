@@ -36,7 +36,7 @@ export function createHandoffTeardownWiring(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_HANDOFF_TEARDOWN_TIMEOUT_MS;
   const inFlight = new Map<string, Promise<void>>();
 
-  const startBoundedClose = (
+  const getOrStartClose = (
     approvalId: string,
     reason: string,
   ): Promise<void> => {
@@ -44,40 +44,46 @@ export function createHandoffTeardownWiring(
     if (existing) {
       return existing;
     }
-    const run = async (): Promise<void> => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const closePromise = Promise.resolve()
-          .then(() =>
-            liveSessionManager.closeByApprovalId(approvalId, reason, 4000),
-          )
-          .catch((err: unknown) => {
-            options?.onError?.(err, approvalId);
-          });
-        if (timeoutMs <= 0) {
-          await closePromise;
-          return;
+    let closePromise!: Promise<void>;
+    closePromise = Promise.resolve()
+      .then(() =>
+        liveSessionManager.closeByApprovalId(approvalId, reason, 4000),
+      )
+      .catch((err: unknown) => {
+        options?.onError?.(err, approvalId);
+      })
+      .finally(() => {
+        if (inFlight.get(approvalId) === closePromise) {
+          inFlight.delete(approvalId);
         }
-        await Promise.race([
-          closePromise,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, timeoutMs);
-            timer.unref?.();
-          }),
-        ]);
-      } finally {
-        if (timer !== undefined) {
-          clearTimeout(timer);
-        }
+      });
+    inFlight.set(approvalId, closePromise);
+    return closePromise;
+  };
+
+  const awaitBoundedClose = async (
+    approvalId: string,
+    reason: string,
+  ): Promise<void> => {
+    const closePromise = getOrStartClose(approvalId, reason);
+    if (timeoutMs <= 0) {
+      await closePromise;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        closePromise,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
       }
-    };
-    const task = run().finally(() => {
-      if (inFlight.get(approvalId) === task) {
-        inFlight.delete(approvalId);
-      }
-    });
-    inFlight.set(approvalId, task);
-    return task;
+    }
   };
 
   const unsubscribe = handoffRegistry.onSettled((event) => {
@@ -89,12 +95,12 @@ export function createHandoffTeardownWiring(
           : event.outcome === 'timed_out'
             ? 'Handoff timed out'
             : 'Handoff cancelled';
-    void startBoundedClose(event.entry.approvalId, reason);
+    void getOrStartClose(event.entry.approvalId, reason);
   });
 
   return {
     unsubscribe,
     awaitTeardown: (approvalId, reason = 'Handoff completed') =>
-      startBoundedClose(approvalId, reason),
+      awaitBoundedClose(approvalId, reason),
   };
 }

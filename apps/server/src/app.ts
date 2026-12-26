@@ -213,8 +213,9 @@ async function registerPluginsAndRoutes(
     repository,
     wsTicketStore: ctx.wsTicketStore,
     registry: ctx.registry,
-    onSessionRevoked: async (sessionId, reason) => {
+    onSessionRevoked: async (sessionId, reason, userId) => {
       await ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
+      if (userId) ctx.handoffRegistry.clearAutoHandoffSuppressionsForUser(userId);
       await options.onSessionRevoked?.(sessionId, reason);
     },
     pushService: ctx.pushService,

@@ -372,16 +372,21 @@ export class SessionOrchestrator {
   }
 
   /** Drops the Session's lease, stopping a run that is still going first. */
-  async releaseLease(sessionId: string): Promise<void> {
+  async releaseLease(sessionId: string, userId?: string): Promise<void> {
     const tracked = this.activeRuns.get(sessionId);
+    const effectiveUserId = userId ?? tracked?.run.userId;
     this.pending.clearForSession(sessionId, tracked?.run.runId);
     this.continuation.clearForSession(sessionId);
     if (tracked) {
       tracked.run.controller.abort();
       await tracked.done;
-      return;
+    } else {
+      await this.leases.drop(sessionId);
     }
-    await this.leases.drop(sessionId);
+    if (effectiveUserId) {
+      this.deps.approvalCoordinator?.invalidateSession(effectiveUserId, sessionId, 'Session invalidated');
+      this.deps.handoffRegistry?.settleBySession(effectiveUserId, sessionId);
+    }
   }
 
   async releaseLeasesForBot(botId: string): Promise<void> { await this.leases.dropByBotId(botId); }

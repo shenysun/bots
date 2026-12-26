@@ -171,6 +171,7 @@ export interface HumanHandoffRequest {
   readonly tabId: string;
   readonly url: string;
   readonly title?: string;
+  readonly autoTriggered?: boolean;
   readonly sourceTool?: BrowserToolName;
   readonly toolCallId?: string;
   readonly origin?: string;

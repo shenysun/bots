@@ -162,6 +162,7 @@ export async function finalizeBrowserToolResult<
 
   try {
     await ctx.requestHumanHandoff({
+      autoTriggered: true,
       sourceTool: name,
       ...(toolCallId ? { toolCallId } : {}),
       origin: detection.origin,
