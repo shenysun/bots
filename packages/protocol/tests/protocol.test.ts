@@ -12,6 +12,7 @@ import {
   ExecutionTargetUpdatedPayloadSchema,
   HealthResponseSchema,
   MachineToolArgsSchemas,
+  MachineToolErrorCodeSchema,
   MachineToolNameSchema,
   MachineToolResultSchemas,
   MachineToServerFrameSchema,
@@ -333,6 +334,12 @@ describe('@bots/protocol', () => {
     );
     expect(ExecutionErrorCodeSchema.parse('BROWSER_UNAVAILABLE')).toBe(
       'BROWSER_UNAVAILABLE',
+    );
+    expect(ExecutionErrorCodeSchema.parse('NETWORK_BLOCKED')).toBe(
+      'NETWORK_BLOCKED',
+    );
+    expect(MachineToolErrorCodeSchema.parse('NETWORK_BLOCKED')).toBe(
+      'NETWORK_BLOCKED',
     );
 
     for (const tool of [

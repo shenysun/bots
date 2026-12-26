@@ -1,4 +1,5 @@
 import {
+  checkBrowserEgressUrl,
   DEFAULT_SHELL_TIMEOUT_MS,
   EXECUTION_TOOL_ARGS_MAX_BYTES,
   IGNORED_WALK_DIRS,
@@ -16,6 +17,7 @@ import {
   resolveShellTimeoutMs as resolveProtocolShellTimeoutMs,
   TRUNCATION_MARKER,
   truncateUtf8WithMarker,
+  type EgressPolicy,
 } from '@bots/protocol';
 import { ExecutionTargetError } from './types.js';
 
@@ -114,5 +116,16 @@ export function assertBrowserHttpUrl(rawUrl: string): void {
       'VALIDATION_ERROR',
       `Disallowed URL scheme "${parsed.protocol}". Only http: and https: URLs are permitted.`,
     );
+  }
+}
+
+export function assertSafeBrowserUrl(
+  rawUrl: string,
+  policy: EgressPolicy,
+): void {
+  assertBrowserHttpUrl(rawUrl);
+  const check = checkBrowserEgressUrl(rawUrl, policy);
+  if (!check.allowed) {
+    throw new ExecutionTargetError('NETWORK_BLOCKED', check.reason);
   }
 }

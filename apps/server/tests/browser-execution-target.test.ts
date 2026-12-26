@@ -138,6 +138,67 @@ describe('Browser ExecutionTarget seam', () => {
     expect(approvalGate).not.toHaveBeenCalled();
   });
 
+  it('rejects cloud-metadata URLs with NETWORK_BLOCKED on DesktopHostExecutionTarget while allowing localhost and LAN', async () => {
+    const dispatchedUrls: string[] = [];
+    const callSpy = vi.fn(
+      async (req: { tool: string; args: Record<string, unknown> }) => {
+        if (typeof req.args.url === 'string') {
+          dispatchedUrls.push(req.args.url);
+        }
+        return {
+          url: String(req.args.url ?? 'https://example.com'),
+          title: 'OK',
+          activeTabId: 'tab-1',
+          tabs: [
+            {
+              tabId: 'tab-1',
+              url: String(req.args.url ?? 'https://example.com'),
+              title: 'OK',
+              active: true,
+            },
+          ],
+        };
+      },
+    );
+    const approvalGate = vi.fn(async () => undefined);
+    const target = createDesktopHostExecutionTarget({
+      userId: 'u-1',
+      machineId: 'm-1',
+      coordinator: { call: callSpy } as unknown as MachineCallCoordinator,
+      approvalGate,
+    });
+
+    for (const blockedUrl of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://100.100.100.200/latest/meta-data/',
+      'http://[fe80::1]/',
+      'http://[fd00:ec2::254]/latest/meta-data/',
+      'http://[::ffff:169.254.169.254]/latest/meta-data/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+    ]) {
+      await expect(
+        target.browserNavigate({ action: 'goto', url: blockedUrl }),
+        `expected ${blockedUrl} blocked on desktop`,
+      ).rejects.toMatchObject({ code: 'NETWORK_BLOCKED' });
+    }
+
+    expect(callSpy).not.toHaveBeenCalled();
+    expect(approvalGate).not.toHaveBeenCalled();
+
+    await target.browserNavigate({
+      action: 'goto',
+      url: 'http://localhost:3000',
+    });
+    await target.browserNavigate({
+      action: 'goto',
+      url: 'http://192.168.1.10:8080',
+    });
+    expect(dispatchedUrls).toEqual([
+      'http://localhost:3000',
+      'http://192.168.1.10:8080',
+    ]);
+  });
+
   it('returns BROWSER_UNAVAILABLE stubs on SandboxTargetAdapter until Cloud Sandbox browser lands', async () => {
     const driver = new InMemoryCloudSandboxDriver();
     const sandbox = await driver.createSandbox();

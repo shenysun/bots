@@ -6,8 +6,8 @@ import {
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  assertBrowserHttpUrl,
   assertCommandLength,
+  assertSafeBrowserUrl,
   assertToolArgsBudget,
   assertWriteContentBudget,
   IGNORED_WALK_DIRS,
@@ -426,7 +426,7 @@ export function createBotExecutionTarget(
       input: BrowserNavigateInput,
     ): Promise<BrowserNavigateResult> {
       if (input.url !== undefined) {
-        assertBrowserHttpUrl(input.url);
+        assertSafeBrowserUrl(input.url, 'cloud_sandbox');
       }
       return invokeSandboxBrowser(
         'browser_navigate',

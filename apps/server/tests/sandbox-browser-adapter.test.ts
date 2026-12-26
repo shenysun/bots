@@ -40,6 +40,32 @@ describe('SandboxTargetAdapter browser integration', () => {
     expect(runWithRecovery).not.toHaveBeenCalled();
   });
 
+  it('rejects private, loopback, metadata, and embedded IPv6 SSRF URLs with NETWORK_BLOCKED before runWithRecovery', async () => {
+    const runWithRecovery = vi.fn();
+    const target = createBotExecutionTarget('bot-1', runWithRecovery);
+
+    for (const blockedUrl of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.1/',
+      'http://127.0.0.1:8080/',
+      'http://localhost./',
+      'http://[::1]:3000/',
+      'http://[fd00:ec2::254]/latest/meta-data/',
+      'http://[::ffff:169.254.169.254]/latest/meta-data/',
+      'http://[64:ff9b::169.254.169.254]/latest/meta-data/',
+      'http://[2002:a9fe:a9fe::1]/',
+      'http://[2001::1]/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+    ]) {
+      await expect(
+        target.browserNavigate({ action: 'goto', url: blockedUrl }),
+        `expected ${blockedUrl} to be blocked`,
+      ).rejects.toMatchObject({ code: 'NETWORK_BLOCKED' });
+    }
+
+    expect(runWithRecovery).not.toHaveBeenCalled();
+  });
+
   it('returns BROWSER_UNAVAILABLE when the active sandbox template lacks the browser daemon', async () => {
     const driver = new InMemoryCloudSandboxDriver();
     const sandbox = await driver.createSandbox();
