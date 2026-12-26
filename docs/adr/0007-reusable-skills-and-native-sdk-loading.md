@@ -10,3 +10,7 @@
 - **使用 `settingSources: ['project']` 写入 `<cwd>/.claude/skills/<slug>/SKILL.md`**：被放弃；SDK 源码中 `['project']` 会从 `cwd` 向上遍历父目录查找祖先 `.claude/skills/`，存在意外继承宿主机父目录 Skill 的泄露风险；而 `['user']` 仅扫描 `CLAUDE_CONFIG_DIR/skills/`，天然隔离。
 - **在 `options.skills` 传 `'all'` 而非 `mountedSlugs` 显式数组**：被放弃；若宿主机存在托管/策略 Skill，`'all'` 会将其一并放行，传入 `mountedSlugs` 显式白名单可确保仅暴露当前 Bot 挂载的 Skill。
 - **将 `Skill` 直接存放在 `Cloud Sandbox` / `Desktop Host` 文件系统**：被放弃；违背 `ADR-0001` 脑手分离，云端大脑无法直接读取远端沙箱文件，且关闭 `executionEnabled` 的 Bot 无法使用。
+
+## 后续修订：Composer `/skill` 单轮显式调用提示（#116）
+
+当用户通过 Composer `/skill <slug>` 在 `chat.send` 携带 `turnOverrides.skillSlug` 时，服务端先校验该 `Skill` 已挂载至目标 `Bot`（或在 `Group` 中已挂载至所有被寻址的响应成员，未显式 `@mention` 时自动路由仅在已挂载成员内选择），随后仅在 `systemPrompt` 的 `# Runtime Context` 段内追加单行当轮提示，引导模型调用原生 `Skill` 工具加载该 `slug`（受限于 Claude Agent SDK 未提供 `forceSkill` 参数，属于引导而非强制调用契约）。该修订仍严禁拼接 `SKILL.md` 正文或全量技能索引，不新增自定义 `read_skill` 工具，且继续沿用 `mountedSlugs` 显式白名单与 `disableSkillShellExecution: true`。

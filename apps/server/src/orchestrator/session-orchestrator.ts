@@ -3,7 +3,6 @@ import type { ChatMessageDto, ModelTier, RoutineTriggerMeta, WsMethodMap } from 
 import { toAttachmentDto, type AttachmentRecord } from '../repositories/attachment-types.js';
 import { AutoContinuationCoordinator, dispatchScopeContinuationTurn } from './auto-continuation.js';
 import { launchGroupChatTurn, prepareGroupRelay } from './group-relay.js';
-import { evaluateModelTierPreflight } from './model-tiers.js';
 import { PendingMessageCoordinator, type ChatSendInput } from './pending-messages.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
@@ -16,18 +15,20 @@ import {
 } from './run-state.js';
 import { deliverRunSubscription, type RunDelivery, type RunSubscriptionSource } from './run-subscription.js';
 import type { RunTurnDeps } from './run-turn.js';
-import { InvalidAttachmentError, SessionBusyError, SessionNotFoundError } from './session-errors.js';
+import { InvalidAttachmentError, InvalidTurnOverrideError, SessionBusyError, SessionNotFoundError } from './session-errors.js';
 import { SessionLeaseManager } from './session-leases.js';
 import { deliverSettledSessionMessages } from './session-messages.js';
 import type { RunSeed, SessionOrchestratorOptions, TrackedRun } from './session-orchestrator-types.js';
 import { resolveSessionScope, type SessionScope } from './session-scope.js';
 import { unarchiveSessionIfArchived } from './session-unarchive.js';
-import { buildBotSystemPrompt, resolveEffectiveTimezone } from './system-prompt.js';
+import { resolveEffectiveTimezone } from './system-prompt.js';
 import { bindTurnAttachments, prepareTurnAttachments } from './turn-attachments.js';
+import { buildOrchestratorRunTurnDeps, buildThreadLaunchSeed } from './orchestrator-deps.js';
+import { validateTurnOverridesForScope } from './turn-overrides.js';
 import type { InferenceStreamEvent } from './types.js';
 import { ChatRunSweeper } from './zombie-sweeper.js';
 
-export { InvalidAttachmentError, SessionBusyError, SessionNotFoundError };
+export { InvalidAttachmentError, InvalidTurnOverrideError, SessionBusyError, SessionNotFoundError };
 export type { SessionOrchestratorOptions };
 
 type ChatSendResult = WsMethodMap['chat.send']['result'];
@@ -64,42 +65,21 @@ export class SessionOrchestrator {
     const options = this.deps;
     this.instanceId = options.instanceId ?? randomUUID();
     this.leases = new SessionLeaseManager(options.leaseTtlMs);
-    const modelTiers =
-      options.modelTiers ?? options.modelTierPreflight?.tiers ?? {};
-    const modelTierPreflight =
-      options.modelTierPreflight ??
-      evaluateModelTierPreflight(options.model, modelTiers);
-    this.runDeps = {
-      repository: options.repository, sessionStore: options.sessionStore,
-      runner: options.runner, registry: options.registry,
-      model: options.model, modelTiers, modelTierPreflight, leases: this.leases,
-      cloudSandboxManager: options.cloudSandboxManager,
-      executionTargetRouter: options.executionTargetRouter,
-      approvalCoordinator: options.approvalCoordinator,
-      handoffRegistry: options.handoffRegistry,
-      machineRegistry: options.machineRegistry,
-      connectorEncryptionKey: options.connectorEncryptionKey,
-      connectorOAuthService: options.connectorOAuthService,
-      memoryProvider: options.memoryProvider,
-      attachmentStorage: options.attachmentStorage,
-      attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
-      routineRuntime: options.routineRuntime,
-      logger: options.logger,
-      onApprovalRequested: options.onApprovalRequested,
-      onConnectorSetupPrompted: (info) =>
-        this.continuation.recordConnectorSetupPrompt(
-          info.userId,
-          info.sessionId,
-          info.botId,
-          info.routineMeta,
-          info.routineModelTier,
-        ),
-    };
+    this.runDeps = buildOrchestratorRunTurnDeps(options, this.leases, (info) =>
+      this.continuation.recordConnectorSetupPrompt(
+        info.userId, info.sessionId, info.botId, info.routineMeta, info.routineModelTier,
+      ),
+    );
     this.pending = new PendingMessageCoordinator({
       registry: options.registry,
       logger: options.logger,
       hasActiveRun: (sessionId) => this.activeRuns.has(sessionId),
       activeRunOf: (sessionId) => this.activeRuns.get(sessionId),
+      validatePending: async (pending) => {
+        const scope = await this.resolveScope(pending.sessionId, pending.userId);
+        if (!scope) throw new SessionNotFoundError(pending.sessionId);
+        await this.validateTurnInputs(scope, pending);
+      },
       dispatchTurn: (input) => this.startChatTurn(input),
     });
     this.continuation = new AutoContinuationCoordinator({
@@ -130,18 +110,14 @@ export class SessionOrchestrator {
     };
     this.sweeper = new ChatRunSweeper(
       {
-        repository: options.repository,
-        heartbeatIntervalMs: options.heartbeatIntervalMs,
-        staleThresholdMs: options.staleThresholdMs,
-        sweepIntervalMs: options.sweepIntervalMs,
+        repository: options.repository, heartbeatIntervalMs: options.heartbeatIntervalMs,
+        staleThresholdMs: options.staleThresholdMs, sweepIntervalMs: options.sweepIntervalMs,
         logger: options.logger,
       },
       {
         activeRunIds: () => this.activeRunIds(),
-        onStaleRunFailed: (record) =>
-          announceStaleChatRun(this.deps.registry, record),
-        afterSweep: () =>
-          this.runLog.prune(Date.now(), options.bufferRetentionMs),
+        onStaleRunFailed: (record) => announceStaleChatRun(this.deps.registry, record),
+        afterSweep: () => this.runLog.prune(Date.now(), options.bufferRetentionMs),
       },
     );
   }
@@ -205,9 +181,7 @@ export class SessionOrchestrator {
       if (dupPending) return dupPending;
     }
 
-    const { uniqueIds, pendingRecords } = await prepareTurnAttachments(
-      this.deps.repository, userId, input.attachmentIds, this.deps.attachmentMaxPerMessage,
-    );
+    const { uniqueIds, pendingRecords } = await this.validateTurnInputs(scope, input);
 
     if (input.autoUnarchive === true) {
       await unarchiveSessionIfArchived(
@@ -231,6 +205,7 @@ export class SessionOrchestrator {
           mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
           clientMessageId: input.clientMessageId,
           clientTimezone: input.clientTimezone,
+          ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
           onRunClaimed: input.onRunClaimed,
         });
       }
@@ -251,18 +226,32 @@ export class SessionOrchestrator {
       sessionId, messageId: userMessageId, attachmentIds: uniqueIds,
     });
 
-    const clientTimezone = resolveEffectiveTimezone(input.clientTimezone);
-    this.launchRun({
-      runId: claimed.runId, sessionId, userId,
-      botId: scope.bot.id, bot: scope.bot,
-      clientTimezone,
-      systemPrompt: buildBotSystemPrompt(scope.bot, { clientTimezone }),
-      prompt: input.content, userMessageId, routineMeta: input.routineMeta,
-      ...(input.routineModelTier !== undefined ? { routineModelTier: input.routineModelTier } : {}),
-      ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
-      sdkSessionId: scope.botRecord.sdkSessionId,
-    }, input.onRunClaimed);
+    this.launchRun(
+      buildThreadLaunchSeed({
+        runId: claimed.runId, sessionId, userId, scope,
+        sendInput: input, userMessageId, boundAttachments,
+      }),
+      input.onRunClaimed,
+    );
     return claimed;
+  }
+
+  private async validateTurnInputs(
+    scope: SessionScope,
+    input: Pick<ChatSendInput, 'userId' | 'content' | 'mentionAll' | 'turnOverrides'> & {
+      readonly attachmentIds?: readonly string[];
+      readonly mentionBotIds?: readonly string[];
+    },
+  ) {
+    const attachments = await prepareTurnAttachments(
+      this.deps.repository, input.userId, input.attachmentIds, this.deps.attachmentMaxPerMessage,
+    );
+    await validateTurnOverridesForScope({
+      repository: this.deps.repository, userId: input.userId, scope,
+      turnOverrides: input.turnOverrides, content: input.content,
+      mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
+    });
+    return attachments;
   }
 
   /** Starts a Routine-triggered turn and returns its settlement promise. */
@@ -293,6 +282,7 @@ export class SessionOrchestrator {
         ? { attachments: pendingAttachments.map(toAttachmentDto) }
         : {}),
       mentionBotIds: input.mentionBotIds, mentionAll: input.mentionAll,
+      ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
       router: this.deps.groupResponderRouter, logger: this.deps.logger,
     });
     if (!prepared) throw new SessionNotFoundError(sessionId);
@@ -307,6 +297,7 @@ export class SessionOrchestrator {
       prepared, content: input.content, uniqueAttIds,
       routineMeta: input.routineMeta,
       ...(input.routineModelTier !== undefined ? { routineModelTier: input.routineModelTier } : {}),
+      ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
       clientTimezone: resolveEffectiveTimezone(input.clientTimezone),
       runDeps: this.runDeps, host: this.groupRelayHost(),
       onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
@@ -458,12 +449,7 @@ export class SessionOrchestrator {
   private publishRunStarted(run: ActiveRun): void {
     this.publish(run, {
       event: 'chat.run.started',
-      payload: {
-        sessionId: run.sessionId,
-        runId: run.runId,
-        botId: run.botId,
-        userMessage: run.userMessage,
-      },
+      payload: { sessionId: run.sessionId, runId: run.runId, botId: run.botId, userMessage: run.userMessage },
     });
   }
 

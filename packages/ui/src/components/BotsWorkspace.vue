@@ -112,6 +112,7 @@ async function handleSendMessage(
       attachmentIds: payload.attachmentIds,
       mentionBotIds: payload.mentionBotIds,
       mentionAll: payload.mentionAll,
+      ...(payload.turnOverrides ? { turnOverrides: payload.turnOverrides } : {}),
     });
   } catch (err) {
     const message =

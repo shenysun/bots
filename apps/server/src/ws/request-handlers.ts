@@ -15,7 +15,7 @@ import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js'
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import { deleteGroupMessages } from '../orchestrator/group-history.js';
 import type { SessionOrchestrator } from '../orchestrator/session-orchestrator.js';
-import { InvalidAttachmentError, SessionBusyError, SessionNotFoundError } from '../orchestrator/session-errors.js';
+import { InvalidAttachmentError, InvalidTurnOverrideError, SessionBusyError, SessionNotFoundError } from '../orchestrator/session-errors.js';
 import type { MemoryProvider } from '../memory/types.js';
 import type { PushService } from '../push/index.js';
 import {
@@ -548,7 +548,7 @@ export async function handleReqFrame(
   } catch (err) {
     if (err instanceof SessionNotFoundError) {
       reply.error('NOT_FOUND', 'Session not found');
-    } else if (err instanceof InvalidAttachmentError) {
+    } else if (err instanceof InvalidAttachmentError || err instanceof InvalidTurnOverrideError) {
       reply.error('VALIDATION_ERROR', err.message);
     } else if (err instanceof SessionBusyError) {
       reply.error(

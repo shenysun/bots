@@ -5,7 +5,12 @@ import {
   type DesktopPlatform,
   type ExecutionTargetKind,
   type ExecutionTargetStatus,
+  type TurnTargetOverride,
 } from '@bots/protocol';
+import {
+  resolveEffectiveTargetPrefs,
+  type EffectiveTargetPrefs,
+} from '../orchestrator/turn-overrides.js';
 import type {
   BotsRepository,
   DesktopHostRecord,
@@ -97,6 +102,24 @@ function compareCandidates(
   return idDiff !== 0 ? idDiff : b.conn.generation - a.conn.generation;
 }
 
+function selectDesktopCandidate(
+  candidates: readonly ConnectedDesktopCandidate[],
+  effective: Pick<
+    EffectiveTargetPrefs,
+    'preferredMachineId' | 'strictPreferredMachine'
+  >,
+): ConnectedDesktopCandidate | null {
+  return effective.strictPreferredMachine
+    ? (candidates.find(
+        (c) => c.record.machineId === effective.preferredMachineId,
+      ) ?? null)
+    : pickPreferredMachine(
+        candidates,
+        effective.preferredMachineId,
+        (c) => c.record.machineId,
+      );
+}
+
 function isSocketOpen(conn: RegisteredMachineConnection | null): conn is RegisteredMachineConnection {
   return conn !== null && conn.socket.readyState === conn.socket.OPEN;
 }
@@ -116,41 +139,43 @@ export class ExecutionTargetRouter {
     readonly bot: BotDto;
     readonly signal?: AbortSignal;
     readonly approvalGate?: DesktopHostExecutionTargetOptions['approvalGate'];
+    readonly targetOverride?: TurnTargetOverride;
   }): Promise<ResolvedExecutionTarget | null> {
-    const { userId, bot, signal, approvalGate } = input;
+    const { userId, bot, signal, approvalGate, targetOverride } = input;
     if (!bot.executionEnabled) {
       return null;
     }
-    if (bot.targetPreference === 'cloud_only') {
+    const effective = resolveEffectiveTargetPrefs(bot, targetOverride);
+    if (effective.targetPreference === 'cloud_only') {
       return this.buildCloudTarget(userId, bot.id);
     }
 
-    const candidates = await this.listOnlineCandidates(userId);
-    const authorizedCandidates = candidates.filter(
-      (c) => c.record.remoteUseEnabled,
-    );
-    const activeDesktop = pickPreferredMachine(
-      authorizedCandidates,
-      bot.preferredMachineId,
-      (c) => c.record.machineId,
+    const { candidates, records } = await this.listOnlineCandidates(userId);
+    const activeDesktop = selectDesktopCandidate(
+      candidates.filter((c) => c.record.remoteUseEnabled),
+      effective,
     );
     if (activeDesktop) {
       return this.buildDesktopTarget(userId, activeDesktop, signal, approvalGate);
     }
 
-    if (bot.targetPreference === 'auto') {
+    if (effective.targetPreference === 'auto') {
       return this.buildCloudTarget(userId, bot.id);
     }
 
-    const disabledCandidates = candidates.filter(
-      (c) => !c.record.remoteUseEnabled,
+    const onlineDisabled = selectDesktopCandidate(
+      candidates.filter((c) => !c.record.remoteUseEnabled),
+      effective,
     );
-    const onlineDisabled = pickPreferredMachine(
-      disabledCandidates,
-      bot.preferredMachineId,
-      (c) => c.record.machineId,
+    const pinnedOfflineRecord =
+      effective.strictPreferredMachine && !onlineDisabled
+        ? (records.find((r) => r.machineId === effective.preferredMachineId) ??
+          null)
+        : null;
+    return this.buildUnavailableDesktopTarget(
+      onlineDisabled?.record ?? null,
+      pinnedOfflineRecord,
     );
-    return this.buildUnavailableDesktopTarget(onlineDisabled?.record ?? null);
   }
 
   async getStatusForUser(
@@ -222,9 +247,10 @@ export class ExecutionTargetRouter {
     );
   }
 
-  private async listOnlineCandidates(
-    userId: string,
-  ): Promise<ConnectedDesktopCandidate[]> {
+  private async listOnlineCandidates(userId: string): Promise<{
+    readonly candidates: ConnectedDesktopCandidate[];
+    readonly records: DesktopHostRecord[];
+  }> {
     const records = await this.deps.repository.listDesktopHostsByUserId(userId);
     const candidates: ConnectedDesktopCandidate[] = [];
     for (const record of records) {
@@ -242,7 +268,7 @@ export class ExecutionTargetRouter {
         activityMs: Math.max(recordMs, conn.lastActivityAt),
       });
     }
-    return candidates.sort(compareCandidates);
+    return { candidates: candidates.sort(compareCandidates), records };
   }
 
   private buildCloudTarget(
@@ -297,6 +323,7 @@ export class ExecutionTargetRouter {
 
   private buildUnavailableDesktopTarget(
     onlineDisabledRecord: DesktopHostRecord | null,
+    pinnedOfflineRecord: DesktopHostRecord | null = null,
   ): ResolvedExecutionTarget {
     if (onlineDisabledRecord) {
       const message =
@@ -306,6 +333,8 @@ export class ExecutionTargetRouter {
         kind: 'desktop_host',
         targetKey: 'desktop_host:unavailable:remote_use_disabled',
         available: false,
+        machineId: onlineDisabledRecord.machineId,
+        machineLabel: onlineDisabledRecord.label,
         target: createUnavailableExecutionTarget(message),
         promptContext: {
           kind: 'desktop_host',
@@ -316,18 +345,27 @@ export class ExecutionTargetRouter {
       };
     }
 
-    const message =
-      'No Desktop Host is currently online for this account ' +
-      '(prefer_desktop will not fall back to Cloud Sandbox).';
+    const message = pinnedOfflineRecord
+      ? `Desktop host "${pinnedOfflineRecord.label}" is currently offline ` +
+        '(prefer_desktop will not fall back to another host or Cloud Sandbox).'
+      : 'No Desktop Host is currently online for this account ' +
+        '(prefer_desktop will not fall back to Cloud Sandbox).';
     return {
       kind: 'desktop_host',
       targetKey: 'desktop_host:unavailable:offline',
       available: false,
+      ...(pinnedOfflineRecord
+        ? {
+            machineId: pinnedOfflineRecord.machineId,
+            machineLabel: pinnedOfflineRecord.label,
+          }
+        : {}),
       target: createUnavailableExecutionTarget(message),
       promptContext: {
         kind: 'desktop_host',
         available: false,
         reason: 'offline',
+        ...(pinnedOfflineRecord ? { label: pinnedOfflineRecord.label } : {}),
       },
     };
   }

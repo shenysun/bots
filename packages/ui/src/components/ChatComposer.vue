@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import type {
-  ActiveSessionRun,
-  TranscribeAudioOptions,
-  UploadAttachmentOptions,
-  WsConnectionStatus,
+  ActiveSessionRun, TranscribeAudioOptions, UploadAttachmentOptions, WsConnectionStatus,
 } from '@bots/client-core';
 import type {
-  AttachmentDto,
-  BotDto,
-  PendingChatMessage,
-  VoiceTranscribeResult,
+  AttachmentDto, BotDto, PendingChatMessage, TurnOverrides, VoiceTranscribeResult,
 } from '@bots/protocol';
 import { useComposerAttachments } from '../composables/useComposerAttachments.js';
+import { useComposerSlashCommands } from '../composables/useComposerSlashCommands.js';
 import { useGroupMentionAutocomplete } from '../composables/useGroupMentionAutocomplete.js';
+import {
+  EMPTY_COMPOSER_SLASH_CONTEXT,
+  type AutocompleteCandidate,
+  type ComposerSlashContext,
+} from '../utils/slashCommands.js';
 import AttachmentPreviewStrip from './AttachmentPreviewStrip.vue';
 import BotAvatar from './BotAvatar.vue';
+import ComposerSlashBar from './ComposerSlashBar.vue';
 import ComposerVoiceButton from './ComposerVoiceButton.vue';
 import MentionAutocomplete from './MentionAutocomplete.vue';
 import PendingMessageBar from './PendingMessageBar.vue';
@@ -25,6 +26,7 @@ export interface ComposerSendPayload {
   readonly attachmentIds?: string[];
   readonly mentionBotIds?: string[];
   readonly mentionAll?: boolean;
+  readonly turnOverrides?: TurnOverrides;
 }
 
 const props = withDefaults(
@@ -44,6 +46,7 @@ const props = withDefaults(
       audio: Blob,
       options?: TranscribeAudioOptions,
     ) => Promise<VoiceTranscribeResult>;
+    slashContext?: ComposerSlashContext;
   }>(),
   {
     groupMembers: () => [],
@@ -58,25 +61,12 @@ const emit = defineEmits<{
 }>();
 
 const MAX_TEXTAREA_HEIGHT = 160;
-
 const draft = ref('');
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const voiceError = ref<string | null>(null);
 
-const {
-  mentionAll,
-  selectedMentionBotIds,
-  mentionCandidates,
-  mentionActiveIndex,
-  resetMentions,
-  toggleMentionAll,
-  toggleMentionBot,
-  refreshMentionQuery,
-  selectMentionCandidate,
-  handleMentionKeydown,
-  resolveSubmitMentions,
-} = useGroupMentionAutocomplete({
+const mentions = useGroupMentionAutocomplete({
   isGroupSession: () => props.isGroupSession,
   groupMembers: () => props.groupMembers,
   draft,
@@ -84,40 +74,80 @@ const {
   onTextUpdated: syncTextareaHeight,
 });
 
-const {
-  pendingItems,
-  limitNotice,
-  isDragActive,
-  hasUploadingAttachment,
-  readyAttachmentIds,
-  clearPendingAttachments,
-  openFilePicker,
-  handleFileInputChange,
-  handleRemovePending,
-  handleRetryPending,
-  handleDragEnter,
-  handleDragOver,
-  handleDragLeave,
-  handleDrop,
-  handlePaste,
-} = useComposerAttachments({
+const attachments = useComposerAttachments({
   fileInputRef,
   uploadAttachment: () => props.uploadAttachment,
 });
 
-const canSend = computed(() => {
-  if (!props.sessionId || props.wsStatus !== 'connected') {
-    return false;
-  }
-  if (hasUploadingAttachment.value) {
-    return false;
-  }
-  return draft.value.trim().length > 0 || readyAttachmentIds.value.length > 0;
+const effectiveSlashContext = computed<ComposerSlashContext>(
+  () => props.slashContext ?? EMPTY_COMPOSER_SLASH_CONTEXT,
+);
+
+const slash = useComposerSlashCommands({
+  context: () => effectiveSlashContext.value,
+  draft,
+  textareaRef,
+  onTextUpdated: syncTextareaHeight,
+  isMentionActive: () => mentions.mentionCandidates.value.length > 0,
 });
+
+const activeAutocompleteMode = computed<'mention' | 'slash' | null>(() => {
+  if (mentions.mentionCandidates.value.length > 0) return 'mention';
+  if (slash.slashCandidates.value.length > 0) return 'slash';
+  return null;
+});
+
+const autocompleteCandidates = computed<readonly AutocompleteCandidate[]>(() => {
+  if (activeAutocompleteMode.value === 'mention') {
+    return mentions.mentionCandidates.value;
+  }
+  if (activeAutocompleteMode.value === 'slash') {
+    return slash.slashCandidates.value;
+  }
+  return [];
+});
+
+const autocompleteActiveIndex = computed(() =>
+  activeAutocompleteMode.value === 'mention'
+    ? mentions.mentionActiveIndex.value
+    : slash.slashActiveIndex.value,
+);
+
+const autocompleteAriaLabel = computed(() =>
+  activeAutocompleteMode.value === 'slash' ? '斜杠指令建议' : '提及群组成员',
+);
+
+const isLocalHelpCommand = computed(
+  () => draft.value.trim().toLowerCase() === '/help',
+);
+
+const canSend = computed(() => {
+  if (isLocalHelpCommand.value) return true;
+  if (!props.sessionId || props.wsStatus !== 'connected') return false;
+  if (attachments.hasUploadingAttachment.value) return false;
+  return (
+    draft.value.trim().length > 0 ||
+    attachments.readyAttachmentIds.value.length > 0 ||
+    Boolean(slash.activeOverrides.value?.skillSlug)
+  );
+});
+
+function refreshComposerQueries(): void {
+  mentions.refreshMentionQuery();
+  slash.refreshSlashQuery();
+}
 
 function handleTextareaInput(): void {
   syncTextareaHeight();
-  refreshMentionQuery();
+  refreshComposerQueries();
+}
+
+function handleAutocompleteSelect(candidate: AutocompleteCandidate): void {
+  if (candidate.kind === 'bot' || candidate.kind === 'all') {
+    void mentions.selectMentionCandidate(candidate);
+  } else {
+    void slash.selectSlashCandidate(candidate);
+  }
 }
 
 function syncTextareaHeight(): void {
@@ -139,8 +169,9 @@ watch(draft, async () => {
 watch(
   () => props.sessionId,
   async () => {
-    resetMentions();
-    clearPendingAttachments(true);
+    mentions.resetMentions();
+    slash.resetSlash();
+    attachments.clearPendingAttachments(true);
     voiceError.value = null;
     await nextTick();
     syncTextareaHeight();
@@ -154,24 +185,43 @@ function appendVoiceTranscript(text: string): void {
 }
 
 function submitDraft(): void {
+  if (isLocalHelpCommand.value) {
+    slash.resolveSubmit(draft.value, false);
+    draft.value = '';
+    return;
+  }
   if (!canSend.value) return;
-  const text = draft.value.trim();
-  const attachmentIds = [...readyAttachmentIds.value];
+  const attachmentIds = [...attachments.readyAttachmentIds.value];
+  const resolution = slash.resolveSubmit(draft.value, attachmentIds.length > 0);
+  if (resolution.action === 'help' || resolution.action === 'commit_chips') {
+    draft.value = '';
+    return;
+  }
+  if (resolution.action === 'noop') return;
+
   const payload: ComposerSendPayload = {
-    content: text,
+    content: resolution.content,
     ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-    ...resolveSubmitMentions(text),
+    ...mentions.resolveSubmitMentions(resolution.content),
+    ...(resolution.turnOverrides
+      ? { turnOverrides: resolution.turnOverrides }
+      : {}),
   };
   draft.value = '';
-  resetMentions();
-  clearPendingAttachments(false);
+  mentions.resetMentions();
+  slash.resetSlash();
+  attachments.clearPendingAttachments(false);
   emit('sendMessage', payload);
 }
 
 function handleKeydown(event: KeyboardEvent): void {
-  if (handleMentionKeydown(event)) {
+  if (
+    activeAutocompleteMode.value === 'mention' &&
+    mentions.handleMentionKeydown(event)
+  ) {
     return;
   }
+  if (slash.handleSlashKeydown(event)) return;
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     submitDraft();
@@ -183,14 +233,14 @@ function handleKeydown(event: KeyboardEvent): void {
   <div
     data-testid="chat-composer-dropzone"
     class="relative shrink-0 px-4 md:px-8 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2"
-    @dragenter.prevent="handleDragEnter"
-    @dragover="handleDragOver"
-    @dragleave="handleDragLeave"
-    @drop="handleDrop"
+    @dragenter.prevent="attachments.handleDragEnter"
+    @dragover="attachments.handleDragOver"
+    @dragleave="attachments.handleDragLeave"
+    @drop="attachments.handleDrop"
   >
     <!-- Drag-and-Drop Overlay Highlight -->
     <div
-      v-if="isDragActive"
+      v-if="attachments.isDragActive.value"
       data-testid="composer-drop-overlay"
       class="pointer-events-none absolute inset-x-4 md:inset-x-8 inset-y-1 z-20 mx-auto max-w-[660px] rounded-modal bg-accent/12 backdrop-blur-sm ring-2 ring-dashed ring-accent flex items-center justify-center text-xs font-medium text-accent"
     >
@@ -206,14 +256,14 @@ function handleKeydown(event: KeyboardEvent): void {
       <button
         type="button"
         data-testid="mention-all-pill"
-        :aria-pressed="mentionAll"
+        :aria-pressed="mentions.mentionAll.value"
         class="liquid-interactive shrink-0 min-h-[36px] md:min-h-[32px] px-3 rounded-pill text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-150 ease-liquid active:scale-95"
         :class="
-          mentionAll
+          mentions.mentionAll.value
             ? 'bg-accent text-accent-foreground shadow-glass-sm'
             : 'liquid-glass-pill text-ink-secondary hover:text-ink'
         "
-        @click="toggleMentionAll"
+        @click="mentions.toggleMentionAll"
       >
         <span>@全员</span>
       </button>
@@ -223,46 +273,54 @@ function handleKeydown(event: KeyboardEvent): void {
         :key="member.id"
         type="button"
         data-testid="mention-member-pill"
-        :aria-pressed="selectedMentionBotIds.includes(member.id)"
+        :aria-pressed="mentions.selectedMentionBotIds.value.includes(member.id)"
         class="liquid-interactive shrink-0 min-h-[36px] md:min-h-[32px] pl-1.5 pr-3 rounded-pill text-xs font-medium inline-flex items-center gap-1.5 transition-all duration-150 ease-liquid active:scale-95"
         :class="
-          selectedMentionBotIds.includes(member.id)
+          mentions.selectedMentionBotIds.value.includes(member.id)
             ? 'bg-accent text-accent-foreground shadow-glass-sm'
             : 'liquid-glass-pill text-ink-secondary hover:text-ink'
         "
-        @click="toggleMentionBot(member.id)"
+        @click="mentions.toggleMentionBot(member.id)"
       >
-        <BotAvatar
-          :bot-id="member.id"
-          :name="member.name"
-          class="!w-4 !h-4"
-        />
+        <BotAvatar :bot-id="member.id" :name="member.name" class="!w-4 !h-4" />
         <span>@{{ member.name }}</span>
       </button>
     </div>
+
+    <!-- Per-Turn Slash Override Chips & Local /help Strip -->
+    <ComposerSlashBar
+      :overrides="slash.activeOverrides.value"
+      :machines="effectiveSlashContext.machines"
+      :execution-disabled-hint="effectiveSlashContext.executionDisabledHint"
+      :show-help="slash.showHelp.value"
+      @remove="slash.removeOverride"
+      @dismiss-help="slash.dismissHelp"
+    />
 
     <!-- Queued Pending Message Bar -->
     <PendingMessageBar
       v-if="props.pendingMessage"
       :pending-message="props.pendingMessage"
       :ws-status="props.wsStatus"
+      :machines="effectiveSlashContext.machines"
       @interrupt-and-send="emit('interruptAndSend')"
     />
 
-    <!-- Inline @Mention Autocomplete Popover -->
+    <!-- Shared @Mention & /Slash Autocomplete Popover -->
     <MentionAutocomplete
-      :candidates="mentionCandidates"
-      :active-index="mentionActiveIndex"
-      @select="(candidate) => void selectMentionCandidate(candidate)"
+      :candidates="autocompleteCandidates"
+      :active-index="autocompleteActiveIndex"
+      :aria-label="autocompleteAriaLabel"
+      @select="handleAutocompleteSelect"
     />
 
     <!-- Pending Attachments Preview Strip -->
     <AttachmentPreviewStrip
-      :items="pendingItems"
-      :notice="limitNotice"
-      @remove="handleRemovePending"
-      @retry="handleRetryPending"
-      @dismiss-notice="limitNotice = null"
+      :items="attachments.pendingItems.value"
+      :notice="attachments.limitNotice.value"
+      @remove="attachments.handleRemovePending"
+      @retry="attachments.handleRetryPending"
+      @dismiss-notice="attachments.limitNotice.value = null"
     />
 
     <!-- Voice Input Inline Error -->
@@ -294,7 +352,7 @@ function handleKeydown(event: KeyboardEvent): void {
         type="file"
         multiple
         class="hidden"
-        @change="handleFileInputChange"
+        @change="attachments.handleFileInputChange"
       />
       <button
         type="button"
@@ -303,21 +361,10 @@ function handleKeydown(event: KeyboardEvent): void {
         title="添加图片或文件附件"
         :disabled="props.wsStatus !== 'connected'"
         class="shrink-0 min-h-[44px] min-w-[44px] md:min-h-[34px] md:min-w-[34px] rounded-pill inline-flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-ink/[0.06] disabled:opacity-40 disabled:pointer-events-none transition-colors"
-        @click="openFilePicker"
+        @click="attachments.openFilePicker"
       >
-        <svg
-          class="w-4 h-4"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          aria-hidden="true"
-        >
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"
-          />
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
         </svg>
       </button>
 
@@ -328,18 +375,18 @@ function handleKeydown(event: KeyboardEvent): void {
         rows="1"
         :placeholder="
           props.isGroupSession
-            ? mentionAll
+            ? mentions.mentionAll.value
               ? '@全员 提问…'
-              : selectedMentionBotIds.length > 0
-                ? `向已选 ${selectedMentionBotIds.length} 位成员提问…`
+              : mentions.selectedMentionBotIds.value.length > 0
+                ? `向已选 ${mentions.selectedMentionBotIds.value.length} 位成员提问…`
                 : '在群组中提问，或点上方 @提及 指定成员…'
             : '输入消息，按 Enter 发送，支持粘贴截图或拖入文件…'
         "
         class="flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-snug text-ink placeholder:text-ink-muted focus:outline-none max-h-[160px] overflow-y-hidden"
         @input="handleTextareaInput"
-        @click="refreshMentionQuery"
+        @click="refreshComposerQueries"
         @keydown="handleKeydown"
-        @paste="handlePaste"
+        @paste="attachments.handlePaste"
       />
 
       <ComposerVoiceButton

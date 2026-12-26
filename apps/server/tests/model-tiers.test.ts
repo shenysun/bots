@@ -58,6 +58,30 @@ describe('resolveEffectiveModel', () => {
       defaultModel,
     );
   });
+
+  it('gives turnModelTier strict precedence, forces defaultModel on null, and falls back on unmapped turn tier', () => {
+    expect(
+      resolveEffectiveModel(defaultModel, tiers, 'fast', 'balanced', 'deep'),
+    ).toBe('claude-opus-4-6');
+    expect(
+      resolveEffectiveModel(defaultModel, tiers, 'deep', 'fast', null),
+    ).toBe(defaultModel);
+    expect(
+      resolveEffectiveModel(defaultModel, tiers, 'deep', null, null),
+    ).toBe(defaultModel);
+    expect(
+      resolveEffectiveModel(defaultModel, tiers, 'deep', 'fast', undefined),
+    ).toBe('claude-haiku-4-5');
+    expect(
+      resolveEffectiveModel(
+        defaultModel,
+        { fast: 'claude-haiku-4-5' },
+        'fast',
+        'fast',
+        'deep',
+      ),
+    ).toBe(defaultModel);
+  });
 });
 
 describe('Model Tier preflight evaluator', () => {

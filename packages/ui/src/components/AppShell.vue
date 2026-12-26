@@ -14,6 +14,7 @@ import {
   buildActiveBotIdBySessionId, buildSessionVisualStates,
   resolveRunVisualState, type BotVisualState,
 } from '../utils/botVisualState.js';
+import { buildComposerSlashContext } from '../utils/slashCommands.js';
 import type { AppShellProps } from './app-shell-types.js';
 import AppShellArtifactPanel from './AppShellArtifactPanel.vue';
 import AppShellOverlays from './AppShellOverlays.vue';
@@ -109,6 +110,9 @@ const activeGroupMembers = computed<BotDto[]>(() =>
   (activeGroup.value?.memberBotIds ?? [])
     .map((id) => botById.value.get(id))
     .filter((b): b is BotDto => b !== undefined),
+);
+const slashContext = computed(() =>
+  buildComposerSlashContext(props.state, activeBot.value, activeGroupMembers.value),
 );
 const activeMessages = computed(() =>
   props.state.selectedSessionId
@@ -260,35 +264,6 @@ function handleStopRun(): void {
   emit('stopRun', props.state.selectedSessionId);
 }
 
-function handleResolveApproval(payload: {
-  runId: string;
-  approvalId: string;
-  decision: ExecutionApprovalDecision;
-}): void {
-  if (!props.state.selectedSessionId) return;
-  emit('resolveApproval', {
-    sessionId: props.state.selectedSessionId,
-    ...payload,
-  });
-}
-
-function handleRetryActionError(): void {
-  if (props.state.selectedSessionId) emit('retryActionError', props.state.selectedSessionId);
-}
-function handleDismissActionError(): void {
-  if (props.state.selectedSessionId) emit('dismissActionError', props.state.selectedSessionId);
-}
-
-function handleJumpToRoutineTarget(sessionId: string): void {
-  isRoutinesDrawerOpen.value = false;
-  handleSelectSession(sessionId);
-}
-
-function handleJumpToActivitySession(sessionId: string): void {
-  isActivityDrawerOpen.value = false;
-  handleSelectSession(sessionId);
-}
-
 const activeInlineConnectorSetup = computed(() => {
   const setup = props.state.pendingConnectorSetup;
   if (!setup) return null;
@@ -412,6 +387,7 @@ const liveView = useBrowserLiveView({
         :fetch-attachment-blob="props.fetchAttachmentBlob"
         :voice-stt-enabled="props.state.voiceSttEnabled"
         :transcribe-audio="props.transcribeAudio"
+        :slash-context="slashContext"
         :active-artifact-id="artifactPreview.isOpen.value ? artifactPreview.activeArtifactId.value : null"
         :active-artifact-version="artifactPreview.isOpen.value ? artifactPreview.activeVersion.value : null"
         :highlight-message-id="activeHighlightMessageId"
@@ -420,10 +396,10 @@ const liveView = useBrowserLiveView({
         @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
         @select-session="handleSelectSession"
         @archive-session="(id, archived) => emit('archiveSession', id, archived)"
-        @resolve-approval="handleResolveApproval"
+        @resolve-approval="(p) => props.state.selectedSessionId && emit('resolveApproval', { sessionId: props.state.selectedSessionId, ...p })"
         @open-live-view="liveView.open"
-        @retry-action-error="handleRetryActionError"
-        @dismiss-action-error="handleDismissActionError"
+        @retry-action-error="() => props.state.selectedSessionId && emit('retryActionError', props.state.selectedSessionId)"
+        @dismiss-action-error="() => props.state.selectedSessionId && emit('dismissActionError', props.state.selectedSessionId)"
         @clear-highlight="pendingHighlight = null"
         @open-artifact="artifactPreview.openArtifact"
       >
@@ -581,8 +557,8 @@ const liveView = useBrowserLiveView({
       @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
       @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
       @delete-routine="(id) => emit('deleteRoutine', id)"
-      @jump-to-routine-target="handleJumpToRoutineTarget"
-      @jump-to-activity-session="handleJumpToActivitySession"
+      @jump-to-routine-target="(id) => { isRoutinesDrawerOpen = false; handleSelectSession(id); }"
+      @jump-to-activity-session="(id) => { isActivityDrawerOpen = false; handleSelectSession(id); }"
       @resolve-approval="(p) => emit('resolveApproval', p)"
       @toggle-push="(enabled) => emit('togglePush', enabled)"
       @submit-group="handleGroupSubmit"

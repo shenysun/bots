@@ -578,11 +578,14 @@ export function pendingUpdated(
   state: RunSyncState,
   payload: WsEventMap['chat.pending.updated'],
 ): Partial<RunSyncState> {
-  const { sessionId, pendingMessage } = payload;
+  const { sessionId, pendingMessage, error } = payload;
   return {
     pendingMessageBySessionId:
       pendingMessage === null
         ? omitKeys(state.pendingMessageBySessionId, [sessionId])
         : withEntry(state.pendingMessageBySessionId, sessionId, pendingMessage),
+    ...(error
+      ? { chatErrorBySessionId: withEntry(state.chatErrorBySessionId, sessionId, error.message) }
+      : {}),
   };
 }
