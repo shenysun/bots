@@ -337,7 +337,13 @@ export class InMemoryBotsRepository implements BotsRepository {
   async upsertDesktopHost(input: UpsertDesktopHostInput): Promise<DesktopHostRecord> { return this.desktopHosts.upsert(input); }
   async updateDesktopHostRemoteUse(userId: string, machineId: string, enabled: boolean): Promise<DesktopHostRecord | null> { return this.desktopHosts.updateRemoteUse(userId, machineId, enabled); }
   async touchDesktopHostLastSeen(userId: string, machineId: string, seenAt?: Date): Promise<void> { this.desktopHosts.touchLastSeen(userId, machineId, seenAt); }
-  async deleteDesktopHost(userId: string, machineId: string): Promise<boolean> { return this.desktopHosts.delete(userId, machineId); }
+  async deleteDesktopHost(userId: string, machineId: string): Promise<boolean> {
+    const deleted = this.desktopHosts.delete(userId, machineId);
+    if (deleted) {
+      this.channels.clearPreferredMachine(userId, machineId);
+    }
+    return deleted;
+  }
 
   async listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]> { return this.connectors.listByUserId(userId); }
   async listConnectorRecordsByIds(userId: string, connectorIds: readonly string[]): Promise<McpConnectorRecord[]> { return this.connectors.listRecordsByIds(userId, connectorIds); }

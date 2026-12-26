@@ -353,6 +353,7 @@ export async function handleChannelsPairingCreate(
       targetType: params.targetType,
       targetId: params.targetId,
       notifyProactive: params.notifyProactive,
+      inboundOnly: params.inboundOnly,
     });
     ctx.reply.ok({ pairing });
   } catch (err) {
@@ -374,10 +375,30 @@ export async function handleChannelsBindingsUpdate(
   if (!params) {
     return;
   }
-  const binding = await ctx.repository.channels.updateBindingProactive(
+  if (typeof params.preferredMachineId === 'string') {
+    const host = await ctx.repository.findDesktopHost(
+      ctx.conn.userId,
+      params.preferredMachineId,
+    );
+    if (!host) {
+      ctx.reply.error('NOT_FOUND', 'Desktop host not found');
+      return;
+    }
+  }
+  const binding = await ctx.repository.channels.updateBinding(
     params.bindingId,
     ctx.conn.userId,
-    params.notifyProactive,
+    {
+      ...(params.notifyProactive !== undefined
+        ? { notifyProactive: params.notifyProactive }
+        : {}),
+      ...(params.inboundOnly !== undefined
+        ? { inboundOnly: params.inboundOnly }
+        : {}),
+      ...(params.preferredMachineId !== undefined
+        ? { preferredMachineId: params.preferredMachineId }
+        : {}),
+    },
   );
   if (!binding) {
     ctx.reply.error('NOT_FOUND', 'Channel binding not found');
