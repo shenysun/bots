@@ -100,6 +100,63 @@ describe('desktop Electron launcher & teardown', () => {
     expect(spec.env.DISPLAY).toBe(':99');
   });
 
+  it('injects BOTS_BROWSER_EXECUTABLE_PATH from fallback when unset and leaves unset when fallback returns null', () => {
+    const worktreeRoot = makeTempDir();
+    createBuiltDesktopFixture(worktreeRoot);
+    const config = resolveE2eConfig(
+      { E2E_RUN_ID: 'selfcheck-browser-fallback' },
+      worktreeRoot,
+    );
+
+    const specWithFallback = resolveDesktopLaunchSpec(config, {
+      platform: 'darwin',
+      baseEnv: { PATH: '/usr/bin' },
+      resolveElectronExecutable: () => '/mock/electron',
+      resolveBrowserExecutable: () => '/mock/playwright/chromium',
+    });
+    tempDirs.push(specWithFallback.userDataDir);
+
+    expect(specWithFallback.env.BOTS_BROWSER_EXECUTABLE_PATH).toBe(
+      '/mock/playwright/chromium',
+    );
+
+    const specWithoutFallback = resolveDesktopLaunchSpec(config, {
+      platform: 'darwin',
+      baseEnv: { PATH: '/usr/bin' },
+      resolveElectronExecutable: () => '/mock/electron',
+      resolveBrowserExecutable: () => null,
+    });
+    tempDirs.push(specWithoutFallback.userDataDir);
+
+    expect(
+      specWithoutFallback.env.BOTS_BROWSER_EXECUTABLE_PATH,
+    ).toBeUndefined();
+  });
+
+  it('preserves explicit BOTS_BROWSER_EXECUTABLE_PATH override without calling fallback', () => {
+    const worktreeRoot = makeTempDir();
+    createBuiltDesktopFixture(worktreeRoot);
+    const config = resolveE2eConfig(
+      { E2E_RUN_ID: 'selfcheck-browser-override' },
+      worktreeRoot,
+    );
+    const resolveBrowserExecutable = vi.fn(() => '/mock/playwright/chromium');
+
+    const spec = resolveDesktopLaunchSpec(config, {
+      platform: 'darwin',
+      baseEnv: {
+        PATH: '/usr/bin',
+        BOTS_BROWSER_EXECUTABLE_PATH: '/custom/chrome-binary',
+      },
+      resolveElectronExecutable: () => '/mock/electron',
+      resolveBrowserExecutable,
+    });
+    tempDirs.push(spec.userDataDir);
+
+    expect(spec.env.BOTS_BROWSER_EXECUTABLE_PATH).toBe('/custom/chrome-binary');
+    expect(resolveBrowserExecutable).not.toHaveBeenCalled();
+  });
+
   it('closes Electron cleanly and removes the disposable userDataDir', async () => {
     const userDataDir = makeTempDir('bots-userdata-clean-');
     writeFileSync(join(userDataDir, 'desktop-auth-state.json'), '{}');
