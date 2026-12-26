@@ -7,6 +7,10 @@ import {
   type InferenceStreamEvent,
   type SessionStoreEntry,
 } from '@bots/server/testing';
+import {
+  parseBrowserDirective,
+  prepareBrowserDirective,
+} from './scripted-browser.js';
 import { unwrapGroupTurnPrompt } from './scripted-group.js';
 import {
   parseSkillDirective,
@@ -288,9 +292,9 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       request.userMessage,
       request.bot.name,
     );
-    const skillDirective = parseSkillDirective(
-      stripRoutineTagForReply(unwrapped.latestMessage),
-    );
+    const strippedLatest = stripRoutineTagForReply(unwrapped.latestMessage);
+    const skillDirective = parseSkillDirective(strippedLatest);
+    const browserDirective = parseBrowserDirective(strippedLatest);
     const directive = parseDirective(unwrapped.latestMessage);
     let replyText: string;
     let persistedTools: PersistedToolCall[] = [];
@@ -312,6 +316,23 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         persistedTools = [executed.persistedTool];
         replyText = prepared.formatReply(executed.result);
       }
+    } else if (browserDirective) {
+      const prepared = prepareBrowserDirective(browserDirective);
+      const executed = yield* executeScriptedTool({
+        name: prepared.eventName,
+        summary: prepared.summary,
+        input: prepared.input,
+        invoke: () =>
+          request.computerTools.invoke(prepared.toolName, prepared.input),
+        ...(prepared.formatOutputText
+          ? { formatOutputText: prepared.formatOutputText }
+          : {}),
+        ...(prepared.rawCompletedOutput
+          ? { rawCompletedOutput: prepared.rawCompletedOutput }
+          : {}),
+      });
+      persistedTools = [executed.persistedTool];
+      replyText = prepared.formatReply(executed.result);
     } else if (directive.kind === 'shell') {
       const input = { command: directive.arg };
       const executed = yield* executeScriptedTool({
