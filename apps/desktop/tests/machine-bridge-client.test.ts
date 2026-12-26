@@ -154,6 +154,7 @@ describe('MachineBridgeClient', () => {
       arch: 'arm64',
       appVersion: '0.1.0',
       defaultCwd: homedir(),
+      capabilities: ['delete_path'],
     });
 
     ws.receive({

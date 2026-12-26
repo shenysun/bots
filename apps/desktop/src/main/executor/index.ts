@@ -6,6 +6,7 @@ import {
 } from '@bots/protocol';
 import { executeEditFile, executeWriteFile } from './atomic-write.js';
 import { BrowserController } from './browser-controller.js';
+import { executeDeletePath, executePreviewDelete } from './delete-runner.js';
 import {
   executeFindFiles,
   executeListDirectory,
@@ -16,7 +17,11 @@ import { executeShell } from './shell-runner.js';
 import { DesktopToolError, type DesktopExecutorOptions } from './types.js';
 
 export { BrowserController } from './browser-controller.js';
-export { DesktopToolError, type DesktopExecutorOptions } from './types.js';
+export {
+  DesktopToolError,
+  type DesktopExecutorOptions,
+  type DesktopTrashItemFn,
+} from './types.js';
 
 type MachineToolArgs<K extends MachineToolName> =
   (typeof MachineToolArgsSchemas)[K]['_output'];
@@ -107,10 +112,17 @@ export function createDesktopToolCallHandler(
           context.signal,
         );
       case 'preview_delete':
+        return executePreviewDelete(
+          parseToolArgs(tool, rawArgs),
+          defaultCwd,
+          context.signal,
+        );
       case 'delete_path':
-        throw new DesktopToolError(
-          'EXECUTION_ERROR',
-          'delete_path executor not yet implemented',
+        return executeDeletePath(
+          parseToolArgs(tool, rawArgs),
+          defaultCwd,
+          context.signal,
+          { trashItem: options.trashItem },
         );
     }
   };
