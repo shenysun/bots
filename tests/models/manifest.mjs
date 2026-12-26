@@ -22,6 +22,11 @@ export const MODELS = [
         cfgFile: 'tests/models/specs/ExecutionApproval_negative.cfg',
         expectedInvariant: 'NoSideEffectWithoutApproval',
       },
+      {
+        name: 'ExecutionApproval_exemption_ttl_negative',
+        cfgFile: 'tests/models/specs/ExecutionApproval_exemption_ttl_negative.cfg',
+        expectedInvariant: 'NoExecutionUnderExpiredExemption',
+      },
     ],
     anchors: [
       {
@@ -31,8 +36,44 @@ export const MODELS = [
       },
       {
         file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Session exemption scope key tuple in exemptionKey',
+        pattern:
+          'function exemptionKey(s: ExemptionScope): string {\n  return JSON.stringify([s.userId, s.sessionId, s.machineId, s.category]);\n}',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Idle TTL eviction guard in hasSessionExemption',
+        pattern:
+          'if (this.now() - record.lastUsedAt >= this.exemptionIdleTtlMs) {\n      this.exemptions.delete(key);\n      return false;\n    }',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Session exemption check and TTL refresh in requestApproval',
+        pattern:
+          'if (\n      this.hasSessionExemption(\n        input.userId,\n        input.sessionId,\n        input.machineId,\n        category,\n      )\n    ) {\n      this.recordExemption({\n        userId: input.userId,\n        sessionId: input.sessionId,\n        machineId: input.machineId,\n        category,\n      });\n      return;\n    }',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
         description: 'Pending lookup & late-resolve guard in resolveApproval',
         pattern: 'const entry = this.pending.get(input.approvalId);\n    if (!entry) {',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Non-exemptible category rejection in resolveApproval',
+        pattern:
+          "if (\n      !isSessionExemptibleApprovalCategory(entry.category) &&\n      input.decision === 'allow_for_session'\n    ) {\n      return { resolved: false, approvalId: input.approvalId };\n    }",
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Explicit deny clears session exemption in resolveApproval',
+        pattern:
+          "} else if (input.decision === 'deny') {\n      this.exemptions.delete(\n        exemptionKey({\n          userId: entry.userId,\n          sessionId: entry.sessionId,\n          machineId: entry.machineId,\n          category: entry.category,\n        }),\n      );\n    }",
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Conditional exemption clearing in invalidateMachine',
+        pattern:
+          'if (options?.clearExemptions !== false) {\n      this.clearExemptions(userId, { machineId });\n    }',
       },
       {
         file: 'apps/server/src/execution/approval-coordinator.ts',
@@ -53,6 +94,12 @@ export const MODELS = [
         file: 'apps/server/src/execution/desktop-target-adapter.ts',
         description: 'Approval gate precedes coordinator.call side effect',
         pattern: 'await options.approvalGate?.({ tool, args, signal: combinedSignal });\n  const rawResult = await options.coordinator.call({',
+      },
+      {
+        file: 'packages/protocol/src/domain.ts',
+        description: 'Non-exemptible category policy in isSessionExemptibleApprovalCategory',
+        pattern:
+          "export function isSessionExemptibleApprovalCategory(\n  category: ExecutionApprovalCategory,\n): boolean {\n  return category !== 'human_handoff' && category !== 'routine_write';\n}",
       },
     ],
   },
