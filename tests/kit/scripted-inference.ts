@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto } from '@bots/protocol';
+import { TaintSourceSchema, type ChatMessageDto } from '@bots/protocol';
 import {
   HOST_TRANSCRIPT_PROJECT_KEY,
   type InferenceRunRequest,
@@ -142,6 +142,8 @@ function parseDirective(message: string): {
     | 'update-bot-persona'
     | 'memory-save'
     | 'create-bot'
+    | 'mcp-call'
+    | 'taint-mcp-call'
     | 'default';
   readonly arg: string;
 } {
@@ -210,6 +212,14 @@ function parseDirective(message: string): {
   if (createBotMatch) {
     return { kind: 'create-bot', arg: (createBotMatch[1] ?? '').trim() };
   }
+  const mcpCallMatch = /^\[e2e:mcp-call\]\s+(.+)$/is.exec(trimmed);
+  if (mcpCallMatch?.[1]) {
+    return { kind: 'mcp-call', arg: mcpCallMatch[1].trim() };
+  }
+  const taintMcpCallMatch = /^\[e2e:taint-mcp-call\]\s+(.+)$/is.exec(trimmed);
+  if (taintMcpCallMatch?.[1]) {
+    return { kind: 'taint-mcp-call', arg: taintMcpCallMatch[1].trim() };
+  }
   return { kind: 'default', arg: trimmed };
 }
 
@@ -235,7 +245,7 @@ async function* executeScriptedTool<
   readonly name: string;
   readonly summary: string;
   readonly input: unknown;
-  readonly invoke: () => Promise<TResult>;
+  readonly invoke: (toolCallId: string) => Promise<TResult>;
   readonly formatOutputText?: (result: TResult) => string;
   readonly rawCompletedOutput?: boolean;
 }): AsyncGenerator<
@@ -250,7 +260,7 @@ async function* executeScriptedTool<
     summary: params.summary,
     input: params.input,
   };
-  const result = await params.invoke();
+  const result = await params.invoke(toolCallId);
   const outputText = params.formatOutputText
     ? params.formatOutputText(result)
     : JSON.stringify(result);
@@ -542,6 +552,72 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       replyText = executed.result.ok
         ? `Created derived Bot "${name}".`
         : `Bot creation failed (${executed.result.code}): ${executed.result.message}`;
+    } else if (
+      directive.kind === 'mcp-call' ||
+      directive.kind === 'taint-mcp-call'
+    ) {
+      let rawCall = directive.arg;
+      let validationError: string | null = null;
+      let taintSource: ReturnType<typeof TaintSourceSchema.safeParse>['data'];
+      if (directive.kind === 'taint-mcp-call') {
+        const [rawSource, rest] = splitFirstPipe(directive.arg);
+        const parsed = TaintSourceSchema.safeParse(rawSource);
+        if (!parsed.success) {
+          validationError = `MCP call failed (VALIDATION_ERROR): invalid taint source "${rawSource}".`;
+        } else {
+          taintSource = parsed.data;
+          rawCall = rest;
+        }
+      }
+      const [slug, toolName] = splitFirstPipe(rawCall);
+      if (validationError) {
+        replyText = validationError;
+      } else if (!slug || !toolName) {
+        replyText =
+          'MCP call failed (VALIDATION_ERROR): slug and toolName are required.';
+      } else {
+        if (taintSource) {
+          request.onExternalContentRead?.(taintSource);
+        }
+        const qualifiedName = `mcp__${slug}__${toolName}`;
+        const executed = yield* executeScriptedTool({
+          name: qualifiedName,
+          summary: `${slug}: ${toolName}`,
+          input: {},
+          invoke: async (toolCallId) => {
+            if (!request.canUseTool) {
+              return {
+                ok: false,
+                message: 'External MCP permission gate unavailable',
+              };
+            }
+            const decision = await request.canUseTool(
+              qualifiedName,
+              {},
+              {
+                signal: request.signal ?? new AbortController().signal,
+                toolUseID: toolCallId,
+                requestId: toolCallId,
+                mcpServer: { name: slug, source: 'dynamic' },
+              },
+            );
+            if (decision?.behavior === 'allow') {
+              return { ok: true, message: 'allowed' };
+            }
+            return {
+              ok: false,
+              message:
+                decision?.behavior === 'deny'
+                  ? decision.message
+                  : 'Tool permission request returned no decision',
+            };
+          },
+        });
+        persistedTools = [executed.persistedTool];
+        replyText = executed.result.ok
+          ? `MCP call allowed: ${qualifiedName}`
+          : `MCP call denied (${qualifiedName}): ${executed.result.message}`;
+      }
     } else {
       yield { type: 'thinking_delta', delta: 'Preparing deterministic reply…' };
       await sleep(this.chunkDelayMs, request.signal);
