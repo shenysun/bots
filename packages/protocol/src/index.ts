@@ -3,6 +3,8 @@ export * from './domain.js';
 export * from './routines.js';
 export * from './memories.js';
 export * from './skills.js';
+export * from './chat-overrides.js';
+export * from './chat-send.js';
 export * from './auth.js';
 export * from './ws.js';
 export * from './execution.js';
