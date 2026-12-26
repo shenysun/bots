@@ -78,6 +78,7 @@ describe('Attention Inbox, Activity Feed, and Push protocol schemas', () => {
       'missed',
       'aborted',
       'target_missing',
+      'budget_stopped',
     ] as const;
 
     for (const status of statuses) {

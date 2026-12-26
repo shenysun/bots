@@ -99,7 +99,7 @@ export const MODELS = [
         file: 'packages/protocol/src/domain.ts',
         description: 'Non-exemptible category policy in isSessionExemptibleApprovalCategory',
         pattern:
-          "export function isSessionExemptibleApprovalCategory(\n  category: ExecutionApprovalCategory,\n): boolean {\n  return category !== 'human_handoff' && category !== 'routine_write';\n}",
+          "export function isSessionExemptibleApprovalCategory(\n  category: ExecutionApprovalCategory,\n): boolean {\n  return (\n    category !== 'human_handoff' &&\n    category !== 'routine_write' &&\n    category !== 'run_budget'\n  );\n}",
       },
     ],
   },

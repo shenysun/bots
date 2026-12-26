@@ -68,11 +68,50 @@ export const ExecutionTargetRefSchema = z.object({
 
 export type ExecutionTargetRef = z.infer<typeof ExecutionTargetRefSchema>;
 
+export const RUN_BUDGET_MIN_STEPS = 1;
+export const RUN_BUDGET_MAX_STEPS = 200;
+export const RUN_BUDGET_MIN_SPEND_CENTS = 1;
+export const RUN_BUDGET_MAX_SPEND_CENTS = 100_000;
+export const RUN_BUDGET_MIN_SPEND_USD = 0.01;
+export const RUN_BUDGET_MAX_SPEND_USD = 1000;
+
+export const RunBudgetMaxStepsSchema = z
+  .number()
+  .int()
+  .min(RUN_BUDGET_MIN_STEPS)
+  .max(RUN_BUDGET_MAX_STEPS);
+
+export const RunBudgetMaxSpendUsdSchema = z
+  .number()
+  .finite()
+  .min(RUN_BUDGET_MIN_SPEND_USD)
+  .max(RUN_BUDGET_MAX_SPEND_USD);
+
+export const RunBudgetStopReasonSchema = z.enum([
+  'step_cap',
+  'spend_cap',
+  'turn_cap',
+  'loop_identical_call',
+  'loop_consecutive_errors',
+]);
+export type RunBudgetStopReason = z.infer<typeof RunBudgetStopReasonSchema>;
+
+export const RunBudgetStopInfoSchema = z.object({
+  reason: RunBudgetStopReasonSchema,
+  stepsUsed: z.number().int().nonnegative(),
+  stepCap: z.number().int().positive().optional(),
+  spendCapUsd: z.number().finite().positive().optional(),
+  estimatedCostUsd: z.number().finite().nonnegative().optional(),
+  summary: z.string().min(1),
+});
+export type RunBudgetStopInfo = z.infer<typeof RunBudgetStopInfoSchema>;
+
 export const TurnRunTraceSchema = z.object({
   executionTarget: ExecutionTargetRefSchema.optional(),
   startedAt: z.string().optional(),
   completedAt: z.string().optional(),
   durationMs: z.number().int().nonnegative().optional(),
+  budgetStop: RunBudgetStopInfoSchema.optional(),
 });
 
 export type TurnRunTrace = z.infer<typeof TurnRunTraceSchema>;
@@ -180,6 +219,8 @@ export const BotDtoSchema = z.object({
   targetPreference: TargetPreferenceSchema,
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   modelTier: ModelTierSchema.nullable().optional(),
+  maxSteps: RunBudgetMaxStepsSchema.nullable().optional(),
+  maxSpendUsd: RunBudgetMaxSpendUsdSchema.nullable().optional(),
   connectorIds: z.array(z.string().min(1)).optional(),
   skillIds: z.array(z.string().min(1)).default([]),
   isDefault: z.boolean(),
@@ -210,6 +251,7 @@ export const ExecutionApprovalCategorySchema = z.enum([
   'browser_action',
   'human_handoff',
   'routine_write',
+  'run_budget',
 ]);
 export type ExecutionApprovalCategory = z.infer<
   typeof ExecutionApprovalCategorySchema
@@ -218,7 +260,11 @@ export type ExecutionApprovalCategory = z.infer<
 export function isSessionExemptibleApprovalCategory(
   category: ExecutionApprovalCategory,
 ): boolean {
-  return category !== 'human_handoff' && category !== 'routine_write';
+  return (
+    category !== 'human_handoff' &&
+    category !== 'routine_write' &&
+    category !== 'run_budget'
+  );
 }
 
 export const ExecutionApprovalDecisionSchema = z.enum([

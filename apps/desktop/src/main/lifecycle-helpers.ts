@@ -37,6 +37,8 @@ export function formatApprovalNotificationTitle(
       return 'Human handoff required';
     case 'routine_write':
       return 'Approval required: Routine write';
+    case 'run_budget':
+      return 'Approval required: Run budget';
   }
 }
 

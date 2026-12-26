@@ -10,7 +10,12 @@ import {
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
 } from './bot-defaults.js';
-import { toBotDto, toBotRecord } from './mappers.js';
+import {
+  normalizeMaxStepsInput,
+  optionalUsdToSpendCents,
+  toBotDto,
+  toBotRecord,
+} from './mappers.js';
 import { cascadeDeleteChannelBindingsByTargetTx } from './mysql-channels.js';
 import {
   replaceBotConnectorsTx,
@@ -163,6 +168,8 @@ export class MySqlBotHelpers {
           input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
         preferredMachineId: input.preferredMachineId ?? null,
         modelTier: input.modelTier ?? null,
+        maxStepsPerRun: normalizeMaxStepsInput(input.maxSteps),
+        maxSpendCents: optionalUsdToSpendCents(input.maxSpendUsd),
         isDefault: false,
         sdkSessionId: null,
         archivedAt: null,
@@ -232,6 +239,12 @@ export class MySqlBotHelpers {
         ...(patch.modelTier !== undefined
           ? { modelTier: patch.modelTier }
           : {}),
+        ...(patch.maxSteps !== undefined
+          ? { maxStepsPerRun: normalizeMaxStepsInput(patch.maxSteps) }
+          : {}),
+        ...(patch.maxSpendUsd !== undefined
+          ? { maxSpendCents: optionalUsdToSpendCents(patch.maxSpendUsd) }
+          : {}),
         updatedAt: now,
       };
       await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
@@ -258,9 +271,15 @@ export class MySqlBotHelpers {
         return null;
       }
       const now = new Date();
-      const defaults = buildResetBotValues(existing.isDefault);
+      const {
+        maxSteps: resetMaxSteps,
+        maxSpendUsd: resetMaxSpendUsd,
+        ...restDefaults
+      } = buildResetBotValues(existing.isDefault);
       const nextValues = {
-        ...defaults,
+        ...restDefaults,
+        maxStepsPerRun: normalizeMaxStepsInput(resetMaxSteps),
+        maxSpendCents: optionalUsdToSpendCents(resetMaxSpendUsd),
         updatedAt: now,
       };
       await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));

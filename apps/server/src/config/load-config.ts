@@ -1,15 +1,25 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  RunBudgetMaxSpendUsdSchema,
+  RunBudgetMaxStepsSchema,
+} from '@bots/protocol';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import {
   LlmModelIdSchema,
+  STRICT_BUDGET_ENV_KEYS,
   STRICT_LLM_ENV_KEYS,
   parseServerEnv,
   type ParseServerEnvOptions,
   type ServerEnv,
 } from './env.js';
+
+const PRESERVE_EMPTY_ENV_KEYS: ReadonlySet<string> = new Set([
+  ...STRICT_LLM_ENV_KEYS,
+  ...STRICT_BUDGET_ENV_KEYS,
+]);
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 // Works identically from apps/server/src/config and apps/server/dist/config.
@@ -105,6 +115,15 @@ const BotsYamlConfigSchema = z
         staleThresholdMs: z.number().int().positive().optional(),
         sweepIntervalMs: z.number().int().positive().optional(),
         bufferRetentionMs: z.number().int().positive().optional(),
+        budgets: z
+          .object({
+            interactiveMaxSteps: RunBudgetMaxStepsSchema.optional(),
+            interactiveMaxSpendUsd: RunBudgetMaxSpendUsdSchema.nullable().optional(),
+            routineMaxSteps: RunBudgetMaxStepsSchema.optional(),
+            routineMaxSpendUsd: RunBudgetMaxSpendUsdSchema.optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -288,6 +307,23 @@ function yamlConfigToEnvMap(
       config.orchestrator?.bufferRetentionMs !== undefined
         ? String(config.orchestrator.bufferRetentionMs)
         : undefined,
+    BOTS_RUN_INTERACTIVE_MAX_STEPS:
+      config.orchestrator?.budgets?.interactiveMaxSteps !== undefined
+        ? String(config.orchestrator.budgets.interactiveMaxSteps)
+        : undefined,
+    BOTS_RUN_INTERACTIVE_MAX_SPEND_USD:
+      config.orchestrator?.budgets?.interactiveMaxSpendUsd !== undefined &&
+      config.orchestrator.budgets.interactiveMaxSpendUsd !== null
+        ? String(config.orchestrator.budgets.interactiveMaxSpendUsd)
+        : undefined,
+    BOTS_RUN_ROUTINE_MAX_STEPS:
+      config.orchestrator?.budgets?.routineMaxSteps !== undefined
+        ? String(config.orchestrator.budgets.routineMaxSteps)
+        : undefined,
+    BOTS_RUN_ROUTINE_MAX_SPEND_USD:
+      config.orchestrator?.budgets?.routineMaxSpendUsd !== undefined
+        ? String(config.orchestrator.budgets.routineMaxSpendUsd)
+        : undefined,
     ATTACHMENT_STORAGE_DRIVER: config.attachments?.driver,
     ATTACHMENT_LOCAL_DIR: config.attachments?.localDir,
     ATTACHMENT_PUBLIC_BASE_URL: config.attachments?.publicBaseUrl,
@@ -389,7 +425,7 @@ export function loadServerConfig(
   const mergedEnv: Record<string, string | undefined> = {
     ...omitUndefinedEntries(options.defaults ?? {}),
     ...omitUndefinedEntries(yamlConfigToEnvMap(parsedYaml.data)),
-    ...omitUndefinedEntries(baseEnv, STRICT_LLM_ENV_KEYS),
+    ...omitUndefinedEntries(baseEnv, PRESERVE_EMPTY_ENV_KEYS),
   };
 
   const env = parseServerEnv(mergedEnv, {

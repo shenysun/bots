@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BotDtoSchema,
   ChatMessageDtoSchema,
+  ChatRunCancelledPayloadSchema,
   ChatToolCompletedPayloadSchema,
   ChatToolStartedPayloadSchema,
   ExecutionTargetRefSchema,
+  RunBudgetStopInfoSchema,
+  RunBudgetStopReasonSchema,
   ToolCallProjectionSchema,
   TurnRunTraceSchema,
   type ExecutionTargetRef,
+  type RunBudgetStopInfo,
   type TurnRunTrace,
 } from '../src/index.js';
 
@@ -296,6 +301,134 @@ describe('Run Trace protocol schemas', () => {
         summary: 'ls',
         executionTarget: { kind: 'server', label: 'Server' },
       }).success,
+    ).toBe(false);
+  });
+
+  it('validates RunBudgetStopReasonSchema, RunBudgetStopInfoSchema, TurnRunTrace.budgetStop, ChatRunCancelledPayload.budgetStop, and BotDto budget caps', () => {
+    const reasons = [
+      'step_cap',
+      'spend_cap',
+      'turn_cap',
+      'loop_identical_call',
+      'loop_consecutive_errors',
+    ] as const;
+    for (const reason of reasons) {
+      expect(RunBudgetStopReasonSchema.parse(reason)).toBe(reason);
+    }
+    expect(RunBudgetStopReasonSchema.safeParse('unknown').success).toBe(false);
+
+    const stopInfo: RunBudgetStopInfo = RunBudgetStopInfoSchema.parse({
+      reason: 'spend_cap',
+      stepsUsed: 0,
+      stepCap: 20,
+      spendCapUsd: 1.0,
+      estimatedCostUsd: 1.02,
+      summary: 'Stopped after reaching $1.00 spend cap',
+    });
+    expect(stopInfo).toEqual({
+      reason: 'spend_cap',
+      stepsUsed: 0,
+      stepCap: 20,
+      spendCapUsd: 1.0,
+      estimatedCostUsd: 1.02,
+      summary: 'Stopped after reaching $1.00 spend cap',
+    });
+
+    expect(
+      RunBudgetStopInfoSchema.safeParse({
+        reason: 'step_cap',
+        stepsUsed: -1,
+        summary: 'Bad steps',
+      }).success,
+    ).toBe(false);
+    expect(
+      RunBudgetStopInfoSchema.safeParse({
+        reason: 'step_cap',
+        stepsUsed: 5,
+        stepCap: 0,
+        summary: 'Bad cap',
+      }).success,
+    ).toBe(false);
+    expect(
+      RunBudgetStopInfoSchema.safeParse({
+        reason: 'spend_cap',
+        stepsUsed: 0,
+        spendCapUsd: 0,
+        summary: 'Bad spend cap',
+      }).success,
+    ).toBe(false);
+    expect(
+      RunBudgetStopInfoSchema.safeParse({
+        reason: 'step_cap',
+        stepsUsed: 1,
+        summary: '',
+      }).success,
+    ).toBe(false);
+
+    const traceWithStop = TurnRunTraceSchema.parse({
+      budgetStop: stopInfo,
+    });
+    expect(traceWithStop.budgetStop).toEqual(stopInfo);
+
+    const cancelledPayload = ChatRunCancelledPayloadSchema.parse({
+      sessionId: 'bot-1',
+      runId: 'run-1',
+      message: {
+        id: 'msg-stop-1',
+        role: 'assistant',
+        content: '',
+        runTrace: { budgetStop: stopInfo },
+        createdAt: '2026-04-01T10:00:05.000Z',
+      },
+      budgetStop: stopInfo,
+    });
+    expect(cancelledPayload.budgetStop).toEqual(stopInfo);
+    expect(cancelledPayload.message.runTrace?.budgetStop).toEqual(stopInfo);
+
+    const baseBot = {
+      id: 'bot-1',
+      userId: 'user-1',
+      name: 'Prime',
+      description: 'Main bot',
+      avatar: 'sparkles',
+      systemPrompt: 'Help the user.',
+      memoryNotes: '',
+      executionEnabled: true,
+      webSearchEnabled: true,
+      targetPreference: 'auto' as const,
+      isDefault: true,
+      createdAt: '2026-04-01T10:00:00.000Z',
+      updatedAt: '2026-04-01T10:00:00.000Z',
+    };
+    expect(BotDtoSchema.parse(baseBot).maxSteps).toBeUndefined();
+    expect(BotDtoSchema.parse(baseBot).maxSpendUsd).toBeUndefined();
+    expect(
+      BotDtoSchema.parse({ ...baseBot, maxSteps: null, maxSpendUsd: null }),
+    ).toMatchObject({ maxSteps: null, maxSpendUsd: null });
+    expect(
+      BotDtoSchema.parse({ ...baseBot, maxSteps: 1, maxSpendUsd: 0.01 }),
+    ).toMatchObject({ maxSteps: 1, maxSpendUsd: 0.01 });
+    expect(
+      BotDtoSchema.parse({ ...baseBot, maxSteps: 200, maxSpendUsd: 1000 }),
+    ).toMatchObject({ maxSteps: 200, maxSpendUsd: 1000 });
+
+    expect(
+      BotDtoSchema.safeParse({ ...baseBot, maxSteps: 0 }).success,
+    ).toBe(false);
+    expect(
+      BotDtoSchema.safeParse({ ...baseBot, maxSteps: 201 }).success,
+    ).toBe(false);
+    expect(
+      BotDtoSchema.safeParse({ ...baseBot, maxSteps: 10.5 }).success,
+    ).toBe(false);
+    expect(
+      BotDtoSchema.safeParse({ ...baseBot, maxSpendUsd: 0 }).success,
+    ).toBe(false);
+    expect(
+      BotDtoSchema.safeParse({ ...baseBot, maxSpendUsd: 0.009 }).success,
+    ).toBe(false);
+    expect(
+      BotDtoSchema.safeParse({ ...baseBot, maxSpendUsd: 1000.01 }).success,
     ).toBe(false);
   });
 });

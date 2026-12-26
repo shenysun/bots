@@ -8,7 +8,7 @@
 \* Scope boundary: this model verifies concurrent calls within one
 \* (userId, sessionId, machineId, category) scope for a session-exemptible
 \* category. Cross-scope (user/session/machine/category) and non-exemptible
-\* category isolation (human_handoff, routine_write) remain covered by
+\* category isolation (human_handoff, routine_write, run_budget) remain covered by
 \* server Vitest suites and manifest source guard anchors.
 \*
 \* Anchors:

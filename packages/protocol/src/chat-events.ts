@@ -4,6 +4,7 @@ import {
   ExecutionApprovalCategorySchema,
   ExecutionApprovalOutcomeSchema,
   ExecutionTargetRefSchema,
+  RunBudgetStopInfoSchema,
   SubagentTaskProjectionSchema,
 } from './domain.js';
 import { ProtocolErrorSchema } from './errors.js';
@@ -113,4 +114,5 @@ export const ChatRunCancelledPayloadSchema = z.object({
   sessionId: z.string().min(1),
   runId: z.string().min(1),
   message: ChatMessageDtoSchema,
+  budgetStop: RunBudgetStopInfoSchema.optional(),
 });

@@ -58,6 +58,8 @@ describe('toBotDto archivedAt mapping', () => {
     targetPreference: 'auto',
     preferredMachineId: null,
     modelTier: null,
+    maxStepsPerRun: null,
+    maxSpendCents: null,
     isDefault: false,
     sdkSessionId: null,
     archivedAt: null as Date | null,

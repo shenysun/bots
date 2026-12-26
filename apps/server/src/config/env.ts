@@ -1,3 +1,7 @@
+import {
+  RunBudgetMaxSpendUsdSchema,
+  RunBudgetMaxStepsSchema,
+} from '@bots/protocol';
 import { z } from 'zod';
 
 const BooleanFlagSchema = z
@@ -33,6 +37,35 @@ export const STRICT_LLM_ENV_KEYS: ReadonlySet<string> = new Set(
   Object.keys(STRICT_LLM_ENV_FIELDS),
 );
 
+function parseStrictEnvNumber(val: unknown): unknown {
+  if (typeof val === 'number') return val;
+  if (typeof val !== 'string') return val;
+  const trimmed = val.trim();
+  if (trimmed.length === 0) return Number.NaN;
+  return Number(trimmed);
+}
+
+const EnvMaxStepsSchema = z.preprocess(
+  (val) => (val === undefined ? undefined : parseStrictEnvNumber(val)),
+  RunBudgetMaxStepsSchema,
+);
+
+const EnvMaxSpendUsdSchema = z.preprocess(
+  (val) => (val === undefined ? undefined : parseStrictEnvNumber(val)),
+  RunBudgetMaxSpendUsdSchema,
+);
+
+const STRICT_BUDGET_ENV_FIELDS = {
+  BOTS_RUN_INTERACTIVE_MAX_STEPS: EnvMaxStepsSchema.default(50),
+  BOTS_RUN_INTERACTIVE_MAX_SPEND_USD: EnvMaxSpendUsdSchema.optional(),
+  BOTS_RUN_ROUTINE_MAX_STEPS: EnvMaxStepsSchema.default(20),
+  BOTS_RUN_ROUTINE_MAX_SPEND_USD: EnvMaxSpendUsdSchema.default(1),
+};
+
+export const STRICT_BUDGET_ENV_KEYS: ReadonlySet<string> = new Set(
+  Object.keys(STRICT_BUDGET_ENV_FIELDS),
+);
+
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().min(1).default('0.0.0.0'),
@@ -64,6 +97,7 @@ const BaseEnvSchema = z.object({
   BOTS_RUN_STALE_THRESHOLD_MS: z.coerce.number().int().positive().default(30_000),
   BOTS_RUN_SWEEP_INTERVAL_MS: z.coerce.number().int().positive().default(15_000),
   BOTS_RUN_BUFFER_RETENTION_MS: z.coerce.number().int().positive().default(60_000),
+  ...STRICT_BUDGET_ENV_FIELDS,
   ANTHROPIC_API_KEY: z.string().trim().min(1).optional(),
   ANTHROPIC_AUTH_TOKEN: z.string().trim().min(1).optional(),
   ANTHROPIC_BASE_URL: z.string().trim().min(1).optional(),

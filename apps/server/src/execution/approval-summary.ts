@@ -67,13 +67,58 @@ export function summarizeApprovalToolCall(
       memoryId ? `memory_delete (${scope}) ${memoryId}` : `memory_delete (${scope})`,
     );
   }
+  if (tool === 'run_budget') {
+    if (typeof args.summary === 'string' && args.summary.trim().length > 0) {
+      return sanitizeApprovalSummaryText(args.summary);
+    }
+    const reason = typeof args.reason === 'string' ? args.reason : '';
+    const toolName = typeof args.toolName === 'string' ? args.toolName : 'tool';
+    if (reason === 'step_cap') {
+      const used = typeof args.stepsUsed === 'number' ? args.stepsUsed : undefined;
+      const cap = typeof args.stepCap === 'number' ? args.stepCap : undefined;
+      return sanitizeApprovalSummaryText(
+        used !== undefined && cap !== undefined
+          ? `Run budget: step cap reached (${used}/${cap})`
+          : 'Run budget: step cap reached',
+      );
+    }
+    if (reason === 'loop_identical_call') {
+      return sanitizeApprovalSummaryText(`Loop detected: repeated ${toolName} call`);
+    }
+    if (reason === 'loop_consecutive_errors') {
+      return sanitizeApprovalSummaryText(
+        `Loop detected: consecutive tool errors (${toolName})`,
+      );
+    }
+    return sanitizeApprovalSummaryText('Run budget pause');
+  }
   if (tool === 'update_self_bot') {
     const target = typeof args.botId === 'string' ? ` bot=${args.botId}` : '';
-    const fields = ['systemPrompt', 'memoryNotes'].filter(
+    const fields = ['systemPrompt', 'memoryNotes', 'maxSteps', 'maxSpendUsd'].filter(
       (key) => args[key] !== undefined,
     );
     const fieldPart = fields.length > 0 ? ` (${fields.join(', ')})` : '';
     return sanitizeApprovalSummaryText(`update_self_bot${target}${fieldPart}`);
+  }
+  if (tool === 'create_bot' || tool === 'create_routine') {
+    const name =
+      typeof args.name === 'string' && args.name.trim().length > 0
+        ? ` ${args.name.trim()}`
+        : '';
+    const fields = ['maxSteps', 'maxSpendUsd'].filter(
+      (key) => args[key] !== undefined,
+    );
+    const fieldPart = fields.length > 0 ? ` (${fields.join(', ')})` : '';
+    return sanitizeApprovalSummaryText(`${tool}${name}${fieldPart}`);
+  }
+  if (tool === 'update_routine') {
+    const target =
+      typeof args.routineId === 'string' ? ` routine=${args.routineId}` : '';
+    const fields = ['maxSteps', 'maxSpendUsd'].filter(
+      (key) => args[key] !== undefined,
+    );
+    const fieldPart = fields.length > 0 ? ` (${fields.join(', ')})` : '';
+    return sanitizeApprovalSummaryText(`update_routine${target}${fieldPart}`);
   }
   if (tool === 'reset_self_bot' || tool === 'delete_bot') {
     const target = typeof args.botId === 'string' ? ` bot=${args.botId}` : '';

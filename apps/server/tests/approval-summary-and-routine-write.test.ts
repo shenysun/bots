@@ -66,6 +66,60 @@ describe('Approval summary extraction & routine_write coordinator rules', () => 
         userConfirmed: true,
       }),
     ).toBe('delete_bot bot=bot-9');
+
+    // Run budget pause and Routine Write Guard budget cap mutation summaries
+    expect(
+      summarizeApprovalToolCall('run_budget', {
+        summary: 'Step cap reached (20/20)\n\u202econtinue?',
+      }),
+    ).toBe('Step cap reached (20/20) continue?');
+    expect(
+      summarizeApprovalToolCall('run_budget', {
+        reason: 'step_cap',
+        stepsUsed: 20,
+        stepCap: 20,
+      }),
+    ).toBe('Run budget: step cap reached (20/20)');
+    expect(
+      summarizeApprovalToolCall('run_budget', {
+        reason: 'loop_identical_call',
+        toolName: 'shell',
+      }),
+    ).toBe('Loop detected: repeated shell call');
+    expect(
+      summarizeApprovalToolCall('run_budget', {
+        reason: 'loop_consecutive_errors',
+        toolName: 'web_fetch',
+      }),
+    ).toBe('Loop detected: consecutive tool errors (web_fetch)');
+    expect(
+      summarizeApprovalToolCall('update_self_bot', {
+        botId: 'bot-2',
+        maxSteps: 100,
+        maxSpendUsd: 5,
+      }),
+    ).toBe('update_self_bot bot=bot-2 (maxSteps, maxSpendUsd)');
+    expect(
+      summarizeApprovalToolCall('create_bot', {
+        name: 'Researcher',
+        maxSteps: 120,
+        maxSpendUsd: 10,
+      }),
+    ).toBe('create_bot Researcher (maxSteps, maxSpendUsd)');
+    expect(
+      summarizeApprovalToolCall('create_routine', {
+        name: 'Hourly Sync',
+        maxSteps: 50,
+        maxSpendUsd: 3,
+      }),
+    ).toBe('create_routine Hourly Sync (maxSteps, maxSpendUsd)');
+    expect(
+      summarizeApprovalToolCall('update_routine', {
+        routineId: 'rt-7',
+        maxSteps: null,
+        maxSpendUsd: 4.5,
+      }),
+    ).toBe('update_routine routine=rt-7 (maxSteps, maxSpendUsd)');
   });
 
   it('disallows session exemptions for routine_write on both request and resolve paths and supports single-settlement outcomes', async () => {
@@ -212,6 +266,50 @@ describe('Approval summary extraction & routine_write coordinator rules', () => 
       'timed_out',
       'cancelled',
     ]);
+
+    // 5. run_budget is also non-session-exemptible
+    const budgetRequested: Array<{ approvalId: string; summary: string }> = [];
+    const reqBudget = coordinator.requestApproval({
+      userId: 'u-1',
+      sessionId: 't-1',
+      runId: 'r-5',
+      machineId: 'run-budget',
+      machineLabel: 'Run Budget',
+      tool: 'run_budget',
+      category: 'run_budget',
+      args: { reason: 'step_cap', stepsUsed: 20, stepCap: 20 },
+      onRequested: (ev) =>
+        budgetRequested.push({
+          approvalId: ev.approvalId,
+          summary: ev.summary,
+        }),
+    });
+    expect(budgetRequested[0]?.summary).toBe(
+      'Run budget: step cap reached (20/20)',
+    );
+    expect(
+      coordinator.resolveApproval({
+        userId: 'u-1',
+        sessionId: 't-1',
+        runId: 'r-5',
+        approvalId: budgetRequested[0]!.approvalId,
+        decision: 'allow_for_session',
+      }),
+    ).toEqual({ resolved: false, approvalId: budgetRequested[0]!.approvalId });
+    expect(
+      coordinator.resolveApproval({
+        userId: 'u-1',
+        sessionId: 't-1',
+        runId: 'r-5',
+        approvalId: budgetRequested[0]!.approvalId,
+        decision: 'allow_once',
+      }),
+    ).toEqual({
+      resolved: true,
+      approvalId: budgetRequested[0]!.approvalId,
+      outcome: 'allow_once',
+    });
+    await expect(reqBudget).resolves.toBeUndefined();
     coordinator.dispose();
   });
 });

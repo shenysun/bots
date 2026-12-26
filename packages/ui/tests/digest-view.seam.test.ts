@@ -76,6 +76,7 @@ function makeDigest(overrides: Partial<RoutineDigestDto> = {}): RoutineDigestDto
       missed: 0,
       aborted: 0,
       targetMissing: 0,
+      budgetStopped: 0,
       running: 0,
       openAttention: 7,
     },
@@ -143,7 +144,7 @@ describe('digestFormat helpers', () => {
 
   it('builds summary pills driving pending-attention strictly from live attentionCount', () => {
     const counts: RoutineDigestCounts = {
-      total: 9,
+      total: 10,
       succeeded: 4,
       failed: 2,
       skippedBusy: 1,
@@ -151,6 +152,7 @@ describe('digestFormat helpers', () => {
       missed: 0,
       aborted: 1,
       targetMissing: 0,
+      budgetStopped: 1,
       running: 0,
       openAttention: 99,
     };
@@ -159,7 +161,7 @@ describe('digestFormat helpers', () => {
     expect(pills.map((p) => [p.key, p.count])).toEqual([
       ['succeeded', 4],
       ['failed', 2],
-      ['other', 3],
+      ['other', 4],
       ['attention', 3],
     ]);
   });
@@ -340,6 +342,7 @@ describe('ActivityDigestView UI Seam', () => {
         missed: 0,
         aborted: 0,
         targetMissing: 0,
+        budgetStopped: 0,
         running: 0,
         openAttention: 0,
       },

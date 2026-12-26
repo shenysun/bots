@@ -6,6 +6,8 @@ import type {
 import { describe, expect, it } from 'vitest';
 import {
   activeRunFromSnapshot,
+  relayStep,
+  runCancelled,
   runStarted,
   toolApprovalRequested,
   toolCompleted,
@@ -392,5 +394,76 @@ describe('run-events Run Trace reducers', () => {
     snapshotApproval.summary = 'Mutated summary';
     expect(clonedTool?.executionTarget?.label).toBe('Work Mac');
     expect(clonedTool?.approval?.summary).toBe('shell: pwd');
+  });
+
+  it('appends zero-text, zero-tool budget-stopped messages on runCancelled and relayStep while omitting empty cancellations without budgetStop', () => {
+    const state = makeStartedState();
+    const budgetStop = {
+      reason: 'spend_cap' as const,
+      stepsUsed: 0,
+      spendCapUsd: 1.0,
+      estimatedCostUsd: 1.01,
+      summary: 'Spend cap reached before tool execution',
+    };
+    const zeroToolBudgetStopMessage: ChatMessageDto = {
+      id: 'assistant-stop-1',
+      role: 'assistant',
+      content: '',
+      runTrace: { budgetStop },
+      createdAt: '2026-01-01T00:00:05.000Z',
+    };
+
+    const cancelledOut = runCancelled(
+      state,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        message: zeroToolBudgetStopMessage,
+        budgetStop,
+      },
+      2,
+    );
+    expect(cancelledOut.followUp).toBeNull();
+    expect(cancelledOut.state?.activeRunBySessionId?.['bot-1']).toBeUndefined();
+    expect(cancelledOut.state?.messagesBySessionId?.['bot-1']).toEqual([
+      state.messagesBySessionId['bot-1']![0],
+      zeroToolBudgetStopMessage,
+    ]);
+
+    // Truly empty cancellation without budgetStop still does not append a blank bubble
+    const emptyCancelOut = runCancelled(
+      state,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        message: {
+          id: 'assistant-empty-1',
+          role: 'assistant',
+          content: '',
+          createdAt: '2026-01-01T00:00:05.000Z',
+        },
+      },
+      2,
+    );
+    expect(emptyCancelOut.state?.messagesBySessionId?.['bot-1']).toEqual([
+      state.messagesBySessionId['bot-1']![0],
+    ]);
+
+    // Group relay step with zero-text, zero-tool budgetStop also lands immediately
+    const relayOut = relayStep(
+      state,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        completedMessage: zeroToolBudgetStopMessage,
+        nextBotId: 'bot-2',
+      },
+      2,
+    );
+    expect(relayOut.followUp).toBeNull();
+    expect(relayOut.state?.messagesBySessionId?.['bot-1']).toEqual([
+      state.messagesBySessionId['bot-1']![0],
+      zeroToolBudgetStopMessage,
+    ]);
   });
 });

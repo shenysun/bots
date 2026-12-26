@@ -169,10 +169,17 @@ export class MySqlBotsRepository implements BotsRepository {
           updatedAt: now,
         });
 
+        const {
+          maxSteps: _defaultMaxSteps,
+          maxSpendUsd: _defaultMaxSpendUsd,
+          ...primeBotColumns
+        } = DEFAULT_PRIME_BOT_CONFIG;
         const defaultBotRow = {
           id: botId,
           userId,
-          ...DEFAULT_PRIME_BOT_CONFIG,
+          ...primeBotColumns,
+          maxStepsPerRun: null,
+          maxSpendCents: null,
           isDefault: true,
           sdkSessionId: null,
           archivedAt: null,

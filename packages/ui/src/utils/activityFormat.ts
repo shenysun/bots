@@ -13,6 +13,7 @@ export const APPROVAL_CATEGORY_LABELS: Record<ExecutionApprovalCategory, string>
   browser_action: '浏览器操作',
   human_handoff: '人工接管',
   routine_write: '例程写入',
+  run_budget: '运行预算',
 };
 
 export interface ActivityStatusMeta {
@@ -40,6 +41,8 @@ export function formatActivityStatusMeta(
       return { label: '已中止', badgeClass: 'bg-ink/[0.06] text-ink-secondary' };
     case 'target_missing':
       return { label: '目标缺失', badgeClass: 'bg-danger-soft text-danger-foreground' };
+    case 'budget_stopped':
+      return { label: '预算停机', badgeClass: 'bg-warn-soft text-warn-foreground' };
   }
 }
 

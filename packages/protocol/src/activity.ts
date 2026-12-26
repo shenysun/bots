@@ -33,6 +33,7 @@ export const ActivityItemStatusSchema = z.enum([
   'missed',
   'aborted',
   'target_missing',
+  'budget_stopped',
 ]);
 export type ActivityItemStatus = z.infer<typeof ActivityItemStatusSchema>;
 

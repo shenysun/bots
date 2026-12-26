@@ -298,4 +298,111 @@ describe('loadServerConfig (YAML)', () => {
       }
     }
   });
+
+  it('loads orchestrator.budgets from YAML, supports interactiveMaxSpendUsd: null layer override, applies env overrides, and rejects invalid/unknown keys', () => {
+    const dir = createTempWorkspace();
+    writeFileSync(
+      join(dir, 'config/bots.development.yaml'),
+      [
+        'auth:',
+        '  sessionSecret: budget-secret-0123456789',
+        'orchestrator:',
+        '  budgets:',
+        '    interactiveMaxSteps: 75',
+        '    interactiveMaxSpendUsd: 5.50',
+        '    routineMaxSteps: 30',
+        '    routineMaxSpendUsd: 2.25',
+      ].join('\n'),
+    );
+
+    const fromDev = loadServerConfig({
+      rootDir: dir,
+      baseEnv: { NODE_ENV: 'development' },
+    });
+    expect(fromDev.env.BOTS_RUN_INTERACTIVE_MAX_STEPS).toBe(75);
+    expect(fromDev.env.BOTS_RUN_INTERACTIVE_MAX_SPEND_USD).toBe(5.5);
+    expect(fromDev.env.BOTS_RUN_ROUTINE_MAX_STEPS).toBe(30);
+    expect(fromDev.env.BOTS_RUN_ROUTINE_MAX_SPEND_USD).toBe(2.25);
+
+    // Local layer clearing interactiveMaxSpendUsd to null resets it to unset/undefined
+    writeFileSync(
+      join(dir, 'config/bots.local.yaml'),
+      [
+        'orchestrator:',
+        '  budgets:',
+        '    interactiveMaxSpendUsd: null',
+      ].join('\n'),
+    );
+    const withNullOverride = loadServerConfig({
+      rootDir: dir,
+      baseEnv: { NODE_ENV: 'development' },
+    });
+    expect(withNullOverride.env.BOTS_RUN_INTERACTIVE_MAX_SPEND_USD).toBeUndefined();
+    expect(withNullOverride.env.BOTS_RUN_INTERACTIVE_MAX_STEPS).toBe(75);
+
+    // Env overrides take precedence over YAML
+    const withEnvOverrides = loadServerConfig({
+      rootDir: dir,
+      baseEnv: {
+        NODE_ENV: 'development',
+        BOTS_RUN_INTERACTIVE_MAX_STEPS: '40',
+        BOTS_RUN_INTERACTIVE_MAX_SPEND_USD: '3.75',
+        BOTS_RUN_ROUTINE_MAX_STEPS: '15',
+        BOTS_RUN_ROUTINE_MAX_SPEND_USD: '0.50',
+      },
+    });
+    expect(withEnvOverrides.env.BOTS_RUN_INTERACTIVE_MAX_STEPS).toBe(40);
+    expect(withEnvOverrides.env.BOTS_RUN_INTERACTIVE_MAX_SPEND_USD).toBe(3.75);
+    expect(withEnvOverrides.env.BOTS_RUN_ROUTINE_MAX_STEPS).toBe(15);
+    expect(withEnvOverrides.env.BOTS_RUN_ROUTINE_MAX_SPEND_USD).toBe(0.5);
+
+    // Explicit empty budget env vars fail fast instead of falling back silently
+    for (const key of [
+      'BOTS_RUN_INTERACTIVE_MAX_STEPS',
+      'BOTS_RUN_INTERACTIVE_MAX_SPEND_USD',
+      'BOTS_RUN_ROUTINE_MAX_STEPS',
+      'BOTS_RUN_ROUTINE_MAX_SPEND_USD',
+    ] as const) {
+      expect(() =>
+        loadServerConfig({
+          rootDir: dir,
+          baseEnv: { NODE_ENV: 'development', [key]: '' },
+        }),
+      ).toThrow(new RegExp(`Invalid server environment configuration:.*${key}`));
+    }
+
+    // Strict YAML rejects unknown keys and out-of-range / disallowed null values
+    const invalidYamlBlocks = [
+      '    typoCap: 10',
+      '    interactiveMaxSteps: 0',
+      '    interactiveMaxSteps: 201',
+      '    interactiveMaxSteps: null',
+      '    interactiveMaxSpendUsd: 0.005',
+      '    interactiveMaxSpendUsd: 1000.01',
+      '    routineMaxSteps: 0',
+      '    routineMaxSpendUsd: null',
+      '    routineMaxSpendUsd: 0',
+    ];
+    for (const badLine of invalidYamlBlocks) {
+      const badDir = createTempWorkspace();
+      writeFileSync(
+        join(badDir, 'config/bots.local.yaml'),
+        [
+          'auth:',
+          '  sessionSecret: budget-secret-0123456789',
+          'orchestrator:',
+          '  budgets:',
+          badLine,
+        ].join('\n'),
+      );
+      expect(
+        () =>
+          loadServerConfig({
+            rootDir: badDir,
+            baseEnv: { NODE_ENV: 'development' },
+          }),
+        `expected YAML line "${badLine.trim()}" to fail`,
+      ).toThrow(/Invalid YAML configuration/);
+    }
+  });
 });

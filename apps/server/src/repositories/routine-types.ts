@@ -46,6 +46,8 @@ export interface RoutineRecord {
   readonly prompt: string;
   readonly target: RoutineTarget;
   readonly modelTier: ModelTier | null;
+  readonly maxSteps: number | null;
+  readonly maxSpendUsd: number | null;
   readonly trigger: RoutineTrigger;
   readonly webhookTokenHash: string | null;
   readonly enabled: boolean;
@@ -66,6 +68,8 @@ export interface CreateRoutineInput {
   readonly prompt: string;
   readonly target: RoutineTarget;
   readonly modelTier?: ModelTier | null;
+  readonly maxSteps?: number | null;
+  readonly maxSpendUsd?: number | null;
   readonly trigger: RoutineTrigger;
   readonly webhookTokenHash?: string | null;
   readonly enabled?: boolean;
@@ -78,6 +82,8 @@ export interface UpdateRoutinePatch {
   readonly prompt?: string;
   readonly target?: RoutineTarget;
   readonly modelTier?: ModelTier | null;
+  readonly maxSteps?: number | null;
+  readonly maxSpendUsd?: number | null;
   readonly trigger?: RoutineTrigger;
   readonly webhookTokenHash?: string | null;
   readonly enabled?: boolean;
@@ -183,6 +189,8 @@ export function toRoutineDto(
         : {}),
     },
     modelTier: record.modelTier,
+    maxSteps: record.maxSteps,
+    maxSpendUsd: record.maxSpendUsd,
     trigger,
     enabled: record.enabled,
     nextRunAt: record.nextRunAt,

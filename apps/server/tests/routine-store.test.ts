@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hashPassword } from '../src/auth/password.js';
+import {
+  spendCentsToUsd,
+  usdToSpendCents,
+} from '../src/repositories/mappers.js';
 import { InMemoryBotsRepository } from '../src/repositories/memory-repository.js';
 import { MySqlBotsRepository } from '../src/repositories/mysql-repository.js';
 import {
@@ -633,5 +637,117 @@ describe.each(backends)('RoutineStore parity ($label)', ({ createRepo }) => {
     });
     expect(clearedRoutine?.modelTier).toBeNull();
     expect(toRoutineDto(clearedRoutine!).modelTier).toBeNull();
+  });
+
+  it('persists maxSteps and maxSpendUsd with exact integer-cent conversion across bots and routines, and clears bot budget caps on resetToDefaults', async () => {
+    // Exact integer-cent conversion avoids IEEE 754 drift (1.15 * 100 = 114.99999999999999)
+    for (const [usd, cents] of [
+      [0.01, 1],
+      [0.29, 29],
+      [1.15, 115],
+      [19.99, 1999],
+      [1000, 100_000],
+      [0.1 + 0.2, 30],
+    ] as const) {
+      expect(usdToSpendCents(usd)).toBe(cents);
+      expect(spendCentsToUsd(cents)).toBe(Number(usd.toFixed(2)));
+    }
+    expect(() => usdToSpendCents(0)).toThrow(RangeError);
+    expect(() => usdToSpendCents(0.004)).toThrow(RangeError);
+    expect(() => usdToSpendCents(1000.01)).toThrow(RangeError);
+    expect(() => usdToSpendCents(Number.NaN)).toThrow(RangeError);
+    expect(spendCentsToUsd(null)).toBeNull();
+    expect(spendCentsToUsd(0)).toBeNull();
+
+    const { repo, user, defaultBot } = await seedUserAndBot();
+    expect(defaultBot.maxSteps).toBeNull();
+    expect(defaultBot.maxSpendUsd).toBeNull();
+
+    // Bot update, preserve on undefined, clear on null, reset to null
+    const cappedBot = await repo.updateBot(defaultBot.id, user.id, {
+      maxSteps: 35,
+      maxSpendUsd: 1.15,
+    });
+    expect(cappedBot?.maxSteps).toBe(35);
+    expect(cappedBot?.maxSpendUsd).toBe(1.15);
+
+    const unchangedBot = await repo.updateBot(defaultBot.id, user.id, {
+      description: 'Budget should stay intact',
+    });
+    expect(unchangedBot?.maxSteps).toBe(35);
+    expect(unchangedBot?.maxSpendUsd).toBe(1.15);
+
+    const clearedBot = await repo.updateBot(defaultBot.id, user.id, {
+      maxSteps: null,
+      maxSpendUsd: null,
+    });
+    expect(clearedBot?.maxSteps).toBeNull();
+    expect(clearedBot?.maxSpendUsd).toBeNull();
+
+    await repo.updateBot(defaultBot.id, user.id, {
+      maxSteps: 120,
+      maxSpendUsd: 19.99,
+    });
+    const resetBot = await repo.resetBotToDefaults(defaultBot.id, user.id);
+    expect(resetBot?.maxSteps).toBeNull();
+    expect(resetBot?.maxSpendUsd).toBeNull();
+
+    // Derived bot creation with explicit budget caps
+    const { bot: derived } = await repo.createDerivedBot({
+      userId: user.id,
+      name: 'Budgeted Bot',
+      systemPrompt: 'Stay within budget.',
+      maxSteps: 12,
+      maxSpendUsd: 0.29,
+    });
+    expect(derived.maxSteps).toBe(12);
+    expect(derived.maxSpendUsd).toBe(0.29);
+    const reloadedDerived = await repo.findBotByIdForUser(derived.id, user.id);
+    expect(reloadedDerived?.maxSteps).toBe(12);
+    expect(reloadedDerived?.maxSpendUsd).toBe(0.29);
+
+    // Routine create, preserve on undefined, update, clear on null, and DTO mapping
+    const routine = await repo.createRoutine({
+      userId: user.id,
+      name: 'Budgeted Routine',
+      prompt: 'Check status',
+      target: { type: 'bot', id: defaultBot.id },
+      maxSteps: 15,
+      maxSpendUsd: 0.29,
+      trigger: { kind: 'webhook', tokenPrefix: 'rtk_bud1' },
+      webhookTokenHash: '8'.repeat(64),
+      enabled: true,
+      nextRunAt: null,
+    });
+    expect(routine.maxSteps).toBe(15);
+    expect(routine.maxSpendUsd).toBe(0.29);
+    expect(toRoutineDto(routine)).toMatchObject({
+      maxSteps: 15,
+      maxSpendUsd: 0.29,
+    });
+
+    const unchangedRoutine = await repo.updateRoutine(routine.id, user.id, {
+      name: 'Budgeted Routine Renamed',
+    });
+    expect(unchangedRoutine?.maxSteps).toBe(15);
+    expect(unchangedRoutine?.maxSpendUsd).toBe(0.29);
+
+    const updatedRoutine = await repo.updateRoutine(routine.id, user.id, {
+      maxSteps: 80,
+      maxSpendUsd: 19.99,
+    });
+    expect(updatedRoutine?.maxSteps).toBe(80);
+    expect(updatedRoutine?.maxSpendUsd).toBe(19.99);
+
+    const clearedRoutine = await repo.updateRoutine(routine.id, user.id, {
+      maxSteps: null,
+      maxSpendUsd: null,
+    });
+    expect(clearedRoutine?.maxSteps).toBeNull();
+    expect(clearedRoutine?.maxSpendUsd).toBeNull();
+    expect(toRoutineDto(clearedRoutine!)).toMatchObject({
+      maxSteps: null,
+      maxSpendUsd: null,
+    });
   });
 });

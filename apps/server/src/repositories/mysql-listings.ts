@@ -183,6 +183,8 @@ export class MysqlListingStore {
         targetPreference: parseTargetPreference(listing.targetPreference),
         preferredMachineId: null,
         modelTier: null,
+        maxStepsPerRun: null,
+        maxSpendCents: null,
         isDefault: false,
         sdkSessionId: null,
         archivedAt: null,

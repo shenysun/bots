@@ -35,6 +35,7 @@ export const RoutineDigestCountsSchema = z.object({
   missed: z.number().int().nonnegative(),
   aborted: z.number().int().nonnegative(),
   targetMissing: z.number().int().nonnegative(),
+  budgetStopped: z.number().int().nonnegative(),
   running: z.number().int().nonnegative(),
   openAttention: z.number().int().nonnegative(),
 });
@@ -62,6 +63,7 @@ export const RoutineDigestFailureStatusSchema = z.enum([
   'missed',
   'aborted',
   'target_missing',
+  'budget_stopped',
 ]);
 export type RoutineDigestFailureStatus = z.infer<
   typeof RoutineDigestFailureStatusSchema

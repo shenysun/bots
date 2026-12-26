@@ -2,6 +2,10 @@ import {
   McpConnectorApprovalModeSchema,
   McpConnectorTransportSchema,
   ModelTierSchema,
+  RUN_BUDGET_MAX_SPEND_CENTS,
+  RUN_BUDGET_MAX_STEPS,
+  RUN_BUDGET_MIN_SPEND_CENTS,
+  RUN_BUDGET_MIN_STEPS,
   TargetPreferenceSchema,
   type BotDto,
   type McpConnectorApprovalMode,
@@ -34,6 +38,79 @@ export function parseModelTier(value: string | null | undefined): ModelTier | nu
   return parsed.success ? parsed.data : null;
 }
 
+export function parseMaxSteps(value: number | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  if (
+    !Number.isInteger(value) ||
+    value < RUN_BUDGET_MIN_STEPS ||
+    value > RUN_BUDGET_MAX_STEPS
+  ) {
+    return null;
+  }
+  return value;
+}
+
+export function normalizeMaxStepsInput(
+  value: number | null | undefined,
+): number | null {
+  if (value === null || value === undefined) return null;
+  if (
+    !Number.isInteger(value) ||
+    value < RUN_BUDGET_MIN_STEPS ||
+    value > RUN_BUDGET_MAX_STEPS
+  ) {
+    throw new RangeError(
+      `maxSteps must be an integer between ${RUN_BUDGET_MIN_STEPS} and ${RUN_BUDGET_MAX_STEPS} (got ${String(value)})`,
+    );
+  }
+  return value;
+}
+
+/** Converts a USD cap ($0.01..$1000.00) to exact integer cents without IEEE 754 drift. */
+export function usdToSpendCents(usd: number): number {
+  if (!Number.isFinite(usd)) {
+    throw new RangeError(`Invalid maxSpendUsd value: ${String(usd)}`);
+  }
+  const cents = Math.round(usd * 100);
+  if (
+    !Number.isInteger(cents) ||
+    cents < RUN_BUDGET_MIN_SPEND_CENTS ||
+    cents > RUN_BUDGET_MAX_SPEND_CENTS
+  ) {
+    throw new RangeError(
+      `maxSpendUsd must be between $0.01 and $1000.00 (got ${String(usd)})`,
+    );
+  }
+  return cents;
+}
+
+export function optionalUsdToSpendCents(
+  usd: number | null | undefined,
+): number | null {
+  if (usd === null || usd === undefined) return null;
+  return usdToSpendCents(usd);
+}
+
+export function spendCentsToUsd(
+  cents: number | null | undefined,
+): number | null {
+  if (cents === null || cents === undefined) return null;
+  if (
+    !Number.isInteger(cents) ||
+    cents < RUN_BUDGET_MIN_SPEND_CENTS ||
+    cents > RUN_BUDGET_MAX_SPEND_CENTS
+  ) {
+    return null;
+  }
+  return cents / 100;
+}
+
+export function normalizeMaxSpendUsdInput(
+  usd: number | null | undefined,
+): number | null {
+  return spendCentsToUsd(optionalUsdToSpendCents(usd));
+}
+
 export function toUserRecord(row: typeof botsUsers.$inferSelect): UserRecord {
   return {
     id: row.id,
@@ -63,6 +140,8 @@ export function toBotDto(
     targetPreference: parseTargetPreference(row.targetPreference),
     preferredMachineId: row.preferredMachineId ?? null,
     modelTier: parseModelTier(row.modelTier),
+    maxSteps: parseMaxSteps(row.maxStepsPerRun),
+    maxSpendUsd: spendCentsToUsd(row.maxSpendCents),
     connectorIds: [...connectorIds],
     skillIds: [...skillIds],
     isDefault: row.isDefault,
