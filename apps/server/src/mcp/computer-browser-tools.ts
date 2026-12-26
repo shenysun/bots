@@ -3,15 +3,21 @@ import {
   MachineBrowserActArgsSchema,
   MachineBrowserNavigateArgsSchema,
   MachineBrowserScreenshotArgsSchema,
-  MachineBrowserSnapshotArgsSchema,
-  type BrowserRequestHandoffResult,
 } from '@bots/protocol';
 import { assertBrowserHttpUrl } from '../execution/guards.js';
 import {
   ExecutionTargetError,
+  type BrowserActResult,
   type ExecutionErrorCode,
 } from '../execution/types.js';
 import {
+  finalizeBrowserToolResult,
+  handleBrowserRequestHandoff,
+  isActEligibleForChallenge,
+  isNavigateEligibleForChallenge,
+} from './computer-browser-handoff.js';
+import {
+  BrowserSnapshotSchema,
   parseOrThrow,
   type BrowserToolName,
   type ComputerToolContext,
@@ -41,6 +47,7 @@ export async function dispatchBrowserTool(
   name: BrowserToolName,
   rawArgs: unknown,
   ctx: ComputerToolContext,
+  toolCallId?: string,
 ): Promise<ComputerToolResult> {
   const target = ctx.target!;
   const defaultThreadId = ctx.threadId;
@@ -59,25 +66,29 @@ export async function dispatchBrowserTool(
       }
       ctx.onExternalContentRead?.('browser');
       const data = await target.browserNavigate(args);
-      return {
-        ok: true,
+      return finalizeBrowserToolResult({
+        name: 'browser_navigate',
         code: 'BROWSER_NAVIGATED',
         message: `Browser on ${data.url || 'about:blank'} (${data.tabs.length} open tab(s)).`,
-        data,
-      };
+        rawData: data,
+        eligible: isNavigateEligibleForChallenge(args),
+        ctx,
+        ...(toolCallId ? { toolCallId } : {}),
+      });
     }
     case 'browser_snapshot': {
-      const args = withThread(
-        parseOrThrow(MachineBrowserSnapshotArgsSchema, rawArgs ?? {}),
-      );
+      const args = withThread(parseOrThrow(BrowserSnapshotSchema, rawArgs ?? {}));
       ctx.onExternalContentRead?.('browser');
       const data = await target.browserSnapshot(args);
-      return {
-        ok: true,
+      return finalizeBrowserToolResult({
+        name: 'browser_snapshot',
         code: 'BROWSER_SNAPSHOT',
         message: `Captured ARIA snapshot for ${data.url || 'about:blank'}.`,
-        data,
-      };
+        rawData: data,
+        eligible: true,
+        ctx,
+        ...(toolCallId ? { toolCallId } : {}),
+      });
     }
     case 'browser_screenshot': {
       const args = withThread(
@@ -99,19 +110,14 @@ export async function dispatchBrowserTool(
       );
       let dispatched = false;
       let shouldTaint = false;
+      let data: BrowserActResult;
       try {
-        const data = await target.browserAct(args, {
+        data = await target.browserAct(args, {
           onDispatched: () => {
             dispatched = true;
           },
         });
         shouldTaint = true;
-        return {
-          ok: true,
-          code: 'BROWSER_ACTED',
-          message: `Executed browser action "${data.action}" on ${data.url || 'about:blank'}.`,
-          data,
-        };
       } catch (err) {
         shouldTaint = dispatched || !isPreExecutionBrowserActError(err);
         throw err;
@@ -120,42 +126,20 @@ export async function dispatchBrowserTool(
           ctx.onExternalContentRead?.('browser');
         }
       }
+      return finalizeBrowserToolResult({
+        name: 'browser_act',
+        code: 'BROWSER_ACTED',
+        message: `Executed browser action "${data.action}" on ${data.url || 'about:blank'}.`,
+        rawData: data,
+        eligible: isActEligibleForChallenge(args.action),
+        ctx,
+        ...(toolCallId ? { toolCallId } : {}),
+        actAction: data.action,
+      });
     }
     case 'browser_request_handoff': {
       const args = parseOrThrow(BrowserRequestHandoffInputSchema, rawArgs);
-      if (!ctx.requestHumanHandoff) {
-        return {
-          ok: false,
-          code: 'BROWSER_UNAVAILABLE',
-          message:
-            'Human Handoff live takeover is only available in Cloud Sandbox. On Desktop Host, ask the user to authenticate directly in the visible browser window.',
-        };
-      }
-      const before = await target.browserSnapshot(
-        defaultThreadId !== undefined ? { threadId: defaultThreadId } : {},
-      );
-      await ctx.requestHumanHandoff({
-        reason: args.reason,
-        prompt: args.prompt,
-        tabId: before.activeTabId,
-        url: before.url,
-        title: before.title,
-      });
-      const after = await target.browserSnapshot({
-        ...(defaultThreadId !== undefined ? { threadId: defaultThreadId } : {}),
-        tabId: before.activeTabId,
-      });
-      const result: BrowserRequestHandoffResult = {
-        resumed: true,
-        url: after.url,
-        title: after.title,
-      };
-      return {
-        ok: true,
-        code: 'HANDOFF_RESUMED',
-        message: `Human Handoff completed. Browser tab is now at ${after.url || 'about:blank'} (${after.title || 'untitled'}).`,
-        data: result,
-      };
+      return handleBrowserRequestHandoff(args, ctx, toolCallId);
     }
   }
 }

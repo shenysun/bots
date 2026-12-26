@@ -261,7 +261,7 @@ const handlers: Record<string, RequestHandler> = {
       reply.error('NOT_FOUND', 'Group not found');
       return;
     }
-    await orchestrator.releaseLease(params.groupId);
+    await orchestrator.releaseLease(params.groupId, conn.userId);
     const notifyRoutinesIfChanged = await captureRoutineBroadcastOnChange(
       repository,
       registry,

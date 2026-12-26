@@ -63,6 +63,8 @@ export interface ActiveRun {
   readonly prompt: string;
   /** Number of consecutive auto-continuation hops (0 = user turn, max 1). */
   readonly continuationDepth?: number;
+  /** True for subsequent responder hops (`i > 0`) inside the same group relay turn. */
+  readonly isGroupRelayStep?: boolean;
   /** Server-internal Routine model tier override (never exposed on public chat.send). */
   readonly routineModelTier?: ModelTier | null;
   /** Ephemeral per-turn Composer overrides (never persisted onto Bot rows). */

@@ -37,6 +37,7 @@ export function buildOrchestratorRunTurnDeps(
     executionTargetRouter: options.executionTargetRouter,
     approvalCoordinator: options.approvalCoordinator,
     handoffRegistry: options.handoffRegistry,
+    awaitHandoffTeardown: options.awaitHandoffTeardown,
     machineRegistry: options.machineRegistry,
     connectorEncryptionKey: options.connectorEncryptionKey,
     connectorOAuthService: options.connectorOAuthService,

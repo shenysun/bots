@@ -340,4 +340,150 @@ describe('SandboxTargetAdapter browser integration', () => {
       code: 'BROWSER_UNAVAILABLE',
     });
   });
+
+  it('validates both legacy daemon payloads (omitting challengeSignals) and updated payloads (with challengeSignals), forwards clearChallengeCache, and rejects non-allowlisted signals', async () => {
+    const driver = new InMemoryCloudSandboxDriver();
+    const received: Array<{ method: string; args: Record<string, unknown> }> = [];
+    let mode: 'legacy' | 'updated' | 'invalid' = 'legacy';
+
+    driver.setCommandHandler((command) => {
+      const payload = decodeClientCommand(command);
+      received.push(payload);
+
+      const signals =
+        mode === 'updated'
+          ? {
+              challengeSignals: {
+                httpStatus: 403,
+                wafHeaders: ['cf-mitigated:challenge', 'server:cloudflare'],
+                challengeFrames: ['cloudflare_turnstile'],
+                domMarkers: ['cf_challenge_running'],
+              },
+            }
+          : mode === 'invalid'
+            ? {
+                challengeSignals: {
+                  httpStatus: 403,
+                  wafHeaders: ['set-cookie:secret=1'],
+                },
+              }
+            : {};
+
+      switch (payload.method) {
+        case 'browser_navigate':
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                url: 'https://wall.example.com',
+                title: 'Just a moment...',
+                activeTabId: 'tab-1',
+                tabs: [
+                  {
+                    tabId: 'tab-1',
+                    url: 'https://wall.example.com',
+                    title: 'Just a moment...',
+                    active: true,
+                  },
+                ],
+                ...signals,
+              },
+            }),
+            stderr: '',
+          };
+        case 'browser_snapshot':
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                url: 'https://wall.example.com',
+                title: 'Just a moment...',
+                activeTabId: 'tab-1',
+                tabs: [
+                  {
+                    tabId: 'tab-1',
+                    url: 'https://wall.example.com',
+                    title: 'Just a moment...',
+                    active: true,
+                  },
+                ],
+                snapshot: '- document',
+                truncated: false,
+                ...signals,
+              },
+            }),
+            stderr: '',
+          };
+        case 'browser_act':
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                action: 'click',
+                url: 'https://wall.example.com',
+                title: 'Just a moment...',
+                activeTabId: 'tab-1',
+                ...signals,
+              },
+            }),
+            stderr: '',
+          };
+        default:
+          return { exitCode: 1, stdout: '', stderr: 'unexpected method' };
+      }
+    });
+
+    const sandbox = await driver.createSandbox();
+    await sandbox.writeFileText(CLIENT_PATH, '#!/usr/bin/env node\n');
+    await sandbox.writeFileText(EGRESS_GUARD_PATH, '// egress guard\n');
+    const target = createBotExecutionTarget('bot-1', async (op) => ({
+      result: await op(sandbox, { recreated: false }),
+      recreated: false,
+    }));
+
+    // 1) Legacy daemon payload (no challengeSignals) validates cleanly
+    mode = 'legacy';
+    const legacyNav = await target.browserNavigate({
+      action: 'goto',
+      url: 'https://wall.example.com',
+    });
+    const legacySnap = await target.browserSnapshot({ threadId: 't-1' });
+    const legacyAct = await target.browserAct({ action: 'click', ref: 'e1' });
+    expect(legacyNav.challengeSignals).toBeUndefined();
+    expect(legacySnap.challengeSignals).toBeUndefined();
+    expect(legacyAct.challengeSignals).toBeUndefined();
+
+    // 2) Updated daemon payload (with allowlisted challengeSignals) validates and preserves signals,
+    //    and clearChallengeCache: true is forwarded to the daemon client
+    mode = 'updated';
+    const updatedNav = await target.browserNavigate({
+      action: 'goto',
+      url: 'https://wall.example.com',
+    });
+    const updatedSnap = await target.browserSnapshot({
+      threadId: 't-1',
+      tabId: 'tab-1',
+      clearChallengeCache: true,
+    });
+    const updatedAct = await target.browserAct({ action: 'click', ref: 'e1' });
+    const expectedSignals = {
+      httpStatus: 403,
+      wafHeaders: ['cf-mitigated:challenge', 'server:cloudflare'],
+      challengeFrames: ['cloudflare_turnstile'],
+      domMarkers: ['cf_challenge_running'],
+    };
+    expect(updatedNav.challengeSignals).toEqual(expectedSignals);
+    expect(updatedSnap.challengeSignals).toEqual(expectedSignals);
+    expect(updatedAct.challengeSignals).toEqual(expectedSignals);
+    expect(received.find((r) => r.method === 'browser_snapshot' && r.args.clearChallengeCache === true)).toBeDefined();
+
+    // 3) Non-allowlisted signal tokens from a rogue daemon are rejected by schema validation
+    mode = 'invalid';
+    await expect(
+      target.browserNavigate({ action: 'goto', url: 'https://wall.example.com' }),
+    ).rejects.toMatchObject({ code: 'EXECUTION_ERROR' });
+  });
 });

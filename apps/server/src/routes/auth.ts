@@ -103,7 +103,7 @@ export function registerAuthRoutes(
     repository: BotsRepository;
     wsTicketStore: WsTicketStore;
     registry: WsConnectionRegistry;
-    onSessionRevoked?: (sessionId: string, reason: string) => void | Promise<void>;
+    onSessionRevoked?: (sessionId: string, reason: string, userId?: string) => void | Promise<void>;
     pushService?: PushService;
   },
 ): void {
@@ -272,7 +272,7 @@ export function registerAuthRoutes(
       await repository.revokeSession(resolved.session.id);
       wsTicketStore.revokeBySessionId(resolved.session.id);
       registry.revokeSessionConnections(resolved.session.id, reason);
-      await onSessionRevoked?.(resolved.session.id, reason);
+      await onSessionRevoked?.(resolved.session.id, reason, resolved.user.id);
       await pushService?.cleanupUser(resolved.user.id);
     }
 
