@@ -26,6 +26,7 @@ import {
   resolveDigestFormTimezone,
   useDigestActions,
 } from '../src/composables/useDigestActions.js';
+import { listEligibleDigestDmBindings } from '../src/utils/digestFormat.js';
 import { createTestClientState } from './support/test-client-state.js';
 
 const NOW_ISO = '2026-12-23T12:00:00.000Z';
@@ -54,19 +55,7 @@ function makeDigest(overrides: Partial<RoutineDigestDto> = {}): RoutineDigestDto
     windowEnd: NOW_ISO,
     windowHours: 24,
     generatedAt: NOW_ISO,
-    counts: {
-      total: 1,
-      succeeded: 1,
-      failed: 0,
-      skippedBusy: 0,
-      rateLimited: 0,
-      missed: 0,
-      aborted: 0,
-      targetMissing: 0,
-      budgetStopped: 0,
-      running: 0,
-      openAttention: 0,
-    },
+    counts: { total: 1, succeeded: 1, failed: 0, skippedBusy: 0, rateLimited: 0, missed: 0, aborted: 0, targetMissing: 0, budgetStopped: 0, running: 0, openAttention: 0 },
     highlights: [],
     failures: [],
     truncated: false,
@@ -300,12 +289,9 @@ describe('DigestSettingsPanel UI seam', () => {
       .findAll('[data-testid="digest-binding-select"] option')
       .map((opt) => (opt.element as HTMLOptionElement).value);
     expect(optionValues).toEqual(['', 'bind-dm-ok']);
-    expect(wrapper.get('[data-testid="digest-binding-select"]').text()).not.toContain(
-      'Team Group',
-    );
-    expect(wrapper.get('[data-testid="digest-binding-select"]').text()).not.toContain(
-      'Paused DM',
-    );
+    const selectText = wrapper.get('[data-testid="digest-binding-select"]').text();
+    expect(selectText).not.toContain('Team Group');
+    expect(selectText).not.toContain('Paused DM');
 
     // Configure fields and submit
     await wrapper.get('[data-testid="digest-binding-select"]').setValue('bind-dm-ok');
@@ -423,6 +409,19 @@ describe('DigestSettingsPanel UI seam', () => {
           .element as HTMLButtonElement
       ).disabled,
     ).toBe(true);
+  });
+
+  it('excludes inbound-only DM bindings, warns on a saved one, disables Send Now and blocks enabling while keeping the reference', async () => {
+    const tg = makeSampleChannels()[0]!;
+    const channels = [{ ...tg, bindings: tg.bindings.map((b) => ({ ...b, inboundOnly: true })) }];
+    expect(listEligibleDigestDmBindings(channels)).toEqual([]);
+    const props = { settings: makeSettings({ channelBindingId: 'bind-dm-ok' }), channels, defaultExpanded: true };
+    const wrapper = mount(DigestSettingsPanel, { props });
+    expect(wrapper.find('[data-testid="digest-binding-inbound-only-hint"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('（只读入站）');
+    expect((wrapper.get('[data-testid="digest-send-now-btn"]').element as HTMLButtonElement).disabled).toBe(true);
+    await wrapper.get('[data-testid="digest-save-btn"]').trigger('click');
+    expect(wrapper.emitted('save')?.[0]?.[0]).not.toHaveProperty('channelBindingId');
   });
 
   it('renders lastDeliveredAt, lastError alert banner, and Send Now in-flight disable + feedback', async () => {
