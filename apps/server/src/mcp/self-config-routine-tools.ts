@@ -15,6 +15,10 @@ import {
   type GeneratedWebhookToken,
 } from '../routines/index.js';
 import { formatModelTierSelectionWarning } from '../orchestrator/model-tiers.js';
+import {
+  guardRoutineBudgetCreate,
+  guardRoutineBudgetUpdate,
+} from './self-config-budget-guard.js';
 import type {
   SelfConfigToolContext,
   SelfConfigToolDispatcher,
@@ -135,6 +139,13 @@ export async function handleCreateRoutine(
     throw err;
   }
 
+  const createBudgetBlocked = await guardRoutineBudgetCreate(
+    ctx,
+    targetRes.target,
+    parsed.data,
+  );
+  if (createBudgetBlocked) return createBudgetBlocked;
+
   let created: RoutineRecord;
   try {
     created = await ctx.repository.createRoutine({
@@ -145,6 +156,8 @@ export async function handleCreateRoutine(
       ...(parsed.data.modelTier !== undefined
         ? { modelTier: parsed.data.modelTier }
         : {}),
+      ...(parsed.data.maxSteps !== undefined ? { maxSteps: parsed.data.maxSteps } : {}),
+      ...(parsed.data.maxSpendUsd !== undefined ? { maxSpendUsd: parsed.data.maxSpendUsd } : {}),
       trigger,
       webhookTokenHash: generatedWebhook?.tokenHash ?? null,
       enabled,
@@ -309,6 +322,14 @@ export async function handleUpdateRoutine(
     throw err;
   }
 
+  const budgetBlocked = await guardRoutineBudgetUpdate(
+    ctx,
+    existing,
+    nextTarget,
+    parsed.data,
+  );
+  if (budgetBlocked) return budgetBlocked;
+
   let updated: RoutineRecord | null;
   try {
     updated = await ctx.repository.updateRoutine(existing.id, ctx.userId, {
@@ -318,6 +339,8 @@ export async function handleUpdateRoutine(
       ...(parsed.data.modelTier !== undefined
         ? { modelTier: parsed.data.modelTier }
         : {}),
+      ...(parsed.data.maxSteps !== undefined ? { maxSteps: parsed.data.maxSteps } : {}),
+      ...(parsed.data.maxSpendUsd !== undefined ? { maxSpendUsd: parsed.data.maxSpendUsd } : {}),
       ...(nextTrigger !== undefined ? { trigger: nextTrigger } : {}),
       ...(nextWebhookHash !== undefined
         ? { webhookTokenHash: nextWebhookHash }
@@ -529,19 +552,19 @@ export function createSelfConfigRoutineMcpTools(
   return [
     tool(
       'list_routines',
-      'List all active and paused Routines belonging to the current user across all Bots and Groups (optional targetType/targetId filter), including each Routine’s modelTier override if set.',
+      'List all active and paused Routines belonging to the current user across all Bots and Groups (optional targetType/targetId filter), including each Routine’s modelTier, maxSteps, and maxSpendUsd overrides if set.',
       ListRoutinesShape,
       async (args) => toMcpResult(await dispatcher.invoke('list_routines', args)),
     ),
     tool(
       'create_routine',
-      'Create a new scheduled (cron >= 5m interval or one-shot once) or webhook Routine. Defaults to the current Bot or Group when targetType/targetId are omitted; supports cross-target creation for any owned Bot or Group. Optional modelTier ("fast" | "balanced" | "deep" | null) overrides the target Bot model tier. Returns plaintext webhook URL/token once for webhook routines.',
+      'Create a new scheduled (cron >= 5m interval or one-shot once) or webhook Routine. Defaults to the current Bot or Group when targetType/targetId are omitted; supports cross-target creation for any owned Bot or Group. Optional modelTier ("fast" | "balanced" | "deep" | null), maxSteps (1..200 or null), and maxSpendUsd (0.01..1000 or null) override the target Bot/server defaults (null inherits defaults). Returns plaintext webhook URL/token once for webhook routines.',
       CreateRoutineShape,
       async (args) => toMcpResult(await dispatcher.invoke('create_routine', args)),
     ),
     tool(
       'update_routine',
-      'Update an existing Routine’s name, prompt, target Bot/Group, mentionBotIds, schedule/webhook trigger, modelTier ("fast" | "balanced" | "deep" | null to inherit), or enabled state.',
+      'Update an existing Routine’s name, prompt, target Bot/Group, mentionBotIds, schedule/webhook trigger, modelTier ("fast" | "balanced" | "deep" | null), maxSteps (1..200 or null to inherit), maxSpendUsd (0.01..1000 or null to inherit), or enabled state.',
       UpdateRoutineShape,
       async (args) => toMcpResult(await dispatcher.invoke('update_routine', args)),
     ),

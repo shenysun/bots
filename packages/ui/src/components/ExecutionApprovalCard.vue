@@ -11,6 +11,7 @@ import {
   DESTRUCTIVE_PERMANENT_BANNER,
   DESTRUCTIVE_TARGET_KIND_LABELS,
   DESTRUCTIVE_TRUNCATED_WARNING,
+  formatApprovalActionLabels,
   formatByteSize,
   formatDestructiveApproveLabel,
   formatTaintBanner,
@@ -59,9 +60,7 @@ function approveButtonLabel(tool: ToolCallProjection): string {
   if (preview) {
     return formatDestructiveApproveLabel(preview.mode);
   }
-  return tool.approval?.category === 'human_handoff'
-    ? '已完成，继续执行'
-    : '仅本次允许';
+  return formatApprovalActionLabels(tool.approval!.category).allowOnce;
 }
 
 function isPermanentDelete(tool: ToolCallProjection): boolean {
@@ -326,11 +325,7 @@ function previewSizeValue(preview: DestructiveActionPreview): string {
           class="min-h-[44px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.04] px-3.5 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'deny')"
         >
-          {{
-            tool.approval!.category === 'human_handoff'
-              ? '拒绝接管并交还 Bot'
-              : '拒绝'
-          }}
+          {{ formatApprovalActionLabels(tool.approval!.category).deny }}
         </button>
       </div>
     </div>

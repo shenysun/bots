@@ -18,7 +18,13 @@ import type {
 } from '@bots/protocol';
 import { botsRoutines, botsUsers } from '../db/schema.js';
 import { parseOnceRunAt } from '../routines/schedule.js';
-import { parseModelTier } from './mappers.js';
+import {
+  normalizeMaxStepsInput,
+  optionalUsdToSpendCents,
+  parseMaxSteps,
+  parseModelTier,
+  spendCentsToUsd,
+} from './mappers.js';
 import {
   finishRoutineRunMysql,
   listRecentRoutineRunsByUserMysql,
@@ -95,6 +101,8 @@ function mapRow(row: typeof botsRoutines.$inferSelect): RoutineRecord {
       ...(mentionBotIds ? { mentionBotIds } : {}),
     },
     modelTier: parseModelTier(row.modelTier),
+    maxSteps: parseMaxSteps(row.maxStepsPerRun),
+    maxSpendUsd: spendCentsToUsd(row.maxSpendCents),
     trigger,
     webhookTokenHash: row.webhookTokenHash ?? null,
     enabled: row.enabled,
@@ -277,6 +285,8 @@ export class MysqlRoutineStore implements RoutineStore {
           targetId: input.target.id,
           mentionBotIdsJson: serializeMentionBotIds(input.target.mentionBotIds),
           modelTier: input.modelTier ?? null,
+          maxStepsPerRun: normalizeMaxStepsInput(input.maxSteps),
+          maxSpendCents: optionalUsdToSpendCents(input.maxSpendUsd),
           ...trigCols,
           webhookTokenHash: input.webhookTokenHash ?? null,
           enabled,
@@ -349,6 +359,12 @@ export class MysqlRoutineStore implements RoutineStore {
             : {}),
           ...(patch.modelTier !== undefined
             ? { modelTier: patch.modelTier }
+            : {}),
+          ...(patch.maxSteps !== undefined
+            ? { maxStepsPerRun: normalizeMaxStepsInput(patch.maxSteps) }
+            : {}),
+          ...(patch.maxSpendUsd !== undefined
+            ? { maxSpendCents: optionalUsdToSpendCents(patch.maxSpendUsd) }
             : {}),
           ...(patch.trigger !== undefined
             ? triggerToColumns(patch.trigger)

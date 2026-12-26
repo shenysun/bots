@@ -4,6 +4,7 @@ import type {
   ExecutionApprovalCategory,
   ModelTier,
   RoutineTriggerMeta,
+  RunBudgetStopInfo,
   TaintSource,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
@@ -12,6 +13,7 @@ import {
   type MultimodalUserContent,
 } from '../attachments/multimodal-prompt.js';
 import type { AttachmentStorage } from '../attachments/types.js';
+import type { RunBudgetDefaults } from '../config/env.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
@@ -40,6 +42,8 @@ import {
   computeAllowedTools,
   computeDisallowedTools,
 } from './claude-sdk-runner.js';
+import type { RoutineBudgetOverride } from './pending-messages.js';
+import type { LoopBreakerThresholds } from './run-budget-guard.js';
 import {
   mergeProjectionToolCalls,
   toAssistantMessage,
@@ -53,7 +57,9 @@ import {
   buildAutoHandoffSuppressionHooks,
   buildGuardRoutineWrite,
   buildHumanHandoffGate,
+  createTurnRunBudgetGuard,
   resolveExternalMcpSetup,
+  stripSyntheticBudgetApprovalToolCalls,
   type LiveApprovalSink,
 } from './run-turn-approvals.js';
 import {
@@ -94,6 +100,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly model: string;
   readonly modelTiers?: ModelTierMap;
   readonly modelTierPreflight?: ModelTierPreflight;
+  readonly runBudgetDefaults?: RunBudgetDefaults;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
@@ -109,6 +116,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly attachmentStorage?: AttachmentStorage;
   readonly attachmentSignedUrlTtlSec?: number;
   readonly routineRuntime?: RoutineRuntimeConfig;
+  readonly loopThresholds?: LoopBreakerThresholds;
   readonly logger?: FastifyBaseLogger;
   readonly onApprovalRequested?: (notice: ApprovalAlertNotice) => void;
   readonly onConnectorSetupPrompted?: (info: {
@@ -117,6 +125,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
     botId: string;
     routineMeta?: RoutineTriggerMeta;
     routineModelTier?: ModelTier | null;
+    routineBudget?: RoutineBudgetOverride;
     taintSource?: TaintSource;
   }) => void;
 }
@@ -142,7 +151,7 @@ export interface RunTurnSinks {
    * Called once the run's lease is open, before anything of the turn is
    * written.
    */
-  onOpen(run: OpenedRun): void;
+  onOpen(run: OpenedRun, approvalSink: LiveApprovalSink): void;
   /** Called per model event, and returns the run as that event changed it. */
   onEvent(run: OpenedRun, event: InferenceStreamEvent): OpenedRun;
 }
@@ -170,7 +179,7 @@ export async function streamRunTurn(
   try {
     const opened = await openRun(run, deps, liveSink);
     latestRun = opened;
-    sinks.onOpen(opened);
+    sinks.onOpen(opened, liveSink);
     return await pumpTurn(
       opened,
       deps,
@@ -392,6 +401,7 @@ function buildTurnRunnerInput(
     routineRuntime: deps.routineRuntime,
     modelTiers: deps.modelTiers,
     modelTierPreflight: deps.modelTierPreflight,
+    runBudgetDefaults: deps.runBudgetDefaults,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.leases.dropByBotId(mutatedBotId);
@@ -415,9 +425,8 @@ function buildTurnRunnerInput(
         userId: run.userId,
         ...info,
         ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
-        ...(run.routineModelTier !== undefined
-          ? { routineModelTier: run.routineModelTier }
-          : {}),
+        ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
+        ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
         ...(taintSource ? { taintSource } : {}),
       });
     },
@@ -482,6 +491,9 @@ async function pumpTurn(
 ): Promise<TurnResult> {
   let run = initial;
   let completedMessage: ChatMessageDto | null = null;
+  let budgetStop: RunBudgetStopInfo | undefined;
+  let estimatedCostUsd: number | undefined;
+  const budgetGuard = createTurnRunBudgetGuard(run, deps, sink);
 
   try {
     const [externalMcp, multimodal] = await Promise.all([
@@ -496,20 +508,20 @@ async function pumpTurn(
         : Promise.resolve(undefined),
     ]);
     const stream = deps.runner.runTurn({
-      ...buildTurnRunnerInput(
-        run,
-        deps,
-        sink,
-        mutatedBotIds,
-        continuationState,
-        multimodal,
-      ),
+      ...buildTurnRunnerInput(run, deps, sink, mutatedBotIds, continuationState, multimodal),
       ...externalMcp,
+      runBudgetGuard: budgetGuard,
+      maxBudgetUsd: budgetGuard.getRemainingSpendUsd(),
+      budgetApprovalTimeoutMs: deps.approvalCoordinator?.timeoutMs,
     });
     for await (const event of stream) {
       run = getLatestRun();
-      if (event.type === 'completed') {
+      if (event.type === 'budget_stopped') {
+        budgetStop = event.budgetStop;
+        if (event.estimatedCostUsd !== undefined) estimatedCostUsd = event.estimatedCostUsd;
+      } else if (event.type === 'completed') {
         completedMessage = event.message;
+        if (event.estimatedCostUsd !== undefined) estimatedCostUsd = event.estimatedCostUsd;
       } else if (event.type === 'session_id') {
         await bindSession(run, event.sessionId, deps);
         run = onSessionBound(event.sessionId);
@@ -519,26 +531,38 @@ async function pumpTurn(
     }
   } catch (error) {
     run = getLatestRun();
-    // A stop aborts the stream, which surfaces as an error: it is a cancel.
+    const latchedStop = budgetStop ?? budgetGuard.getBudgetStop() ?? undefined;
+    if (latchedStop) {
+      return {
+        kind: 'cancelled', run, budgetStop: latchedStop, mutatedBotIds,
+        ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+      };
+    }
     return run.controller.signal.aborted
       ? { kind: 'cancelled', run, mutatedBotIds }
       : { kind: 'failed', run, error, mutatedBotIds };
   }
 
   run = getLatestRun();
+  const latchedStop = budgetStop ?? budgetGuard.getBudgetStop() ?? undefined;
+  if (latchedStop) {
+    return {
+      kind: 'cancelled', run, budgetStop: latchedStop, mutatedBotIds,
+      ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+    };
+  }
   if (run.controller.signal.aborted) {
     return { kind: 'cancelled', run, mutatedBotIds };
   }
-  const fallback = toAssistantMessage(run.projection, randomUUID());
+  const realToolCalls = stripSyntheticBudgetApprovalToolCalls(run.projection.toolCalls);
+  const fallback = toAssistantMessage({ ...run.projection, toolCalls: realToolCalls }, randomUUID());
   const finalMessage: ChatMessageDto =
     completedMessage === null
       ? fallback
-      : mergeProjectionToolCalls(completedMessage, run.projection.toolCalls);
+      : mergeProjectionToolCalls(completedMessage, realToolCalls);
   return {
-    kind: 'completed',
-    run,
-    message: finalMessage,
-    mutatedBotIds,
+    kind: 'completed', run, message: finalMessage, mutatedBotIds,
+    ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
     continuationRequested: continuationState.requested,
   };
 }

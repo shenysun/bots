@@ -1,4 +1,5 @@
 import type { AttachmentRecord } from '../repositories/attachment-types.js';
+import { normalizeRunBudgetDefaults } from '../config/env.js';
 import { evaluateModelTierPreflight } from './model-tiers.js';
 import type { ChatSendInput } from './pending-messages.js';
 import type { RunTurnDeps } from './run-turn.js';
@@ -32,6 +33,9 @@ export function buildOrchestratorRunTurnDeps(
     model: options.model,
     modelTiers,
     modelTierPreflight,
+    runBudgetDefaults: options.runBudgetDefaults
+      ? normalizeRunBudgetDefaults(options.runBudgetDefaults)
+      : undefined,
     leases,
     cloudSandboxManager: options.cloudSandboxManager,
     executionTargetRouter: options.executionTargetRouter,
@@ -45,6 +49,7 @@ export function buildOrchestratorRunTurnDeps(
     attachmentStorage: options.attachmentStorage,
     attachmentSignedUrlTtlSec: options.attachmentSignedUrlTtlSec,
     routineRuntime: options.routineRuntime,
+    loopThresholds: options.loopThresholds,
     logger: options.logger,
     onApprovalRequested: options.onApprovalRequested,
     onConnectorSetupPrompted,
@@ -90,6 +95,9 @@ export function buildThreadLaunchSeed(input: {
     routineMeta: sendInput.routineMeta,
     ...(sendInput.routineModelTier !== undefined
       ? { routineModelTier: sendInput.routineModelTier }
+      : {}),
+    ...(sendInput.routineBudget
+      ? { routineBudget: sendInput.routineBudget }
       : {}),
     ...(sendInput.turnOverrides
       ? { turnOverrides: sendInput.turnOverrides }

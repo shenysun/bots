@@ -4,6 +4,8 @@ import {
   ModelTierSchema,
   RoutineTriggerKindSchema,
   RoutineTriggerMetaSchema,
+  RunBudgetMaxSpendUsdSchema,
+  RunBudgetMaxStepsSchema,
   type RoutineTriggerKind,
   type RoutineTriggerMeta,
 } from './domain.js';
@@ -75,6 +77,7 @@ export const RoutineLastRunStatusSchema = z.enum([
   'skipped_busy',
   'rate_limited',
   'missed',
+  'budget_stopped',
 ]);
 export type RoutineLastRunStatus = z.infer<typeof RoutineLastRunStatusSchema>;
 
@@ -85,6 +88,8 @@ export const RoutineDtoSchema = z.object({
   prompt: z.string().min(1).max(16_000),
   target: RoutineTargetSchema,
   modelTier: ModelTierSchema.nullable().optional(),
+  maxSteps: RunBudgetMaxStepsSchema.nullable().optional(),
+  maxSpendUsd: RunBudgetMaxSpendUsdSchema.nullable().optional(),
   trigger: RoutineTriggerSchema,
   enabled: z.boolean(),
   nextRunAt: z.string().nullable(),

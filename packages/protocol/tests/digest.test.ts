@@ -25,7 +25,7 @@ const WINDOW_START = '2026-12-24T08:00:00.000Z';
 describe('Routine Digest protocol schemas', () => {
   it('round-trips RoutineDigestDtoSchema and rejects malformed digest payloads', () => {
     const counts = {
-      total: 8,
+      total: 9,
       succeeded: 4,
       failed: 1,
       skippedBusy: 1,
@@ -33,6 +33,7 @@ describe('Routine Digest protocol schemas', () => {
       missed: 1,
       aborted: 0,
       targetMissing: 0,
+      budgetStopped: 1,
       running: 1,
       openAttention: 2,
     };
@@ -105,7 +106,7 @@ describe('Routine Digest protocol schemas', () => {
         .success,
     ).toBe(false);
 
-    // Accept all 6 non-succeeded, non-running failure statuses
+    // Accept all 7 non-succeeded, non-running failure statuses
     for (const status of [
       'failed',
       'skipped_busy',
@@ -113,6 +114,7 @@ describe('Routine Digest protocol schemas', () => {
       'missed',
       'aborted',
       'target_missing',
+      'budget_stopped',
     ] as const) {
       expect(
         RoutineDigestFailureSchema.parse({ ...failure, status }).status,
@@ -246,6 +248,7 @@ describe('Routine Digest protocol schemas', () => {
         missed: 0,
         aborted: 0,
         targetMissing: 0,
+        budgetStopped: 0,
         running: 0,
         openAttention: 0,
       },

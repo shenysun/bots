@@ -46,6 +46,7 @@ const TAINT_SOURCE_EN_LABEL: Record<TaintSource, string> = {
 };
 
 export interface ApprovalCardTextInput {
+  readonly category?: ExecutionApprovalCategory;
   readonly machineLabel: string;
   readonly toolName: string;
   readonly summary: string;
@@ -82,8 +83,9 @@ export function buildApprovalKeyboard(
   category: ExecutionApprovalCategory,
   taintSource?: TaintSource,
 ) {
+  const isRunBudget = category === 'run_budget';
   const allowOnce = {
-    text: 'Allow once',
+    text: isRunBudget ? 'Continue' : 'Allow once',
     callback_data: encodeApprovalCallbackData(approvalId, 'allow_once'),
   };
   const allowRow = isApprovalSessionExemptible(category, taintSource)
@@ -103,7 +105,7 @@ export function buildApprovalKeyboard(
       allowRow,
       [
         {
-          text: 'Deny',
+          text: isRunBudget ? 'Stop run' : 'Deny',
           callback_data: encodeApprovalCallbackData(approvalId, 'deny'),
         },
       ],
@@ -122,10 +124,16 @@ export function formatApprovalCardText(
   tracked: ApprovalCardTextInput,
   statusLine?: string,
 ): string {
+  const header =
+    tracked.category === 'run_budget'
+      ? statusLine
+        ? `Run Budget Pause — ${statusLine}`
+        : 'Run Budget Pause'
+      : statusLine
+        ? `Execution Approval — ${statusLine}`
+        : 'Execution Approval Required';
   const lines = [
-    statusLine
-      ? `Execution Approval — ${statusLine}`
-      : 'Execution Approval Required',
+    header,
     `Machine: ${tracked.machineLabel}`,
     `Tool: ${tracked.toolName}`,
     `Action: ${tracked.summary}`,

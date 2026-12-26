@@ -37,6 +37,7 @@ export function buildDigestSummaryPills(
   liveAttentionCount: number,
 ): readonly DigestSummaryPill[] {
   const otherCount =
+    counts.budgetStopped +
     counts.skippedBusy +
     counts.rateLimited +
     counts.missed +

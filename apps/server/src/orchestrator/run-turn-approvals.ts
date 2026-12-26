@@ -22,6 +22,12 @@ import {
   type HumanHandoffRequest,
 } from '../mcp/computer-mcp.js';
 import type { SelfConfigToolResult } from '../mcp/self-config-mcp.js';
+import {
+  resolveEffectiveRunBudget,
+  RunBudgetGuard,
+  type RunBudgetApprovalDecision,
+  type RunBudgetApprovalRequest,
+} from './run-budget-guard.js';
 import type { ActiveRun, OpenedRun } from './run-state.js';
 import type { ApprovalAlertNotice, RunTurnDeps } from './run-turn.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -76,16 +82,25 @@ function createApprovalCallbacks(
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
   serverName = COMPUTER_MCP_SERVER_NAME,
+  preferredToolCallId?: string,
 ): Pick<RequestApprovalInput, 'onRequested' | 'onResolved'> {
   const toolCallIdByApprovalId = new Map<string, string>();
   return {
     onRequested: (notice) => {
-      const toolCallId = findMatchingToolCallId(
-        sink.getToolCalls(),
-        notice.tool,
-        notice.approvalId,
-        serverName,
-      );
+      const toolCalls = sink.getToolCalls();
+      const matchedPreferred =
+        preferredToolCallId &&
+        toolCalls.some((tc) => tc.id === preferredToolCallId)
+          ? preferredToolCallId
+          : undefined;
+      const toolCallId =
+        matchedPreferred ??
+        findMatchingToolCallId(
+          toolCalls,
+          notice.tool,
+          notice.approvalId,
+          serverName,
+        );
       toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
       sink.emit({
         type: 'tool_approval_requested',
@@ -140,6 +155,77 @@ function createApprovalCallbacks(
       broadcastAttention(deps, notice.userId);
     },
   };
+}
+
+export function stripSyntheticBudgetApprovalToolCalls(
+  toolCalls: readonly ToolCallProjection[],
+): ToolCallProjection[] {
+  return toolCalls.filter((tc) => !(tc.name === 'run_budget' && tc.approval?.category === 'run_budget'));
+}
+
+export function buildRunBudgetApprovalGate(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): ((request: RunBudgetApprovalRequest) => Promise<RunBudgetApprovalDecision>) | undefined {
+  const coordinator = deps.approvalCoordinator;
+  if (!coordinator) return undefined;
+  const machineId = run.routineMeta ? `routine:${run.routineMeta.routineId}` : `bot:${run.botId}`;
+  const machineLabel = sanitizeApprovalSummaryText(
+    run.routineMeta ? `Routine: ${run.routineMeta.routineName}` : run.bot.name,
+  );
+  return async (request) => {
+    const callbacks = createApprovalCallbacks(deps, sink, COMPUTER_MCP_SERVER_NAME, request.toolUseId);
+    const signal = AbortSignal.any([run.controller.signal, request.signal]);
+    try {
+      await coordinator.requestApproval({
+        userId: run.userId,
+        sessionId: run.sessionId,
+        runId: run.runId,
+        machineId,
+        machineLabel,
+        tool: 'run_budget',
+        category: 'run_budget',
+        args: {
+          reason: request.reason,
+          toolName: request.toolName,
+          ...(request.toolUseId ? { toolUseId: request.toolUseId } : {}),
+          ...(request.agentId ? { agentId: request.agentId } : {}),
+          laneId: request.laneId,
+          stepsUsed: request.stepsUsed,
+          stepCap: request.stepCap,
+          stepGrant: request.stepGrant,
+          ...(request.consecutiveCount !== undefined ? { consecutiveCount: request.consecutiveCount } : {}),
+          summary: request.summary,
+        },
+        signal,
+        ...callbacks,
+      });
+      return 'continue';
+    } catch {
+      return 'stop';
+    }
+  };
+}
+
+export function createTurnRunBudgetGuard(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): RunBudgetGuard {
+  if (run.runBudgetGuard) return run.runBudgetGuard;
+  const effective = resolveEffectiveRunBudget({
+    isRoutine: run.routineMeta !== undefined,
+    bot: { maxSteps: run.bot.maxSteps ?? null, maxSpendUsd: run.bot.maxSpendUsd ?? null },
+    routine: run.routineBudget ?? null,
+    defaults: deps.runBudgetDefaults,
+  });
+  return new RunBudgetGuard({
+    maxSteps: effective.maxSteps,
+    maxSpendUsd: effective.maxSpendUsd,
+    loopThresholds: deps.loopThresholds,
+    requestApproval: buildRunBudgetApprovalGate(run, deps, sink),
+  });
 }
 
 export function buildRoutineWriteApprovalGate(

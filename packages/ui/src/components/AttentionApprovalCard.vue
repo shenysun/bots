@@ -11,6 +11,7 @@ import {
   DESTRUCTIVE_PERMANENT_BANNER,
   DESTRUCTIVE_TARGET_KIND_LABELS,
   DESTRUCTIVE_TRUNCATED_WARNING,
+  formatApprovalActionLabels,
   formatDestructiveApproveLabel,
   formatDestructiveImpactSummary,
   formatRemainingExpiry,
@@ -42,10 +43,13 @@ const compactTargets = computed(
 const remainingTargetCount = computed(() =>
   Math.max(0, (destructivePreview.value?.targets.length ?? 0) - MAX_COMPACT_TARGETS),
 );
+const actionLabels = computed(() =>
+  formatApprovalActionLabels(props.item.category),
+);
 const approveLabel = computed(() =>
   destructivePreview.value
     ? formatDestructiveApproveLabel(destructivePreview.value.mode)
-    : '仅本次允许',
+    : actionLabels.value.allowOnce,
 );
 
 function submit(decision: ExecutionApprovalDecision): void {
@@ -238,7 +242,7 @@ function submit(decision: ExecutionApprovalDecision): void {
         class="min-h-[32px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.04] px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-colors"
         @click="submit('deny')"
       >
-        拒绝
+        {{ actionLabels.deny }}
       </button>
     </div>
   </article>

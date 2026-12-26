@@ -12,7 +12,11 @@ import { ChannelBridge } from './channels/channel-bridge.js';
 import { ChannelManager } from './channels/channel-manager.js';
 import { TelegramClient } from './channels/telegram-client.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
-import type { ServerEnv } from './config/env.js';
+import {
+  resolveRunBudgetDefaultsFromEnv,
+  type RunBudgetDefaults,
+  type ServerEnv,
+} from './config/env.js';
 import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
 import { ConnectorOAuthService } from './connectors/oauth-service.js';
 import { ApprovalCoordinator } from './execution/approval-coordinator.js';
@@ -29,6 +33,7 @@ import type { MemoryProvider } from './memory/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
 import { AnthropicHttpGroupResponderRouter, type GroupResponderRouter } from './orchestrator/group-router.js';
 import { evaluateModelTierPreflightFromEnv, type ModelTierPreflight } from './orchestrator/model-tiers.js';
+import type { LoopBreakerThresholds } from './orchestrator/run-budget-guard.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import { InMemoryBotsRepository } from './repositories/memory-repository.js';
@@ -96,6 +101,8 @@ export interface BuildServerOptions {
   digestNowMs?: () => number;
   telegramPollTimeoutSec?: number;
   telegramBackoffBaseMs?: number;
+  runBudgetDefaults?: Partial<RunBudgetDefaults>;
+  loopThresholds?: LoopBreakerThresholds;
 }
 
 export interface BotsServerContext {
@@ -209,10 +216,7 @@ async function registerPluginsAndRoutes(
     ...(buildCommit ? { buildCommit } : {}),
   }));
   registerAuthRoutes(app, {
-    env,
-    repository,
-    wsTicketStore: ctx.wsTicketStore,
-    registry: ctx.registry,
+    env, repository, wsTicketStore: ctx.wsTicketStore, registry: ctx.registry,
     onSessionRevoked: async (sessionId, reason, userId) => {
       await ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
       if (userId) ctx.handoffRegistry.clearAutoHandoffSuppressionsForUser(userId);
@@ -220,27 +224,11 @@ async function registerPluginsAndRoutes(
     },
     pushService: ctx.pushService,
   });
-  registerAttachmentRoutes(app, {
-    env,
-    repository,
-    attachmentStorage: ctx.attachmentStorage,
-    nowMs: options.attachmentNowMs,
-  });
-  registerVoiceRoutes(app, {
-    env,
-    repository,
-    sttProvider: ctx.sttProvider,
-    nowMs: options.voiceNowMs,
-  });
+  registerAttachmentRoutes(app, { env, repository, attachmentStorage: ctx.attachmentStorage, nowMs: options.attachmentNowMs });
+  registerVoiceRoutes(app, { env, repository, sttProvider: ctx.sttProvider, nowMs: options.voiceNowMs });
   registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
-  await registerRoutineWebhookRoutes(app, {
-    repository,
-    routineDispatcher: ctx.routineDispatcher,
-    routineScheduler: ctx.routineScheduler,
-  });
-  registerArtifactShareRoutes(app, {
-    repository,
-  });
+  await registerRoutineWebhookRoutes(app, { repository, routineDispatcher: ctx.routineDispatcher, routineScheduler: ctx.routineScheduler });
+  registerArtifactShareRoutes(app, { repository });
   registerWsGateway(app, {
     repository,
     wsTicketStore: ctx.wsTicketStore,
@@ -304,6 +292,12 @@ function createServerOrchestrator(
     registry: infra.registry,
     model: env.BOTS_LLM_MODEL,
     modelTierPreflight: infra.modelTierPreflight,
+    runBudgetDefaults: options.runBudgetDefaults
+      ? {
+          ...resolveRunBudgetDefaultsFromEnv(env),
+          ...options.runBudgetDefaults,
+        }
+      : resolveRunBudgetDefaultsFromEnv(env),
     logger: infra.app.log,
     leaseTtlMs: env.BOTS_SESSION_LEASE_TTL_MS,
     heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,
@@ -332,6 +326,7 @@ function createServerOrchestrator(
         fetchFn: options.groupRouterFetchFn,
       }),
     routineRuntime: infra.routineRuntime,
+    ...(options.loopThresholds ? { loopThresholds: options.loopThresholds } : {}),
     onApprovalRequested: infra.onApprovalRequested,
   });
 }

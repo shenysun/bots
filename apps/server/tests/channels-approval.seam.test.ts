@@ -181,7 +181,8 @@ describe('Cross-device multi-chat Telegram Execution Approval seam', () => {
         | 'browser_action'
         | 'external_mcp'
         | 'human_handoff'
-        | 'routine_write';
+        | 'routine_write'
+        | 'run_budget';
       args?: Record<string, unknown>;
       expiresAtOverride?: string;
       taintSource?: TaintSource;

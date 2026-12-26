@@ -79,6 +79,18 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     );
     expect(botArchivedCol).toBeDefined();
     expect(botArchivedCol?.notNull).toBe(false);
+    for (const colName of ['max_steps_per_run', 'max_spend_cents'] as const) {
+      const botCol = getTableConfig(botsBots).columns.find(
+        (col) => col.name === colName,
+      );
+      expect(botCol).toBeDefined();
+      expect(botCol?.notNull).toBe(false);
+      const routineCol = getTableConfig(botsRoutines).columns.find(
+        (col) => col.name === colName,
+      );
+      expect(routineCol).toBeDefined();
+      expect(routineCol?.notNull).toBe(false);
+    }
     const groupArchivedCol = getTableConfig(botsGroups).columns.find(
       (col) => col.name === 'archived_at',
     );
@@ -236,6 +248,62 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
             ...baseValid,
             [key]: bad,
           }),
+        ).toThrow(new RegExp(key));
+      }
+    }
+  });
+
+  it('parses Run Budget defaults and rejects invalid BOTS_RUN_* env overrides strictly', () => {
+    const baseValid = {
+      SESSION_SECRET: 'super-secret-value-at-least-16',
+    };
+
+    const defaults = parseServerEnv(baseValid);
+    expect(defaults.BOTS_RUN_INTERACTIVE_MAX_STEPS).toBe(50);
+    expect(defaults.BOTS_RUN_INTERACTIVE_MAX_SPEND_USD).toBeUndefined();
+    expect(defaults.BOTS_RUN_ROUTINE_MAX_STEPS).toBe(20);
+    expect(defaults.BOTS_RUN_ROUTINE_MAX_SPEND_USD).toBe(1);
+
+    const custom = parseServerEnv({
+      ...baseValid,
+      BOTS_RUN_INTERACTIVE_MAX_STEPS: '1',
+      BOTS_RUN_INTERACTIVE_MAX_SPEND_USD: '0.01',
+      BOTS_RUN_ROUTINE_MAX_STEPS: '200',
+      BOTS_RUN_ROUTINE_MAX_SPEND_USD: '1000.00',
+    });
+    expect(custom.BOTS_RUN_INTERACTIVE_MAX_STEPS).toBe(1);
+    expect(custom.BOTS_RUN_INTERACTIVE_MAX_SPEND_USD).toBe(0.01);
+    expect(custom.BOTS_RUN_ROUTINE_MAX_STEPS).toBe(200);
+    expect(custom.BOTS_RUN_ROUTINE_MAX_SPEND_USD).toBe(1000);
+
+    for (const key of [
+      'BOTS_RUN_INTERACTIVE_MAX_STEPS',
+      'BOTS_RUN_ROUTINE_MAX_STEPS',
+    ] as const) {
+      for (const bad of ['', '   ', '0', '-5', '201', '10.5', 'abc']) {
+        expect(() =>
+          parseServerEnv({ ...baseValid, [key]: bad }),
+        ).toThrow(new RegExp(key));
+      }
+    }
+
+    for (const key of [
+      'BOTS_RUN_INTERACTIVE_MAX_SPEND_USD',
+      'BOTS_RUN_ROUTINE_MAX_SPEND_USD',
+    ] as const) {
+      for (const bad of [
+        '',
+        '   ',
+        '0',
+        '-1',
+        '0.009',
+        '1000.01',
+        'Infinity',
+        'NaN',
+        'abc',
+      ]) {
+        expect(() =>
+          parseServerEnv({ ...baseValid, [key]: bad }),
         ).toThrow(new RegExp(key));
       }
     }

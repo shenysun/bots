@@ -18,7 +18,26 @@ export const APPROVAL_CATEGORY_LABELS: Record<ExecutionApprovalCategory, string>
   browser_action: '浏览器操作',
   human_handoff: '人工接管',
   routine_write: '例程写入',
+  run_budget: '运行预算',
 };
+
+export interface ApprovalActionLabels {
+  readonly allowOnce: string;
+  readonly deny: string;
+}
+
+export function formatApprovalActionLabels(
+  category: ExecutionApprovalCategory,
+): ApprovalActionLabels {
+  switch (category) {
+    case 'run_budget':
+      return { allowOnce: '继续执行', deny: '停止运行' };
+    case 'human_handoff':
+      return { allowOnce: '已完成，继续执行', deny: '拒绝接管并交还 Bot' };
+    default:
+      return { allowOnce: '仅本次允许', deny: '拒绝' };
+  }
+}
 
 export const TAINT_SOURCE_LABELS: Record<TaintSource, string> = {
   webhook: 'Webhook 载荷',
@@ -114,6 +133,8 @@ export function formatActivityStatusMeta(
       return { label: '已中止', badgeClass: 'bg-ink/[0.06] text-ink-secondary' };
     case 'target_missing':
       return { label: '目标缺失', badgeClass: 'bg-danger-soft text-danger-foreground' };
+    case 'budget_stopped':
+      return { label: '预算熔断', badgeClass: 'bg-warn-soft text-warn-foreground' };
   }
 }
 

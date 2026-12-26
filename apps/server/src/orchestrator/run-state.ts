@@ -5,6 +5,7 @@ import {
   type ChatMessageDto,
   type ModelTier,
   type RoutineTriggerMeta,
+  type RunBudgetStopInfo,
   type SubagentTaskProjection,
   type TaintSource,
   type ToolCallProjection,
@@ -28,6 +29,8 @@ import {
   resolveToolExecutionTarget,
 } from '../transcript/tool-target.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
+import type { RoutineBudgetOverride } from './pending-messages.js';
+import type { RunBudgetGuard } from './run-budget-guard.js';
 import {
   applyApprovalRequested,
   applyApprovalResolved,
@@ -68,6 +71,10 @@ export interface ActiveRun {
   readonly isGroupRelayStep?: boolean;
   /** Server-internal Routine model tier override (never exposed on public chat.send). */
   readonly routineModelTier?: ModelTier | null;
+  /** Server-internal Routine budget override (never exposed on public chat.send). */
+  readonly routineBudget?: RoutineBudgetOverride;
+  /** Optional shared RunBudgetGuard injected for multi-step relays. */
+  readonly runBudgetGuard?: RunBudgetGuard;
   /** Ephemeral per-turn Composer overrides (never persisted onto Bot rows). */
   readonly turnOverrides?: TurnOverrides;
   /** Routine provenance for background/manual Routine runs and their continuations. */
@@ -99,8 +106,8 @@ export function isOpenedRun(run: ActiveRun): run is OpenedRun {
 }
 
 export type StreamOutcome =
-  | { readonly kind: 'completed'; readonly message: ChatMessageDto }
-  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'completed'; readonly message: ChatMessageDto; readonly estimatedCostUsd?: number }
+  | { readonly kind: 'cancelled'; readonly budgetStop?: RunBudgetStopInfo; readonly estimatedCostUsd?: number }
   | { readonly kind: 'failed'; readonly error: unknown };
 
 /** Everything a run has generated so far, rebuilt from its stream events. */
@@ -269,6 +276,7 @@ export function applyRunEvent(
         ),
       };
     case 'session_id':
+    case 'budget_stopped':
     case 'completed':
       return projection;
   }
@@ -285,6 +293,7 @@ export function toRunEnvelope(
   const { sessionId, runId } = scope;
   switch (event.type) {
     case 'session_id':
+    case 'budget_stopped':
     case 'completed':
       return null;
     case 'thinking_delta':

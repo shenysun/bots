@@ -171,7 +171,11 @@ function withEntry<T>(record: Record<string, T>, key: string, value: T): Record<
 }
 
 function hasReply(message: ChatMessageDto): boolean {
-  return message.content.length > 0 || (message.toolCalls?.length ?? 0) > 0;
+  return (
+    message.content.length > 0 ||
+    (message.toolCalls?.length ?? 0) > 0 ||
+    Boolean(message.runTrace?.budgetStop)
+  );
 }
 
 /**
