@@ -39,7 +39,8 @@ Match changed areas to user-POV scenarios:
 - `Routine` / Webhook `Trigger` → `S5` (`web-routine-webhook.spec.ts`)
 - `Group` multi-bot routing → `S6` (`web-group-routing.spec.ts`)
 - `Skill` authoring & mounting → `S7` (`web-skill-mounting.spec.ts`)
-- `Browser Profile`, E2B `Cloud Sandbox`, live Chromium JPEG streaming → listed in `tests/scenarios/GAP_LEDGER.md`; report explicitly as `UNVERIFIED` by fixed E2E unless probed via `E2E_EXPLORE=1`.
+- `Browser Profile` automation on `Desktop Host` → `S8` (`desktop/browser-profile.spec.ts`)
+- E2B `Cloud Sandbox`, live Chromium JPEG streaming → listed in `tests/scenarios/GAP_LEDGER.md`; report explicitly as `UNVERIFIED` by fixed E2E unless probed via `E2E_EXPLORE=1`.
 
 ## 2. Strict Execution Order
 

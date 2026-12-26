@@ -11,7 +11,8 @@ Canonical user-journey inventory for **Bots** fixed E2E regressions. Every scena
 | **S5** | [`Routine` Webhook `Trigger` Run in Bound `Thread`](./05-routine-webhook-trigger.md) | `Bot`, `Thread`, `Routine`, `Trigger` (Webhook) | `tests/specs/web-routine-webhook.spec.ts` | `web` |
 | **S6** | [`Group` Multi-Bot Creation, Routing & Reload Persistence](./06-group-multi-bot-routing.md) | `Bot`, `Group`, `Self-Configuration` | `tests/specs/web-group-routing.spec.ts` | `web` |
 | **S7** | [`Skill` Mounting, Authoring, Materialization & Deletion](./07-skill-mounting-and-authoring.md) | `Bot`, `Thread`, `Skill`, `Self-Configuration`, `Profile Drawer` | `tests/specs/web-skill-mounting.spec.ts` | `web` |
+| **S8** | [Desktop `Browser Profile` Live Web Automation](./08-browser-profile-automation.md) | `Desktop Host`, `Machine Bridge`, `Browser Profile`, `Execution Approval`, `Thread` | `tests/specs/desktop/browser-profile.spec.ts` | `desktop` |
 
 ## Known Coverage Gaps
 
-Uncovered product journeys (`Browser Profile` automation, external E2B `Cloud Sandbox` provisioning, and live Chromium JPEG streaming) are tracked explicitly in [`GAP_LEDGER.md`](./GAP_LEDGER.md) and are never implied to be covered by fixed regressions.
+Uncovered product journeys (external E2B `Cloud Sandbox` provisioning and live Chromium JPEG streaming) are tracked explicitly in [`GAP_LEDGER.md`](./GAP_LEDGER.md) and are never implied to be covered by fixed regressions.

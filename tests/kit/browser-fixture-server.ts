@@ -168,9 +168,10 @@ async function handleRequest(
       res.end(INVALID_LOGIN_HTML);
       return;
     }
+    // Include Max-Age so Chromium persists the cookie across clean browser restarts.
     res.writeHead(303, {
       Location: '/dashboard',
-      'Set-Cookie': `${FIXTURE_COOKIE_NAME}=${sessionToken}; HttpOnly; Path=/; SameSite=Lax`,
+      'Set-Cookie': `${FIXTURE_COOKIE_NAME}=${sessionToken}; HttpOnly; Path=/; SameSite=Lax; Max-Age=3600`,
     });
     res.end();
     return;
