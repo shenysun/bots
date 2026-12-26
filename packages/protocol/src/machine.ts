@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BrowserChallengeSignalsSchema } from './browser-challenge.js';
 import {
   DesktopHostDtoSchema,
   DesktopPlatformSchema,
@@ -109,6 +110,7 @@ export const MachineBrowserNavigateArgsSchema = z.object({
 export const MachineBrowserSnapshotArgsSchema = z.object({
   tabId: z.string().min(1).optional(),
   threadId: z.string().min(1).optional(),
+  clearChallengeCache: z.boolean().optional(),
 });
 
 export const MachineBrowserScreenshotArgsSchema = z.object({
@@ -238,6 +240,7 @@ export const MachineBrowserNavigateResultSchema = z.object({
   title: z.string(),
   activeTabId: z.string(),
   tabs: z.array(BrowserTabSummarySchema),
+  challengeSignals: BrowserChallengeSignalsSchema.optional(),
 });
 
 export const MachineBrowserSnapshotResultSchema = z.object({
@@ -247,6 +250,7 @@ export const MachineBrowserSnapshotResultSchema = z.object({
   tabs: z.array(BrowserTabSummarySchema),
   snapshot: z.string(),
   truncated: z.boolean(),
+  challengeSignals: BrowserChallengeSignalsSchema.optional(),
 });
 
 export const MachineBrowserScreenshotResultSchema = z.object({
@@ -263,6 +267,7 @@ export const MachineBrowserActResultSchema = z.object({
   url: z.string(),
   title: z.string(),
   activeTabId: z.string(),
+  challengeSignals: BrowserChallengeSignalsSchema.optional(),
 });
 
 export const MachineToolResultSchemas = {
