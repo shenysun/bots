@@ -132,6 +132,7 @@ function stripRoutineTagForReply(message: string): string {
 function parseDirective(message: string): {
   readonly kind:
     | 'shell'
+    | 'delete-path'
     | 'run-trace'
     | 'handoff'
     | 'artifact'
@@ -151,6 +152,10 @@ function parseDirective(message: string): {
   const shellMatch = /^\[e2e:shell\]\s+(.+)$/is.exec(trimmed);
   if (shellMatch?.[1]) {
     return { kind: 'shell', arg: shellMatch[1].trim() };
+  }
+  const deletePathMatch = /^\[e2e:delete_path\]\s+(.+)$/is.exec(trimmed);
+  if (deletePathMatch?.[1]) {
+    return { kind: 'delete-path', arg: deletePathMatch[1].trim() };
   }
   const runTraceMatch = /^\[e2e:run-trace\]\s*(.*)$/is.exec(trimmed);
   if (runTraceMatch) {
@@ -356,6 +361,38 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       replyText = executed.result.ok
         ? `Shell executed: ${JSON.stringify(executed.result.data ?? {})}`
         : `Shell failed (${executed.result.code}): ${executed.result.message}`;
+    } else if (directive.kind === 'delete-path') {
+      let parsedArgs: Record<string, unknown> | null = null;
+      try {
+        const candidate: unknown = JSON.parse(directive.arg);
+        if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+          parsedArgs = candidate as Record<string, unknown>;
+        }
+      } catch {
+        parsedArgs = null;
+      }
+      if (!parsedArgs) {
+        replyText = `Delete result: ${JSON.stringify({
+          ok: false,
+          code: 'VALIDATION_ERROR',
+          data: null,
+        })}`;
+      } else {
+        const input = parsedArgs;
+        const executed = yield* executeScriptedTool({
+          name: 'delete_path',
+          summary: `delete_path: ${directive.arg.slice(0, 80)}`,
+          input,
+          invoke: () => request.computerTools.invoke('delete_path', input),
+          rawCompletedOutput: true,
+        });
+        persistedTools = [executed.persistedTool];
+        replyText = `Delete result: ${JSON.stringify({
+          ok: executed.result.ok,
+          code: executed.result.code,
+          data: executed.result.data ?? null,
+        })}`;
+      }
     } else if (directive.kind === 'run-trace') {
       const shellCommand = 'echo run-trace-ok';
       const shellInput = { command: shellCommand };

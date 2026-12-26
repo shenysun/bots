@@ -22,12 +22,14 @@ export interface DesktopLaunchSpec {
   readonly args: readonly string[];
   readonly env: Record<string, string>;
   readonly userDataDir: string;
+  readonly trashDir?: string;
 }
 
 export interface ResolveDesktopLaunchOptions {
   readonly platform?: NodeJS.Platform;
   readonly baseEnv?: Readonly<Record<string, string | undefined>>;
   readonly userDataDir?: string;
+  readonly trashDir?: string;
   readonly resolveElectronExecutable?: (desktopRoot: string) => string;
   readonly resolveBrowserExecutable?: () => string | null;
 }
@@ -54,6 +56,7 @@ export interface LaunchedDesktopApp {
   readonly app: ElectronApplication;
   readonly window: Page;
   readonly userDataDir: string;
+  readonly trashDir?: string;
   close(options?: CloseDesktopOptions): Promise<void>;
 }
 
@@ -83,13 +86,15 @@ function buildSanitizedLaunchEnv(
   serverUrl: string,
   userDataDir: string,
   resolveBrowserExecutable: () => string | null,
+  trashDir?: string,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (
       value === undefined ||
       key === 'ELECTRON_RUN_AS_NODE' ||
-      key === 'BOTS_RENDERER_DEV_URL'
+      key === 'BOTS_RENDERER_DEV_URL' ||
+      key === 'BOTS_TEST_TRASH_DIR'
     ) {
       continue;
     }
@@ -98,6 +103,9 @@ function buildSanitizedLaunchEnv(
   env.BOTS_SERVER_URL = serverUrl;
   env.BOTS_USER_DATA_DIR = userDataDir;
   env.BOTS_TEST_EXPOSE_TRAY_MENU = '1';
+  if (trashDir) {
+    env.BOTS_TEST_TRASH_DIR = trashDir;
+  }
   if (!env.BOTS_BROWSER_EXECUTABLE_PATH?.trim()) {
     const fallbackBrowserPath = resolveBrowserExecutable()?.trim();
     if (fallbackBrowserPath) {
@@ -133,11 +141,13 @@ export function resolveDesktopLaunchSpec(
     platform === 'linux'
       ? [desktopRoot, '--no-sandbox', '--disable-gpu']
       : [desktopRoot];
+  const trashDir = options.trashDir?.trim() || undefined;
   const env = buildSanitizedLaunchEnv(
     options.baseEnv ?? process.env,
     config.serverUrl,
     userDataDir,
     options.resolveBrowserExecutable ?? resolvePlaywrightChromiumExecutable,
+    trashDir,
   );
 
   return {
@@ -146,6 +156,7 @@ export function resolveDesktopLaunchSpec(
     args,
     env,
     userDataDir,
+    ...(trashDir ? { trashDir } : {}),
   };
 }
 
@@ -258,6 +269,7 @@ export async function launchDesktopApp(
       app: electronApp,
       window,
       userDataDir: spec.userDataDir,
+      ...(spec.trashDir ? { trashDir: spec.trashDir } : {}),
       close,
     };
   } catch (error) {
