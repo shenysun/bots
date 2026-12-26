@@ -32,6 +32,7 @@ const BOT_PRIME: BotDto = {
   webSearchEnabled: true,
   targetPreference: 'auto',
   skillIds: [],
+  secretIds: [],
   isDefault: true,
   createdAt: NOW,
   updatedAt: NOW,

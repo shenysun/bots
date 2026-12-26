@@ -12,6 +12,7 @@ import {
   ExecutionErrorCodeSchema,
   type ExecutionErrorCode,
 } from './execution.js';
+import { SecretNamesArraySchema } from './secrets.js';
 
 export const MACHINE_CALL_ARGS_MAX_BYTES = EXECUTION_TOOL_ARGS_MAX_BYTES;
 export const MACHINE_CALL_RESULT_MAX_BYTES = EXECUTION_RESULT_MAX_BYTES;
@@ -52,6 +53,7 @@ export const MachineShellArgsSchema = z.object({
   command: z.string(),
   cwd: z.string().optional(),
   timeoutMs: z.number().optional(),
+  secrets: SecretNamesArraySchema.optional(),
 });
 
 export const MachineReadFileArgsSchema = z.object({
@@ -303,6 +305,7 @@ export const MachineHelloFrameSchema = z.object({
   arch: singleLineMeta(32),
   appVersion: singleLineMeta(64),
   defaultCwd: singleLineMeta(1024).optional(),
+  supportsSecretInjection: z.boolean().optional(),
 });
 
 export type MachineHelloFrame = z.infer<typeof MachineHelloFrameSchema>;
@@ -389,6 +392,7 @@ export const MachineCallFrameSchema = z.object({
   generation: z.number().int().positive(),
   tool: MachineToolNameSchema,
   args: z.record(z.unknown()),
+  secretEnv: z.record(z.string(), z.string()).optional(),
   timeoutMs: z.number().int().positive().max(600_000).optional(),
 });
 

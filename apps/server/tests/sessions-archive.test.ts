@@ -679,7 +679,7 @@ describe('archived Bot server callers', () => {
     const makeBot = (overrides: Partial<BotDto>): BotDto => ({
       id: randomUUID(), userId: 'u-1', name: 'Bot', description: '', avatar: 'bot',
       systemPrompt: 'p', memoryNotes: '', executionEnabled: true, webSearchEnabled: true,
-      targetPreference: 'auto', skillIds: [], isDefault: false, archivedAt: null,
+      targetPreference: 'auto', skillIds: [], secretIds: [], isDefault: false, archivedAt: null,
       createdAt: now, updatedAt: now, ...overrides,
     });
     let currentBots: BotDto[] = [];

@@ -75,6 +75,7 @@ export class FakeBotsServer {
     webSearchEnabled: false,
     targetPreference: 'auto',
     skillIds: [],
+    secretIds: [],
     isDefault: true,
     createdAt: NOW,
     updatedAt: NOW,

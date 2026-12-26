@@ -18,6 +18,7 @@ export const AttentionItemSchema = z.object({
   expiresAt: z.string(),
   createdAt: z.string(),
   taintSource: TaintSourceSchema.optional(),
+  secretNames: z.array(z.string().min(1)).optional(),
 });
 export type AttentionItem = z.infer<typeof AttentionItemSchema>;
 

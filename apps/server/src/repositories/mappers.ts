@@ -49,6 +49,7 @@ export function toBotDto(
   row: typeof botsBots.$inferSelect,
   connectorIds: string[] = [],
   skillIds: string[] = [],
+  secretIds: string[] = [],
 ): BotDto {
   return {
     id: row.id,
@@ -65,6 +66,7 @@ export function toBotDto(
     modelTier: parseModelTier(row.modelTier),
     connectorIds: [...connectorIds],
     skillIds: [...skillIds],
+    secretIds: [...secretIds],
     isDefault: row.isDefault,
     archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
@@ -76,9 +78,10 @@ export function toBotRecord(
   row: typeof botsBots.$inferSelect,
   connectorIds: string[] = [],
   skillIds: string[] = [],
+  secretIds: string[] = [],
 ): BotRecord {
   return {
-    ...toBotDto(row, connectorIds, skillIds),
+    ...toBotDto(row, connectorIds, skillIds, secretIds),
     sdkSessionId: row.sdkSessionId ?? null,
   };
 }

@@ -188,6 +188,7 @@ export class FakeListingsStore {
           webSearchEnabled: found.webSearchEnabled,
           targetPreference: found.targetPreference,
           skillIds: clonedSkills.map((s) => s.id),
+          secretIds: [],
           connectorIds: [],
           isDefault: false,
           createdAt: NOW,
