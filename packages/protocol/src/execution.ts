@@ -137,7 +137,8 @@ function utf8SequenceLength(leadByte: number): number {
 }
 
 // eslint-disable-next-line no-control-regex
-const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+export const CONTROL_AND_BIDI_RE =
+  /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
 /**
  * Strips C0/C1 control and Unicode BiDi override/isolate characters, collapses

@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 import type {
   AttentionItem,
@@ -309,6 +309,64 @@ describe('ExecutionApprovalCard Destructive Preview Seam', () => {
     expect(missing.text()).toContain('/Users/dev/already-gone.txt');
 
     wrapper.unmount();
+  });
+
+  it('renders duplicate truncated 256-char paths without Vue duplicate-key warnings', () => {
+    const truncatedDisplay = `/Users/dev/${'a'.repeat(242)}...`;
+    const dupPreview: DestructiveActionPreview = {
+      mode: 'trash',
+      targets: [
+        { path: truncatedDisplay, kind: 'file' },
+        { path: truncatedDisplay, kind: 'file' },
+      ],
+      fileCount: 2,
+      dirCount: 0,
+      symlinkCount: 0,
+      totalBytes: 2048,
+      samplePaths: [truncatedDisplay, truncatedDisplay],
+      missingPaths: [truncatedDisplay, truncatedDisplay],
+      truncated: false,
+    };
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const execWrapper = mount(ExecutionApprovalCard, {
+        props: {
+          toolCalls: [makeDeleteToolCall(dupPreview, { approvalId: 'appr-dup' })],
+        },
+      });
+      expect(
+        execWrapper.findAll('[data-testid="destructive-preview-targets"] li'),
+      ).toHaveLength(2);
+      expect(
+        execWrapper.findAll('[data-testid="destructive-preview-samples"] li'),
+      ).toHaveLength(2);
+      expect(
+        execWrapper.findAll('[data-testid="destructive-preview-missing"] li'),
+      ).toHaveLength(2);
+      execWrapper.unmount();
+
+      const attWrapper = mount(AttentionApprovalCard, {
+        props: {
+          item: makeDeleteAttentionItem(dupPreview, {
+            approvalId: 'appr-att-dup',
+          }),
+          sessionLabel: 'Prime',
+          nowMs: Date.parse(NOW_ISO),
+          submitting: false,
+        },
+      });
+      expect(
+        attWrapper.findAll(
+          '[data-testid="attention-destructive-targets-appr-att-dup"] li',
+        ),
+      ).toHaveLength(2);
+      attWrapper.unmount();
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
 

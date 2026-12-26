@@ -2,18 +2,18 @@ import { createHash } from 'node:crypto';
 import { lstat, readdir, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  isDestructiveActionPreviewWithinBudget,
-  MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS,
-  MAX_DELETE_PREVIEW_JSON_BYTES,
   MAX_DELETE_PREVIEW_SAMPLE_PATHS,
   MAX_DELETE_PREVIEW_SCAN_ENTRIES,
   MAX_DELETE_PREVIEW_TIME_MS,
-  sanitizeControlAndBidiText,
-  type DestructiveActionPreview,
+  sanitizeDestructiveActionPreview,
   type DestructiveDeleteMode,
   type DestructivePreviewTargetKind,
+  type MachineDeletePathArgs,
   type MachineDeletePathFailure,
+  type MachineDeletePathResult,
   type MachineDeleteTarget,
+  type MachinePreviewDeleteArgs,
+  type MachinePreviewDeleteResult,
 } from '@bots/protocol';
 import {
   assertNotProtectedDeletePath,
@@ -31,33 +31,10 @@ import {
   type DesktopTrashItemFn,
 } from './types.js';
 
-export interface PreviewDeleteArgs {
-  readonly paths: readonly string[];
-  readonly permanent?: boolean;
-}
-
-export interface PreviewDeleteResult {
-  readonly mode: DestructiveDeleteMode;
-  readonly resolvedTargets: MachineDeleteTarget[];
-  readonly missingPaths: string[];
-  readonly allMissing: boolean;
-  readonly expectedDigest?: string;
-  readonly destructivePreview: DestructiveActionPreview;
-}
-
-export interface DeletePathArgs {
-  readonly paths: readonly string[];
-  readonly permanent?: boolean;
-  readonly expectedTargets?: readonly MachineDeleteTarget[];
-  readonly expectedDigest?: string;
-}
-
-export interface DeletePathResult {
-  readonly mode: DestructiveDeleteMode;
-  readonly deleted: MachineDeleteTarget[];
-  readonly missing: string[];
-  readonly failed: MachineDeletePathFailure[];
-}
+export type PreviewDeleteArgs = MachinePreviewDeleteArgs;
+export type PreviewDeleteResult = MachinePreviewDeleteResult;
+export type DeletePathArgs = MachineDeletePathArgs;
+export type DeletePathResult = MachineDeletePathResult;
 
 export interface DeleteRunnerOptions {
   readonly trashItem?: DesktopTrashItemFn;
@@ -99,13 +76,6 @@ function classifyLstatKind(
   );
 }
 
-function sanitizeDisplayPath(
-  rawPath: string,
-  maxChars: number = MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS,
-): string {
-  return sanitizeControlAndBidiText(rawPath, maxChars) || '(invalid path)';
-}
-
 async function resolveAndInspectTargets(
   rawPaths: readonly string[],
   defaultCwd: string,
@@ -133,10 +103,10 @@ async function resolveAndInspectTargets(
 
     let info;
     try {
-      info = await lstat(resolvedPath);
+      info = await lstat(canonicalPath);
     } catch (err) {
       if (isNodeErrorCode(err, 'ENOENT')) {
-        missingPaths.push(resolvedPath);
+        missingPaths.push(canonicalPath);
         continue;
       }
       if (isNodeErrorCode(err, 'ELOOP')) {
@@ -151,7 +121,7 @@ async function resolveAndInspectTargets(
       );
     }
 
-    const kind = classifyLstatKind(info, resolvedPath);
+    const kind = classifyLstatKind(info, canonicalPath);
     existingTargets.push({
       resolvedPath,
       canonicalPath,
@@ -196,7 +166,7 @@ async function walkTargets(
 
   const pushSample = (rawPath: string): void => {
     if (samplePaths.length < MAX_DELETE_PREVIEW_SAMPLE_PATHS) {
-      samplePaths.push(sanitizeDisplayPath(rawPath));
+      samplePaths.push(rawPath);
     }
   };
 
@@ -303,22 +273,22 @@ async function walkTargets(
     if (target.kind === 'file') {
       fileCount += 1;
       totalBytes += target.size;
-      pushSample(target.resolvedPath);
+      pushSample(target.canonicalPath);
       recordManifest(target.canonicalPath, '.', 'file', target.size);
     } else if (target.kind === 'symlink') {
       symlinkCount += 1;
-      pushSample(target.resolvedPath);
+      pushSample(target.canonicalPath);
       recordManifest(target.canonicalPath, '.', 'symlink', 0);
     } else {
       dirCount += 1;
       recordManifest(target.canonicalPath, '.', 'dir', 0);
       const hadLeaf = await walkDir(
         target.canonicalPath,
-        target.resolvedPath,
-        target.resolvedPath,
+        target.canonicalPath,
+        target.canonicalPath,
       );
       if (!hadLeaf) {
-        pushSample(target.resolvedPath);
+        pushSample(target.canonicalPath);
       }
     }
   }
@@ -334,40 +304,6 @@ async function walkTargets(
       ? { expectedDigest: hash.digest('hex') }
       : {}),
   };
-}
-
-function fitPreviewToBudget(
-  preview: DestructiveActionPreview,
-): DestructiveActionPreview {
-  const within = (candidate: DestructiveActionPreview) =>
-    isDestructiveActionPreviewWithinBudget(candidate, MAX_DELETE_PREVIEW_JSON_BYTES);
-  if (within(preview)) return preview;
-
-  const samplePaths = [...preview.samplePaths];
-  while (samplePaths.length > 0) {
-    samplePaths.pop();
-    const candidate: DestructiveActionPreview = { ...preview, samplePaths };
-    if (within(candidate)) return candidate;
-  }
-
-  const missingPaths = [...preview.missingPaths];
-  while (missingPaths.length > 0) {
-    missingPaths.pop();
-    const candidate: DestructiveActionPreview = { ...preview, samplePaths, missingPaths };
-    if (within(candidate)) return candidate;
-  }
-
-  for (const cap of [128, 64, 32]) {
-    const candidate: DestructiveActionPreview = {
-      ...preview,
-      targets: preview.targets.map((t) => ({ path: sanitizeDisplayPath(t.path, cap), kind: t.kind })),
-      samplePaths: [],
-      missingPaths: [],
-    };
-    if (within(candidate)) return candidate;
-  }
-
-  return { ...preview, targets: preview.targets.slice(0, 10), samplePaths: [], missingPaths: [] };
 }
 
 export async function executePreviewDelete(
@@ -400,21 +336,21 @@ export async function executePreviewDelete(
     );
   }
 
-  const destructivePreview = fitPreviewToBudget({
+  const destructivePreview = sanitizeDestructiveActionPreview({
     mode,
-    targets: existingTargets.map((t) => ({ path: sanitizeDisplayPath(t.resolvedPath), kind: t.kind })),
+    targets: existingTargets.map((t) => ({ path: t.canonicalPath, kind: t.kind })),
     fileCount: stats.fileCount,
     dirCount: stats.dirCount,
     symlinkCount: stats.symlinkCount,
     totalBytes: stats.totalBytes,
     samplePaths: stats.samplePaths,
-    missingPaths: missingPaths.map((p) => sanitizeDisplayPath(p)),
+    missingPaths,
     truncated: stats.truncated,
   });
 
   return {
     mode,
-    resolvedTargets: existingTargets.map((t) => ({ path: t.resolvedPath, kind: t.kind })),
+    resolvedTargets: existingTargets.map((t) => ({ path: t.canonicalPath, kind: t.kind })),
     missingPaths,
     allMissing,
     ...(stats.expectedDigest ? { expectedDigest: stats.expectedDigest } : {}),
@@ -430,10 +366,10 @@ async function verifyExpectedTargets(
 ): Promise<void> {
   const expectedMap = new Map<string, DestructivePreviewTargetKind>();
   for (const expected of expectedTargets) {
-    const resolvedPath = resolveTargetPath(expected.path, defaultCwd);
-    const canonicalPath = await canonicalizeDeleteTargetPath(resolvedPath);
-    assertNotProtectedDeletePath(resolvedPath, canonicalPath, anchors);
-    expectedMap.set(normalizePathForCompare(canonicalPath), expected.kind);
+    const resolvedExpected = resolveTargetPath(expected.path, defaultCwd);
+    // Compare against the canonical path pinned at preview time without re-following symlinks.
+    assertNotProtectedDeletePath(resolvedExpected, resolvedExpected, anchors);
+    expectedMap.set(normalizePathForCompare(resolvedExpected), expected.kind);
   }
 
   if (existingTargets.length !== expectedMap.size) {
@@ -450,7 +386,7 @@ async function verifyExpectedTargets(
     if (expectedKind !== target.kind) {
       throw new DesktopToolError(
         'EDIT_CONFLICT',
-        `Target "${target.resolvedPath}" changed type since preview (expected ${expectedKind ?? 'missing'}, found ${target.kind}).`,
+        `Target "${target.canonicalPath}" changed type since preview (expected ${expectedKind ?? 'missing'}, found ${target.kind}).`,
       );
     }
   }
@@ -489,9 +425,18 @@ export async function executeDeletePath(
   }
 
   if (mode === 'permanent' && existingTargets.length > 0) {
+    if (
+      typeof args.expectedDigest !== 'string' ||
+      args.expectedDigest.trim().length === 0
+    ) {
+      throw new DesktopToolError(
+        'VALIDATION_ERROR',
+        'Permanent deletion requires a non-empty expectedDigest from preview_delete.',
+      );
+    }
     const verifyWalk = await walkTargets(
       existingTargets,
-      args.expectedDigest !== undefined,
+      true,
       signal,
       maxScanEntries,
       maxTimeMs,
@@ -502,10 +447,7 @@ export async function executeDeletePath(
         'Permanent deletion cannot proceed when directory scan exceeds safety limits; use OS Trash or target smaller directories.',
       );
     }
-    if (
-      args.expectedDigest !== undefined &&
-      verifyWalk.expectedDigest !== args.expectedDigest
-    ) {
+    if (verifyWalk.expectedDigest !== args.expectedDigest) {
       throw new DesktopToolError(
         'EDIT_CONFLICT',
         'Target directory contents changed since preview; permanent deletion aborted.',
@@ -521,32 +463,32 @@ export async function executeDeletePath(
     assertAborted(signal);
     if (mode === 'trash') {
       try {
-        await options.trashItem!(target.resolvedPath);
+        await options.trashItem!(target.canonicalPath);
       } catch (err) {
         if (err instanceof DesktopToolError && err.code === 'TRASH_UNAVAILABLE') {
           throw err;
         }
         throw new DesktopToolError(
           'TRASH_UNAVAILABLE',
-          `Failed to move "${target.resolvedPath}" to OS Trash: ${err instanceof Error ? err.message : String(err)}`,
+          `Failed to move "${target.canonicalPath}" to OS Trash: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
-      deleted.push({ path: target.resolvedPath, kind: target.kind });
+      deleted.push({ path: target.canonicalPath, kind: target.kind });
     } else {
       try {
         if (target.kind === 'dir') {
-          await rm(target.resolvedPath, { recursive: true, force: false });
+          await rm(target.canonicalPath, { recursive: true, force: false });
         } else {
-          await unlink(target.resolvedPath);
+          await unlink(target.canonicalPath);
         }
-        deleted.push({ path: target.resolvedPath, kind: target.kind });
+        deleted.push({ path: target.canonicalPath, kind: target.kind });
       } catch (err) {
         if (isNodeErrorCode(err, 'ENOENT')) {
-          missing.push(target.resolvedPath);
+          missing.push(target.canonicalPath);
           continue;
         }
         failed.push({
-          path: target.resolvedPath,
+          path: target.canonicalPath,
           code: 'EXECUTION_ERROR',
           message: err instanceof Error ? err.message : String(err),
         });

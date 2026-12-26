@@ -168,6 +168,9 @@ export const MachinePreviewDeleteArgsSchema = z.object({
   paths: z.array(z.string().min(1)).min(1).max(MAX_DELETE_PATHS),
   permanent: z.boolean().optional(),
 });
+export type MachinePreviewDeleteArgs = z.infer<
+  typeof MachinePreviewDeleteArgsSchema
+>;
 
 export const MachineDeletePathArgsSchema = z.object({
   paths: z.array(z.string().min(1)).min(1).max(MAX_DELETE_PATHS),
@@ -178,6 +181,7 @@ export const MachineDeletePathArgsSchema = z.object({
     .optional(),
   expectedDigest: z.string().min(1).optional(),
 });
+export type MachineDeletePathArgs = z.infer<typeof MachineDeletePathArgsSchema>;
 
 export const MachineToolArgsSchemas = {
   shell: MachineShellArgsSchema,
@@ -302,6 +306,9 @@ export const MachinePreviewDeleteResultSchema = z.object({
   expectedDigest: z.string().min(1).optional(),
   destructivePreview: DestructiveActionPreviewSchema,
 });
+export type MachinePreviewDeleteResult = z.infer<
+  typeof MachinePreviewDeleteResultSchema
+>;
 
 export const MachineDeletePathFailureSchema = z.object({
   path: z.string().min(1),
@@ -318,6 +325,9 @@ export const MachineDeletePathResultSchema = z.object({
   missing: z.array(z.string().min(1)).max(MAX_DELETE_PATHS),
   failed: z.array(MachineDeletePathFailureSchema).max(MAX_DELETE_PATHS),
 });
+export type MachineDeletePathResult = z.infer<
+  typeof MachineDeletePathResultSchema
+>;
 
 export const MachineToolResultSchemas = {
   shell: MachineShellResultSchema,

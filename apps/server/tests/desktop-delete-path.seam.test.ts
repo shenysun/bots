@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rename,
   rm,
   symlink,
@@ -209,7 +210,9 @@ describe.each(repoBackends)(
       const token = getStoredToken();
       if (!token) throw new Error('Expected session token');
 
-      const tempDir = await mkdtemp(path.join(tmpdir(), 'bots-delete-seam-'));
+      const tempDir = await realpath(
+        await mkdtemp(path.join(tmpdir(), 'bots-delete-seam-')),
+      );
       const trashDir = await mkdtemp(path.join(tmpdir(), 'bots-delete-trash-'));
       cleanups.push(async () => {
         await rm(tempDir, { recursive: true, force: true });

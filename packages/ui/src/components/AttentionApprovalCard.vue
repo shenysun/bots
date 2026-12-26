@@ -165,8 +165,8 @@ function submit(decision: ExecutionApprovalDecision): void {
         class="space-y-0.5 text-[10.5px]"
       >
         <li
-          v-for="target in compactTargets"
-          :key="target.path"
+          v-for="(target, index) in compactTargets"
+          :key="`${index}-${target.path}`"
           class="flex items-start gap-1"
         >
           <span class="rounded bg-ink/[0.06] px-1 py-0.25 text-[9.5px] text-ink-secondary shrink-0">

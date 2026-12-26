@@ -35,7 +35,9 @@ describe('Desktop Host preview_delete and delete_path executor', () => {
   let rootDir: string;
 
   beforeEach(async () => {
-    rootDir = await mkdtemp(path.join(tmpdir(), 'bots-delete-runner-'));
+    rootDir = await realpath(
+      await mkdtemp(path.join(tmpdir(), 'bots-delete-runner-')),
+    );
   });
 
   afterEach(async () => {
@@ -355,7 +357,11 @@ describe('Desktop Host preview_delete and delete_path executor', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     await expect(
       executeDeletePath(
-        { paths: ['many-files'], permanent: true },
+        {
+          paths: ['many-files'],
+          permanent: true,
+          expectedDigest: '0'.repeat(64),
+        },
         rootDir,
         undefined,
         { maxScanEntries: 10 },
@@ -608,6 +614,114 @@ describe('Desktop Host preview_delete and delete_path executor', () => {
         ctx(),
       ),
     ).rejects.toMatchObject({ code: 'EDIT_CONFLICT' });
+  });
+
+  it('aborts with EDIT_CONFLICT when a parent symlink is repointed between preview_delete and delete_path (Trash mode)', async () => {
+    const dirA = path.join(rootDir, 'dir-a');
+    const dirB = path.join(rootDir, 'dir-b');
+    await mkdir(dirA);
+    await mkdir(dirB);
+    const fileA = path.join(dirA, 'a.txt');
+    const fileB = path.join(dirB, 'a.txt');
+    await writeFile(fileA, 'approved-a', 'utf8');
+    await writeFile(fileB, 'unapproved-b', 'utf8');
+
+    const linkDir = path.join(rootDir, 'linkdir');
+    await symlink(dirA, linkDir);
+
+    const trashed: string[] = [];
+    const handler = createDesktopToolCallHandler({
+      defaultCwd: rootDir,
+      trashItem: async (p) => {
+        trashed.push(p);
+        await rm(p, { recursive: true, force: true });
+      },
+    });
+
+    const canonicalFileA = await realpath(fileA);
+    const preview = MachinePreviewDeleteResultSchema.parse(
+      await handler('preview_delete', { paths: ['linkdir/a.txt'] }, ctx()),
+    );
+    expect(preview.resolvedTargets).toEqual([
+      { path: canonicalFileA, kind: 'file' },
+    ]);
+
+    // Repoint parent symlink during approval window to dirB (which also contains a.txt)
+    await rm(linkDir);
+    await symlink(dirB, linkDir);
+
+    await expect(
+      handler(
+        'delete_path',
+        {
+          paths: ['linkdir/a.txt'],
+          expectedTargets: preview.resolvedTargets,
+        },
+        ctx(),
+      ),
+    ).rejects.toMatchObject({ code: 'EDIT_CONFLICT' });
+    expect(trashed).toEqual([]);
+    expect(await readFile(fileB, 'utf8')).toBe('unapproved-b');
+    expect(await readFile(fileA, 'utf8')).toBe('approved-a');
+
+    // Repointing back to dirA allows approved canonical target to be trashed
+    await rm(linkDir);
+    await symlink(dirA, linkDir);
+
+    const deleted = MachineDeletePathResultSchema.parse(
+      await handler(
+        'delete_path',
+        {
+          paths: ['linkdir/a.txt'],
+          expectedTargets: preview.resolvedTargets,
+        },
+        ctx(),
+      ),
+    );
+    expect(deleted.deleted).toEqual([{ path: canonicalFileA, kind: 'file' }]);
+    expect(trashed).toEqual([canonicalFileA]);
+    await expect(lstat(fileA)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(fileB, 'utf8')).toBe('unapproved-b');
+  });
+
+  it('fails closed with VALIDATION_ERROR when permanent deletion omits or provides blank expectedDigest', async () => {
+    const filePath = path.join(rootDir, 'must-stay.txt');
+    await writeFile(filePath, 'do-not-delete', 'utf8');
+
+    const handler = createDesktopToolCallHandler({ defaultCwd: rootDir });
+    const preview = MachinePreviewDeleteResultSchema.parse(
+      await handler(
+        'preview_delete',
+        { paths: ['must-stay.txt'], permanent: true },
+        ctx(),
+      ),
+    );
+
+    await expect(
+      handler(
+        'delete_path',
+        {
+          paths: ['must-stay.txt'],
+          permanent: true,
+          expectedTargets: preview.resolvedTargets,
+        },
+        ctx(),
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    await expect(
+      executeDeletePath(
+        {
+          paths: ['must-stay.txt'],
+          permanent: true,
+          expectedTargets: preview.resolvedTargets,
+          expectedDigest: '   ',
+        },
+        rootDir,
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+
+    expect(await readFile(filePath, 'utf8')).toBe('do-not-delete');
   });
 
   it('honors AbortSignal in preview_delete and delete_path', async () => {

@@ -351,11 +351,22 @@ export function createDesktopHostExecutionTarget(
           'None of the requested paths exist on the Desktop Host.',
         );
       }
-      if (input.permanent === true && preview.destructivePreview.truncated) {
-        throw new ExecutionTargetError(
-          'VALIDATION_ERROR',
-          'Permanent deletion is refused when the preview scan is truncated; use OS Trash (permanent: false) or target smaller paths.',
-        );
+      if (input.permanent === true) {
+        if (preview.destructivePreview.truncated) {
+          throw new ExecutionTargetError(
+            'VALIDATION_ERROR',
+            'Permanent deletion is refused when the preview scan is truncated; use OS Trash (permanent: false) or target smaller paths.',
+          );
+        }
+        if (
+          typeof preview.expectedDigest !== 'string' ||
+          preview.expectedDigest.trim().length === 0
+        ) {
+          throw new ExecutionTargetError(
+            'EXECUTION_ERROR',
+            'Permanent deletion requires a non-empty expectedDigest from preview_delete.',
+          );
+        }
       }
       const deleteArgs: Record<string, unknown> = {
         ...previewArgs,

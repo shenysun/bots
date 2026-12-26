@@ -213,8 +213,8 @@ function previewSizeValue(preview: DestructiveActionPreview): string {
           </div>
           <ul class="max-h-28 overflow-auto space-y-1">
             <li
-              v-for="target in tool.approval!.destructivePreview.targets"
-              :key="target.path"
+              v-for="(target, index) in tool.approval!.destructivePreview.targets"
+              :key="`${index}-${target.path}`"
               class="flex items-start gap-1.5 text-[11px]"
             >
               <span class="rounded bg-ink/[0.06] px-1.5 py-0.5 text-[10px] text-ink-secondary shrink-0">
@@ -235,8 +235,8 @@ function previewSizeValue(preview: DestructiveActionPreview): string {
           </div>
           <ul class="max-h-28 overflow-auto space-y-0.5 font-mono text-[11px] text-ink-secondary">
             <li
-              v-for="samplePath in tool.approval!.destructivePreview.samplePaths"
-              :key="samplePath"
+              v-for="(samplePath, index) in tool.approval!.destructivePreview.samplePaths"
+              :key="`${index}-${samplePath}`"
               class="break-all"
             >
               {{ samplePath }}
@@ -255,8 +255,8 @@ function previewSizeValue(preview: DestructiveActionPreview): string {
           </div>
           <ul class="max-h-20 overflow-auto space-y-0.5 font-mono">
             <li
-              v-for="missingPath in tool.approval!.destructivePreview.missingPaths"
-              :key="missingPath"
+              v-for="(missingPath, index) in tool.approval!.destructivePreview.missingPaths"
+              :key="`${index}-${missingPath}`"
               class="break-all"
             >
               {{ missingPath }}

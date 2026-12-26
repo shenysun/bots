@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AttentionItemSchema,
+  CONTROL_AND_BIDI_RE,
   ChatToolApprovalRequestedPayloadSchema,
   DestructiveActionPreviewSchema,
   DestructiveActionPreviewTargetSchema,
@@ -29,7 +30,12 @@ import {
   isDestructiveActionPreviewWithinBudget,
   isSessionExemptibleApprovalCategory,
   sanitizeControlAndBidiText,
+  sanitizeDestructiveActionPreview,
   type DestructiveActionPreview,
+  type MachineDeletePathArgs,
+  type MachineDeletePathResult,
+  type MachinePreviewDeleteArgs,
+  type MachinePreviewDeleteResult,
 } from '../src/index.js';
 
 const NOW = '2026-12-26T07:15:00.000Z';
@@ -90,6 +96,85 @@ describe('delete_path execution constants, TRASH_UNAVAILABLE, and BiDi sanitizat
     expect(sanitizeControlAndBidiText('abcdef', 2)).toBe('ab');
     expect(sanitizeControlAndBidiText('abcdef', 3)).toBe('abc');
     expect(sanitizeControlAndBidiText('abcdef', 5)).toBe('ab...');
+
+    // Exported regex strips control and BiDi override characters
+    expect('/tmp/\u202ea\u0000b\u2066c'.replace(CONTROL_AND_BIDI_RE, ' ')).toBe(
+      '/tmp/ a b c',
+    );
+  });
+
+  it('sanitizes DestructiveActionPreview display paths and trims to the 16 KiB JSON budget', () => {
+    const hugePreview: DestructiveActionPreview = {
+      mode: 'trash',
+      targets: Array.from({ length: MAX_DELETE_PATHS + 5 }, (_, i) => ({
+        path: `/Users/alice/\u202edir-${i}/${'x'.repeat(300)}`,
+        kind: 'dir' as const,
+      })),
+      fileCount: 150,
+      dirCount: 55,
+      symlinkCount: 2,
+      totalBytes: 12_500_000,
+      samplePaths: Array.from(
+        { length: MAX_DELETE_PREVIEW_SAMPLE_PATHS + 5 },
+        (_, i) => `/Users/alice/\u202esample-${i}/${'y'.repeat(300)}`,
+      ),
+      missingPaths: Array.from(
+        { length: MAX_DELETE_PATHS + 5 },
+        (_, i) => `/Users/alice/\u2066missing-${i}/${'z'.repeat(300)}`,
+      ),
+      truncated: false,
+    };
+
+    const sanitized = sanitizeDestructiveActionPreview(hugePreview);
+    expect(DestructiveActionPreviewSchema.safeParse(sanitized).success).toBe(
+      true,
+    );
+    expect(
+      isDestructiveActionPreviewWithinBudget(
+        sanitized,
+        MAX_DELETE_PREVIEW_JSON_BYTES,
+      ),
+    ).toBe(true);
+    expect(sanitized.targets.length).toBeLessThanOrEqual(MAX_DELETE_PATHS);
+    expect(sanitized.targets[0]!.path).not.toContain('\u202e');
+    expect(sanitized.targets[0]!.path.length).toBeLessThanOrEqual(
+      MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS,
+    );
+
+    // Fallback placeholder when a path consists solely of control/BiDi chars
+    const controlOnly = sanitizeDestructiveActionPreview(
+      makePreview({
+        targets: [{ path: '\u202e\u0007', kind: 'file' }],
+        samplePaths: ['\u2066\n'],
+        missingPaths: ['\u0000'],
+      }),
+    );
+    expect(controlOnly.targets[0]!.path).toBe('(path)');
+    expect(controlOnly.samplePaths[0]).toBe('(path)');
+    expect(controlOnly.missingPaths[0]).toBe('(path)');
+
+    // Type-level verification that inferred machine delete payload types are exported
+    const previewArgs: MachinePreviewDeleteArgs = { paths: ['/tmp/a'] };
+    const deleteArgs: MachineDeletePathArgs = {
+      paths: ['/tmp/a'],
+      permanent: true,
+      expectedTargets: [{ path: '/tmp/a', kind: 'file' }],
+      expectedDigest: 'a'.repeat(64),
+    };
+    const previewRes: MachinePreviewDeleteResult = {
+      mode: 'trash',
+      resolvedTargets: [],
+      missingPaths: [],
+      allMissing: true,
+      destructivePreview: makePreview(),
+    };
+    const deleteRes: MachineDeletePathResult = {
+      mode: 'trash',
+      deleted: [],
+      missing: [],
+      failed: [],
+    };
+    expect([previewArgs, deleteArgs, previewRes, deleteRes]).toHaveLength(4);
   });
 });
 

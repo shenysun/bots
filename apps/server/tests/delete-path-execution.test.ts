@@ -451,7 +451,14 @@ describe('Desktop Host capabilities & delete_path server seams', () => {
     const rpcCalls: Array<{ tool: string; args: Record<string, unknown> }> = [];
     const notices: ApprovalRequestedNotice[] = [];
 
-    let previewMode: 'all_missing' | 'empty_targets' | 'perm_truncated' | 'trash_ok' | 'perm_ok' = 'all_missing';
+    let previewMode:
+      | 'all_missing'
+      | 'empty_targets'
+      | 'perm_truncated'
+      | 'perm_missing_digest'
+      | 'perm_blank_digest'
+      | 'trash_ok'
+      | 'perm_ok' = 'all_missing';
 
     const fakeCoordinator = {
       call: vi.fn(async (req: { tool: string; args: Record<string, unknown> }) => {
@@ -511,6 +518,26 @@ describe('Desktop Host capabilities & delete_path server seams', () => {
                 samplePaths: ['/tmp/huge/a.bin'],
                 missingPaths: [],
                 truncated: true,
+              },
+            };
+          }
+          if (previewMode === 'perm_missing_digest' || previewMode === 'perm_blank_digest') {
+            return {
+              mode: 'permanent',
+              resolvedTargets: [{ path: '/tmp/secret.key', kind: 'file' }],
+              missingPaths: [],
+              allMissing: false,
+              ...(previewMode === 'perm_blank_digest' ? { expectedDigest: '   ' } : {}),
+              destructivePreview: {
+                mode: 'permanent',
+                targets: [{ path: '/tmp/secret.key', kind: 'file' }],
+                fileCount: 1,
+                dirCount: 0,
+                symlinkCount: 0,
+                totalBytes: 2048,
+                samplePaths: ['/tmp/secret.key'],
+                missingPaths: [],
+                truncated: false,
               },
             };
           }
@@ -620,6 +647,17 @@ describe('Desktop Host capabilities & delete_path server seams', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     expect(rpcCalls.map((c) => c.tool)).toEqual(['preview_delete']);
     expect(notices).toHaveLength(0);
+
+    // 3b. permanent + missing/blank expectedDigest -> fail closed with EXECUTION_ERROR before approval
+    for (const mode of ['perm_missing_digest', 'perm_blank_digest'] as const) {
+      rpcCalls.length = 0;
+      previewMode = mode;
+      await expect(
+        target.deletePath({ paths: ['/tmp/secret.key'], permanent: true }),
+      ).rejects.toMatchObject({ code: 'EXECUTION_ERROR' });
+      expect(rpcCalls.map((c) => c.tool)).toEqual(['preview_delete']);
+      expect(notices).toHaveLength(0);
+    }
 
     // 4. Deny blocks delete_path dispatch after preview_delete
     rpcCalls.length = 0;

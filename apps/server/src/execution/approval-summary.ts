@@ -1,21 +1,18 @@
 import {
+  CONTROL_AND_BIDI_RE,
   cloneDestructiveActionPreview,
-  isDestructiveActionPreviewWithinBudget,
-  MAX_DELETE_PATHS,
   MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS,
-  MAX_DELETE_PREVIEW_JSON_BYTES,
-  MAX_DELETE_PREVIEW_SAMPLE_PATHS,
   sanitizeControlAndBidiText,
+  sanitizeDestructiveActionPreview,
   type DestructiveActionPreview,
 } from '@bots/protocol';
+
+export { sanitizeDestructiveActionPreview };
 
 const MAX_SUMMARY_CHARS = 120;
 const MAX_PREVIEW_FIELD_CHARS = 1_024;
 const MAX_PREVIEW_JSON_CHARS = 4_096;
 const MAX_PREVIEW_DEPTH = 4;
-
-// eslint-disable-next-line no-control-regex
-const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
 /**
  * Strips control/BiDi characters, collapses whitespace to single spaces, and
@@ -26,14 +23,6 @@ export function sanitizeApprovalSummaryText(
   maxChars = MAX_SUMMARY_CHARS,
 ): string {
   return sanitizeControlAndBidiText(raw, maxChars);
-}
-
-function sanitizeDisplayPath(
-  raw: string,
-  maxChars = MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS,
-): string {
-  const cleaned = sanitizeControlAndBidiText(raw, maxChars);
-  return cleaned.length > 0 ? cleaned : '(path)';
 }
 
 function formatByteSize(bytes: number): string {
@@ -114,67 +103,6 @@ function summarizeDeletePath(
   return sanitizeApprovalSummaryText(
     `${header}: ${sanitizeControlAndBidiText(targetLabel, remaining)}`,
   );
-}
-
-/**
- * Sanitizes control/BiDi characters, bounds display path lengths to 256 chars,
- * and enforces the 16 KiB serialized JSON budget for `DestructiveActionPreview`.
- */
-export function sanitizeDestructiveActionPreview(
-  preview: DestructiveActionPreview,
-): DestructiveActionPreview {
-  const build = (pathCap: number): DestructiveActionPreview => ({
-    mode: preview.mode,
-    targets: preview.targets.slice(0, MAX_DELETE_PATHS).map((t) => ({
-      path: sanitizeDisplayPath(t.path, pathCap),
-      kind: t.kind,
-    })),
-    fileCount: Math.max(0, Math.floor(preview.fileCount)),
-    dirCount: Math.max(0, Math.floor(preview.dirCount)),
-    symlinkCount: Math.max(0, Math.floor(preview.symlinkCount)),
-    totalBytes: Math.max(0, Math.floor(preview.totalBytes)),
-    samplePaths: preview.samplePaths
-      .slice(0, MAX_DELETE_PREVIEW_SAMPLE_PATHS)
-      .map((p) => sanitizeDisplayPath(p, pathCap)),
-    missingPaths: preview.missingPaths
-      .slice(0, MAX_DELETE_PATHS)
-      .map((p) => sanitizeDisplayPath(p, pathCap)),
-    truncated: Boolean(preview.truncated),
-  });
-
-  const candidate = build(MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS);
-  if (isDestructiveActionPreviewWithinBudget(candidate, MAX_DELETE_PREVIEW_JSON_BYTES)) {
-    return candidate;
-  }
-
-  while (
-    candidate.samplePaths.length > 0 &&
-    !isDestructiveActionPreviewWithinBudget(candidate, MAX_DELETE_PREVIEW_JSON_BYTES)
-  ) {
-    candidate.samplePaths.pop();
-  }
-  while (
-    candidate.missingPaths.length > 0 &&
-    !isDestructiveActionPreviewWithinBudget(candidate, MAX_DELETE_PREVIEW_JSON_BYTES)
-  ) {
-    candidate.missingPaths.pop();
-  }
-  for (const pathCap of [128, 64, 32]) {
-    if (isDestructiveActionPreviewWithinBudget(candidate, MAX_DELETE_PREVIEW_JSON_BYTES)) {
-      return candidate;
-    }
-    candidate.targets = candidate.targets.map((t) => ({
-      path: sanitizeDisplayPath(t.path, pathCap),
-      kind: t.kind,
-    }));
-  }
-  while (
-    candidate.targets.length > 1 &&
-    !isDestructiveActionPreviewWithinBudget(candidate, MAX_DELETE_PREVIEW_JSON_BYTES)
-  ) {
-    candidate.targets.pop();
-  }
-  return candidate;
 }
 
 /** Returns a deep-cloned, deeply frozen copy of a `DestructiveActionPreview`. */
