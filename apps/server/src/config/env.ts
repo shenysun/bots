@@ -55,11 +55,31 @@ const EnvMaxSpendUsdSchema = z.preprocess(
   RunBudgetMaxSpendUsdSchema,
 );
 
+export interface RunBudgetDefaults {
+  readonly interactiveMaxSteps: number;
+  readonly interactiveMaxSpendUsd: number | null;
+  readonly routineMaxSteps: number;
+  readonly routineMaxSpendUsd: number | null;
+}
+
+export const DEFAULT_RUN_BUDGET_DEFAULTS: RunBudgetDefaults = {
+  interactiveMaxSteps: 50,
+  interactiveMaxSpendUsd: null,
+  routineMaxSteps: 20,
+  routineMaxSpendUsd: 1,
+};
+
 const STRICT_BUDGET_ENV_FIELDS = {
-  BOTS_RUN_INTERACTIVE_MAX_STEPS: EnvMaxStepsSchema.default(50),
+  BOTS_RUN_INTERACTIVE_MAX_STEPS: EnvMaxStepsSchema.default(
+    DEFAULT_RUN_BUDGET_DEFAULTS.interactiveMaxSteps,
+  ),
   BOTS_RUN_INTERACTIVE_MAX_SPEND_USD: EnvMaxSpendUsdSchema.optional(),
-  BOTS_RUN_ROUTINE_MAX_STEPS: EnvMaxStepsSchema.default(20),
-  BOTS_RUN_ROUTINE_MAX_SPEND_USD: EnvMaxSpendUsdSchema.default(1),
+  BOTS_RUN_ROUTINE_MAX_STEPS: EnvMaxStepsSchema.default(
+    DEFAULT_RUN_BUDGET_DEFAULTS.routineMaxSteps,
+  ),
+  BOTS_RUN_ROUTINE_MAX_SPEND_USD: EnvMaxSpendUsdSchema.default(
+    DEFAULT_RUN_BUDGET_DEFAULTS.routineMaxSpendUsd ?? 1,
+  ),
 };
 
 export const STRICT_BUDGET_ENV_KEYS: ReadonlySet<string> = new Set(
@@ -164,6 +184,23 @@ const BaseEnvSchema = z.object({
 });
 
 export type ServerEnv = z.infer<typeof BaseEnvSchema>;
+
+export function resolveRunBudgetDefaultsFromEnv(
+  env: Pick<
+    ServerEnv,
+    | 'BOTS_RUN_INTERACTIVE_MAX_STEPS'
+    | 'BOTS_RUN_INTERACTIVE_MAX_SPEND_USD'
+    | 'BOTS_RUN_ROUTINE_MAX_STEPS'
+    | 'BOTS_RUN_ROUTINE_MAX_SPEND_USD'
+  >,
+): RunBudgetDefaults {
+  return {
+    interactiveMaxSteps: env.BOTS_RUN_INTERACTIVE_MAX_STEPS,
+    interactiveMaxSpendUsd: env.BOTS_RUN_INTERACTIVE_MAX_SPEND_USD ?? null,
+    routineMaxSteps: env.BOTS_RUN_ROUTINE_MAX_STEPS,
+    routineMaxSpendUsd: env.BOTS_RUN_ROUTINE_MAX_SPEND_USD ?? null,
+  };
+}
 
 export interface ParseServerEnvOptions {
   requireMysql?: boolean;

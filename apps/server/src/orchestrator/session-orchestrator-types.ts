@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { AttachmentStorage } from '../attachments/types.js';
+import type { RunBudgetDefaults } from '../config/env.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { CloudSandboxManager } from '../execution/cloud-sandbox-manager.js';
@@ -44,6 +45,7 @@ export interface SessionOrchestratorOptions {
   model: string;
   modelTiers?: ModelTierMap;
   readonly modelTierPreflight?: ModelTierPreflight;
+  readonly runBudgetDefaults?: RunBudgetDefaults;
   logger: FastifyBaseLogger;
   /** Identity of this process, recorded as the owner of each run. */
   instanceId?: string;

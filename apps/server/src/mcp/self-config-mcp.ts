@@ -5,6 +5,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { SELF_CONFIG_MCP_SERVER_NAME } from '@bots/protocol';
 import type { AttachmentStorage } from '../attachments/types.js';
+import type { RunBudgetDefaults } from '../config/env.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { MemoryProvider } from '../memory/types.js';
 import type {
@@ -128,6 +129,7 @@ export interface SelfConfigToolContext {
   routineRuntime?: RoutineRuntimeConfig;
   modelTiers?: ModelTierMap;
   modelTierPreflight?: ModelTierPreflight;
+  runBudgetDefaults?: RunBudgetDefaults;
   onBotMutated?: (botId: string) => Promise<void> | void;
   onGroupDeleted?: (groupId: string) => Promise<void> | void;
   onContinuationRequested?: () => void;
@@ -239,19 +241,19 @@ export function createSelfConfigMcpServer(
     tools: [
       tool(
         'update_self_bot',
-        'Incrementally update any owned Bot configuration (optional botId defaults to the current Bot; supports name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference, preferredMachineId, modelTier, connectorIds). modelTier accepts "fast", "balanced", "deep", or null to inherit the server default. Pass continueAfterApply: true when the user asked to immediately perform a task requiring the newly applied capabilities, connectors, or Execution Target.',
+        'Incrementally update any owned Bot configuration (optional botId defaults to the current Bot; supports name, description, avatar, systemPrompt, memoryNotes, executionEnabled, webSearchEnabled, targetPreference, preferredMachineId, modelTier, maxSteps, maxSpendUsd, connectorIds). modelTier accepts "fast", "balanced", "deep", or null to inherit the server default. maxSteps (1..200) and maxSpendUsd (0.01..1000) set per-run Run Budget overrides, or null to inherit server defaults (never disables caps). Pass continueAfterApply: true when the user asked to immediately perform a task requiring the newly applied capabilities, connectors, or Execution Target.',
         UpdateSelfBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('update_self_bot', args)),
       ),
       tool(
         'create_bot',
-        'Create a new derived specialist Bot (isDefault=false) for the current user. Supports optional modelTier ("fast", "balanced", "deep", or null to inherit the server default).',
+        'Create a new derived specialist Bot (isDefault=false) for the current user. Supports optional modelTier ("fast", "balanced", "deep", or null) and per-run Run Budget overrides maxSteps (1..200 or null) and maxSpendUsd (0.01..1000 or null) to inherit server defaults.',
         CreateBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('create_bot', args)),
       ),
       tool(
         'reset_self_bot',
-        'Reset any owned Bot (optional botId defaults to the current Bot) back to factory default persona instructions, capability toggles, modelTier (null), and cleared memoryNotes. IMPORTANT: Requires explicit user confirmation and confirmReset: true.',
+        'Reset any owned Bot (optional botId defaults to the current Bot) back to factory default persona instructions, capability toggles, modelTier (null), maxSteps (null), maxSpendUsd (null), and cleared memoryNotes. IMPORTANT: Requires explicit user confirmation and confirmReset: true.',
         ResetSelfBotShape,
         async (args) => toMcpResult(await dispatcher.invoke('reset_self_bot', args)),
       ),
@@ -263,7 +265,7 @@ export function createSelfConfigMcpServer(
       ),
       tool(
         'list_bots',
-        'List all available Bots for the current user (including their id, name, description, isDefault, and modelTier) so you can reference accurate botIds when creating or updating groups.',
+        'List all available Bots for the current user (including their id, name, description, isDefault, modelTier, maxSteps, and maxSpendUsd) so you can reference accurate botIds when creating or updating groups.',
         ListBotsShape,
         async () => toMcpResult(await dispatcher.invoke('list_bots', {})),
       ),

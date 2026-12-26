@@ -12,7 +12,7 @@ import { ChannelBridge } from './channels/channel-bridge.js';
 import { ChannelManager } from './channels/channel-manager.js';
 import { TelegramClient } from './channels/telegram-client.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
-import type { ServerEnv } from './config/env.js';
+import { resolveRunBudgetDefaultsFromEnv, type ServerEnv } from './config/env.js';
 import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
 import { ConnectorOAuthService } from './connectors/oauth-service.js';
 import { ApprovalCoordinator } from './execution/approval-coordinator.js';
@@ -301,6 +301,7 @@ function createServerOrchestrator(
     registry: infra.registry,
     model: env.BOTS_LLM_MODEL,
     modelTierPreflight: infra.modelTierPreflight,
+    runBudgetDefaults: resolveRunBudgetDefaultsFromEnv(env),
     logger: infra.app.log,
     leaseTtlMs: env.BOTS_SESSION_LEASE_TTL_MS,
     heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,

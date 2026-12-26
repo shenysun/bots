@@ -11,6 +11,7 @@ import {
   type MultimodalUserContent,
 } from '../attachments/multimodal-prompt.js';
 import type { AttachmentStorage } from '../attachments/types.js';
+import type { RunBudgetDefaults } from '../config/env.js';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import { ExecutionTargetError } from '../execution/types.js';
@@ -94,6 +95,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly model: string;
   readonly modelTiers?: ModelTierMap;
   readonly modelTierPreflight?: ModelTierPreflight;
+  readonly runBudgetDefaults?: RunBudgetDefaults;
   readonly cloudSandboxManager?: CloudSandboxManager;
   readonly executionTargetRouter?: ExecutionTargetRouter;
   readonly approvalCoordinator?: ApprovalCoordinator;
@@ -420,6 +422,7 @@ function buildTurnRunnerInput(
     routineRuntime: deps.routineRuntime,
     modelTiers: deps.modelTiers,
     modelTierPreflight: deps.modelTierPreflight,
+    runBudgetDefaults: deps.runBudgetDefaults,
     onBotMutated: async (mutatedBotId: string) => {
       mutatedBotIds.add(mutatedBotId);
       await deps.leases.dropByBotId(mutatedBotId);

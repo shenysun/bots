@@ -32,6 +32,7 @@ export function buildOrchestratorRunTurnDeps(
     model: options.model,
     modelTiers,
     modelTierPreflight,
+    runBudgetDefaults: options.runBudgetDefaults,
     leases,
     cloudSandboxManager: options.cloudSandboxManager,
     executionTargetRouter: options.executionTargetRouter,
