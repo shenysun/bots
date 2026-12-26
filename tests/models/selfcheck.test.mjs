@@ -322,10 +322,10 @@ describe('runModelSuite orchestration', () => {
       });
 
       assert.equal(result.ok, true);
-      assert.equal(invoked.length, 8);
-      assert.equal(result.summary.openGaps, 5);
+      assert.equal(invoked.length, 9);
+      assert.equal(result.summary.openGaps, 4);
       assert.equal(result.summary.anchors.ok, true);
-      assert.equal(result.summary.configs.length, 8);
+      assert.equal(result.summary.configs.length, 9);
 
       const summaryJsonPath = join(artifactDir, 'summary.json');
       const summaryMdPath = join(artifactDir, 'summary.md');
@@ -334,7 +334,7 @@ describe('runModelSuite orchestration', () => {
 
       const writtenSummary = JSON.parse(readFileSync(summaryJsonPath, 'utf8'));
       assert.equal(writtenSummary.ok, true);
-      assert.equal(writtenSummary.openGaps, 5);
+      assert.equal(writtenSummary.openGaps, 4);
       for (const cfgName of invoked) {
         assert.equal(existsSync(join(artifactDir, `${cfgName}.log`)), true);
       }
