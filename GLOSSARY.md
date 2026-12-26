@@ -139,8 +139,12 @@ _Avoid_: 远程桌面, 人工审批表单, 永久挂起
 _Avoid_: 本地直连, 内网穿透
 
 **Execution Approval（执行审批）**:
-Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件/命令/浏览器操作、受保护的外部 MCP 工具调用、处于 `Tainted Turn` 时的受控副作用调用，以及开启 `Routine Write Guard` 时的后台 `Routine` 记忆或人设写入）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
+Bot 在执行高风险副作用操作（包括已授权远程使用的 `Desktop Host` 文件写入/破坏性删除/命令/浏览器操作、受保护的外部 MCP 工具调用、处于 `Tainted Turn` 时的受控副作用调用，以及开启 `Routine Write Guard` 时的后台 `Routine` 记忆或人设写入）前，通过多端对话流、Attention Inbox 与已绑定外部渠道向用户发起明确授权确认的受控关卡。
 _Avoid_: 系统原生模态弹窗, 权限设置表单, 静态目录白名单
+
+**Destructive Action Preview（破坏性操作预览）**:
+在 `Desktop Host` 执行破坏性文件删除（`delete_path`）前由本机只读扫描生成的有界影响预览，向用户展示删除模式（移至系统废纸篓/回收站或永久删除）、受影响路径、文件/目录/符号链接计数、字节总量与截断状态，供跨端 `Execution Approval` 卡片决策。
+_Avoid_: 删除日志, 回收站浏览器, 命令解析预览
 
 **Tainted Turn（受污染轮次）**:
 在单轮执行期间已摄入不可信外部内容（Webhook `Trigger` 载荷、网页检索与抓取、浏览器页面内容或外部 `MCP Connector` 返回）的运行轮次；进入受污染状态后，该轮次（含同一运行内的 `Group` 接力与自动续跑）临时绕过会话级免审批豁免并收紧外部连接器自动放行，强制经单次 `Execution Approval` 确认，直至用户发起新的可信对话轮次。
