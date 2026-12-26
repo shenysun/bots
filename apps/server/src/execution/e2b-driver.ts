@@ -74,9 +74,13 @@ class E2bSandboxInstance implements SandboxInstance {
     options: SandboxCommandOptions,
   ): Promise<SandboxCommandResult> {
     try {
+      const hasEnvs = Boolean(
+        options.envs && Object.keys(options.envs).length > 0,
+      );
       const result = await this.sandbox.commands.run(command, {
         cwd: options.cwd,
         timeoutMs: options.timeoutMs,
+        ...(hasEnvs ? { envs: { ...options.envs } } : {}),
       });
       return {
         exitCode: result.exitCode,

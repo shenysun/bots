@@ -19,6 +19,7 @@ import type {
   ExecutionTargetRouter,
   ResolvedExecutionTarget,
 } from '../execution/execution-target-router.js';
+import { createSecretExecutionBoundary } from '../execution/secret-execution-boundary.js';
 import type { MachineRegistry } from '../ws/machine-registry.js';
 import { createArtifactMcpServer, createArtifactToolDispatcher } from '../mcp/artifact-mcp.js';
 import {
@@ -50,6 +51,7 @@ import type { InterruptedTurnDeps } from './run-transcript.js';
 import {
   buildApprovalGate,
   buildAutoHandoffSuppressionHooks,
+  buildCloudSecretApprovalGate,
   buildGuardRoutineWrite,
   buildHumanHandoffGate,
   resolveExternalMcpSetup,
@@ -95,6 +97,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   ) => Promise<void>;
   readonly machineRegistry?: MachineRegistry;
   readonly connectorEncryptionKey?: Buffer;
+  readonly secretEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
@@ -243,16 +246,20 @@ async function openRun(
       run.sessionId,
     );
   }
-  const [resolvedExecutionTarget, mountedSkills] = await Promise.all([
+  const [resolvedExecutionTarget, mountedSkills, mountedSecrets] = await Promise.all([
     resolveTurnExecutionTarget(run, deps, sink),
     run.bot.skillIds.length > 0
       ? deps.repository.listSkillsByIds(run.userId, run.bot.skillIds)
+      : Promise.resolve([]),
+    (run.bot.secretIds?.length ?? 0) > 0
+      ? deps.repository.listSecretsByIds(run.userId, run.bot.secretIds)
       : Promise.resolve([]),
   ]);
   const fingerprint = computeBotConfigFingerprint(
     run.bot,
     resolvedExecutionTarget?.targetKey,
     mountedSkills,
+    mountedSecrets,
   );
   const lease = await deps.leases.acquire(
     run.sessionId,
@@ -285,11 +292,13 @@ async function openRun(
   const baseSystemPrompt =
     resolvedExecutionTarget ||
     accountConnectors.length > 0 ||
+    mountedSecrets.length > 0 ||
     hasRecalledMemories ||
     runtimeContextExtraLines.length > 0
       ? buildBotSystemPrompt(run.bot, {
           workspaceContext: resolvedExecutionTarget?.promptContext,
           accountConnectors,
+          mountedSecrets,
           recalledMemories,
           clientTimezone: run.clientTimezone,
           runtimeContextExtraLines,
@@ -421,9 +430,21 @@ function buildTurnRunnerInput(
   const onExternalContentRead = (source: TaintSource) => {
     run.taintTracker.markTainted(source);
   };
+  const wrappedTarget = run.resolvedExecutionTarget
+    ? createSecretExecutionBoundary({
+        target: run.resolvedExecutionTarget.target,
+        targetKind: run.resolvedExecutionTarget.kind,
+        userId: run.userId,
+        botId: run.bot.id,
+        repository: deps.repository,
+        secretEncryptionKey: deps.secretEncryptionKey,
+        getTaintSource: () => run.taintTracker.getSource(),
+        cloudSecretApprovalGate: buildCloudSecretApprovalGate(run, deps, sink),
+      })
+    : undefined;
   const computerCtx = {
     executionEnabled,
-    target: run.resolvedExecutionTarget?.target,
+    target: wrappedTarget,
     threadId: run.sessionId,
     listMachines: buildListMachinesQuery(run, deps),
     ...(requestHumanHandoff ? { requestHumanHandoff } : {}),

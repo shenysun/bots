@@ -8,6 +8,7 @@ import type {
   MachineBrowserScreenshotResultSchema,
   MachineBrowserSnapshotArgsSchema,
   MachineBrowserSnapshotResultSchema,
+  SecretScrubEntry,
 } from '@bots/protocol';
 import type { z } from 'zod';
 
@@ -28,6 +29,13 @@ export interface ShellExecInput {
   cwd?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  secrets?: readonly string[];
+  /** Internal per-command resolved secret environment variables injected by SecretExecutionBoundary. */
+  envs?: Readonly<Record<string, string>>;
+  /** Internal secret entries scrubbed from raw output before 64 KiB truncation. */
+  scrubValues?: readonly SecretScrubEntry[];
+  /** Internal lazy post-approval secret resolver hook for Desktop Host dispatch. */
+  resolveSecretEnv?: () => Promise<Record<string, string> | undefined>;
 }
 
 export interface ShellExecResult {
@@ -175,6 +183,7 @@ export interface SandboxCommandOptions {
   cwd: string;
   timeoutMs: number;
   signal?: AbortSignal;
+  envs?: Readonly<Record<string, string>>;
 }
 
 export interface SandboxCommandResult {

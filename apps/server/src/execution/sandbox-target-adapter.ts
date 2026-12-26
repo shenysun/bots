@@ -2,6 +2,8 @@ import {
   ExecutionErrorCodeSchema,
   globToRegExp,
   MachineToolResultSchemas,
+  scrubSecrets,
+  type SecretScrubEntry,
 } from '@bots/protocol';
 import path from 'node:path';
 import { z } from 'zod';
@@ -153,20 +155,37 @@ export function createBotExecutionTarget(
       const timeoutMs = resolveShellTimeoutMs(input.timeoutMs);
       const cwd = input.cwd ? resolveWorkspacePath(input.cwd, botId) : botDir;
 
+      const hasEnvs = Boolean(input.envs && Object.keys(input.envs).length > 0);
       const { result: raw } = await runWithRecovery((instance) =>
         instance.runCommand(input.command, {
           cwd,
           timeoutMs,
           signal: input.signal,
+          ...(hasEnvs ? { envs: input.envs } : {}),
         }),
       );
 
+      const scrubEntries: SecretScrubEntry[] = [
+        ...(hasEnvs
+          ? Object.entries(input.envs!).map(([name, value]) => ({ name, value }))
+          : []),
+        ...(input.scrubValues ?? []),
+      ];
+      const scrubbedStdout =
+        scrubEntries.length > 0
+          ? scrubSecrets(raw.stdout, scrubEntries)
+          : raw.stdout;
+      const scrubbedStderr =
+        scrubEntries.length > 0
+          ? scrubSecrets(raw.stderr, scrubEntries)
+          : raw.stderr;
+
       const stdoutTruncated = truncateUtf8WithMarker(
-        raw.stdout,
+        scrubbedStdout,
         MAX_SHELL_OUTPUT_BYTES,
       );
       const stderrTruncated = truncateUtf8WithMarker(
-        raw.stderr,
+        scrubbedStderr,
         MAX_SHELL_OUTPUT_BYTES,
       );
 

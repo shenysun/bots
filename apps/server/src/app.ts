@@ -291,6 +291,7 @@ function createServerOrchestrator(
     awaitHandoffTeardown: (approvalId: string, reason?: string) => Promise<void>;
     machineRegistry: MachineRegistry;
     connectorEncryptionKey: Buffer;
+    secretEncryptionKey: Buffer;
     connectorOAuthService: ConnectorOAuthService;
     memoryProvider: MemoryProvider;
     attachmentStorage: AttachmentStorage;
@@ -320,6 +321,7 @@ function createServerOrchestrator(
     awaitHandoffTeardown: infra.awaitHandoffTeardown,
     machineRegistry: infra.machineRegistry,
     connectorEncryptionKey: infra.connectorEncryptionKey,
+    secretEncryptionKey: infra.secretEncryptionKey,
     connectorOAuthService: infra.connectorOAuthService,
     memoryProvider: infra.memoryProvider,
     attachmentStorage: infra.attachmentStorage,
@@ -461,6 +463,7 @@ export async function buildServer(
     cloudSandboxManager,
     executionTargetRouter,
     connectorEncryptionKey,
+    secretEncryptionKey,
     connectorOAuthService,
     memoryProvider,
     attachmentStorage,

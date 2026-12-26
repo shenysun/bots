@@ -10,6 +10,7 @@ import {
   MachineBrowserNavigateArgsSchema,
   MachineBrowserScreenshotArgsSchema,
   MachineBrowserSnapshotArgsSchema,
+  SecretNamesArraySchema,
   type DesktopHostDto,
   type TaintSource,
   type TargetPreference,
@@ -85,6 +86,7 @@ export const ShellShape = {
   command: z.string().min(1),
   cwd: z.string().min(1).optional(),
   timeoutMs: z.number().finite().optional(),
+  secrets: SecretNamesArraySchema.optional(),
 };
 export const ReadFileShape = {
   path: z.string().min(1),
@@ -408,7 +410,7 @@ export function createComputerMcpServer(
       ),
       tool(
         'shell',
-        'Run a shell command in the active computer workspace (default cwd is the Bot dedicated directory or Desktop Host home).',
+        'Run a shell command in the active computer workspace (default cwd is the Bot dedicated directory or Desktop Host home). Pass mounted execution secret names via optional `secrets` array to inject them as process environment variables for this command only.',
         ShellShape,
         async (args) =>
           toComputerMcpResult(await dispatcher.invoke('shell', args)),

@@ -61,6 +61,7 @@ export interface SessionOrchestratorOptions {
   awaitHandoffTeardown?: (approvalId: string, reason?: string) => Promise<void>;
   machineRegistry?: MachineRegistry;
   connectorEncryptionKey?: Buffer;
+  secretEncryptionKey?: Buffer;
   connectorOAuthService?: ConnectorOAuthService;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;

@@ -601,4 +601,51 @@ describe('computer MCP', () => {
       message: blockedReason,
     });
   });
+
+  it('validates and forwards shell.secrets to ExecutionTarget.shell', async () => {
+    const receivedInputs: unknown[] = [];
+    const target = {
+      shell: async (input: unknown) => {
+        receivedInputs.push(input);
+        return {
+          exitCode: 0,
+          stdout: 'ok\n',
+          stderr: '',
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          cwd: '/home/user/workspace/bots/b1',
+        };
+      },
+    } as unknown as ExecutionTarget;
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+    });
+
+    const validRes = await dispatcher.invoke('shell', {
+      command: 'echo $API_TOKEN',
+      secrets: ['API_TOKEN', 'STRIPE_KEY'],
+    });
+    expect(validRes.ok).toBe(true);
+    expect(receivedInputs).toEqual([
+      { command: 'echo $API_TOKEN', secrets: ['API_TOKEN', 'STRIPE_KEY'] },
+    ]);
+
+    const invalidReserved = await dispatcher.invoke('shell', {
+      command: 'echo $PATH',
+      secrets: ['PATH'],
+    });
+    expect(invalidReserved.ok).toBe(false);
+    expect(invalidReserved.code).toBe('VALIDATION_ERROR');
+    expect(receivedInputs).toHaveLength(1);
+
+    const invalidDuplicate = await dispatcher.invoke('shell', {
+      command: 'echo $API_TOKEN',
+      secrets: ['API_TOKEN', 'API_TOKEN'],
+    });
+    expect(invalidDuplicate.ok).toBe(false);
+    expect(invalidDuplicate.code).toBe('VALIDATION_ERROR');
+    expect(receivedInputs).toHaveLength(1);
+  });
 });
