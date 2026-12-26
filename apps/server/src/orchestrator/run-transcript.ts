@@ -14,6 +14,8 @@ export const STOPPED_BY_USER_RESULT = '[Stopped by user]';
 
 interface TurnSummary {
   readonly hasUserPrompt: boolean;
+  readonly hasAssistantEntry: boolean;
+  readonly firstAssistantUuid?: string;
   readonly assistantText: string;
   readonly toolUseIds: ReadonlySet<string>;
   readonly toolResultIds: ReadonlySet<string>;
@@ -25,6 +27,8 @@ interface InterruptedTurnInput {
   readonly content: string;
   /** Optional message id for the user prompt entry if the SDK has not persisted it yet. */
   readonly userMessageId?: string;
+  /** Optional deterministic UUID for an assistant entry when none was persisted (e.g. zero-tool budget stop). */
+  readonly forceAssistantEntryId?: string;
   /** The Session's transcript, as the session store holds it. */
   readonly transcript: readonly SessionStoreEntry[];
   /** Transcript length when the run opened: the turn's entries follow. */
@@ -76,14 +80,38 @@ function toolResultIdOf(block: Record<string, unknown>): string | null {
     : null;
 }
 
+function isSubagentEntry(entry: SessionStoreEntry): boolean {
+  const record = entry as Record<string, unknown>;
+  return (
+    record.isSidechain === true ||
+    (record.parent_tool_use_id !== undefined &&
+      record.parent_tool_use_id !== null)
+  );
+}
+
 function summarizeTurn(entries: readonly SessionStoreEntry[]): TurnSummary {
   let hasUserPrompt = false;
+  let hasAssistantEntry = false;
+  let firstAssistantUuid: string | undefined;
   const assistantText: string[] = [];
   const toolUseIds = new Set<string>();
   const toolResultIds = new Set<string>();
 
   for (const entry of entries) {
+    if (entry.isMeta === true || isSubagentEntry(entry)) {
+      continue;
+    }
     hasUserPrompt ||= entry.type === 'user' && isUserPrompt(entry);
+    if (entry.type === 'assistant') {
+      hasAssistantEntry = true;
+      if (
+        firstAssistantUuid === undefined &&
+        typeof entry.uuid === 'string' &&
+        entry.uuid.length > 0
+      ) {
+        firstAssistantUuid = entry.uuid;
+      }
+    }
     for (const block of blocksOf(entry)) {
       if (!isRecord(block)) {
         continue;
@@ -108,6 +136,8 @@ function summarizeTurn(entries: readonly SessionStoreEntry[]): TurnSummary {
 
   return {
     hasUserPrompt,
+    hasAssistantEntry,
+    ...(firstAssistantUuid !== undefined ? { firstAssistantUuid } : {}),
     assistantText: assistantText.join(''),
     toolUseIds,
     toolResultIds,
@@ -151,7 +181,9 @@ function toToolUseBlock(toolCall: ToolCallProjection): unknown {
 
 function toToolResultBlock(toolCall: ToolCallProjection): unknown {
   const settled =
-    toolCall.status === 'completed' || toolCall.status === 'error';
+    toolCall.status === 'completed' ||
+    (toolCall.status === 'error' &&
+      (toolCall.output !== undefined || toolCall.isError === true));
   return settled
     ? {
         type: 'tool_result',
@@ -167,6 +199,17 @@ function toToolResultBlock(toolCall: ToolCallProjection): unknown {
       };
 }
 
+function isSyntheticBudgetApprovalToolCall(
+  toolCall: ToolCallProjection,
+  persistedToolUseIds: ReadonlySet<string>,
+): boolean {
+  return (
+    toolCall.name === 'run_budget' &&
+    toolCall.approval?.category === 'run_budget' &&
+    !persistedToolUseIds.has(toolCall.id)
+  );
+}
+
 /**
  * What the run generated that the transcript does not hold: reply text beyond
  * what was persisted, and tool calls never written. It carries no thinking: a
@@ -180,6 +223,7 @@ function unpersistedAssistantContent(
   const unwrittenToolUses = projection.toolCalls
     .filter(
       (toolCall) =>
+        !isSyntheticBudgetApprovalToolCall(toolCall, turn.toolUseIds) &&
         !turn.toolUseIds.has(toolCall.id) &&
         !turn.toolResultIds.has(toolCall.id),
     )
@@ -205,26 +249,33 @@ export function buildInterruptedTurnEntries(
 
   const entries: SessionStoreEntry[] = [];
   if (!turn.hasUserPrompt) {
+    const userUuid = input.userMessageId ?? randomUUID();
     entries.push(
-      toEntry(
-        'user',
-        input.userMessageId ?? randomUUID(),
-        timestamp,
-        parentUuid,
-        {
-          role: 'user',
-          content: input.content,
-        },
-      ),
+      toEntry('user', userUuid, timestamp, parentUuid, {
+        role: 'user',
+        content: input.content,
+      }),
     );
+    parentUuid = userUuid;
   }
 
-  const orphanToolCalls = projection.toolCalls.filter(
+  const realProjectionToolCalls = projection.toolCalls.filter(
+    (toolCall) => !isSyntheticBudgetApprovalToolCall(toolCall, turn.toolUseIds),
+  );
+  const orphanToolCalls = realProjectionToolCalls.filter(
     (toolCall) => !turn.toolResultIds.has(toolCall.id),
   );
+  const coveredOrphanIds = new Set(orphanToolCalls.map((tc) => tc.id));
+  const transcriptOnlyOrphanIds = [...turn.toolUseIds].filter(
+    (id) => !turn.toolResultIds.has(id) && !coveredOrphanIds.has(id),
+  );
+
   const assistantContent = unpersistedAssistantContent(turn, projection);
   if (assistantContent.length > 0) {
-    const uuid = randomUUID();
+    const uuid =
+      !turn.hasAssistantEntry && input.forceAssistantEntryId
+        ? input.forceAssistantEntryId
+        : randomUUID();
     entries.push(
       toEntry('assistant', uuid, timestamp, parentUuid, {
         role: 'assistant',
@@ -232,12 +283,30 @@ export function buildInterruptedTurnEntries(
       }),
     );
     parentUuid = uuid;
+  } else if (!turn.hasAssistantEntry && input.forceAssistantEntryId) {
+    entries.push(
+      toEntry('assistant', input.forceAssistantEntryId, timestamp, parentUuid, {
+        role: 'assistant',
+        content: [],
+      }),
+    );
+    parentUuid = input.forceAssistantEntryId;
   }
-  if (orphanToolCalls.length > 0) {
+
+  const orphanResultBlocks: unknown[] = [
+    ...orphanToolCalls.map(toToolResultBlock),
+    ...transcriptOnlyOrphanIds.map((id) => ({
+      type: 'tool_result',
+      tool_use_id: id,
+      content: STOPPED_BY_USER_RESULT,
+      is_error: true,
+    })),
+  ];
+  if (orphanResultBlocks.length > 0) {
     entries.push(
       toEntry('user', randomUUID(), timestamp, parentUuid, {
         role: 'user',
-        content: orphanToolCalls.map(toToolResultBlock),
+        content: orphanResultBlocks,
       }),
     );
   }
@@ -250,15 +319,22 @@ export interface InterruptedTurnDeps {
   readonly leases: SessionLeaseManager;
 }
 
+export interface PersistInterruptedTurnOptions {
+  readonly forceAssistantEntryId?: string;
+}
+
 /**
  * Writes what a stopped run generated into the Session's transcript, so that it
  * survives a reload and the SDK can resume the session without a dangling turn.
+ * Returns the first assistant entry UUID for this turn (matching projection),
+ * if one existed or was appended.
  */
 export async function persistInterruptedTurn(
   run: OpenedRun,
   botSessionId: string | null,
   deps: InterruptedTurnDeps,
-): Promise<void> {
+  options?: PersistInterruptedTurnOptions,
+): Promise<string | undefined> {
   // Entries the SDK had queued when the stop landed are written by that flush.
   await deps.sessionStore.settle();
   const sdkSessionId =
@@ -266,14 +342,18 @@ export async function persistInterruptedTurn(
     run.sdkSessionId ??
     (await allocateSdkSession(run, deps));
   if (!sdkSessionId) {
-    return;
+    return undefined;
   }
   deps.leases.bindSession(run.sessionId, sdkSessionId);
-  const transcript = await deps.sessionStore.loadMainTranscript(sdkSessionId);
+  const transcript = (await deps.sessionStore.loadMainTranscript(sdkSessionId)) ?? [];
+  const turnBefore = summarizeTurn(transcript.slice(run.baselineEntryCount));
   const entries = buildInterruptedTurnEntries({
     content: run.prompt,
     userMessageId: run.userMessage.id,
-    transcript: transcript ?? [],
+    ...(options?.forceAssistantEntryId
+      ? { forceAssistantEntryId: options.forceAssistantEntryId }
+      : {}),
+    transcript,
     baselineEntryCount: run.baselineEntryCount,
     projection: run.projection,
   });
@@ -281,6 +361,13 @@ export async function persistInterruptedTurn(
     { projectKey: HOST_TRANSCRIPT_PROJECT_KEY, sessionId: sdkSessionId },
     entries,
   );
+  if (turnBefore.firstAssistantUuid) {
+    return turnBefore.firstAssistantUuid;
+  }
+  const appendedAssistant = entries.find((entry) => entry.type === 'assistant');
+  return typeof appendedAssistant?.uuid === 'string'
+    ? appendedAssistant.uuid
+    : undefined;
 }
 
 /**

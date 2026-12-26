@@ -166,6 +166,10 @@ export class ApprovalCoordinator {
     return this.pending.size;
   }
 
+  get timeoutMs(): number {
+    return this.approvalTimeoutMs;
+  }
+
   /** Returns immutable AttentionItem snapshots for `userId`, oldest first. */
   listPendingByUser(userId: string): readonly AttentionItem[] {
     const items: AttentionItem[] = [];

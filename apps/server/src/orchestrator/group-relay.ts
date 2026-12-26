@@ -26,6 +26,7 @@ import {
   resolveGroupResponders,
   type GroupResponderRouter,
 } from './group-router.js';
+import type { RoutineBudgetOverride } from './pending-messages.js';
 import type { ChatRunEnvelope, RunBuffer } from './run-buffer.js';
 import {
   settleFailedRun,
@@ -132,6 +133,7 @@ export interface CreateInitialGroupRunInput {
   readonly attachments?: readonly AttachmentRecord[];
   readonly routineMeta?: RoutineTriggerMeta;
   readonly routineModelTier?: ModelTier | null;
+  readonly routineBudget?: RoutineBudgetOverride;
   readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
   readonly buffer: RunBuffer;
@@ -186,6 +188,7 @@ export function createInitialGroupRun(
     ...(input.routineModelTier !== undefined
       ? { routineModelTier: input.routineModelTier }
       : {}),
+    ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
     ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
     ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
     ...(input.attachments && input.attachments.length > 0
@@ -411,6 +414,7 @@ export async function launchGroupChatTurn(input: {
   readonly continuationDepth?: number;
   readonly routineMeta?: RoutineTriggerMeta;
   readonly routineModelTier?: ModelTier | null;
+  readonly routineBudget?: RoutineBudgetOverride;
   readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
   readonly runDeps: RunTurnDeps;
@@ -422,6 +426,7 @@ export async function launchGroupChatTurn(input: {
       readonly depth: number;
       readonly botId: string;
       readonly routineModelTier?: ModelTier | null;
+      readonly routineBudget?: RoutineBudgetOverride;
       readonly routineMeta?: RoutineTriggerMeta;
     },
   ) => void;
@@ -451,6 +456,7 @@ export async function launchGroupChatTurn(input: {
     attachments: boundAttachments,
     routineMeta: input.routineMeta,
     routineModelTier: input.routineModelTier,
+    routineBudget: input.routineBudget,
     turnOverrides: input.turnOverrides,
     clientTimezone: input.clientTimezone,
     buffer,
@@ -482,6 +488,7 @@ export async function launchGroupChatTurn(input: {
               ...(run.routineModelTier !== undefined
                 ? { routineModelTier: run.routineModelTier }
                 : {}),
+              ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
               ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
             }
           : undefined,

@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto, ChatRunStatus } from '@bots/protocol';
+import type {
+  ChatMessageDto,
+  ChatRunStatus,
+  RunBudgetStopInfo,
+} from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import type { ChatRunRecord } from '../repositories/chat-runs-store.js';
 import type { BotsRepository } from '../repositories/types.js';
@@ -18,6 +22,7 @@ import {
   type OpenedRun,
 } from './run-state.js';
 import { persistInterruptedTurn } from './run-transcript.js';
+import { stripSyntheticBudgetApprovalToolCalls } from './run-turn-approvals.js';
 import { streamRunTurn, type RunTurnDeps, type RunTurnSinks } from './run-turn.js';
 import type { SessionLeaseManager } from './session-leases.js';
 
@@ -26,6 +31,18 @@ export type TerminalRunStatus = Exclude<ChatRunStatus, 'running'>;
 export interface RunFailure {
   readonly errorCode: string;
   readonly errorMessage: string;
+}
+
+export function budgetStopToRunFailure(
+  budgetStop: RunBudgetStopInfo,
+): RunFailure {
+  const isLoop =
+    budgetStop.reason === 'loop_identical_call' ||
+    budgetStop.reason === 'loop_consecutive_errors';
+  return {
+    errorCode: isLoop ? 'RUN_LOOP_DETECTED' : 'RUN_BUDGET_EXCEEDED',
+    errorMessage: budgetStop.summary,
+  };
 }
 
 export interface RunSettlementHost {
@@ -144,7 +161,9 @@ function schedulePostTurnMemoryExtraction(
 export async function settleCancelledRun(
   host: RunSettlementHost,
   run: OpenedRun,
+  budgetStop?: RunBudgetStopInfo,
 ): Promise<void> {
+  const failure = budgetStop ? budgetStopToRunFailure(budgetStop) : undefined;
   const bot = await host.repository.findBotRecordByIdForUser(
     run.botId,
     run.userId,
@@ -153,29 +172,40 @@ export async function settleCancelledRun(
     // Deleted mid-run: no Bot is left to persist into or announce to.
     host.runLog.finish(run.sessionId, run.runId, 'cancelled', Date.now());
     await host.leases.drop(run.sessionId);
-    await host.finish(run, 'cancelled');
+    await host.finish(run, 'cancelled', failure);
     return;
   }
   let message: ChatMessageDto;
   try {
-    await persistInterruptedTurn(run, bot.sdkSessionId, host.runDeps);
+    const fallbackAssistantId = randomUUID();
+    const persistedAssistantId = await persistInterruptedTurn(
+      run,
+      bot.sdkSessionId,
+      host.runDeps,
+      budgetStop ? { forceAssistantEntryId: fallbackAssistantId } : undefined,
+    );
     const stoppedAt = new Date().toISOString();
-    const toolCalls = stopRunningToolCalls(run.projection.toolCalls, stoppedAt);
+    const realToolCalls = stripSyntheticBudgetApprovalToolCalls(
+      run.projection.toolCalls,
+    );
+    const toolCalls = stopRunningToolCalls(realToolCalls, stoppedAt);
     const runTrace = buildTurnRunTrace(
       toolCalls,
       run.userMessage.createdAt,
       stoppedAt,
+      budgetStop,
     );
+    const assistantMessageId = persistedAssistantId ?? fallbackAssistantId;
     const baseMessage = toAssistantMessage(
       { ...run.projection, toolCalls },
-      randomUUID(),
+      assistantMessageId,
     );
     message = runTrace ? { ...baseMessage, runTrace } : baseMessage;
-    if (toolCalls.length > 0) {
+    if (toolCalls.length > 0 || budgetStop !== undefined) {
       await appendTurnTrace(
         host.repository,
         run.sessionId,
-        buildTurnTraceRecord(run.runId, toolCalls, runTrace),
+        buildTurnTraceRecord(run.runId, toolCalls, runTrace, assistantMessageId),
       );
     }
   } catch (err) {
@@ -185,13 +215,14 @@ export async function settleCancelledRun(
 
   // Dropped rather than released: the next turn starts from a clean context.
   await host.leases.drop(run.sessionId);
-  await host.finish(run, 'cancelled');
+  await host.finish(run, 'cancelled', failure);
   host.publishOutcome(run, 'cancelled', {
     event: 'chat.run.cancelled',
     payload: {
       sessionId: run.sessionId,
       runId: run.runId,
       message,
+      ...(budgetStop ? { budgetStop } : {}),
     },
   });
 }
@@ -256,7 +287,7 @@ export async function executeAndSettleThreadRun(
       return result.continuationRequested === true;
     }
     if (result.kind === 'cancelled') {
-      await settleCancelledRun(host, result.run);
+      await settleCancelledRun(host, result.run, result.budgetStop);
     } else {
       await settleFailedRun(host, result.run, result.error, result.mutatedBotIds);
     }

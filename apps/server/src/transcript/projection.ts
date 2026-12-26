@@ -2,6 +2,7 @@ import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AttachmentDto,
   ChatMessageDto,
+  RunBudgetStopInfo,
   ToolCallProjection,
 } from '@bots/protocol';
 import { stripAttachmentManifest } from '../attachments/multimodal-prompt.js';
@@ -22,6 +23,11 @@ export interface ProjectTranscriptOptions {
     readonly AttachmentDto[]
   >;
   readonly turnTracesByToolCallId?: ReadonlyMap<string, TurnTraceToolEntry>;
+  readonly budgetStopByToolCallId?: ReadonlyMap<string, RunBudgetStopInfo>;
+  readonly budgetStopByAssistantMessageId?: ReadonlyMap<
+    string,
+    RunBudgetStopInfo
+  >;
 }
 
 interface ContentBlockLike {
@@ -151,6 +157,7 @@ export function projectTranscriptToMessages(
   options?: ProjectTranscriptOptions,
 ): ChatMessageDto[] {
   const messages: ChatMessageDto[] = [];
+  const assistantEntryIdsByIndex = new Map<number, string[]>();
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
@@ -317,6 +324,7 @@ export function projectTranscriptToMessages(
         }
       }
 
+      const entryId = resolveEntryId(entry, i);
       const lastMsg = messages[messages.length - 1];
       if (lastMsg && lastMsg.role === 'assistant') {
         // Merge consecutive assistant entries within the same turn (e.g. tool_use -> tool_result -> final text)
@@ -330,15 +338,19 @@ export function projectTranscriptToMessages(
           ...(lastMsg.toolCalls ?? []),
           ...toolCalls,
         ];
-        messages[messages.length - 1] = {
+        const msgIdx = messages.length - 1;
+        assistantEntryIdsByIndex.get(msgIdx)?.push(entryId);
+        messages[msgIdx] = {
           ...lastMsg,
           content: mergedContent,
           ...(mergedThinking.length > 0 ? { thinking: mergedThinking } : {}),
           ...(mergedTools.length > 0 ? { toolCalls: mergedTools } : {}),
         };
       } else {
+        const msgIdx = messages.length;
+        assistantEntryIdsByIndex.set(msgIdx, [entryId]);
         messages.push({
-          id: resolveEntryId(entry, i),
+          id: entryId,
           role: 'assistant',
           content: text,
           ...(thinking.length > 0 ? { thinking } : {}),
@@ -349,22 +361,63 @@ export function projectTranscriptToMessages(
     }
   }
 
-  return messages.map((msg) => {
-    if (
-      msg.role !== 'assistant' ||
-      !msg.toolCalls ||
-      msg.toolCalls.length === 0
-    ) {
+  return messages.map((msg, idx) => {
+    if (msg.role !== 'assistant') {
       return msg;
     }
-    const toolCalls = msg.toolCalls.map((tc) =>
-      overlayToolTrace(tc, options?.turnTracesByToolCallId?.get(tc.id)),
+    const toolCalls =
+      msg.toolCalls && msg.toolCalls.length > 0
+        ? msg.toolCalls.map((tc) =>
+            overlayToolTrace(tc, options?.turnTracesByToolCallId?.get(tc.id)),
+          )
+        : undefined;
+    const budgetStop = resolveMessageBudgetStop(
+      msg,
+      assistantEntryIdsByIndex.get(idx),
+      toolCalls,
+      options,
     );
-    const runTrace = buildTurnRunTrace(toolCalls);
+    const runTrace = buildTurnRunTrace(
+      toolCalls ?? [],
+      undefined,
+      undefined,
+      budgetStop,
+    );
+    if (!toolCalls && !runTrace) {
+      return msg;
+    }
     return {
       ...msg,
-      toolCalls,
+      ...(toolCalls ? { toolCalls } : {}),
       ...(runTrace ? { runTrace } : {}),
     };
   });
+}
+
+function resolveMessageBudgetStop(
+  msg: ChatMessageDto,
+  mergedEntryIds: readonly string[] | undefined,
+  toolCalls: readonly ToolCallProjection[] | undefined,
+  options?: ProjectTranscriptOptions,
+): RunBudgetStopInfo | undefined {
+  const byAssistantId = options?.budgetStopByAssistantMessageId;
+  if (byAssistantId && byAssistantId.size > 0) {
+    const ids = mergedEntryIds ?? [msg.id];
+    for (let i = ids.length - 1; i >= 0; i -= 1) {
+      const hit = byAssistantId.get(ids[i]!);
+      if (hit) {
+        return hit;
+      }
+    }
+  }
+  const byToolId = options?.budgetStopByToolCallId;
+  if (byToolId && byToolId.size > 0 && toolCalls) {
+    for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
+      const hit = byToolId.get(toolCalls[i]!.id);
+      if (hit) {
+        return hit;
+      }
+    }
+  }
+  return undefined;
 }
