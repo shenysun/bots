@@ -1,4 +1,5 @@
 import {
+  DESKTOP_METADATA_BLOCKED_HOSTNAMES,
   EXECUTION_RESULT_MAX_BYTES,
   utf8ByteLength,
   type MachineToolArgsSchemas,
@@ -34,9 +35,19 @@ export const MAX_BROWSER_TABS = 10;
 export const DEFAULT_BROWSER_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 export const DEFAULT_BROWSER_ACTION_TIMEOUT_MS = 30_000;
 
+export const DESKTOP_BROWSER_HOST_RESOLVER_RULES =
+  DESKTOP_METADATA_BLOCKED_HOSTNAMES.map(
+    (host) => `MAP ${host} ~NOTFOUND`,
+  ).join(', ');
+
+export function buildDesktopBrowserLaunchArgs(): readonly string[] {
+  return [`--host-resolver-rules=${DESKTOP_BROWSER_HOST_RESOLVER_RULES}`];
+}
+
 export interface BrowserLaunchOptions {
   readonly headless: false;
   readonly viewport: { readonly width: number; readonly height: number };
+  readonly args?: readonly string[];
   readonly channel?: 'chrome' | 'msedge';
   readonly executablePath?: string;
 }
@@ -110,9 +121,31 @@ export interface BrowserPageLike {
   };
 }
 
+export interface BrowserFrameLike {
+  page(): BrowserPageLike;
+  parentFrame(): BrowserFrameLike | null;
+}
+
+export interface BrowserRequestLike {
+  url(): string;
+  isNavigationRequest(): boolean;
+  frame(): BrowserFrameLike;
+}
+
+export interface BrowserRouteLike {
+  abort(errorCode?: string): Promise<void>;
+  continue(): Promise<void>;
+}
+
+export type BrowserRouteHandler = (
+  route: BrowserRouteLike,
+  request: BrowserRequestLike,
+) => Promise<void> | void;
+
 export interface BrowserContextLike {
   pages(): BrowserPageLike[];
   newPage(): Promise<BrowserPageLike>;
+  route(url: string, handler: BrowserRouteHandler): Promise<unknown>;
   on(event: 'close', listener: () => void): void;
   close(): Promise<void>;
 }
@@ -134,9 +167,12 @@ export function createPlaywrightBrowserLauncher(): BrowserLauncherLike {
   return {
     async launchPersistentContext(userDataDir, options) {
       const { chromium } = await import('playwright-core');
+      // Never set proxy/--proxy-server or serviceWorkers: 'block' on Desktop Host (ADR-0021).
+      const args = [...(options.args ?? buildDesktopBrowserLaunchArgs())];
       return chromium.launchPersistentContext(userDataDir, {
         headless: options.headless,
         viewport: options.viewport,
+        args,
         ...(options.channel ? { channel: options.channel } : {}),
         ...(options.executablePath
           ? { executablePath: options.executablePath }
@@ -224,6 +260,46 @@ export function assertScreenshotPayloadBudget(base64: string): void {
   }
 }
 
+export async function captureBrowserScreenshot(
+  page: BrowserPageLike,
+  fullPage: boolean,
+  resizeJpeg: JpegResizer | undefined,
+  signal?: AbortSignal,
+): Promise<BrowserScreenshotResult> {
+  const rawBuffer = await page.screenshot({
+    type: 'jpeg',
+    quality: BROWSER_SCREENSHOT_JPEG_QUALITY,
+    fullPage,
+    timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
+    signal,
+  });
+
+  let finalBuffer = rawBuffer;
+  let { width, height } = parseJpegDimensions(rawBuffer);
+  if (resizeJpeg) {
+    const resized = resizeJpeg(
+      rawBuffer,
+      MAX_SCREENSHOT_WIDTH,
+      BROWSER_SCREENSHOT_JPEG_QUALITY,
+    );
+    finalBuffer = resized.buffer;
+    width = resized.width;
+    height = resized.height;
+  }
+
+  const base64 = finalBuffer.toString('base64');
+  assertScreenshotPayloadBudget(base64);
+
+  return {
+    url: page.url(),
+    title: await page.title(),
+    mimeType: 'image/jpeg',
+    base64,
+    width,
+    height,
+  };
+}
+
 export function normalizeBrowserError(error: unknown, fallback: string): DesktopToolError {
   if (error instanceof DesktopToolError) {
     return error;
@@ -240,15 +316,18 @@ export async function launchBrowserWithFallback(
   profileDir: string,
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<BrowserContextLike> {
+  const launchArgs = buildDesktopBrowserLaunchArgs();
   const candidates: BrowserLaunchOptions[] = [
     {
       headless: false,
       viewport: DEFAULT_BROWSER_VIEWPORT,
+      args: launchArgs,
       channel: 'chrome',
     },
     {
       headless: false,
       viewport: DEFAULT_BROWSER_VIEWPORT,
+      args: launchArgs,
       channel: 'msedge',
     },
   ];
@@ -258,6 +337,7 @@ export async function launchBrowserWithFallback(
     candidates.push({
       headless: false,
       viewport: DEFAULT_BROWSER_VIEWPORT,
+      args: launchArgs,
       executablePath: overridePath,
     });
   }

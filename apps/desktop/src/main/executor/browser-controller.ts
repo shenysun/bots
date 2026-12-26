@@ -4,17 +4,14 @@ import { join } from 'node:path';
 import type { BrowserTabSummary } from '@bots/protocol';
 import {
   assertDesktopBrowserHttpUrl,
-  assertScreenshotPayloadBudget,
-  BROWSER_SCREENSHOT_JPEG_QUALITY,
+  captureBrowserScreenshot,
   createPlaywrightBrowserLauncher,
   DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
   DEFAULT_BROWSER_IDLE_TIMEOUT_MS,
   launchBrowserWithFallback,
   MAX_BROWSER_SNAPSHOT_BYTES,
   MAX_BROWSER_TABS,
-  MAX_SCREENSHOT_WIDTH,
   normalizeBrowserError,
-  parseJpegDimensions,
   performBrowserAction,
   type BrowserActArgs,
   type BrowserActResult,
@@ -30,10 +27,16 @@ import {
   type JpegResizer,
 } from './browser-helpers.js';
 import {
+  DesktopBrowserEgressGuard,
+  type DesktopDnsLookup,
+} from './browser-egress-guard.js';
+import {
   assertAborted,
   DesktopToolError,
   truncateUtf8WithMarker,
 } from './types.js';
+
+export type { DesktopDnsLookup } from './browser-egress-guard.js';
 
 export type {
   BrowserActArgs,
@@ -58,6 +61,7 @@ export interface BrowserControllerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly idleTimeoutMs?: number;
   readonly resizeJpeg?: JpegResizer;
+  readonly dnsLookup?: DesktopDnsLookup;
 }
 
 const DEFAULT_THREAD_KEY = '__default__';
@@ -74,6 +78,7 @@ export class BrowserController {
   private readonly env: Readonly<Record<string, string | undefined>>;
   private readonly idleTimeoutMs: number;
   private readonly resizeJpeg?: JpegResizer;
+  private readonly egressGuard: DesktopBrowserEgressGuard;
 
   private context: BrowserContextLike | null = null;
   private launching: Promise<BrowserContextLike> | null = null;
@@ -96,6 +101,7 @@ export class BrowserController {
     this.idleTimeoutMs =
       options.idleTimeoutMs ?? DEFAULT_BROWSER_IDLE_TIMEOUT_MS;
     this.resizeJpeg = options.resizeJpeg;
+    this.egressGuard = new DesktopBrowserEgressGuard(options.dnsLookup);
   }
 
   isRunning(): boolean {
@@ -110,7 +116,7 @@ export class BrowserController {
       assertAborted(signal);
       const action = args.action ?? (args.url ? 'goto' : 'list_tabs');
 
-      // Validate URL before launching browser so bad schemes fail fast.
+      // Validate URL and metadata egress policy before launching browser.
       const validatedUrl =
         args.url !== undefined ? assertDesktopBrowserHttpUrl(args.url) : undefined;
       if (action === 'goto' && !validatedUrl) {
@@ -118,6 +124,9 @@ export class BrowserController {
           'VALIDATION_ERROR',
           'browser_navigate with action "goto" requires a valid http:// or https:// url.',
         );
+      }
+      if (validatedUrl) {
+        await this.egressGuard.assertUrlAllowed(validatedUrl);
       }
 
       const context = await this.ensureContext(signal);
@@ -131,12 +140,16 @@ export class BrowserController {
       if (action === 'new_tab') {
         const entry = await this.createTab(context, threadKey);
         if (validatedUrl) {
-          await this.runPageNav('new_tab', signal, () =>
-            entry.page.goto(validatedUrl, {
-              waitUntil: 'domcontentloaded',
-              timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
-              signal,
-            }),
+          await this.egressGuard.runGuardedNavigation(
+            entry.page,
+            'new_tab',
+            signal,
+            () =>
+              entry.page.goto(validatedUrl, {
+                waitUntil: 'domcontentloaded',
+                timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
+                signal,
+              }),
           );
         }
         return this.buildNavigateResult(entry);
@@ -171,37 +184,29 @@ export class BrowserController {
 
       const entry = await this.resolveOrCreateTab(context, threadKey, args.tabId);
       const navOpts = { timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS, signal };
-      await this.runPageNav(action, signal, () => {
-        switch (action) {
-          case 'goto':
-            return entry.page.goto(validatedUrl!, {
-              waitUntil: 'domcontentloaded',
-              ...navOpts,
-            });
-          case 'back':
-            return entry.page.goBack(navOpts);
-          case 'forward':
-            return entry.page.goForward(navOpts);
-          case 'reload':
-            return entry.page.reload(navOpts);
-        }
-      });
+      await this.egressGuard.runGuardedNavigation(
+        entry.page,
+        action,
+        signal,
+        () => {
+          switch (action) {
+            case 'goto':
+              return entry.page.goto(validatedUrl!, {
+                waitUntil: 'domcontentloaded',
+                ...navOpts,
+              });
+            case 'back':
+              return entry.page.goBack(navOpts);
+            case 'forward':
+              return entry.page.goForward(navOpts);
+            case 'reload':
+              return entry.page.reload(navOpts);
+          }
+        },
+      );
 
       return this.buildNavigateResult(entry);
     }, signal);
-  }
-
-  private async runPageNav(
-    action: string,
-    signal: AbortSignal | undefined,
-    op: () => Promise<unknown>,
-  ): Promise<void> {
-    try {
-      await op();
-    } catch (err) {
-      assertAborted(signal);
-      throw normalizeBrowserError(err, `Browser navigation "${action}" failed.`);
-    }
   }
 
   async snapshot(
@@ -248,38 +253,12 @@ export class BrowserController {
       const entry = await this.resolveOrCreateTab(context, threadKey, args.tabId);
 
       try {
-        const rawBuffer = await entry.page.screenshot({
-          type: 'jpeg',
-          quality: BROWSER_SCREENSHOT_JPEG_QUALITY,
-          fullPage: args.fullPage ?? false,
-          timeout: DEFAULT_BROWSER_ACTION_TIMEOUT_MS,
+        return await captureBrowserScreenshot(
+          entry.page,
+          args.fullPage ?? false,
+          this.resizeJpeg,
           signal,
-        });
-
-        let finalBuffer = rawBuffer;
-        let { width, height } = parseJpegDimensions(rawBuffer);
-        if (this.resizeJpeg) {
-          const resized = this.resizeJpeg(
-            rawBuffer,
-            MAX_SCREENSHOT_WIDTH,
-            BROWSER_SCREENSHOT_JPEG_QUALITY,
-          );
-          finalBuffer = resized.buffer;
-          width = resized.width;
-          height = resized.height;
-        }
-
-        const base64 = finalBuffer.toString('base64');
-        assertScreenshotPayloadBudget(base64);
-
-        return {
-          url: entry.page.url(),
-          title: await entry.page.title(),
-          mimeType: 'image/jpeg',
-          base64,
-          width,
-          height,
-        };
+        );
       } catch (err) {
         assertAborted(signal);
         throw normalizeBrowserError(err, 'Failed to capture browser screenshot.');
@@ -298,17 +277,20 @@ export class BrowserController {
       const entry = await this.resolveOrCreateTab(context, threadKey, args.tabId);
       const timeout = args.timeoutMs ?? DEFAULT_BROWSER_ACTION_TIMEOUT_MS;
 
-      try {
-        await performBrowserAction(entry.page, args, timeout, signal);
-      } catch (err) {
-        assertAborted(signal);
-        throw normalizeBrowserError(err, `Browser action "${args.action}" failed.`);
-      }
+      const title = await this.egressGuard.runGuardedAction(
+        entry.page,
+        args.action,
+        signal,
+        async () => {
+          await performBrowserAction(entry.page, args, timeout, signal);
+          return entry.page.title();
+        },
+      );
 
       return {
         action: args.action,
         url: entry.page.url(),
-        title: await entry.page.title(),
+        title,
         activeTabId: entry.tabId,
       };
     }, signal);
@@ -414,6 +396,19 @@ export class BrowserController {
     await this.assertNotClosedDuringLaunch(launchGen);
     if (signal?.aborted) {
       await ctx.close().catch(() => undefined);
+      assertAborted(signal);
+    }
+
+    try {
+      await this.egressGuard.attachToContext(ctx);
+    } catch (err) {
+      await ctx.close().catch(() => undefined);
+      throw err;
+    }
+
+    if (this.closeGeneration !== launchGen || this.releasing || signal?.aborted) {
+      await ctx.close().catch(() => undefined);
+      await this.assertNotClosedDuringLaunch(launchGen);
       assertAborted(signal);
     }
 

@@ -51,6 +51,14 @@ describe('BrowserController', () => {
       profileDir: '/tmp/test-browser-profile',
       options: { headless: false, channel: 'msedge' },
     });
+    expect(calls[0]?.options.args).toContain(
+      '--host-resolver-rules=MAP metadata.google.internal ~NOTFOUND, MAP metadata.goog ~NOTFOUND, MAP instance-data ~NOTFOUND',
+    );
+    expect(calls[0]?.options.args?.some((a) => a.includes('--proxy-server'))).toBe(
+      false,
+    );
+    expect('proxy' in (calls[0]?.options ?? {})).toBe(false);
+    expect('serviceWorkers' in (calls[0]?.options ?? {})).toBe(false);
     expect(res.url).toBe('https://example.com/');
 
     await controller.close();
@@ -611,5 +619,146 @@ describe('BrowserController', () => {
     expect(act.action).toBe('click');
 
     await browserController.close();
+  });
+
+  it('blocks cloud metadata URLs and DNS-to-metadata before launch while allowing localhost, LAN, and ENOTFOUND/EAI_AGAIN', async () => {
+    const context = new FakeContext();
+    const launchSpy = vi.fn(async () => context);
+    const isNetworkBlocked = (err: unknown) =>
+      err instanceof DesktopToolError && err.code === 'NETWORK_BLOCKED';
+    const dnsLookup = vi.fn(async (hostname: string) => {
+      if (hostname === 'rebind.example') return [{ address: '169.254.169.254', family: 4 }];
+      if (hostname === 'enotfound.corp.example') {
+        throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
+      }
+      if (hostname === 'eai-again.corp.example') {
+        throw Object.assign(new Error('getaddrinfo EAI_AGAIN'), { code: 'EAI_AGAIN' });
+      }
+      return [{ address: hostname === 'localhost' ? '127.0.0.1' : '93.184.216.34', family: 4 }];
+    });
+
+    const controller = new BrowserController({
+      profileDir: '/tmp/test-browser-profile',
+      launcher: { launchPersistentContext: launchSpy },
+      dnsLookup,
+    });
+
+    const blockedUrls = [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://100.100.100.200/latest/meta-data/',
+      'http://[fe80::1]/',
+      'http://[fd00:ec2::254]/latest/meta-data/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+      'http://rebind.example/secret',
+    ];
+    for (const url of blockedUrls) {
+      await expect(controller.navigate({ url })).rejects.toSatisfy(isNetworkBlocked);
+      await expect(controller.navigate({ action: 'new_tab', url })).rejects.toSatisfy(isNetworkBlocked);
+    }
+    expect(launchSpy).not.toHaveBeenCalled();
+
+    for (const allowedUrl of [
+      'http://localhost:3000/app',
+      'http://192.168.1.10:8080/',
+      'https://enotfound.corp.example/app',
+      'https://eai-again.corp.example/app',
+    ]) {
+      expect((await controller.navigate({ url: allowedUrl })).url).toBe(allowedUrl);
+    }
+    await controller.close();
+  });
+
+  it('attaches context.route("**/*") blocking metadata subresources/navigations and converts blocked errors and post-nav URLs to NETWORK_BLOCKED across nav and browser_act', async () => {
+    let rebindTarget = '93.184.216.34';
+    const isNetworkBlocked = (err: unknown) =>
+      err instanceof DesktopToolError && err.code === 'NETWORK_BLOCKED';
+    const dnsLookup = vi.fn(async (hostname: string) => {
+      if (hostname === 'rebind.example') return [{ address: rebindTarget, family: 4 }];
+      if (hostname === 'enotfound.example') {
+        throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
+      }
+      return [{ address: '93.184.216.34', family: 4 }];
+    });
+
+    const context = new FakeContext();
+    const controller = new BrowserController({
+      profileDir: '/tmp/test-browser-profile',
+      launcher: { launchPersistentContext: vi.fn(async () => context) },
+      dnsLookup,
+    });
+
+    await controller.navigate({ url: 'https://rebind.example/home', threadId: 't1' });
+    const page = context.openPages[0]!;
+    expect(context.routeHandlers.map((r) => r.url)).toContain('**/*');
+
+    for (const url of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://100.100.100.200/latest/meta-data/',
+      'http://[fe80::1]/',
+      'http://[fd00:ec2::254]/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+    ]) {
+      expect(
+        await context.dispatchRequest(page, url, { isNavigationRequest: false }),
+      ).toMatchObject({ aborted: true, errorCode: 'blockedbyclient' });
+    }
+    for (const url of [
+      'http://localhost:3000/api',
+      'http://192.168.1.10:8080/api',
+      'https://enotfound.example/api',
+      'data:text/plain,ok',
+    ]) {
+      expect(
+        await context.dispatchRequest(page, url, { isNavigationRequest: false }),
+      ).toMatchObject({ aborted: false, continued: true });
+    }
+
+    rebindTarget = '169.254.169.254';
+    page.reload = async () => {
+      const res = await context.dispatchRequest(page, page.url(), { isNavigationRequest: true });
+      if (res.aborted) throw new Error('page.reload: net::ERR_BLOCKED_BY_CLIENT');
+      return null;
+    };
+    await expect(controller.navigate({ action: 'reload', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+
+    const origGoto = page.goto.bind(page);
+    page.goto = async (url: string) =>
+      origGoto(url === 'https://public.example/redirect' ? 'http://169.254.169.254/latest/meta-data/' : url);
+    await expect(
+      controller.navigate({ url: 'https://public.example/redirect', threadId: 't1' }),
+    ).rejects.toSatisfy(isNetworkBlocked);
+    expect(page.url()).toBe('about:blank');
+
+    page.goBack = async () => origGoto('http://169.254.169.254/latest/meta-data/');
+    await expect(controller.navigate({ action: 'back', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+    expect(page.url()).toBe('about:blank');
+
+    page.goForward = async () => {
+      const res = await context.dispatchRequest(
+        page,
+        'http://metadata.google.internal/computeMetadata/v1/',
+        { isNavigationRequest: true },
+      );
+      if (res.aborted) throw new Error('net::ERR_BLOCKED_BY_CLIENT');
+      return null;
+    };
+    await expect(controller.navigate({ action: 'forward', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+
+    const origGetByRef = page.getByRef.bind(page);
+    page.getByRef = (ref: string) => ({
+      ...origGetByRef(ref),
+      click: async () => {
+        if (ref === 'e-route') {
+          await context.dispatchRequest(page, 'http://169.254.169.254/latest/', { isNavigationRequest: true });
+        } else if (ref === 'e-redirect') {
+          await origGoto('http://[fd00:ec2::254]/latest/meta-data/');
+        }
+      },
+    });
+    await expect(controller.act({ action: 'click', ref: 'e-route', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+    await expect(controller.act({ action: 'click', ref: 'e-redirect', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+    expect(page.url()).toBe('about:blank');
+
+    await controller.close();
   });
 });
