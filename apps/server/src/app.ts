@@ -27,7 +27,7 @@ import { createMemoryProviderFromEnv } from './memory/memory-prompt.js';
 import type { MemoryProvider } from './memory/types.js';
 import { ClaudeSdkInferenceRunner } from './orchestrator/claude-sdk-runner.js';
 import { AnthropicHttpGroupResponderRouter, type GroupResponderRouter } from './orchestrator/group-router.js';
-import type { ModelTierMap } from './orchestrator/model-tiers.js';
+import { evaluateModelTierPreflightFromEnv, type ModelTierPreflight } from './orchestrator/model-tiers.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
 import { InMemoryBotsRepository } from './repositories/memory-repository.js';
@@ -108,6 +108,7 @@ export interface BotsServerContext {
   wsTicketStore: WsTicketStore;
   repository: BotsRepository;
   sessionStore: BotsSessionStore;
+  modelTierPreflight: ModelTierPreflight;
   orchestrator: SessionOrchestrator;
   cloudSandboxManager: CloudSandboxManager;
   executionTargetRouter: ExecutionTargetRouter;
@@ -267,6 +268,7 @@ async function registerPluginsAndRoutes(
     channelBridge: ctx.channelBridge,
     channelManager: ctx.channelManager,
     voiceSttEnabled: Boolean(ctx.sttProvider),
+    modelTierStatuses: ctx.modelTierPreflight.clientStatus,
     allowInsecureLocalhost: env.NODE_ENV !== 'production',
   });
 }
@@ -286,25 +288,19 @@ function createServerOrchestrator(
     connectorOAuthService: ConnectorOAuthService;
     memoryProvider: MemoryProvider;
     attachmentStorage: AttachmentStorage;
+    modelTierPreflight: ModelTierPreflight;
     routineRuntime: RoutineRuntimeConfig;
     onApprovalRequested: (notice: ApprovalAlertNotice) => void;
   },
 ): SessionOrchestrator {
   const { env, repository } = options;
-  const modelTiers: ModelTierMap = {
-    ...(env.BOTS_LLM_TIER_FAST ? { fast: env.BOTS_LLM_TIER_FAST } : {}),
-    ...(env.BOTS_LLM_TIER_BALANCED
-      ? { balanced: env.BOTS_LLM_TIER_BALANCED }
-      : {}),
-    ...(env.BOTS_LLM_TIER_DEEP ? { deep: env.BOTS_LLM_TIER_DEEP } : {}),
-  };
   return new SessionOrchestrator({
     repository,
     sessionStore: infra.sessionStore,
     runner: inferenceRunnerOf(options),
     registry: infra.registry,
     model: env.BOTS_LLM_MODEL,
-    modelTiers,
+    modelTiers: infra.modelTierPreflight.tiers,
     logger: infra.app.log,
     leaseTtlMs: env.BOTS_SESSION_LEASE_TTL_MS,
     heartbeatIntervalMs: env.BOTS_RUN_HEARTBEAT_INTERVAL_MS,
@@ -462,6 +458,7 @@ export async function buildServer(
     nowMs: options.routineNowMs,
     digestSchedulerEnabled: options.env.CHANNELS_ENABLED,
   };
+  const modelTierPreflight = evaluateModelTierPreflightFromEnv(options.env);
   const orchestrator = createServerOrchestrator(options, {
     ...core,
     cloudSandboxManager,
@@ -470,6 +467,7 @@ export async function buildServer(
     connectorOAuthService,
     memoryProvider,
     attachmentStorage,
+    modelTierPreflight,
     routineRuntime,
     onApprovalRequested: (notice) =>
       notifyApprovalRequested(alertDeps, notice),
@@ -543,6 +541,7 @@ export async function buildServer(
   const context: BotsServerContext = {
     ...core,
     repository: options.repository,
+    modelTierPreflight,
     orchestrator,
     cloudSandboxManager,
     executionTargetRouter,
