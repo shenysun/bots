@@ -11,6 +11,7 @@ import {
   deriveConnectorSlug,
   validateConnectorUrl,
 } from '../connectors/validation.js';
+import { ConnectorNotFoundError } from '../repositories/types.js';
 import type {
   SelfConfigToolContext,
   SelfConfigToolResult,
@@ -150,11 +151,23 @@ export async function handleSetBotConnectors(
     };
   }
   const targetBotId = parsed.data.botId ?? ctx.currentBotId;
-  const updated = await ctx.repository.setBotConnectors(
-    targetBotId,
-    ctx.userId,
-    parsed.data.connectorIds,
-  );
+  let updated;
+  try {
+    updated = await ctx.repository.setBotConnectors(
+      targetBotId,
+      ctx.userId,
+      parsed.data.connectorIds,
+    );
+  } catch (err) {
+    if (err instanceof ConnectorNotFoundError) {
+      return {
+        ok: false,
+        code: 'CONNECTOR_NOT_FOUND',
+        message: err.message,
+      };
+    }
+    throw err;
+  }
   if (!updated) {
     return {
       ok: false,
@@ -180,20 +193,30 @@ async function mountConnectorOnBot(
   botId: string,
   connectorId: string,
   ctx: SelfConfigToolContext,
-): Promise<void> {
-  const bot = await ctx.repository.findBotByIdForUser(botId, ctx.userId);
-  if (!bot) return;
-  const nextIds = Array.from(new Set([...(bot.connectorIds ?? []), connectorId]));
-  const updated = await ctx.repository.setBotConnectors(
-    botId,
-    ctx.userId,
-    nextIds,
-  );
+): Promise<SelfConfigToolResult | null> {
+  let updated;
+  try {
+    updated = await ctx.repository.attachConnectorToBot(
+      botId,
+      ctx.userId,
+      connectorId,
+    );
+  } catch (err) {
+    if (err instanceof ConnectorNotFoundError) {
+      return {
+        ok: false,
+        code: 'CONNECTOR_NOT_FOUND',
+        message: err.message,
+      };
+    }
+    throw err;
+  }
   if (updated) {
     await ctx.onBotMutated?.(updated.id);
     const bots = await ctx.repository.listBotsByUserId(ctx.userId);
     ctx.registry.broadcastToUser(ctx.userId, 'bots.updated', { bots });
   }
+  return null;
 }
 
 export async function handleSetupConnector(
@@ -267,7 +290,8 @@ export async function handleSetupConnector(
     const existingList = await ctx.repository.listConnectorsByUserId(ctx.userId);
     const existing = existingList.find((c) => c.slug === slug);
     if (existing) {
-      await mountConnectorOnBot(targetBotId, existing.id, ctx);
+      const mountError = await mountConnectorOnBot(targetBotId, existing.id, ctx);
+      if (mountError) return mountError;
       if (parsed.data.continueAfterApply) {
         ctx.onContinuationRequested?.();
       }
@@ -309,7 +333,8 @@ export async function handleSetupConnector(
     ctx.registry.broadcastToUser(ctx.userId, 'connectors.updated', {
       connectors,
     });
-    await mountConnectorOnBot(targetBotId, created.id, ctx);
+    const mountError = await mountConnectorOnBot(targetBotId, created.id, ctx);
+    if (mountError) return mountError;
     if (parsed.data.continueAfterApply) {
       ctx.onContinuationRequested?.();
     }

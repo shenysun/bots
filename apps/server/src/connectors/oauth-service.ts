@@ -12,7 +12,10 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
-import type { McpConnectorRecord } from '../repositories/types.js';
+import {
+  ConnectorNotFoundError,
+  type McpConnectorRecord,
+} from '../repositories/types.js';
 import {
   decryptConnectorHeaders,
   decryptConnectorSecretJson,
@@ -294,7 +297,7 @@ export class ConnectorOAuthService {
       },
     };
 
-    await this.options.repository.updateConnector(
+    const updatedConnector = await this.options.repository.updateConnector(
       flow.connectorId,
       flow.userId,
       {
@@ -309,29 +312,21 @@ export class ConnectorOAuthService {
       },
     );
 
-    if (flow.mountBotId) {
-      const bot = await this.options.repository.findBotByIdForUser(
-        flow.mountBotId,
-        flow.userId,
-      );
-      if (bot) {
-        const nextIds = Array.from(
-          new Set([...(bot.connectorIds ?? []), flow.connectorId]),
-        );
-        const updatedBot = await this.options.repository.setBotConnectors(
-          bot.id,
+    if (flow.mountBotId && updatedConnector) {
+      let updatedBot = null;
+      try {
+        updatedBot = await this.options.repository.attachConnectorToBot(
+          flow.mountBotId,
           flow.userId,
-          nextIds,
+          flow.connectorId,
         );
-        if (updatedBot) {
-          await this.options.onBotMounted?.(updatedBot.id);
-          const bots = await this.options.repository.listBotsByUserId(
-            flow.userId,
-          );
-          this.options.registry.broadcastToUser(flow.userId, 'bots.updated', {
-            bots,
-          });
-        }
+      } catch (err) {
+        if (!(err instanceof ConnectorNotFoundError)) throw err;
+      }
+      if (updatedBot) {
+        await this.options.onBotMounted?.(updatedBot.id);
+        const bots = await this.options.repository.listBotsByUserId(flow.userId);
+        this.options.registry.broadcastToUser(flow.userId, 'bots.updated', { bots });
       }
     }
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { BotDto } from '@bots/protocol';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
-import { botsBotSkills, botsBots } from '../db/schema.js';
+import { botsBotConnectors, botsBotSkills, botsBots } from '../db/schema.js';
 import {
   buildResetBotValues,
   DEFAULT_BOT_CAPABILITIES,
@@ -12,7 +12,11 @@ import {
 } from './bot-defaults.js';
 import { toBotDto, toBotRecord } from './mappers.js';
 import { cascadeDeleteChannelBindingsByTargetTx } from './mysql-channels.js';
-import type { MysqlConnectorStore } from './mysql-connectors.js';
+import {
+  replaceBotConnectorsTx,
+  validateOwnedConnectorIdsTx,
+  type MysqlConnectorStore,
+} from './mysql-connectors.js';
 import { cascadeDeleteRoutinesByTargetTx } from './mysql-routines.js';
 import type { MysqlSkillStore } from './mysql-skills.js';
 import { DefaultBotProtectedError, type BotRecord } from './types.js';
@@ -131,32 +135,43 @@ export class MySqlBotHelpers {
   async createDerived(
     input: CreateDerivedBotInput,
   ): Promise<CreateDerivedBotResult> {
-    const now = new Date();
-    const botId = randomUUID();
-    const botRow = {
-      id: botId,
-      userId: input.userId,
-      name: input.name,
-      description: input.description ?? '',
-      avatar: input.avatar ?? 'bot',
-      systemPrompt: input.systemPrompt,
-      memoryNotes: input.memoryNotes ?? DEFAULT_BOT_CAPABILITIES.memoryNotes,
-      executionEnabled:
-        input.executionEnabled ?? DEFAULT_BOT_CAPABILITIES.executionEnabled,
-      webSearchEnabled:
-        input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
-      targetPreference:
-        input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
-      preferredMachineId: input.preferredMachineId ?? null,
-      modelTier: input.modelTier ?? null,
-      isDefault: false,
-      sdkSessionId: null,
-      deletedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.db.insert(botsBots).values(botRow);
-    return { bot: toBotDto(botRow) };
+    return this.db.transaction(async (tx) => {
+      const validConnectorIds =
+        input.connectorIds !== undefined
+          ? await validateOwnedConnectorIdsTx(tx, input.userId, input.connectorIds)
+          : [];
+      const now = new Date();
+      const botId = randomUUID();
+      const botRow = {
+        id: botId,
+        userId: input.userId,
+        name: input.name,
+        description: input.description ?? '',
+        avatar: input.avatar ?? 'bot',
+        systemPrompt: input.systemPrompt,
+        memoryNotes: input.memoryNotes ?? DEFAULT_BOT_CAPABILITIES.memoryNotes,
+        executionEnabled:
+          input.executionEnabled ?? DEFAULT_BOT_CAPABILITIES.executionEnabled,
+        webSearchEnabled:
+          input.webSearchEnabled ?? DEFAULT_BOT_CAPABILITIES.webSearchEnabled,
+        targetPreference:
+          input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
+        preferredMachineId: input.preferredMachineId ?? null,
+        modelTier: input.modelTier ?? null,
+        isDefault: false,
+        sdkSessionId: null,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await tx.insert(botsBots).values(botRow);
+      if (validConnectorIds.length > 0) {
+        await tx.insert(botsBotConnectors).values(
+          validConnectorIds.map((connectorId) => ({ botId, connectorId })),
+        );
+      }
+      return { bot: toBotDto(botRow, validConnectorIds, []) };
+    });
   }
 
   async update(
@@ -164,7 +179,7 @@ export class MySqlBotHelpers {
     userId: string,
     patch: BotUpdatePatch,
   ): Promise<BotDto | null> {
-    return this.db.transaction(async (tx) => {
+    const updatedRow = await this.db.transaction(async (tx) => {
       const rows = await tx
         .select()
         .from(botsBots)
@@ -179,6 +194,9 @@ export class MySqlBotHelpers {
       const existing = rows[0];
       if (!existing) {
         return null;
+      }
+      if (patch.connectorIds !== undefined) {
+        await replaceBotConnectorsTx(tx, botId, userId, patch.connectorIds);
       }
       const now = new Date();
       const nextValues = {
@@ -211,8 +229,9 @@ export class MySqlBotHelpers {
         updatedAt: now,
       };
       await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
-      return this.hydrateDto({ ...existing, ...nextValues });
+      return { ...existing, ...nextValues };
     });
+    return updatedRow ? this.hydrateDto(updatedRow) : null;
   }
 
   async resetToDefaults(botId: string, userId: string): Promise<BotDto | null> {
@@ -239,9 +258,11 @@ export class MySqlBotHelpers {
         updatedAt: now,
       };
       await tx.update(botsBots).set(nextValues).where(eq(botsBots.id, botId));
+      await tx
+        .delete(botsBotConnectors)
+        .where(eq(botsBotConnectors.botId, botId));
       await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
-      const map = await this.connectors.loadBotConnectorIdsMap([botId]);
-      return toBotDto({ ...existing, ...nextValues }, map.get(botId) ?? [], []);
+      return toBotDto({ ...existing, ...nextValues }, [], []);
     });
   }
 
@@ -271,6 +292,9 @@ export class MySqlBotHelpers {
         .update(botsBots)
         .set({ deletedAt: now, updatedAt: now })
         .where(eq(botsBots.id, botId));
+      await tx
+        .delete(botsBotConnectors)
+        .where(eq(botsBotConnectors.botId, botId));
       await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
       await cascadeDeleteRoutinesByTargetTx(tx, 'bot', botId, userId, now);
       await cascadeDeleteChannelBindingsByTargetTx(tx, 'bot', botId, userId);

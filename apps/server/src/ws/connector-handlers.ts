@@ -6,6 +6,7 @@ import {
   ConnectorsOAuthStartParamsSchema,
   ConnectorsTestParamsSchema,
   ConnectorsUpdateParamsSchema,
+  type BotDto,
   type ErrorCode,
   type McpDiscoveredTool,
 } from '@bots/protocol';
@@ -29,6 +30,7 @@ import {
   validateConnectorUrl,
 } from '../connectors/validation.js';
 import {
+  ConnectorNotFoundError,
   DuplicateConnectorSlugError,
   type BotsRepository,
 } from '../repositories/types.js';
@@ -152,26 +154,17 @@ export async function handleConnectorsCreate(
       recordConnectorToolHints(connector, initialProbeTools);
     }
     if (params.mountBotId) {
-      const bot = await ctx.repository.findBotByIdForUser(
+      const updatedBot = await ctx.repository.attachConnectorToBot(
         params.mountBotId,
         ctx.conn.userId,
+        connector.id,
       );
-      if (bot) {
-        const nextIds = Array.from(
-          new Set([...(bot.connectorIds ?? []), connector.id]),
-        );
-        const updatedBot = await ctx.repository.setBotConnectors(
-          bot.id,
-          ctx.conn.userId,
-          nextIds,
-        );
-        if (updatedBot) {
-          await ctx.orchestrator?.releaseLeasesForBot(updatedBot.id);
-          const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
-          ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', {
-            bots,
-          });
-        }
+      if (updatedBot) {
+        await ctx.orchestrator?.releaseLeasesForBot(updatedBot.id);
+        const bots = await ctx.repository.listBotsByUserId(ctx.conn.userId);
+        ctx.registry.broadcastToUser(ctx.conn.userId, 'bots.updated', {
+          bots,
+        });
       }
     }
     await broadcastConnectorsUpdated(ctx);
@@ -190,6 +183,10 @@ export async function handleConnectorsCreate(
   } catch (err) {
     if (err instanceof DuplicateConnectorSlugError) {
       ctx.reply.error('CONFLICT', err.message);
+      return;
+    }
+    if (err instanceof ConnectorNotFoundError) {
+      ctx.reply.error('NOT_FOUND', err.message);
       return;
     }
     throw err;
@@ -308,7 +305,7 @@ export async function handleConnectorsDelete(
   );
   if (!params) return;
 
-  const deleted = await ctx.repository.deleteConnector(
+  const { deleted } = await ctx.repository.deleteConnector(
     params.connectorId,
     ctx.conn.userId,
   );
@@ -332,11 +329,20 @@ export async function handleBotsSetConnectors(
   );
   if (!params) return;
 
-  const bot = await ctx.repository.setBotConnectors(
-    params.botId,
-    ctx.conn.userId,
-    params.connectorIds,
-  );
+  let bot: BotDto | null;
+  try {
+    bot = await ctx.repository.setBotConnectors(
+      params.botId,
+      ctx.conn.userId,
+      params.connectorIds,
+    );
+  } catch (err) {
+    if (err instanceof ConnectorNotFoundError) {
+      ctx.reply.error('NOT_FOUND', err.message);
+      return;
+    }
+    throw err;
+  }
   if (!bot) {
     ctx.reply.error('NOT_FOUND', 'Bot not found');
     return;

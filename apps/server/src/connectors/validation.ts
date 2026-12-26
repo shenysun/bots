@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
+import { RESERVED_MCP_SERVER_SLUGS } from '@bots/protocol';
 
-const RESERVED_SLUGS = new Set(['self_config', 'computer']);
+const RESERVED_SLUGS: ReadonlySet<string> = new Set(RESERVED_MCP_SERVER_SLUGS);
 
 const READ_ONLY_TOOL_PREFIXES = [
   'get_',

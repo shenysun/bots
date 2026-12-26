@@ -242,9 +242,24 @@ export class DuplicateConnectorSlugError extends Error {
   }
 }
 
+export class ConnectorNotFoundError extends Error {
+  readonly missingConnectorIds: readonly string[];
+
+  constructor(missingConnectorIds: readonly string[]) {
+    super(`Connector(s) not found: ${missingConnectorIds.join(', ')}`);
+    this.name = 'ConnectorNotFoundError';
+    this.missingConnectorIds = [...missingConnectorIds];
+  }
+}
+
 export interface McpConnectorRecord extends McpConnectorDto {
   encryptedHeaders: string;
   encryptedOAuthState: string;
+}
+
+export interface DeleteConnectorResult {
+  deleted: boolean;
+  affectedBotIds: string[];
 }
 
 export interface CreateMcpConnectorInput {
@@ -427,12 +442,24 @@ export interface BotsRepository
     userId: string,
     patch: UpdateMcpConnectorPatch,
   ): Promise<McpConnectorDto | null>;
-  deleteConnector(connectorId: string, userId: string): Promise<boolean>;
+  deleteConnector(
+    connectorId: string,
+    userId: string,
+  ): Promise<DeleteConnectorResult>;
   setBotConnectors(
     botId: string,
     userId: string,
     connectorIds: readonly string[],
   ): Promise<BotDto | null>;
+  attachConnectorToBot(
+    botId: string,
+    userId: string,
+    connectorId: string,
+  ): Promise<BotDto | null>;
+  listBotIdsByConnectorId(
+    userId: string,
+    connectorId: string,
+  ): Promise<string[]>;
 
   close(): Promise<void>;
 }

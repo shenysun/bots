@@ -191,7 +191,7 @@ export async function handleDeleteConnector(
     };
   }
 
-  const deleted = await ctx.repository.deleteConnector(
+  const { deleted } = await ctx.repository.deleteConnector(
     parsed.data.connectorId,
     ctx.userId,
   );
