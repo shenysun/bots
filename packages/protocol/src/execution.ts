@@ -44,6 +44,7 @@ export const ExecutionErrorCodeSchema = z.enum([
   'BROWSER_TAKEOVER_ACTIVE',
   'APPROVAL_DENIED',
   'APPROVAL_TIMEOUT',
+  'NETWORK_BLOCKED',
   'EXECUTION_ERROR',
 ]);
 

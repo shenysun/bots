@@ -2,255 +2,24 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { rmSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../..',
-);
-const BROWSER_CORE_PATH = path.join(
-  REPO_ROOT,
-  'infra/e2b-browser/browser-core.mjs',
-);
-
-interface FakeLocator {
-  click(opts?: { timeout?: number }): Promise<void>;
-  fill(value: string, opts?: { timeout?: number }): Promise<void>;
-  pressSequentially(text: string, opts?: { timeout?: number }): Promise<void>;
-  press(key: string, opts?: { timeout?: number }): Promise<void>;
-  selectOption(value: string, opts?: { timeout?: number }): Promise<void>;
-  hover(opts?: { timeout?: number }): Promise<void>;
-  waitFor(opts?: { state?: string; timeout?: number }): Promise<void>;
-}
-
-interface FakePage {
-  readonly id: string;
-  currentUrl: string;
-  currentTitle: string;
-  closed: boolean;
-  snapshotText: string;
-  screenshotBuffer: Buffer;
-  readonly actions: Array<Record<string, unknown>>;
-  url(): string;
-  title(): Promise<string>;
-  goto(url: string, opts?: Record<string, unknown>): Promise<void>;
-  goBack(opts?: Record<string, unknown>): Promise<void>;
-  goForward(opts?: Record<string, unknown>): Promise<void>;
-  reload(opts?: Record<string, unknown>): Promise<void>;
-  bringToFront(): Promise<void>;
-  close(): Promise<void>;
-  isClosed(): boolean;
-  on(event: string, listener: () => void): void;
-  ariaSnapshot(opts?: { mode?: string; timeout?: number }): Promise<string>;
-  getByRef(ref: string): FakeLocator;
-  keyboard: {
-    press(key: string): Promise<void>;
-    type(text: string): Promise<void>;
-  };
-  mouse: { wheel(dx: number, dy: number): Promise<void> };
-  screenshot(opts?: Record<string, unknown>): Promise<Buffer>;
-}
-
-interface FakeContext {
-  readonly profileDir: string;
-  readonly launchOptions: Record<string, unknown>;
-  readonly openPages: FakePage[];
-  closed: boolean;
-  pages(): FakePage[];
-  newPage(): Promise<FakePage>;
-  close(): Promise<void>;
-  on(event: string, listener: () => void): void;
-}
-
-interface DaemonRpcResponse {
-  ok: boolean;
-  result?: Record<string, unknown>;
-  error?: { code: string; message: string };
-}
-
-interface BrowserDaemonHandler {
-  handleRpc(request: {
-    method: string;
-    args?: Record<string, unknown>;
-  }): Promise<DaemonRpcResponse>;
-  getHealth(): { ok: boolean; profileDir: string; openTabs: number; running: boolean };
-  dispose(): Promise<void>;
-}
-
-interface BrowserCoreModule {
-  readJpegDimensions(buffer: Buffer): { width: number; height: number };
-  createBrowserDaemonHandler(options: {
-    profileDir?: string;
-    maxTabs?: number;
-    idleTimeoutMs?: number;
-    launchPersistentContext: (
-      profileDir: string,
-      options: Record<string, unknown>,
-    ) => Promise<FakeContext>;
-    resizeJpeg?: (
-      buffer: Buffer,
-      maxDimension: number,
-    ) => Promise<{ buffer: Buffer; width: number; height: number }>;
-  }): BrowserDaemonHandler;
-  createBrowserDaemonServer(handler: BrowserDaemonHandler): http.Server;
-}
-
-async function loadBrowserCore(): Promise<BrowserCoreModule> {
-  return (await import(
-    pathToFileURL(BROWSER_CORE_PATH).href
-  )) as BrowserCoreModule;
-}
-
-function createFakePage(id: string): FakePage {
-  const listeners = new Map<string, Array<() => void>>();
-  const actions: Array<Record<string, unknown>> = [];
-
-  const makeLocator = (ref: string): FakeLocator => ({
-    async click() {
-      actions.push({ op: 'click', ref });
-    },
-    async fill(value: string) {
-      actions.push({ op: 'fill', ref, value });
-    },
-    async pressSequentially(text: string) {
-      actions.push({ op: 'type', ref, text });
-    },
-    async press(key: string) {
-      actions.push({ op: 'press', ref, key });
-    },
-    async selectOption(value: string) {
-      actions.push({ op: 'select', ref, value });
-    },
-    async hover() {
-      actions.push({ op: 'hover', ref });
-    },
-    async waitFor(opts?: { state?: string; timeout?: number }) {
-      actions.push({ op: 'waitFor', ref, state: opts?.state });
-    },
-  });
-
-  const page: FakePage = {
-    id,
-    currentUrl: 'about:blank',
-    currentTitle: '',
-    closed: false,
-    snapshotText: '- heading "Example" [level=1] [ref=e1]\n- button "Sign in" [ref=e2]',
-    screenshotBuffer: Buffer.from('fake-jpeg-bytes'),
-    actions,
-    url() {
-      return page.currentUrl;
-    },
-    async title() {
-      return page.currentTitle;
-    },
-    async goto(url: string) {
-      page.currentUrl = url;
-      page.currentTitle = `Title:${url}`;
-      actions.push({ op: 'goto', url });
-    },
-    async goBack() {
-      actions.push({ op: 'back' });
-    },
-    async goForward() {
-      actions.push({ op: 'forward' });
-    },
-    async reload() {
-      actions.push({ op: 'reload' });
-    },
-    async bringToFront() {
-      actions.push({ op: 'bringToFront' });
-    },
-    async close() {
-      if (page.closed) return;
-      page.closed = true;
-      for (const fn of listeners.get('close') ?? []) fn();
-    },
-    isClosed() {
-      return page.closed;
-    },
-    on(event: string, listener: () => void) {
-      const list = listeners.get(event) ?? [];
-      list.push(listener);
-      listeners.set(event, list);
-    },
-    async ariaSnapshot(opts?: { mode?: string; timeout?: number }) {
-      actions.push({ op: 'ariaSnapshot', mode: opts?.mode });
-      return page.snapshotText;
-    },
-    getByRef(ref: string) {
-      return makeLocator(ref);
-    },
-    keyboard: {
-      async press(key: string) {
-        actions.push({ op: 'keyboard.press', key });
-      },
-      async type(text: string) {
-        actions.push({ op: 'keyboard.type', text });
-      },
-    },
-    mouse: {
-      async wheel(dx: number, dy: number) {
-        actions.push({ op: 'mouse.wheel', dx, dy });
-      },
-    },
-    async screenshot(opts?: Record<string, unknown>) {
-      actions.push({ op: 'screenshot', opts });
-      return page.screenshotBuffer;
-    },
-  };
-
-  return page;
-}
-
-function createFakeLauncher() {
-  const contexts: FakeContext[] = [];
-  let pageSeq = 0;
-
-  const launchPersistentContext = vi.fn(
-    async (profileDir: string, launchOptions: Record<string, unknown>) => {
-      const listeners = new Map<string, Array<() => void>>();
-      const openPages: FakePage[] = [createFakePage(`p-${++pageSeq}`)];
-      const ctx: FakeContext = {
-        profileDir,
-        launchOptions,
-        openPages,
-        closed: false,
-        pages() {
-          return openPages.filter((p) => !p.closed);
-        },
-        async newPage() {
-          const next = createFakePage(`p-${++pageSeq}`);
-          openPages.push(next);
-          return next;
-        },
-        async close() {
-          if (ctx.closed) return;
-          ctx.closed = true;
-          for (const p of openPages) {
-            await p.close();
-          }
-          for (const fn of listeners.get('close') ?? []) fn();
-        },
-        on(event: string, listener: () => void) {
-          const list = listeners.get(event) ?? [];
-          list.push(listener);
-          listeners.set(event, list);
-        },
-      };
-      contexts.push(ctx);
-      return ctx;
-    },
-  );
-
-  return { launchPersistentContext, contexts };
-}
+import {
+  createFakeLauncher,
+  DEFAULT_GUARD_OPTS,
+  loadBrowserCore,
+  loadRealEgressGuardProxyFactory,
+  type FakeContext,
+  type FakeGuardProxy,
+} from './support/fake-sandbox-browser.js';
 
 describe('Cloud Sandbox browser daemon core', () => {
   it('lazily launches headless persistent context at /home/user/.bots-browser, isolates default tabs per thread, and enforces 10-tab cap + http/https guard', async () => {
     const { createBrowserDaemonHandler } = await loadBrowserCore();
     const { launchPersistentContext, contexts } = createFakeLauncher();
-    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
 
     expect(launchPersistentContext).not.toHaveBeenCalled();
 
@@ -317,7 +86,10 @@ describe('Cloud Sandbox browser daemon core', () => {
   it('captures Playwright native ariaSnapshot (mode=ai) and executes browser_act actions via getByRef with Desktop parity', async () => {
     const { createBrowserDaemonHandler } = await loadBrowserCore();
     const { launchPersistentContext, contexts } = createFakeLauncher();
-    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
 
     await handler.handleRpc({
       method: 'browser_navigate',
@@ -432,6 +204,7 @@ describe('Cloud Sandbox browser daemon core', () => {
     const hugeBuffer = Buffer.alloc(3_500_000, 0x41); // ~4.67 MiB as base64
     const handler = createBrowserDaemonHandler({
       launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
       resizeJpeg: async () => ({
         buffer: hugeBuffer,
         width: 1280,
@@ -459,7 +232,10 @@ describe('Cloud Sandbox browser daemon core', () => {
         }),
     );
 
-    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
     const navPromise = handler.handleRpc({
       method: 'browser_navigate',
       args: { action: 'goto', url: 'https://inflight.example.com', threadId: 't-1' },
@@ -492,6 +268,7 @@ describe('Cloud Sandbox browser daemon core', () => {
     }));
     const handler = createBrowserDaemonHandler({
       launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
       resizeJpeg,
     });
 
@@ -538,6 +315,7 @@ describe('Cloud Sandbox browser daemon core', () => {
       const { launchPersistentContext, contexts } = createFakeLauncher();
       const handler = createBrowserDaemonHandler({
         launchPersistentContext,
+        guardProxyOptions: DEFAULT_GUARD_OPTS,
         idleTimeoutMs: 15 * 60 * 1000,
       });
 
@@ -576,7 +354,10 @@ describe('Cloud Sandbox browser daemon core', () => {
     const { createBrowserDaemonHandler, createBrowserDaemonServer } =
       await loadBrowserCore();
     const { launchPersistentContext } = createFakeLauncher();
-    const handler = createBrowserDaemonHandler({ launchPersistentContext });
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
     const server = createBrowserDaemonServer(handler);
     const socketPath = path.join(
       os.tmpdir(),
@@ -628,6 +409,7 @@ describe('Cloud Sandbox browser daemon core', () => {
         profileDir: '/home/user/.bots-browser',
         openTabs: 0,
       });
+      expect('egressGuard' in health.body).toBe(false);
 
       const rpc = await requestUnix(
         'POST',
@@ -647,5 +429,283 @@ describe('Cloud Sandbox browser daemon core', () => {
       await handler.dispose();
       rmSync(socketPath, { force: true });
     }
+  });
+
+  it('starts the egress guard proxy before Chromium, fails closed on bind error, and maps blocked navigations/actions to NETWORK_BLOCKED', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const { launchPersistentContext: launchFail } = createFakeLauncher();
+    const failingHandler = createBrowserDaemonHandler({
+      launchPersistentContext: launchFail,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+      createGuardProxy: async () => { throw new Error('listen EADDRINUSE 127.0.0.1'); },
+    });
+    const failed = await failingHandler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://example.com', threadId: 't-fail' } });
+    expect(failed).toMatchObject({ ok: false, error: { code: 'BROWSER_UNAVAILABLE' } });
+    expect(launchFail).not.toHaveBeenCalled();
+
+    const { launchPersistentContext, contexts } = createFakeLauncher();
+    const recentBlocks: Array<{ host: string; target: string; method: string; reason: string; timestampMs: number }> = [];
+    const closeProxy = vi.fn(async () => undefined);
+    const createGuardProxy = vi.fn(async () => ({
+      url: 'http://127.0.0.1:43210',
+      port: 43210,
+      consumeRecentBlock: () => recentBlocks.pop() ?? null,
+      close: closeProxy,
+    }));
+    const handler = createBrowserDaemonHandler({ launchPersistentContext, createGuardProxy, guardProxyOptions: DEFAULT_GUARD_OPTS });
+
+    // Pre-navigation fast-fail on goto and new_tab without launching Chromium
+    for (const action of ['goto', 'new_tab'] as const) {
+      const blocked = await handler.handleRpc({ method: 'browser_navigate', args: { action, url: 'http://169.254.169.254/latest/meta-data/', threadId: 't-nav' } });
+      expect(blocked).toMatchObject({ ok: false, error: { code: 'NETWORK_BLOCKED' } });
+    }
+    expect(launchPersistentContext).not.toHaveBeenCalled();
+
+    // Launch verifies proxy wiring + <-loopback> bypass + no egressGuard field in health
+    expect((await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://ok.example/', threadId: 't-nav' } })).ok).toBe(true);
+    expect(createGuardProxy).toHaveBeenCalledWith(DEFAULT_GUARD_OPTS);
+    expect(contexts[0]?.launchOptions.proxy).toEqual({ server: 'http://127.0.0.1:43210', bypass: '<-loopback>' });
+    expect('egressGuard' in handler.getHealth()).toBe(false);
+
+    // 403 x-bots-egress-blocked across goto, back, forward, reload resets tab to about:blank
+    const page = contexts[0]!.openPages[0]!;
+    const blockedRes = {
+      status: () => 403,
+      headers: () => ({ 'x-bots-egress-blocked': '1' }),
+      url: () => 'http://127.0.0.1/secret',
+      text: async () => JSON.stringify({ error: { code: 'NETWORK_BLOCKED', message: 'Blocked by proxy' } }),
+    };
+    const origGoto = page.goto.bind(page);
+    const castPage = page as unknown as Record<string, unknown>;
+    castPage.goto = async (url: string) => (url === 'about:blank' ? origGoto(url) : ((page.currentUrl = url), blockedRes));
+    castPage.goBack = async () => blockedRes;
+    castPage.goForward = async () => blockedRes;
+    castPage.reload = async () => blockedRes;
+
+    for (const args of [
+      { action: 'goto', url: 'https://redir.example/to-local', threadId: 't-nav' },
+      { action: 'back', threadId: 't-nav' },
+      { action: 'forward', threadId: 't-nav' },
+      { action: 'reload', threadId: 't-nav' },
+    ]) {
+      expect(await handler.handleRpc({ method: 'browser_navigate', args })).toMatchObject({ ok: false, error: { code: 'NETWORK_BLOCKED' } });
+      expect(page.currentUrl).toBe('about:blank');
+    }
+
+    // Correlated ERR_TUNNEL_CONNECTION_FAILED -> NETWORK_BLOCKED; uncorrelated -> EXECUTION_ERROR
+    castPage.goto = async (url: string) => {
+      if (url === 'about:blank') return origGoto(url);
+      throw new Error('page.goto: net::ERR_TUNNEL_CONNECTION_FAILED');
+    };
+    recentBlocks.push({ host: '127.0.0.1', target: '127.0.0.1:443', method: 'CONNECT', reason: 'CONNECT blocked', timestampMs: Date.now() });
+    expect(await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://tunnel.example/', threadId: 't-nav' } })).toMatchObject({
+      ok: false,
+      error: { code: 'NETWORK_BLOCKED', message: expect.stringContaining('CONNECT blocked') },
+    });
+    expect(await handler.handleRpc({ method: 'browser_navigate', args: { action: 'goto', url: 'https://tunnel.example/', threadId: 't-nav' } })).toMatchObject({
+      ok: false,
+      error: { code: 'EXECUTION_ERROR' },
+    });
+
+    // browser_act click triggering proxy-blocked navigation surfaces NETWORK_BLOCKED
+    const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+    castPage.on = (ev: string, fn: (...args: unknown[]) => void) => {
+      const set = listeners.get(ev) ?? new Set();
+      set.add(fn);
+      listeners.set(ev, set);
+    };
+    castPage.off = (ev: string, fn: (...args: unknown[]) => void) => listeners.get(ev)?.delete(fn);
+    const origGetByRef = page.getByRef.bind(page);
+    castPage.getByRef = (ref: string) => ({
+      ...origGetByRef(ref),
+      async click() {
+        page.currentUrl = 'http://127.0.0.1/secret';
+        const req = { isNavigationRequest: () => true, frame: () => ({ parentFrame: () => null }), url: () => 'http://127.0.0.1/secret' };
+        for (const fn of listeners.get('request') ?? []) fn(req);
+        for (const fn of listeners.get('response') ?? []) fn({ ...blockedRes, request: () => req });
+      },
+    });
+    expect(await handler.handleRpc({ method: 'browser_act', args: { action: 'click', ref: 'e1', threadId: 't-nav' } })).toMatchObject({
+      ok: false,
+      error: { code: 'NETWORK_BLOCKED' },
+    });
+    expect(page.currentUrl).toBe('about:blank');
+
+    await handler.dispose();
+    expect(closeProxy).toHaveBeenCalledTimes(1);
+  });
+
+  it('tracks stale proxy close in releasing on external context exit so dispose() and relaunch await proxy teardown', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const { launchPersistentContext, contexts } = createFakeLauncher();
+
+    let resolveProxyClose!: () => void;
+    let proxyCloseStarted = false;
+    let proxyCount = 0;
+
+    const createGuardProxy = vi.fn(async () => {
+      proxyCount += 1;
+      const isFirst = proxyCount === 1;
+      return {
+        url: `http://127.0.0.1:${44000 + proxyCount}`,
+        port: 44000 + proxyCount,
+        consumeRecentBlock: () => null,
+        close: async () => {
+          if (isFirst) {
+            proxyCloseStarted = true;
+            await new Promise<void>((resolve) => {
+              resolveProxyClose = resolve;
+            });
+          }
+        },
+      };
+    });
+
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      createGuardProxy,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+    });
+
+    const first = await handler.handleRpc({
+      method: 'browser_navigate',
+      args: { action: 'goto', url: 'https://first.example/', threadId: 't-crash' },
+    });
+    expect(first.ok).toBe(true);
+    expect(createGuardProxy).toHaveBeenCalledTimes(1);
+
+    // Simulate external Chromium crash/close
+    await contexts[0]!.close();
+    expect(proxyCloseStarted).toBe(true);
+    expect(handler.getHealth().running).toBe(false);
+
+    // dispose() must await stale proxy teardown
+    let disposeSettled = false;
+    const disposePromise = handler.dispose().then(() => {
+      disposeSettled = true;
+    });
+
+    // Racing relaunch must also await stale proxy teardown before creating replacement proxy
+    const relaunchPromise = handler.handleRpc({
+      method: 'browser_navigate',
+      args: { action: 'goto', url: 'https://second.example/', threadId: 't-crash' },
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(disposeSettled).toBe(false);
+    expect(createGuardProxy).toHaveBeenCalledTimes(1);
+
+    resolveProxyClose();
+    await disposePromise;
+    expect(disposeSettled).toBe(true);
+
+    const relaunched = await relaunchPromise;
+    expect(relaunched.ok).toBe(true);
+    expect(createGuardProxy).toHaveBeenCalledTimes(2);
+    expect(launchPersistentContext).toHaveBeenCalledTimes(2);
+
+    await handler.dispose();
+  });
+
+  it('does not misattribute a prior subresource block to a subsequent unrelated navigation or action error', async () => {
+    const { createBrowserDaemonHandler } = await loadBrowserCore();
+    const createEgressGuardProxy = await loadRealEgressGuardProxyFactory();
+
+    let createdProxy: FakeGuardProxy | null = null;
+    const { launchPersistentContext, contexts } = createFakeLauncher();
+    const handler = createBrowserDaemonHandler({
+      launchPersistentContext,
+      guardProxyOptions: DEFAULT_GUARD_OPTS,
+      createGuardProxy: async (opts) => {
+        createdProxy = await createEgressGuardProxy(opts);
+        return createdProxy;
+      },
+    });
+
+    const initial = await handler.handleRpc({
+      method: 'browser_navigate',
+      args: { action: 'goto', url: 'https://ok.example/', threadId: 't-stale' },
+    });
+    expect(initial.ok).toBe(true);
+    expect(createdProxy).not.toBeNull();
+
+    const triggerProxyBlock = (targetUrl: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: createdProxy!.port,
+            method: 'GET',
+            path: targetUrl,
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+
+    // Simulate an earlier page triggering a blocked subresource (recorded in proxy)
+    expect(
+      await triggerProxyBlock('http://169.254.169.254/latest/meta-data/'),
+    ).toBe(403);
+
+    const page = contexts[0]!.openPages[0]!;
+    const origGoto = page.goto.bind(page);
+    const castPage = page as unknown as Record<string, unknown>;
+
+    // Subsequent unrelated navigation error (e.g. upstream 502 -> ERR_TUNNEL_CONNECTION_FAILED)
+    castPage.goto = async (url: string) => {
+      if (url === 'about:blank') return origGoto(url);
+      throw new Error('page.goto: net::ERR_TUNNEL_CONNECTION_FAILED');
+    };
+    const navFail = await handler.handleRpc({
+      method: 'browser_navigate',
+      args: { action: 'goto', url: 'https://unreachable.example/', threadId: 't-stale' },
+    });
+    expect(navFail).toMatchObject({
+      ok: false,
+      error: { code: 'EXECUTION_ERROR' },
+    });
+    expect(page.currentUrl).toBe('https://ok.example/');
+
+    // Subsequent unrelated action error must also NOT pop the stale subresource block
+    const origGetByRef = page.getByRef.bind(page);
+    castPage.getByRef = (ref: string) => ({
+      ...origGetByRef(ref),
+      async click() {
+        throw new Error('net::ERR_ABORTED');
+      },
+    });
+    const actFail = await handler.handleRpc({
+      method: 'browser_act',
+      args: { action: 'click', ref: 'e1', threadId: 't-stale' },
+    });
+    expect(actFail).toMatchObject({
+      ok: false,
+      error: { code: 'EXECUTION_ERROR' },
+    });
+    expect(page.currentUrl).toBe('https://ok.example/');
+
+    // A block occurring DURING the navigation still maps to NETWORK_BLOCKED and resets tab
+    castPage.goto = async (url: string) => {
+      if (url === 'about:blank') return origGoto(url);
+      await triggerProxyBlock('http://127.0.0.1:9999/secret');
+      throw new Error('page.goto: net::ERR_TUNNEL_CONNECTION_FAILED');
+    };
+    const realBlock = await handler.handleRpc({
+      method: 'browser_navigate',
+      args: { action: 'goto', url: 'https://redirects-to-local.example/', threadId: 't-stale' },
+    });
+    expect(realBlock).toMatchObject({
+      ok: false,
+      error: { code: 'NETWORK_BLOCKED' },
+    });
+    expect(page.currentUrl).toBe('about:blank');
+
+    await handler.dispose();
   });
 });

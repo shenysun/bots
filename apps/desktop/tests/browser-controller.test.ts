@@ -13,6 +13,8 @@ import {
   type FakePage,
 } from './helpers/fake-browser.js';
 
+const PUBLIC_DNS_LOOKUP = async () => [{ address: '93.184.216.34', family: 4 }];
+
 describe('BrowserController', () => {
   it('probes chrome -> msedge -> BOTS_BROWSER_EXECUTABLE_PATH and launches persistent headed context', async () => {
     const calls: Array<{ profileDir: string; options: BrowserLaunchOptions }> = [];
@@ -51,6 +53,14 @@ describe('BrowserController', () => {
       profileDir: '/tmp/test-browser-profile',
       options: { headless: false, channel: 'msedge' },
     });
+    expect(calls[0]?.options.args).toContain(
+      '--host-resolver-rules=MAP metadata.google.internal ~NOTFOUND, MAP metadata.goog ~NOTFOUND, MAP instance-data ~NOTFOUND',
+    );
+    expect(calls[0]?.options.args?.some((a) => a.includes('--proxy-server'))).toBe(
+      false,
+    );
+    expect('proxy' in (calls[0]?.options ?? {})).toBe(false);
+    expect('serviceWorkers' in (calls[0]?.options ?? {})).toBe(false);
     expect(res.url).toBe('https://example.com/');
 
     await controller.close();
@@ -114,7 +124,7 @@ describe('BrowserController', () => {
     const launchSpy = vi.fn(async () => context);
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
-      launcher: { launchPersistentContext: launchSpy },
+      launcher: { launchPersistentContext: launchSpy }, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
 
     for (const blocked of [
@@ -198,55 +208,27 @@ describe('BrowserController', () => {
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
       launcher: { launchPersistentContext: vi.fn(async () => context) },
+      dnsLookup: PUBLIC_DNS_LOOKUP,
     });
 
-    const t1 = await controller.navigate({
-      url: 'https://one.example.com',
-      threadId: 'thread-1',
-    });
-    const t2 = await controller.navigate({
-      url: 'https://two.example.com',
-      threadId: 'thread-2',
-    });
+    const t1 = await controller.navigate({ url: 'https://one.example.com', threadId: 'thread-1' });
+    const t2 = await controller.navigate({ url: 'https://two.example.com', threadId: 'thread-2' });
     expect(t1.activeTabId).not.toBe(t2.activeTabId);
     expect(t2.tabs).toHaveLength(2);
 
-    // Reusing thread-1 stays on thread-1's tab
-    const t1Again = await controller.navigate({
-      action: 'list_tabs',
-      threadId: 'thread-1',
-    });
+    const t1Again = await controller.navigate({ action: 'list_tabs', threadId: 'thread-1' });
     expect(t1Again.activeTabId).toBe(t1.activeTabId);
 
-    // Fill up to 10 tabs total
     for (let i = 3; i <= 10; i += 1) {
-      await controller.navigate({
-        url: `https://site-${i}.example.com`,
-        threadId: `thread-${i}`,
-      });
+      await controller.navigate({ url: `https://site-${i}.example.com`, threadId: `thread-${i}` });
     }
 
-    // 11th tab must fail cleanly
-    await expect(
-      controller.navigate({ action: 'new_tab', threadId: 'thread-1' }),
-    ).rejects.toSatisfy(
-      (err: unknown) =>
-        err instanceof DesktopToolError &&
-        err.code === 'VALIDATION_ERROR' &&
-        /10/.test(err.message),
+    await expect(controller.navigate({ action: 'new_tab', threadId: 'thread-1' })).rejects.toSatisfy(
+      (err: unknown) => err instanceof DesktopToolError && err.code === 'VALIDATION_ERROR' && /10/.test(err.message),
     );
 
-    // Closing one tab frees capacity
-    await controller.navigate({
-      action: 'close_tab',
-      tabId: t2.activeTabId,
-      threadId: 'thread-2',
-    });
-    const reopened = await controller.navigate({
-      action: 'new_tab',
-      url: 'https://reopened.example.com',
-      threadId: 'thread-2',
-    });
+    await controller.navigate({ action: 'close_tab', tabId: t2.activeTabId, threadId: 'thread-2' });
+    const reopened = await controller.navigate({ action: 'new_tab', url: 'https://reopened.example.com', threadId: 'thread-2' });
     expect(reopened.tabs).toHaveLength(10);
     await controller.close();
   });
@@ -428,7 +410,7 @@ describe('BrowserController', () => {
 
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
-      launcher: { launchPersistentContext: launchSpy },
+      launcher: { launchPersistentContext: launchSpy }, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
 
     await controller.navigate({ url: 'https://first.example.com' });
@@ -465,7 +447,7 @@ describe('BrowserController', () => {
 
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
-      launcher: { launchPersistentContext: launchSpy },
+      launcher: { launchPersistentContext: launchSpy }, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
 
     const navPromise = controller.navigate({ url: 'https://inflight.example.com' });
@@ -487,6 +469,66 @@ describe('BrowserController', () => {
       (err: unknown) =>
         err instanceof DesktopToolError && err.code === 'EXECUTION_ERROR',
     );
+  });
+
+  it('tracks close() in releasing when called while attachToContext is pending and does not leak or race context', async () => {
+    let resolveRoute!: () => void;
+    let routeCalled = false;
+    let resolveClose!: () => void;
+    let closeStarted = false;
+
+    const ctx1 = new FakeContext();
+    const origRoute = ctx1.route.bind(ctx1);
+    ctx1.route = async (url, handler) => {
+      routeCalled = true;
+      await new Promise<void>((resolve) => { resolveRoute = resolve; });
+      await origRoute(url, handler);
+    };
+    ctx1.closeHandler = () => {
+      closeStarted = true;
+      return new Promise<void>((resolve) => { resolveClose = resolve; });
+    };
+
+    const ctx2 = new FakeContext();
+    const launchSpy = vi
+      .fn<BrowserLauncherLike['launchPersistentContext']>()
+      .mockResolvedValueOnce(ctx1)
+      .mockResolvedValueOnce(ctx2);
+    const controller = new BrowserController({
+      profileDir: '/tmp/test-browser-profile',
+      launcher: { launchPersistentContext: launchSpy },
+      dnsLookup: PUBLIC_DNS_LOOKUP,
+    });
+
+    const nav1 = controller.navigate({ url: 'https://attach-race.example.com' });
+    await vi.waitFor(() => { expect(routeCalled).toBe(true); });
+
+    let closeSettled = false;
+    const closePromise = controller.close().then(() => { closeSettled = true; });
+    expect(controller.isRunning()).toBe(false);
+    const nav2 = controller.navigate({ url: 'https://after-race.example.com' });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(closeSettled).toBe(false);
+    expect(launchSpy).toHaveBeenCalledTimes(1);
+
+    resolveRoute();
+    await vi.waitFor(() => { expect(closeStarted).toBe(true); });
+    expect(closeSettled).toBe(false);
+    expect(launchSpy).toHaveBeenCalledTimes(1);
+
+    resolveClose();
+    await closePromise;
+    expect(closeSettled).toBe(true);
+    expect(ctx1.closed).toBe(true);
+    await expect(nav1).rejects.toSatisfy(
+      (err: unknown) => err instanceof DesktopToolError && err.code === 'EXECUTION_ERROR',
+    );
+    const nav2Res = await nav2;
+    expect(launchSpy).toHaveBeenCalledTimes(2);
+    expect(nav2Res.url).toBe('https://after-race.example.com/');
+    await controller.close();
   });
 
   it('normalizes timeout and execution errors during new_tab navigation', async () => {
@@ -545,7 +587,7 @@ describe('BrowserController', () => {
 
     const controller = new BrowserController({
       profileDir: '/tmp/test-browser-profile',
-      launcher: { launchPersistentContext: launchSpy },
+      launcher: { launchPersistentContext: launchSpy }, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
 
     const first = await controller.navigate({
@@ -611,5 +653,146 @@ describe('BrowserController', () => {
     expect(act.action).toBe('click');
 
     await browserController.close();
+  });
+
+  it('blocks cloud metadata URLs and DNS-to-metadata before launch while allowing localhost, LAN, and ENOTFOUND/EAI_AGAIN', async () => {
+    const context = new FakeContext();
+    const launchSpy = vi.fn(async () => context);
+    const isNetworkBlocked = (err: unknown) =>
+      err instanceof DesktopToolError && err.code === 'NETWORK_BLOCKED';
+    const dnsLookup = vi.fn(async (hostname: string) => {
+      if (hostname === 'rebind.example') return [{ address: '169.254.169.254', family: 4 }];
+      if (hostname === 'enotfound.corp.example') {
+        throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
+      }
+      if (hostname === 'eai-again.corp.example') {
+        throw Object.assign(new Error('getaddrinfo EAI_AGAIN'), { code: 'EAI_AGAIN' });
+      }
+      return [{ address: hostname === 'localhost' ? '127.0.0.1' : '93.184.216.34', family: 4 }];
+    });
+
+    const controller = new BrowserController({
+      profileDir: '/tmp/test-browser-profile',
+      launcher: { launchPersistentContext: launchSpy },
+      dnsLookup,
+    });
+
+    const blockedUrls = [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://100.100.100.200/latest/meta-data/',
+      'http://[fe80::1]/',
+      'http://[fd00:ec2::254]/latest/meta-data/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+      'http://rebind.example/secret',
+    ];
+    for (const url of blockedUrls) {
+      await expect(controller.navigate({ url })).rejects.toSatisfy(isNetworkBlocked);
+      await expect(controller.navigate({ action: 'new_tab', url })).rejects.toSatisfy(isNetworkBlocked);
+    }
+    expect(launchSpy).not.toHaveBeenCalled();
+
+    for (const allowedUrl of [
+      'http://localhost:3000/app',
+      'http://192.168.1.10:8080/',
+      'https://enotfound.corp.example/app',
+      'https://eai-again.corp.example/app',
+    ]) {
+      expect((await controller.navigate({ url: allowedUrl })).url).toBe(allowedUrl);
+    }
+    await controller.close();
+  });
+
+  it('attaches context.route("**/*") blocking metadata subresources/navigations and converts blocked errors and post-nav URLs to NETWORK_BLOCKED across nav and browser_act', async () => {
+    let rebindTarget = '93.184.216.34';
+    const isNetworkBlocked = (err: unknown) =>
+      err instanceof DesktopToolError && err.code === 'NETWORK_BLOCKED';
+    const dnsLookup = vi.fn(async (hostname: string) => {
+      if (hostname === 'rebind.example') return [{ address: rebindTarget, family: 4 }];
+      if (hostname === 'enotfound.example') {
+        throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
+      }
+      return [{ address: '93.184.216.34', family: 4 }];
+    });
+
+    const context = new FakeContext();
+    const controller = new BrowserController({
+      profileDir: '/tmp/test-browser-profile',
+      launcher: { launchPersistentContext: vi.fn(async () => context) },
+      dnsLookup,
+    });
+
+    await controller.navigate({ url: 'https://rebind.example/home', threadId: 't1' });
+    const page = context.openPages[0]!;
+    expect(context.routeHandlers.map((r) => r.url)).toContain('**/*');
+
+    for (const url of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://100.100.100.200/latest/meta-data/',
+      'http://[fe80::1]/',
+      'http://[fd00:ec2::254]/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+    ]) {
+      expect(
+        await context.dispatchRequest(page, url, { isNavigationRequest: false }),
+      ).toMatchObject({ aborted: true, errorCode: 'blockedbyclient' });
+    }
+    for (const url of [
+      'http://localhost:3000/api',
+      'http://192.168.1.10:8080/api',
+      'https://enotfound.example/api',
+      'data:text/plain,ok',
+    ]) {
+      expect(
+        await context.dispatchRequest(page, url, { isNavigationRequest: false }),
+      ).toMatchObject({ aborted: false, continued: true });
+    }
+
+    rebindTarget = '169.254.169.254';
+    page.reload = async () => {
+      const res = await context.dispatchRequest(page, page.url(), { isNavigationRequest: true });
+      if (res.aborted) throw new Error('page.reload: net::ERR_BLOCKED_BY_CLIENT');
+      return null;
+    };
+    await expect(controller.navigate({ action: 'reload', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+
+    const origGoto = page.goto.bind(page);
+    page.goto = async (url: string) =>
+      origGoto(url === 'https://public.example/redirect' ? 'http://169.254.169.254/latest/meta-data/' : url);
+    await expect(
+      controller.navigate({ url: 'https://public.example/redirect', threadId: 't1' }),
+    ).rejects.toSatisfy(isNetworkBlocked);
+    expect(page.url()).toBe('about:blank');
+
+    page.goBack = async () => origGoto('http://169.254.169.254/latest/meta-data/');
+    await expect(controller.navigate({ action: 'back', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+    expect(page.url()).toBe('about:blank');
+
+    page.goForward = async () => {
+      const res = await context.dispatchRequest(
+        page,
+        'http://metadata.google.internal/computeMetadata/v1/',
+        { isNavigationRequest: true },
+      );
+      if (res.aborted) throw new Error('net::ERR_BLOCKED_BY_CLIENT');
+      return null;
+    };
+    await expect(controller.navigate({ action: 'forward', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+
+    const origGetByRef = page.getByRef.bind(page);
+    page.getByRef = (ref: string) => ({
+      ...origGetByRef(ref),
+      click: async () => {
+        if (ref === 'e-route') {
+          await context.dispatchRequest(page, 'http://169.254.169.254/latest/', { isNavigationRequest: true });
+        } else if (ref === 'e-redirect') {
+          await origGoto('http://[fd00:ec2::254]/latest/meta-data/');
+        }
+      },
+    });
+    await expect(controller.act({ action: 'click', ref: 'e-route', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+    await expect(controller.act({ action: 'click', ref: 'e-redirect', threadId: 't1' })).rejects.toSatisfy(isNetworkBlocked);
+    expect(page.url()).toBe('about:blank');
+
+    await controller.close();
   });
 });

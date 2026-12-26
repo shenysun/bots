@@ -26,6 +26,7 @@ RUN npm init -y >/dev/null 2>&1 \
   && rm -rf /var/lib/apt/lists/*
 
 COPY infra/e2b-browser/browser-helpers.mjs /opt/bots-browser/browser-helpers.mjs
+COPY infra/e2b-browser/egress-guard.mjs /opt/bots-browser/egress-guard.mjs
 COPY infra/e2b-browser/browser-core.mjs /opt/bots-browser/browser-core.mjs
 COPY infra/e2b-browser/browser-daemon.mjs /opt/bots-browser/browser-daemon.mjs
 COPY infra/e2b-browser/browser-client.mjs /opt/bots-browser/browser-client.mjs

@@ -10,7 +10,10 @@ import {
   toComputerMcpResult,
   type ComputerMachinesSnapshot,
 } from '../src/mcp/computer-mcp.js';
-import type { ExecutionTarget } from '../src/execution/types.js';
+import {
+  ExecutionTargetError,
+  type ExecutionTarget,
+} from '../src/execution/types.js';
 import {
   computeAllowedTools,
   computeDisallowedTools,
@@ -392,5 +395,72 @@ describe('computer MCP', () => {
     });
     expect(unavailable.ok).toBe(false);
     expect(unavailable.code).toBe('BROWSER_UNAVAILABLE');
+  });
+
+  it('surfaces NETWORK_BLOCKED from browser tools through computer-mcp with clear reason', async () => {
+    const blockedReason =
+      'Network egress to "169.254.169.254" is blocked by cloud_sandbox policy (matched 169.254.0.0/16).';
+    const target: ExecutionTarget = {
+      shell: async () => {
+        throw new Error('unused');
+      },
+      readFile: async () => {
+        throw new Error('unused');
+      },
+      writeFile: async () => {
+        throw new Error('unused');
+      },
+      editFile: async () => {
+        throw new Error('unused');
+      },
+      listDirectory: async () => {
+        throw new Error('unused');
+      },
+      findFiles: async () => {
+        throw new Error('unused');
+      },
+      searchContent: async () => {
+        throw new Error('unused');
+      },
+      browserNavigate: async () => {
+        throw new ExecutionTargetError('NETWORK_BLOCKED', blockedReason);
+      },
+      browserSnapshot: async () => {
+        throw new Error('unused');
+      },
+      browserScreenshot: async () => {
+        throw new Error('unused');
+      },
+      browserAct: async () => {
+        throw new Error('unused');
+      },
+    };
+
+    const dispatcher = createComputerToolDispatcher({
+      executionEnabled: true,
+      target,
+      threadId: 'thread-ssrf',
+    });
+
+    const result = await dispatcher.invoke('browser_navigate', {
+      action: 'goto',
+      url: 'http://169.254.169.254/latest/meta-data/',
+    });
+    expect(result).toEqual({
+      ok: false,
+      code: 'NETWORK_BLOCKED',
+      message: blockedReason,
+    });
+
+    const mcp = toComputerMcpResult(result);
+    expect(mcp.isError).toBe(true);
+    expect(mcp.content).toHaveLength(1);
+    expect(
+      JSON.parse((mcp.content[0] as { type: 'text'; text: string }).text),
+    ).toEqual({
+      ok: false,
+      code: 'NETWORK_BLOCKED',
+      message: blockedReason,
+    });
   });
 });
