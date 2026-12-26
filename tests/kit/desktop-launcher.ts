@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  chromium,
   _electron,
   type ElectronApplication,
   type Page,
@@ -28,6 +29,7 @@ export interface ResolveDesktopLaunchOptions {
   readonly baseEnv?: Readonly<Record<string, string | undefined>>;
   readonly userDataDir?: string;
   readonly resolveElectronExecutable?: (desktopRoot: string) => string;
+  readonly resolveBrowserExecutable?: () => string | null;
 }
 
 export interface ElectronProcessLike {
@@ -67,10 +69,20 @@ export function resolveDesktopElectronBinary(desktopRoot: string): string {
   return binaryPath;
 }
 
+export function resolvePlaywrightChromiumExecutable(): string | null {
+  try {
+    const executablePath = chromium.executablePath();
+    return executablePath && existsSync(executablePath) ? executablePath : null;
+  } catch {
+    return null;
+  }
+}
+
 function buildSanitizedLaunchEnv(
   baseEnv: Readonly<Record<string, string | undefined>>,
   serverUrl: string,
   userDataDir: string,
+  resolveBrowserExecutable: () => string | null,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -86,6 +98,12 @@ function buildSanitizedLaunchEnv(
   env.BOTS_SERVER_URL = serverUrl;
   env.BOTS_USER_DATA_DIR = userDataDir;
   env.BOTS_TEST_EXPOSE_TRAY_MENU = '1';
+  if (!env.BOTS_BROWSER_EXECUTABLE_PATH?.trim()) {
+    const fallbackBrowserPath = resolveBrowserExecutable()?.trim();
+    if (fallbackBrowserPath) {
+      env.BOTS_BROWSER_EXECUTABLE_PATH = fallbackBrowserPath;
+    }
+  }
   return env;
 }
 
@@ -119,6 +137,7 @@ export function resolveDesktopLaunchSpec(
     options.baseEnv ?? process.env,
     config.serverUrl,
     userDataDir,
+    options.resolveBrowserExecutable ?? resolvePlaywrightChromiumExecutable,
   );
 
   return {

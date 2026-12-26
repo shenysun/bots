@@ -139,13 +139,16 @@ export async function handleMachinesRemove(
     conn.userId,
     params.machineId,
   );
-  const deleted = await repository.deleteDesktopHost(
-    conn.userId,
-    params.machineId,
-  );
-  if (!deleted && !activeConn) {
-    reply.error('NOT_FOUND', 'Machine not found');
-    return;
+  if (!activeConn) {
+    machineRegistry?.bumpRevokeEpoch(conn.userId, params.machineId);
+    const deleted = await repository.deleteDesktopHost(
+      conn.userId,
+      params.machineId,
+    );
+    if (!deleted) {
+      reply.error('NOT_FOUND', 'Machine not found');
+      return;
+    }
   }
   const removalReason = 'Desktop host removed';
   machineCallCoordinator?.abortMachineCalls(conn.userId, params.machineId, {
@@ -160,6 +163,11 @@ export async function handleMachinesRemove(
   await machineRegistry?.revokeMachine(conn.userId, params.machineId, {
     code: 4001,
     reason: removalReason,
+    beforeRelease: activeConn
+      ? async () => {
+          await repository.deleteDesktopHost(conn.userId, params.machineId);
+        }
+      : undefined,
   });
   if (machineRegistry) {
     await broadcastMachinesUpdated(

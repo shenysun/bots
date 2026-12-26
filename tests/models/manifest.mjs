@@ -22,6 +22,11 @@ export const MODELS = [
         cfgFile: 'tests/models/specs/ExecutionApproval_negative.cfg',
         expectedInvariant: 'NoSideEffectWithoutApproval',
       },
+      {
+        name: 'ExecutionApproval_exemption_ttl_negative',
+        cfgFile: 'tests/models/specs/ExecutionApproval_exemption_ttl_negative.cfg',
+        expectedInvariant: 'NoExecutionUnderExpiredExemption',
+      },
     ],
     anchors: [
       {
@@ -31,8 +36,44 @@ export const MODELS = [
       },
       {
         file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Session exemption scope key tuple in exemptionKey',
+        pattern:
+          'function exemptionKey(s: ExemptionScope): string {\n  return JSON.stringify([s.userId, s.sessionId, s.machineId, s.category]);\n}',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Idle TTL eviction guard in hasSessionExemption',
+        pattern:
+          'if (this.now() - record.lastUsedAt >= this.exemptionIdleTtlMs) {\n      this.exemptions.delete(key);\n      return false;\n    }',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Session exemption check and TTL refresh in requestApproval',
+        pattern:
+          'if (\n      this.hasSessionExemption(\n        input.userId,\n        input.sessionId,\n        input.machineId,\n        category,\n      )\n    ) {\n      this.recordExemption({\n        userId: input.userId,\n        sessionId: input.sessionId,\n        machineId: input.machineId,\n        category,\n      });\n      return;\n    }',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
         description: 'Pending lookup & late-resolve guard in resolveApproval',
         pattern: 'const entry = this.pending.get(input.approvalId);\n    if (!entry) {',
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Non-exemptible category rejection in resolveApproval',
+        pattern:
+          "if (\n      !isSessionExemptibleApprovalCategory(entry.category) &&\n      input.decision === 'allow_for_session'\n    ) {\n      return { resolved: false, approvalId: input.approvalId };\n    }",
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Explicit deny clears session exemption in resolveApproval',
+        pattern:
+          "} else if (input.decision === 'deny') {\n      this.exemptions.delete(\n        exemptionKey({\n          userId: entry.userId,\n          sessionId: entry.sessionId,\n          machineId: entry.machineId,\n          category: entry.category,\n        }),\n      );\n    }",
+      },
+      {
+        file: 'apps/server/src/execution/approval-coordinator.ts',
+        description: 'Conditional exemption clearing in invalidateMachine',
+        pattern:
+          'if (options?.clearExemptions !== false) {\n      this.clearExemptions(userId, { machineId });\n    }',
       },
       {
         file: 'apps/server/src/execution/approval-coordinator.ts',
@@ -53,6 +94,12 @@ export const MODELS = [
         file: 'apps/server/src/execution/desktop-target-adapter.ts',
         description: 'Approval gate precedes coordinator.call side effect',
         pattern: 'await options.approvalGate?.({ tool, args, signal: combinedSignal });\n  const rawResult = await options.coordinator.call({',
+      },
+      {
+        file: 'packages/protocol/src/domain.ts',
+        description: 'Non-exemptible category policy in isSessionExemptibleApprovalCategory',
+        pattern:
+          "export function isSessionExemptibleApprovalCategory(\n  category: ExecutionApprovalCategory,\n): boolean {\n  return category !== 'human_handoff' && category !== 'routine_write';\n}",
       },
     ],
   },
@@ -75,6 +122,11 @@ export const MODELS = [
         cfgFile: 'tests/models/specs/MachineBridge_tombstone_negative.cfg',
         expectedInvariant: 'AtMostOnceSideEffect',
       },
+      {
+        name: 'MachineBridge_revoke_race_negative',
+        cfgFile: 'tests/models/specs/MachineBridge_revoke_race_negative.cfg',
+        expectedInvariant: 'NoRevokedHostResurrection',
+      },
     ],
     anchors: [
       {
@@ -84,8 +136,38 @@ export const MODELS = [
       },
       {
         file: 'apps/server/src/ws/machine-registry.ts',
+        description: 'Releasing fence in unregisterIfMatch',
+        pattern:
+          'const key = keyOf(userId, machineId);\n    if (this.releasingByKey.has(key)) {\n      return false;\n    }\n    const current = this.connectionsByKey.get(key);',
+      },
+      {
+        file: 'apps/server/src/ws/machine-registry.ts',
         description: 'Generation-fenced unregisterIfMatch guard',
         pattern: 'if (current.socket !== socket || current.generation !== generation) {\n      return false;\n    }',
+      },
+      {
+        file: 'apps/server/src/ws/machine-registry.ts',
+        description: 'Monotonic revokeEpoch increment in revokeMachine',
+        pattern:
+          'this.revokeEpochByKey.set(key, (this.revokeEpochByKey.get(key) ?? 0) + 1);',
+      },
+      {
+        file: 'apps/server/src/ws/machine-registry.ts',
+        description: 'Reference-matched two-phase release cleanup in revokeMachine',
+        pattern:
+          'if (this.connectionsByKey.get(key) === current) {\n        this.connectionsByKey.delete(key);\n      }\n      if (this.releasingByKey.get(key) === releasePromise) {\n        this.releasingByKey.delete(key);\n      }',
+      },
+      {
+        file: 'apps/server/src/ws/machine-registry.ts',
+        description: 'Releasing check hides revoking host in getConnection',
+        pattern:
+          'if (this.releasingByKey.has(key)) {\n      return null;\n    }\n    return this.connectionsByKey.get(key) ?? null;',
+      },
+      {
+        file: 'apps/server/src/ws/machine-gateway.ts',
+        description: 'Post-upsert isReleasing and revokeEpoch fence in handleHello',
+        pattern:
+          'state.deps.machineRegistry.isReleasing(\n      state.conn.userId,\n      frame.machineId,\n    ) ||\n    state.deps.machineRegistry.getRevokeEpoch(\n      state.conn.userId,\n      frame.machineId,\n    ) !== revokeEpochBefore',
       },
       {
         file: 'apps/server/src/ws/machine-gateway.ts',
