@@ -93,6 +93,7 @@ import { handleActivityList } from './handlers/activity.js';
 import { handleAttentionList } from './handlers/attention.js';
 import { digestRequestHandlers } from './handlers/digest.js';
 import { sessionsArchiveRequestHandlers } from './handlers/sessions-archive.js';
+import { sessionsSearchRequestHandlers } from './handlers/sessions-search.js';
 import {
   handlePushStatus,
   handlePushSubscribe,
@@ -525,6 +526,7 @@ const handlers: Record<string, RequestHandler> = {
   'channels.bindings.delete': (_req, ctx) => handleChannelsBindingsDelete(ctx),
   ...digestRequestHandlers,
   ...sessionsArchiveRequestHandlers,
+  ...sessionsSearchRequestHandlers,
 };
 
 /**

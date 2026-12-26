@@ -64,6 +64,22 @@ export class MySqlBotHelpers {
     );
   }
 
+  async listRecordsByUserId(userId: string): Promise<BotRecord[]> {
+    const rows = await this.db
+      .select()
+      .from(botsBots)
+      .where(and(eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
+      .orderBy(desc(botsBots.isDefault), asc(botsBots.createdAt));
+    const botIds = rows.map((r) => r.id);
+    const [connectorMap, skillMap] = await Promise.all([
+      this.connectors.loadBotConnectorIdsMap(botIds),
+      this.skills.loadBotSkillIdsMap(botIds),
+    ]);
+    return rows.map((r) =>
+      toBotRecord(r, connectorMap.get(r.id) ?? [], skillMap.get(r.id) ?? []),
+    );
+  }
+
   async findByIdForUser(botId: string, userId: string): Promise<BotDto | null> {
     const rows = await this.db
       .select()

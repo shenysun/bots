@@ -1,4 +1,12 @@
-import type { TranscriptEntryInsert } from './types.js';
+import {
+  buildTranscriptSearchProbe,
+  encodeJsonSearchFragment,
+} from './transcript-search-pattern.js';
+import type {
+  FindCandidateTranscriptSessionsInput,
+  FindCandidateTranscriptSessionsResult,
+  TranscriptEntryInsert,
+} from './types.js';
 
 interface StoredTranscriptRow {
   id: number;
@@ -91,6 +99,57 @@ export class InMemoryTranscriptStore {
       sessionId,
       mtime,
     }));
+  }
+
+  findCandidateSessions(
+    input: FindCandidateTranscriptSessionsInput,
+  ): FindCandidateTranscriptSessionsResult {
+    if (input.targets.length === 0 || input.limit <= 0) {
+      return { sessions: [], truncated: false };
+    }
+    const fragment = encodeJsonSearchFragment(
+      buildTranscriptSearchProbe(input.query),
+    );
+    if (fragment.length === 0) {
+      return { sessions: [], truncated: false };
+    }
+    const targetKeys = new Set(
+      input.targets.map((t) => JSON.stringify([t.sessionId, t.subpath])),
+    );
+    const maxIdByTarget = new Map<
+      string,
+      { sessionId: string; subpath: string; maxId: number }
+    >();
+    for (const row of this.rows) {
+      if (row.entryType !== 'user' && row.entryType !== 'assistant') {
+        continue;
+      }
+      const key = JSON.stringify([row.sessionId, row.subpath]);
+      if (!targetKeys.has(key)) {
+        continue;
+      }
+      if (!row.entryJson.toLowerCase().includes(fragment)) {
+        continue;
+      }
+      const prev = maxIdByTarget.get(key);
+      if (!prev || row.id > prev.maxId) {
+        maxIdByTarget.set(key, {
+          sessionId: row.sessionId,
+          subpath: row.subpath,
+          maxId: row.id,
+        });
+      }
+    }
+    const sorted = [...maxIdByTarget.values()].sort(
+      (a, b) => b.maxId - a.maxId,
+    );
+    const truncated = sorted.length > input.limit;
+    return {
+      sessions: (truncated ? sorted.slice(0, input.limit) : sorted).map(
+        ({ sessionId, subpath }) => ({ sessionId, subpath }),
+      ),
+      truncated,
+    };
   }
 
   deleteEntries(input: { sessionId: string; subpath: string }): void {

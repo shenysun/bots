@@ -1,7 +1,16 @@
-import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
 import { botsTranscriptEntries } from '../db/schema.js';
-import type { TranscriptEntryInsert } from './types.js';
+import {
+  buildTranscriptLikeCondition,
+  buildTranscriptLikePattern,
+} from './transcript-search-pattern.js';
+import type {
+  FindCandidateTranscriptSessionsInput,
+  FindCandidateTranscriptSessionsResult,
+  TranscriptEntryInsert,
+  TranscriptSearchTarget,
+} from './types.js';
 
 export class MySqlTranscriptHelpers {
   constructor(private readonly db: MySql2Database) {}
@@ -97,6 +106,66 @@ export class MySqlTranscriptHelpers {
           ? Math.floor(row.maxCreatedAt.getTime())
           : Math.floor(new Date(row.maxCreatedAt).getTime()),
     }));
+  }
+
+  async findCandidateSessions(
+    input: FindCandidateTranscriptSessionsInput,
+  ): Promise<FindCandidateTranscriptSessionsResult> {
+    if (input.targets.length === 0 || input.limit <= 0) {
+      return { sessions: [], truncated: false };
+    }
+    const likePattern = buildTranscriptLikePattern(input.query);
+    if (likePattern === null) {
+      return { sessions: [], truncated: false };
+    }
+    const deduped: TranscriptSearchTarget[] = [];
+    const seen = new Set<string>();
+    for (const target of input.targets) {
+      const key = JSON.stringify([target.sessionId, target.subpath]);
+      if (!seen.has(key)) {
+        seen.add(key);
+        deduped.push(target);
+      }
+    }
+    const targetConditions = deduped.map((target) =>
+      and(
+        eq(botsTranscriptEntries.sessionId, target.sessionId),
+        eq(botsTranscriptEntries.subpath, target.subpath),
+      ),
+    );
+    const targetFilter =
+      targetConditions.length === 1
+        ? targetConditions[0]
+        : or(...targetConditions);
+
+    const rows = await this.db
+      .select({
+        sessionId: botsTranscriptEntries.sessionId,
+        subpath: botsTranscriptEntries.subpath,
+      })
+      .from(botsTranscriptEntries)
+      .where(
+        and(
+          targetFilter,
+          inArray(botsTranscriptEntries.entryType, ['user', 'assistant']),
+          buildTranscriptLikeCondition(
+            botsTranscriptEntries.entryJson,
+            likePattern,
+          ),
+        ),
+      )
+      .groupBy(botsTranscriptEntries.sessionId, botsTranscriptEntries.subpath)
+      .orderBy(desc(sql`MAX(${botsTranscriptEntries.id})`))
+      .limit(input.limit + 1);
+
+    const truncated = rows.length > input.limit;
+    return {
+      sessions: (truncated ? rows.slice(0, input.limit) : rows).map((row) => ({
+        sessionId: row.sessionId,
+        subpath: row.subpath,
+      })),
+      truncated,
+    };
   }
 
   async deleteEntries(input: {

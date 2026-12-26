@@ -69,6 +69,8 @@ import {
   type CreateUserWithDefaultBotResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
+  type FindCandidateTranscriptSessionsInput,
+  type FindCandidateTranscriptSessionsResult,
   type FinishRoutineRunInput,
   type GetArtifactResult,
   type GetShareResult,
@@ -287,6 +289,7 @@ export class MySqlBotsRepository implements BotsRepository {
   }
 
   listBotsByUserId(userId: string): Promise<BotDto[]> { return this.bots.listByUserId(userId); }
+  listBotRecordsByUserId(userId: string): Promise<BotRecord[]> { return this.bots.listRecordsByUserId(userId); }
   findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null> { return this.bots.findByIdForUser(botId, userId); }
   findBotRecordByIdForUser(botId: string, userId: string): Promise<BotRecord | null> { return this.bots.findRecordByIdForUser(botId, userId); }
   updateBotSdkSessionId(botId: string, userId: string, sdkSessionId: string): Promise<BotRecord | null> { return this.bots.updateSdkSessionId(botId, userId, sdkSessionId); }
@@ -308,6 +311,7 @@ export class MySqlBotsRepository implements BotsRepository {
   loadTranscriptEntries(input: { sessionId: string; subpath: string }): Promise<string[] | null> { return this.transcript.loadEntries(input); }
   listTranscriptSubkeys(sessionId: string): Promise<string[]> { return this.transcript.listSubkeys(sessionId); }
   listTranscriptSessions(projectKey: string): Promise<Array<{ sessionId: string; mtime: number }>> { return this.transcript.listSessions(projectKey); }
+  findCandidateTranscriptSessions(input: FindCandidateTranscriptSessionsInput): Promise<FindCandidateTranscriptSessionsResult> { return this.transcript.findCandidateSessions(input); }
   deleteTranscriptEntries(input: { sessionId: string; subpath: string }): Promise<void> { return this.transcript.deleteEntries(input); }
 
   findCloudSandboxByUserId(userId: string): Promise<CloudSandboxRecord | null> { return this.sandboxes.findByUserId(userId); }

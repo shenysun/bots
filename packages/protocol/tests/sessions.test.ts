@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   BotDtoSchema,
   GroupDtoSchema,
+  SessionSearchHitDtoSchema,
   SessionsArchiveParamsSchema,
   SessionsArchiveResultSchema,
+  SessionsSearchParamsSchema,
+  SessionsSearchResultSchema,
   type WsMethodMap,
 } from '../src/index.js';
 
@@ -106,6 +109,74 @@ describe('sessions archive protocol contracts', () => {
         sessionId: 'bot-1',
         kind: 'thread',
         archivedAt: null,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('sessions search protocol contracts', () => {
+  const baseHit = {
+    sessionId: 'bot-2',
+    kind: 'bot' as const,
+    title: 'Researcher',
+    archived: false,
+    messageId: 'msg-1',
+    role: 'assistant' as const,
+    snippet: 'Found matching details about deployment.',
+    matchedAt: '2026-12-26T02:00:00.000Z',
+  };
+
+  it('validates sessions.search params, hit DTO, result, and WsMethodMap registration', () => {
+    const params: WsMethodMap['sessions.search']['params'] =
+      SessionsSearchParamsSchema.parse({
+        query: '  deployment plan  ',
+      });
+    expect(params).toEqual({ query: 'deployment plan' });
+
+    const groupHit = SessionSearchHitDtoSchema.parse({
+      ...baseHit,
+      sessionId: 'group-1',
+      kind: 'group',
+      title: 'Release Crew',
+      archived: true,
+      senderBotId: 'bot-2',
+    });
+    expect(groupHit.senderBotId).toBe('bot-2');
+    expect(groupHit.archived).toBe(true);
+
+    const result: WsMethodMap['sessions.search']['result'] =
+      SessionsSearchResultSchema.parse({
+        query: 'deployment plan',
+        results: [baseHit, groupHit],
+        truncated: false,
+      });
+    expect(result.results).toHaveLength(2);
+    expect(result.truncated).toBe(false);
+  });
+
+  it('enforces query bounds and rejects malformed sessions.search payloads', () => {
+    expect(
+      SessionsSearchParamsSchema.safeParse({ query: '   ' }).success,
+    ).toBe(false);
+    expect(
+      SessionsSearchParamsSchema.safeParse({ query: 'a'.repeat(200) }).success,
+    ).toBe(true);
+    expect(
+      SessionsSearchParamsSchema.safeParse({ query: 'a'.repeat(201) }).success,
+    ).toBe(false);
+    expect(
+      SessionSearchHitDtoSchema.safeParse({ ...baseHit, messageId: '' }).success,
+    ).toBe(false);
+    expect(
+      SessionSearchHitDtoSchema.safeParse({ ...baseHit, role: 'system' }).success,
+    ).toBe(false);
+    expect(
+      SessionSearchHitDtoSchema.safeParse({ ...baseHit, archived: 'yes' }).success,
+    ).toBe(false);
+    expect(
+      SessionsSearchResultSchema.safeParse({
+        query: 'test',
+        results: [baseHit],
       }).success,
     ).toBe(false);
   });

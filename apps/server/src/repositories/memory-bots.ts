@@ -85,6 +85,19 @@ export class InMemoryBotsStore {
     });
   }
 
+  listRecordsByUserId(userId: string): BotRecord[] {
+    const result: BotRecord[] = [];
+    for (const bot of this.botsById.values()) {
+      if (bot.userId === userId && bot.deletedAt === null) {
+        result.push(this.hydrateRecord(bot));
+      }
+    }
+    return result.sort((a, b) => {
+      if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  }
+
   findByIdForUser(botId: string, userId: string): BotDto | null {
     const bot = this.botsById.get(botId);
     if (!bot || bot.userId !== userId || bot.deletedAt !== null) {
