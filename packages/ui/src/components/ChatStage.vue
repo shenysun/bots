@@ -324,8 +324,11 @@ watch(
                 </div>
 
                 <RunTraceCard
-                  v-if="(msg.toolCalls?.length ?? 0) > 0"
-                  :tool-calls="msg.toolCalls!"
+                  v-if="
+                    (msg.toolCalls?.length ?? 0) > 0 ||
+                    Boolean(msg.runTrace?.budgetStop)
+                  "
+                  :tool-calls="msg.toolCalls ?? []"
                   :run-trace="msg.runTrace"
                 />
 

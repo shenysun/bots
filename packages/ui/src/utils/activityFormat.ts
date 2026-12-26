@@ -16,6 +16,24 @@ export const APPROVAL_CATEGORY_LABELS: Record<ExecutionApprovalCategory, string>
   run_budget: '运行预算',
 };
 
+export interface ApprovalActionLabels {
+  readonly allowOnce: string;
+  readonly deny: string;
+}
+
+export function formatApprovalActionLabels(
+  category: ExecutionApprovalCategory,
+): ApprovalActionLabels {
+  switch (category) {
+    case 'run_budget':
+      return { allowOnce: '继续执行', deny: '停止运行' };
+    case 'human_handoff':
+      return { allowOnce: '已完成，继续执行', deny: '拒绝接管并交还 Bot' };
+    default:
+      return { allowOnce: '仅本次允许', deny: '拒绝' };
+  }
+}
+
 export interface ActivityStatusMeta {
   readonly label: string;
   readonly badgeClass: string;
@@ -42,7 +60,7 @@ export function formatActivityStatusMeta(
     case 'target_missing':
       return { label: '目标缺失', badgeClass: 'bg-danger-soft text-danger-foreground' };
     case 'budget_stopped':
-      return { label: '预算停机', badgeClass: 'bg-warn-soft text-warn-foreground' };
+      return { label: '预算熔断', badgeClass: 'bg-warn-soft text-warn-foreground' };
   }
 }
 

@@ -4,7 +4,10 @@ import {
   type ExecutionApprovalDecision,
   type ToolCallProjection,
 } from '@bots/protocol';
-import { APPROVAL_CATEGORY_LABELS } from '../utils/activityFormat.js';
+import {
+  APPROVAL_CATEGORY_LABELS,
+  formatApprovalActionLabels,
+} from '../utils/activityFormat.js';
 
 const props = defineProps<{
   toolCalls: readonly ToolCallProjection[];
@@ -110,11 +113,7 @@ function submitDecision(
           class="min-h-[44px] md:min-h-0 rounded-pill bg-accent px-3.5 py-1.5 text-[11.5px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'allow_once')"
         >
-          {{
-            tool.approval!.category === 'human_handoff'
-              ? '已完成，继续执行'
-              : '仅本次允许'
-          }}
+          {{ formatApprovalActionLabels(tool.approval!.category).allowOnce }}
         </button>
         <button
           v-if="isSessionExemptibleApprovalCategory(tool.approval!.category)"
@@ -135,11 +134,7 @@ function submitDecision(
           class="min-h-[44px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.04] px-3.5 py-1.5 text-[11.5px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-all duration-200 ease-liquid active:scale-[0.97]"
           @click="submitDecision(tool.approval!.approvalId, 'deny')"
         >
-          {{
-            tool.approval!.category === 'human_handoff'
-              ? '拒绝接管并交还 Bot'
-              : '拒绝'
-          }}
+          {{ formatApprovalActionLabels(tool.approval!.category).deny }}
         </button>
       </div>
     </div>

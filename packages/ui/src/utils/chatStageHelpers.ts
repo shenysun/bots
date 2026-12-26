@@ -65,7 +65,8 @@ export function filterVisibleChatMessages(
       msg.role === 'user' ||
       msg.content.trim().length > 0 ||
       extractArtifactToolCards(msg).length > 0 ||
-      (msg.toolCalls?.length ?? 0) > 0,
+      (msg.toolCalls?.length ?? 0) > 0 ||
+      Boolean(msg.runTrace?.budgetStop),
   );
 }
 
