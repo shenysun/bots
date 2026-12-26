@@ -318,7 +318,7 @@ export class ConnectorOAuthService {
       },
     );
 
-    let mountedBotId: string | undefined;
+    let shouldBroadcastBotsUpdated = false;
     if (flow.mountBotId && updatedConnector) {
       let updatedBot = null;
       try {
@@ -330,12 +330,7 @@ export class ConnectorOAuthService {
       } catch (err) {
         if (!(err instanceof ConnectorNotFoundError)) throw err;
       }
-      if (updatedBot) {
-        mountedBotId = updatedBot.id;
-        await this.options.onBotMounted?.(updatedBot.id);
-        const bots = await this.options.repository.listBotsByUserId(flow.userId);
-        this.options.registry.broadcastToUser(flow.userId, 'bots.updated', { bots });
-      }
+      shouldBroadcastBotsUpdated = updatedBot !== null;
     }
 
     if (updatedConnector) {
@@ -343,8 +338,13 @@ export class ConnectorOAuthService {
         this.options,
         flow.userId,
         flow.connectorId,
-        mountedBotId,
       );
+    }
+    if (shouldBroadcastBotsUpdated) {
+      const bots = await this.options.repository.listBotsByUserId(flow.userId);
+      this.options.registry.broadcastToUser(flow.userId, 'bots.updated', {
+        bots,
+      });
     }
     await this.broadcastConnectorsUpdated(flow.userId);
     this.options.registry.broadcastToUser(

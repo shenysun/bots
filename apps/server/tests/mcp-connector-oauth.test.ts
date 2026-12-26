@@ -494,4 +494,106 @@ describe('MCP Connector OAuth 2.1 (PKCE + DCR)', () => {
       await detectRemoteMcpAuthType('https://mcp.token.example/mcp', true, tokenFetch),
     ).toBe('token');
   });
+
+  it('handleCallback with mountBotId awaits lease release for all mounted Bots before any broadcast', async () => {
+    const repository = new InMemoryBotsRepository();
+    const key = deriveConnectorEncryptionKey('oauth-callback-sbb-secret-16chars');
+    const { user, defaultBot } = await repository.createUserWithDefaultBot({
+      email: 'oauth-callback-sbb@example.com',
+      passwordHash: 'hash',
+      displayName: 'OAuth Callback Order',
+    });
+    const { bot: existingMountedBot } = await repository.createDerivedBot({
+      userId: user.id,
+      name: 'Existing Mounted Bot',
+      systemPrompt: 'Already mounted.',
+    });
+    const { bot: unmountedBot } = await repository.createDerivedBot({
+      userId: user.id,
+      name: 'Unmounted Bot',
+      systemPrompt: 'Not mounted.',
+    });
+
+    const mock = createMockOAuthFetch({
+      baseUrl: 'https://mcp.callback-order.example',
+    });
+    const trace: string[] = [];
+    const registry = {
+      broadcastToUser: (_userId: string, event: string) => {
+        trace.push(`broadcast:${event}`);
+        return 1;
+      },
+    } as unknown as WsConnectionRegistry;
+
+    const service = new ConnectorOAuthService({
+      repository,
+      registry,
+      encryptionKey: key,
+      allowInsecureLocalhost: true,
+      fetchFn: mock.fetchFn,
+      onBotMounted: async (botId) => {
+        await Promise.resolve();
+        if (botId === existingMountedBot.id) {
+          await Promise.resolve();
+        }
+        trace.push(`release:${botId}`);
+      },
+    });
+
+    const created = await repository.createConnector({
+      userId: user.id,
+      name: 'Shared OAuth MCP',
+      slug: 'shared_oauth_mcp',
+      transport: 'http',
+      url: 'https://mcp.callback-order.example/mcp',
+      authType: 'oauth2',
+      oauthStatus: 'none',
+      encryptedHeaders: '',
+      headerKeys: [],
+      approvalMode: 'write_only',
+      enabled: true,
+    });
+    await repository.setBotConnectors(existingMountedBot.id, user.id, [created.id]);
+
+    const [record] = await repository.listConnectorRecordsByIds(user.id, [
+      created.id,
+    ]);
+    const started = await service.startAuthorizationFlow({
+      userId: user.id,
+      connector: record!,
+      mountBotId: defaultBot.id,
+    });
+    mock.recordChallenge(started.authorizationUrl);
+
+    trace.length = 0;
+    const result = await service.handleCallback({
+      state: started.state,
+      code: 'auth_code_123',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(
+      (await repository.findBotByIdForUser(defaultBot.id, user.id))?.connectorIds,
+    ).toEqual([created.id]);
+    expect(trace).not.toContain(`release:${unmountedBot.id}`);
+
+    const releaseDefaultIdx = trace.indexOf(`release:${defaultBot.id}`);
+    const releaseExistingIdx = trace.indexOf(`release:${existingMountedBot.id}`);
+    const botsBroadcastIdx = trace.indexOf('broadcast:bots.updated');
+    const connectorsBroadcastIdx = trace.indexOf('broadcast:connectors.updated');
+    const oauthCompletedIdx = trace.indexOf(
+      'broadcast:connectors.oauth.completed',
+    );
+
+    expect(releaseDefaultIdx).toBeGreaterThan(-1);
+    expect(releaseExistingIdx).toBeGreaterThan(-1);
+    expect(botsBroadcastIdx).toBeGreaterThan(-1);
+    expect(connectorsBroadcastIdx).toBeGreaterThan(-1);
+    expect(oauthCompletedIdx).toBeGreaterThan(-1);
+
+    const lastReleaseIdx = Math.max(releaseDefaultIdx, releaseExistingIdx);
+    expect(lastReleaseIdx).toBeLessThan(botsBroadcastIdx);
+    expect(lastReleaseIdx).toBeLessThan(connectorsBroadcastIdx);
+    expect(lastReleaseIdx).toBeLessThan(oauthCompletedIdx);
+  });
 });

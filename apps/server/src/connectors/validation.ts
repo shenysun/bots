@@ -3,6 +3,10 @@ import { RESERVED_MCP_SERVER_SLUGS } from '@bots/protocol';
 
 const RESERVED_SLUGS: ReadonlySet<string> = new Set(RESERVED_MCP_SERVER_SLUGS);
 
+export function isReservedMcpServerSlug(slug: string): boolean {
+  return RESERVED_SLUGS.has(slug.trim().toLowerCase());
+}
+
 const READ_ONLY_TOOL_PREFIXES = [
   'get_',
   'list_',
@@ -131,7 +135,7 @@ export function deriveConnectorSlug(
     .slice(0, 48);
 
   const slug = base.length > 0 ? base : 'connector';
-  if (RESERVED_SLUGS.has(slug)) {
+  if (isReservedMcpServerSlug(slug)) {
     throw new ConnectorValidationError(
       `Connector slug "${slug}" is reserved for built-in tools`,
     );

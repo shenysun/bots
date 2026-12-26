@@ -285,18 +285,16 @@ export async function releaseConnectorBotLeases(
   options: Pick<ConnectorOAuthServiceOptions, 'repository' | 'onBotMounted'>,
   userId: string,
   connectorId: string,
-  excludeBotId?: string,
 ): Promise<void> {
   if (!options.onBotMounted) return;
   const affectedBotIds = await options.repository.listBotIdsByConnectorId(
     userId,
     connectorId,
   );
-  const targetBotIds = excludeBotId
-    ? affectedBotIds.filter((id) => id !== excludeBotId)
-    : affectedBotIds;
-  if (targetBotIds.length === 0) return;
-  await Promise.all(targetBotIds.map((botId) => options.onBotMounted!(botId)));
+  if (affectedBotIds.length === 0) return;
+  await Promise.all(
+    affectedBotIds.map((botId) => options.onBotMounted!(botId)),
+  );
 }
 
 export async function revokeConnectorAuthorization(params: {

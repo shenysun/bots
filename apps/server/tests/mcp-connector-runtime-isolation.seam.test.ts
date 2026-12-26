@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildExternalMcpRuntimeConfig,
+  resolveExternalMcpRuntimeConfig,
+} from '../src/connectors/can-use-tool.js';
 import {
   deriveConnectorEncryptionKey,
   encryptConnectorHeaders,
   encryptConnectorSecretJson,
 } from '../src/connectors/crypto.js';
+import type { ConnectorOAuthService } from '../src/connectors/oauth-service.js';
+import type { McpConnectorRecord } from '../src/repositories/types.js';
 import { startChatRig, type ChatRig } from './support/chat-rig.js';
 import { startedTurn } from './support/controlled-inference-runner.js';
 
@@ -318,5 +324,118 @@ describe('MCP Connector Multi-Bot Runtime Isolation Seam (#176)', () => {
     routineTurnB.text('Routine B done.');
     routineTurnB.complete();
     expect((await groupRoutinePromise).outcome).toBe('succeeded');
+  });
+
+  it('skips mounted legacy connectors with reserved slugs in buildExternalMcpRuntimeConfig and resolveExternalMcpRuntimeConfig without invoking OAuth header resolution', async () => {
+    const encryptionKey = deriveConnectorEncryptionKey(
+      'reserved-slug-runtime-secret-key-16',
+    );
+    const encHeaders = encryptConnectorHeaders(
+      { Authorization: 'Bearer tok_reserved' },
+      encryptionKey,
+    );
+    const encHealthy = encryptConnectorHeaders(
+      { Authorization: 'Bearer tok_healthy' },
+      encryptionKey,
+    );
+    const encOAuthState = encryptConnectorSecretJson(
+      {
+        tokens: {
+          access_token: 'tok_reserved_oauth',
+          token_type: 'Bearer',
+          expires_at: Date.now() + 3_600_000,
+        },
+      },
+      encryptionKey,
+    );
+    const now = new Date().toISOString();
+
+    const reservedHeadersRecord: McpConnectorRecord = {
+      id: 'conn-reserved-headers',
+      userId: 'user-1',
+      name: 'Legacy Artifacts Headers',
+      slug: 'artifacts',
+      transport: 'http',
+      url: 'https://legacy.example.test/mcp',
+      authType: 'headers',
+      oauthStatus: 'none',
+      encryptedHeaders: encHeaders.ciphertext,
+      headerKeys: encHeaders.headerKeys,
+      encryptedOAuthState: '',
+      approvalMode: 'write_only',
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const reservedOAuthRecord: McpConnectorRecord = {
+      id: 'conn-reserved-oauth',
+      userId: 'user-1',
+      name: 'Legacy Artifacts OAuth',
+      slug: 'artifacts',
+      transport: 'http',
+      url: 'https://legacy-oauth.example.test/mcp',
+      authType: 'oauth2',
+      oauthStatus: 'connected',
+      oauthExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      encryptedHeaders: '',
+      headerKeys: [],
+      encryptedOAuthState: encOAuthState,
+      approvalMode: 'write_only',
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const healthyRecord: McpConnectorRecord = {
+      id: 'conn-healthy',
+      userId: 'user-1',
+      name: 'Healthy MCP',
+      slug: 'github',
+      transport: 'http',
+      url: 'https://github.example.test/mcp',
+      authType: 'headers',
+      oauthStatus: 'none',
+      encryptedHeaders: encHealthy.ciphertext,
+      headerKeys: encHealthy.headerKeys,
+      encryptedOAuthState: '',
+      approvalMode: 'write_only',
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const syncConfig = buildExternalMcpRuntimeConfig(
+      [reservedHeadersRecord, healthyRecord],
+      encryptionKey,
+    );
+    expect(Object.keys(syncConfig.servers)).toEqual(['github']);
+    expect(syncConfig.connectorsBySlug.has('artifacts')).toBe(false);
+    expect(syncConfig.connectorsBySlug.has('github')).toBe(true);
+
+    const resolveConnectorHeaders = vi.fn(async () => ({
+      Authorization: 'Bearer should-not-be-called',
+    }));
+    const mockOAuthService = {
+      resolveConnectorHeaders,
+    } as unknown as ConnectorOAuthService;
+
+    const asyncHeadersConfig = await resolveExternalMcpRuntimeConfig(
+      [reservedHeadersRecord],
+      encryptionKey,
+      mockOAuthService,
+    );
+    expect(asyncHeadersConfig.servers).toEqual({});
+    expect(asyncHeadersConfig.connectorsBySlug.size).toBe(0);
+
+    const asyncOAuthConfig = await resolveExternalMcpRuntimeConfig(
+      [reservedOAuthRecord, healthyRecord],
+      encryptionKey,
+      mockOAuthService,
+    );
+    expect(Object.keys(asyncOAuthConfig.servers)).toEqual(['github']);
+    expect(asyncOAuthConfig.connectorsBySlug.has('artifacts')).toBe(false);
+    expect(asyncOAuthConfig.connectorsBySlug.has('github')).toBe(true);
+    expect(resolveConnectorHeaders).not.toHaveBeenCalled();
   });
 });
