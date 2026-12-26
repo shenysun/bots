@@ -4,6 +4,7 @@ import type {
   BotDto,
   ExecutionApprovalCategory,
   GroupDto,
+  TaintSource,
 } from '@bots/protocol';
 
 export const APPROVAL_CATEGORY_LABELS: Record<ExecutionApprovalCategory, string> = {
@@ -13,6 +14,13 @@ export const APPROVAL_CATEGORY_LABELS: Record<ExecutionApprovalCategory, string>
   browser_action: '浏览器操作',
   human_handoff: '人工接管',
   routine_write: '例程写入',
+};
+
+export const TAINT_SOURCE_LABELS: Record<TaintSource, string> = {
+  webhook: 'Webhook 载荷',
+  browser: '网页浏览内容',
+  web: '网络搜索/网页抓取',
+  external_mcp: '外部 MCP 返回',
 };
 
 export interface ActivityStatusMeta {
