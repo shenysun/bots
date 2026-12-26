@@ -60,13 +60,24 @@ export function toAssistantMessage(
   };
 }
 
+function cloneApprovalMetadata(
+  approval: NonNullable<ToolCallProjection['approval']>,
+): NonNullable<ToolCallProjection['approval']> {
+  return {
+    ...approval,
+    ...(approval.secretNames
+      ? { secretNames: [...approval.secretNames] }
+      : {}),
+  };
+}
+
 function cloneToolCallProjection(tc: ToolCallProjection): ToolCallProjection {
   return {
     ...tc,
     ...(tc.executionTarget
       ? { executionTarget: { ...tc.executionTarget } }
       : {}),
-    ...(tc.approval ? { approval: { ...tc.approval } } : {}),
+    ...(tc.approval ? { approval: cloneApprovalMetadata(tc.approval) } : {}),
   };
 }
 
@@ -112,7 +123,7 @@ export function mergeProjectionToolCalls(
         ...(completedAt !== undefined ? { completedAt } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
         ...(target ? { executionTarget: { ...target } } : {}),
-        ...(approval ? { approval: { ...approval } } : {}),
+        ...(approval ? { approval: cloneApprovalMetadata(approval) } : {}),
       };
     }),
   };
@@ -131,6 +142,9 @@ export function applyApprovalRequested(
     summary: event.summary,
     expiresAt: event.expiresAt,
     ...(event.taintSource ? { taintSource: event.taintSource } : {}),
+    ...(event.secretNames?.length
+      ? { secretNames: [...event.secretNames] }
+      : {}),
   };
   const found = toolCalls.some((tc) => tc.id === event.toolCallId);
   if (found) {

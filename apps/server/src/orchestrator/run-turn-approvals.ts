@@ -14,6 +14,7 @@ import {
   sanitizeApprovalSummaryText,
   type RequestApprovalInput,
 } from '../execution/approval-coordinator.js';
+import { extractApprovalSecretNames } from '../execution/approval-summary.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
 import type { AutoHandoffSuppressionHooks } from '../execution/handoff-registry.js';
 import { ExecutionTargetError } from '../execution/types.js';
@@ -23,8 +24,8 @@ import {
 } from '../mcp/computer-mcp.js';
 import type { SelfConfigToolResult } from '../mcp/self-config-mcp.js';
 import type { ActiveRun, OpenedRun } from './run-state.js';
-import type { ApprovalAlertNotice, RunTurnDeps } from './run-turn.js';
-import type { InferenceStreamEvent } from './types.js';
+import type { RunTurnDeps } from './run-turn.js';
+import type { ApprovalAlertNotice, InferenceStreamEvent } from './types.js';
 
 function broadcastAttention(deps: RunTurnDeps, userId: string): void {
   const coordinator = deps.approvalCoordinator;
@@ -99,6 +100,9 @@ function createApprovalCallbacks(
         input: notice.input,
         expiresAt: notice.expiresAt,
         ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
+        ...(notice.secretNames?.length
+          ? { secretNames: [...notice.secretNames] }
+          : {}),
       });
       deps.machineRegistry?.broadcastToUser(notice.userId, {
         type: 'machine.approval.requested',
@@ -122,6 +126,9 @@ function createApprovalCallbacks(
         category: notice.category,
         summary: notice.summary,
         expiresAt: notice.expiresAt,
+        ...(notice.secretNames?.length
+          ? { secretNames: [...notice.secretNames] }
+          : {}),
       });
     },
     onResolved: (notice) => {
@@ -227,6 +234,7 @@ export function buildApprovalGate(
     const label = meta.machineLabel ?? 'Desktop Host';
     const machineId = meta.machineId ?? 'unknown';
     const taintSource = run.taintTracker.getSource();
+    const secretNames = extractApprovalSecretNames(args);
     await coordinator.requestApproval({
       userId: run.userId,
       sessionId: run.sessionId,
@@ -235,8 +243,64 @@ export function buildApprovalGate(
       machineLabel: label,
       tool,
       ...(taintSource ? { taintSource } : {}),
+      ...(secretNames.length > 0 ? { secretNames } : {}),
       args,
       signal,
+      ...callbacks,
+    });
+  };
+}
+
+export interface CloudSecretApprovalInput {
+  readonly command: string;
+  readonly cwd?: string;
+  readonly secrets: readonly string[];
+  readonly signal?: AbortSignal;
+}
+
+export type CloudSecretApprovalGate = (
+  input: CloudSecretApprovalInput,
+) => Promise<void>;
+
+/**
+ * Builds a single-use approval gate for secret-bearing Cloud Sandbox `shell`
+ * calls executed during a tainted turn (`ADR-0026`). Fails closed when no
+ * `ApprovalCoordinator` is available.
+ */
+export function buildCloudSecretApprovalGate(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): CloudSecretApprovalGate {
+  const coordinator = deps.approvalCoordinator;
+  if (!coordinator) {
+    return async () => {
+      throw new ExecutionTargetError(
+        'APPROVAL_DENIED',
+        'Execution approval is required for secret-bearing Cloud Sandbox commands, but approval coordination is unavailable.',
+      );
+    };
+  }
+  const callbacks = createApprovalCallbacks(deps, sink);
+  return async (input) => {
+    const taintSource = run.taintTracker.getSource();
+    const secretNames = extractApprovalSecretNames({ secrets: input.secrets });
+    await coordinator.requestApproval({
+      userId: run.userId,
+      sessionId: run.sessionId,
+      runId: run.runId,
+      machineId: 'cloud_sandbox',
+      machineLabel: 'Cloud Sandbox',
+      tool: 'shell',
+      category: 'shell',
+      ...(taintSource ? { taintSource } : {}),
+      ...(secretNames.length > 0 ? { secretNames } : {}),
+      args: {
+        command: input.command,
+        ...(input.cwd ? { cwd: input.cwd } : {}),
+        ...(secretNames.length > 0 ? { secrets: secretNames } : {}),
+      },
+      signal: input.signal ?? run.controller.signal,
       ...callbacks,
     });
   };
