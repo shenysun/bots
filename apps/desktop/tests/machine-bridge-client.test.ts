@@ -153,6 +153,7 @@ describe('MachineBridgeClient', () => {
       platform: 'darwin',
       arch: 'arm64',
       appVersion: '0.1.0',
+      supportsSecretInjection: true,
       defaultCwd: homedir(),
     });
 

@@ -3,9 +3,31 @@ import type { ExecutionApprovalCategory } from '@bots/protocol';
 const MAX_SUMMARY_CHARS = 120;
 const MAX_PREVIEW_FIELD_CHARS = 1_024;
 const MAX_PREVIEW_JSON_CHARS = 4_096;
+const MAX_SECRET_NAMES = 20;
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_AND_BIDI_RE = /[\u0000-\u001F\u007F‎‏‪-‮⁦-⁩]/g;
+
+/** Extracts deduplicated, sanitized secret names declared on tool args. */
+export function extractApprovalSecretNames(
+  args: Record<string, unknown>,
+): string[] {
+  const raw = args.secrets;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = sanitizeApprovalSummaryText(item, 64);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    names.push(cleaned);
+    if (names.length >= MAX_SECRET_NAMES) break;
+  }
+  return names;
+}
 
 /**
  * Strips control/BiDi characters, collapses whitespace to single spaces, and
@@ -38,7 +60,12 @@ export function summarizeApprovalToolCall(
     return sanitizeApprovalSummaryText(args.reason);
   }
   if (tool === 'shell' && typeof args.command === 'string') {
-    return sanitizeApprovalSummaryText(args.command);
+    const secretNames = extractApprovalSecretNames(args);
+    return sanitizeApprovalSummaryText(
+      secretNames.length > 0
+        ? `[secrets: ${secretNames.join(', ')}] ${args.command}`
+        : args.command,
+    );
   }
   if (
     (tool === 'write_file' || tool === 'edit_file') &&
@@ -119,7 +146,8 @@ function truncatePreviewValue(value: unknown, depth = 0): unknown {
 export function sanitizeApprovalInputPreview(
   args: Record<string, unknown>,
 ): Record<string, unknown> {
-  const candidate = truncatePreviewValue(args, 0) as Record<string, unknown>;
+  const { secretEnv: _omittedSecretEnv, ...safeArgs } = args;
+  const candidate = truncatePreviewValue(safeArgs, 0) as Record<string, unknown>;
   try {
     const serialized = JSON.stringify(candidate);
     if (serialized.length <= MAX_PREVIEW_JSON_CHARS) {
@@ -128,13 +156,15 @@ export function sanitizeApprovalInputPreview(
   } catch {
     return { truncated: true };
   }
+  const secrets = extractApprovalSecretNames(safeArgs);
   return {
-    ...(typeof args.path === 'string'
-      ? { path: sanitizeApprovalSummaryText(args.path, 256) }
+    ...(typeof safeArgs.path === 'string'
+      ? { path: sanitizeApprovalSummaryText(safeArgs.path, 256) }
       : {}),
-    ...(typeof args.command === 'string'
-      ? { command: sanitizeApprovalSummaryText(args.command, 512) }
+    ...(typeof safeArgs.command === 'string'
+      ? { command: sanitizeApprovalSummaryText(safeArgs.command, 512) }
       : {}),
+    ...(secrets.length > 0 ? { secrets } : {}),
     truncated: true,
   };
 }

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
   ChatMessageDto,
-  ExecutionApprovalCategory,
   ModelTier,
   RoutineTriggerMeta,
   TaintSource,
@@ -71,21 +70,13 @@ import {
   buildTurnOverrideRuntimeLines,
   resolveEffectiveTargetPrefs,
 } from './turn-overrides.js';
-import type { InferenceRunner, InferenceStreamEvent } from './types.js';
+import type {
+  ApprovalAlertNotice,
+  InferenceRunner,
+  InferenceStreamEvent,
+} from './types.js';
 
-/** Immediate approval alert payload fired on every requested approval. */
-export interface ApprovalAlertNotice {
-  readonly approvalId: string;
-  readonly userId: string;
-  readonly sessionId: string;
-  readonly runId: string;
-  readonly machineId: string;
-  readonly machineLabel: string;
-  readonly toolName: string;
-  readonly category: ExecutionApprovalCategory;
-  readonly summary: string;
-  readonly expiresAt: string;
-}
+export type { ApprovalAlertNotice } from './types.js';
 
 /** What running a turn needs, and what writing its transcript needs. */
 export interface RunTurnDeps extends InterruptedTurnDeps {

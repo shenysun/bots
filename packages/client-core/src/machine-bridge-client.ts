@@ -394,6 +394,7 @@ export class MachineBridgeClient {
         platform: this.platform,
         arch: this.arch,
         appVersion: this.options.appVersion,
+        supportsSecretInjection: true,
         ...(this.options.defaultCwd ? { defaultCwd: this.options.defaultCwd } : {}),
       });
     };
