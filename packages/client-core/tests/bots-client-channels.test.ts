@@ -40,6 +40,8 @@ function makeBinding(
     targetType: 'bot',
     targetId: 'bot-1',
     notifyProactive: false,
+    inboundOnly: false,
+    preferredMachineId: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -292,6 +294,7 @@ describe('@bots/client-core BotsClient channels seam', () => {
                 targetType: 'bot' | 'group';
                 targetId: string;
                 notifyProactive?: boolean;
+                inboundOnly?: boolean;
               };
               const pairing: ChannelPairingCodeDto = {
                 code: 'ABCD1234',
@@ -299,6 +302,7 @@ describe('@bots/client-core BotsClient channels seam', () => {
                 targetType: p.targetType,
                 targetId: p.targetId,
                 notifyProactive: p.notifyProactive ?? false,
+                inboundOnly: p.inboundOnly ?? false,
                 expiresAt: '2026-12-23T10:10:00.000Z',
               };
               sock.deliver({
@@ -312,14 +316,27 @@ describe('@bots/client-core BotsClient channels seam', () => {
             case 'channels.bindings.update': {
               const p = frame.params as {
                 bindingId: string;
-                notifyProactive: boolean;
+                notifyProactive?: boolean;
+                inboundOnly?: boolean;
+                preferredMachineId?: string | null;
               };
               let updatedBinding: ChannelBindingDto | null = null;
               serverChannels = serverChannels.map((c) => ({
                 ...c,
                 bindings: c.bindings.map((b) => {
                   if (b.id !== p.bindingId) return b;
-                  updatedBinding = { ...b, notifyProactive: p.notifyProactive };
+                  updatedBinding = {
+                    ...b,
+                    ...(p.notifyProactive !== undefined
+                      ? { notifyProactive: p.notifyProactive }
+                      : {}),
+                    ...(p.inboundOnly !== undefined
+                      ? { inboundOnly: p.inboundOnly }
+                      : {}),
+                    ...(p.preferredMachineId !== undefined
+                      ? { preferredMachineId: p.preferredMachineId }
+                      : {}),
+                  };
                   return updatedBinding;
                 }),
               }));

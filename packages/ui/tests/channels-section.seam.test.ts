@@ -61,6 +61,8 @@ function makeBinding(
     targetType: 'bot',
     targetId: 'bot-prime',
     notifyProactive: false,
+    inboundOnly: false,
+    preferredMachineId: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -224,6 +226,7 @@ describe('ChannelsSection UI seam', () => {
       targetType: 'group',
       targetId: 'grp-1',
       notifyProactive: false,
+      inboundOnly: false,
       expiresAt: '2026-12-23T10:10:00.000Z',
     };
     const createPairingCode = vi.fn().mockResolvedValue(pairing);

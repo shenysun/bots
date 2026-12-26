@@ -64,8 +64,15 @@ export interface CreatePairingCodeInput {
   readonly targetType: ChannelTargetType;
   readonly targetId: string;
   readonly notifyProactive?: boolean;
+  readonly inboundOnly?: boolean;
   readonly now?: Date;
   readonly ttlMs?: number;
+}
+
+export interface UpdateChannelBindingPatch {
+  readonly notifyProactive?: boolean;
+  readonly inboundOnly?: boolean;
+  readonly preferredMachineId?: string | null;
 }
 
 export interface ConsumePairingCodeInput {
@@ -203,10 +210,10 @@ export interface ChannelStore {
     channelId: string,
     externalChatId: string,
   ): Promise<ChannelBindingDto | null>;
-  updateBindingProactive(
+  updateBinding(
     bindingId: string,
     userId: string,
-    notifyProactive: boolean,
+    patch: UpdateChannelBindingPatch,
   ): Promise<ChannelBindingDto | null>;
   deleteBinding(
     bindingId: string,

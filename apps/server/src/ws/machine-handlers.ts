@@ -5,6 +5,7 @@ import {
   type ErrorCode,
 } from '@bots/protocol';
 import type { ZodTypeAny } from 'zod';
+import { broadcastUserChannels } from '../channels/channel-broadcast.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type {
@@ -13,7 +14,10 @@ import type {
 } from '../repositories/types.js';
 import type { WsConnectionRegistry } from './connection.js';
 import type { MachineCallCoordinator } from './machine-call-coordinator.js';
-import { broadcastMachinesUpdated } from './machine-gateway.js';
+import {
+  broadcastMachinesUpdated,
+  deleteDesktopHostAndDetectBindings,
+} from './machine-gateway.js';
 import type { MachineRegistry } from './machine-registry.js';
 
 export interface MachineHandlerContext {
@@ -139,12 +143,17 @@ export async function handleMachinesRemove(
     conn.userId,
     params.machineId,
   );
+  let deleted = false;
+  let hadPinnedBinding = false;
   if (!activeConn) {
     machineRegistry?.bumpRevokeEpoch(conn.userId, params.machineId);
-    const deleted = await repository.deleteDesktopHost(
+    const result = await deleteDesktopHostAndDetectBindings(
+      repository,
       conn.userId,
       params.machineId,
     );
+    deleted = result.deleted;
+    hadPinnedBinding = result.hadPinnedBinding;
     if (!deleted) {
       reply.error('NOT_FOUND', 'Machine not found');
       return;
@@ -160,15 +169,32 @@ export async function handleMachinesRemove(
     params.machineId,
     removalReason,
   );
+  let deletedInBeforeRelease = false;
   await machineRegistry?.revokeMachine(conn.userId, params.machineId, {
     code: 4001,
     reason: removalReason,
     beforeRelease: activeConn
       ? async () => {
-          await repository.deleteDesktopHost(conn.userId, params.machineId);
+          deletedInBeforeRelease = true;
+          const result = await deleteDesktopHostAndDetectBindings(
+            repository,
+            conn.userId,
+            params.machineId,
+          );
+          deleted = result.deleted;
+          hadPinnedBinding = result.hadPinnedBinding;
         }
       : undefined,
   });
+  if (activeConn && !deletedInBeforeRelease) {
+    const result = await deleteDesktopHostAndDetectBindings(
+      repository,
+      conn.userId,
+      params.machineId,
+    );
+    deleted = result.deleted;
+    hadPinnedBinding = result.hadPinnedBinding;
+  }
   if (machineRegistry) {
     await broadcastMachinesUpdated(
       conn.userId,
@@ -176,6 +202,9 @@ export async function handleMachinesRemove(
       machineRegistry,
       registry,
     );
+  }
+  if (deleted && hadPinnedBinding) {
+    await broadcastUserChannels(repository, registry, conn.userId);
   }
   await executionTargetRouter?.broadcastStatus(conn.userId);
   reply.ok({ removed: true as const, machineId: params.machineId });

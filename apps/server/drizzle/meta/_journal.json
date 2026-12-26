@@ -169,6 +169,13 @@
       "when": 1798270791412,
       "tag": "0023_run_budget_caps",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "5",
+      "when": 1798281253822,
+      "tag": "0024_channel_binding_controls",
+      "breakpoints": true
     }
   ]
 }
