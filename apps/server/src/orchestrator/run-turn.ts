@@ -114,6 +114,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
     botId: string;
     routineMeta?: RoutineTriggerMeta;
     routineModelTier?: ModelTier | null;
+    taintSource?: TaintSource;
   }) => void;
 }
 
@@ -435,6 +436,7 @@ function buildTurnRunnerInput(
       continuationState.requested = true;
     },
     onConnectorSetupPrompted: (info: { sessionId: string; botId: string }) => {
+      const taintSource = run.taintTracker.getSource();
       deps.onConnectorSetupPrompted?.({
         userId: run.userId,
         ...info,
@@ -442,6 +444,7 @@ function buildTurnRunnerInput(
         ...(run.routineModelTier !== undefined
           ? { routineModelTier: run.routineModelTier }
           : {}),
+        ...(taintSource ? { taintSource } : {}),
       });
     },
     ...(guardRoutineWrite ? { guardRoutineWrite } : {}),
