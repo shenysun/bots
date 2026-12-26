@@ -1,11 +1,9 @@
-import { randomUUID } from 'node:crypto';
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import {
   MAX_SKILLS_PER_BOT,
   SKILL_DESCRIPTION_MAX_LENGTH,
   SKILL_NAME_MAX_LENGTH,
   SKILL_SLUG_MAX_LENGTH,
-  SKILL_SLUG_PATTERN,
   SkillContentSchema,
   SkillSlugSchema,
   type SkillDto,
@@ -16,6 +14,11 @@ import {
   SkillLimitExceededError,
   SkillValidationError,
 } from '../repositories/types.js';
+import {
+  SkillSecretBlockedError,
+  assertNoBlockedSkillSecrets,
+  deriveUniqueSkillSlug,
+} from '../skills/skill-mutation.js';
 import type {
   SelfConfigToolContext,
   SelfConfigToolDispatcher,
@@ -95,47 +98,10 @@ function formatSkillSummary(skill: SkillDto, includeContent: boolean) {
   };
 }
 
-function normalizeSlugBase(name: string): string {
-  const ascii = name
-    .trim()
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, SKILL_SLUG_MAX_LENGTH)
-    .replace(/-+$/g, '');
-  if (ascii.length > 0 && SKILL_SLUG_PATTERN.test(ascii)) {
-    return ascii;
-  }
-  return `skill-${randomUUID().slice(0, 8)}`;
-}
-
-async function deriveUniqueSkillSlug(
-  name: string,
-  userId: string,
-  ctx: SelfConfigToolContext,
-): Promise<string> {
-  const base = normalizeSlugBase(name);
-  const existing = await ctx.repository.listSkillsByUserId(userId);
-  const usedSlugs = new Set(existing.map((s) => s.slug));
-  if (!usedSlugs.has(base)) {
-    return base;
-  }
-  for (let suffix = 2; suffix <= 999; suffix += 1) {
-    const suffixStr = `-${suffix}`;
-    const trimmedBase = base
-      .slice(0, SKILL_SLUG_MAX_LENGTH - suffixStr.length)
-      .replace(/-+$/g, '');
-    const candidate = `${trimmedBase || 'skill'}${suffixStr}`;
-    if (!usedSlugs.has(candidate) && SKILL_SLUG_PATTERN.test(candidate)) {
-      return candidate;
-    }
-  }
-  return `skill-${randomUUID().slice(0, 8)}`;
-}
-
 function mapSkillRepoError(err: unknown): SelfConfigToolResult | null {
+  if (err instanceof SkillSecretBlockedError) {
+    return { ok: false, code: 'VALIDATION_ERROR', message: err.message };
+  }
   if (err instanceof DuplicateSkillSlugError) {
     return { ok: false, code: 'CONFLICT', message: err.message };
   }
@@ -248,6 +214,18 @@ export async function handleCreateSkill(
     };
   }
 
+  try {
+    assertNoBlockedSkillSecrets({
+      name: parsed.data.name,
+      description: parsed.data.description,
+      content: parsed.data.content,
+    });
+  } catch (err) {
+    const mapped = mapSkillRepoError(err);
+    if (mapped) return mapped;
+    throw err;
+  }
+
   const requestedMountBotIds =
     parsed.data.mountBotIds !== undefined
       ? Array.from(new Set(parsed.data.mountBotIds))
@@ -270,7 +248,7 @@ export async function handleCreateSkill(
 
   const slug =
     parsed.data.slug ??
-    (await deriveUniqueSkillSlug(parsed.data.name, ctx.userId, ctx));
+    (await deriveUniqueSkillSlug(parsed.data.name, ctx.userId, ctx.repository));
 
   let created: SkillDto;
   try {
@@ -317,6 +295,11 @@ export async function handleUpdateSkill(
 
   let updated: SkillDto | null;
   try {
+    assertNoBlockedSkillSecrets({
+      name: parsed.data.name,
+      description: parsed.data.description,
+      content: parsed.data.content,
+    });
     updated = await ctx.repository.updateSkill(parsed.data.skillId, ctx.userId, {
       ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
       ...(parsed.data.slug !== undefined ? { slug: parsed.data.slug } : {}),
