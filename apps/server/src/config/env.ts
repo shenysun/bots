@@ -10,6 +10,17 @@ const DefaultTrueBooleanFlagSchema = z
   .default('true')
   .transform((val) => val === 'true');
 
+const INVALID_LLM_MODEL_ID_CHARS = /[\s\x00-\x1f\x7f]/;
+
+export const LlmModelIdSchema = z
+  .string()
+  .trim()
+  .min(1, 'Model identifier must not be empty')
+  .refine((val) => !INVALID_LLM_MODEL_ID_CHARS.test(val), {
+    message:
+      'Model identifier must not contain whitespace or ASCII control characters',
+  });
+
 const BaseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().min(1).default('0.0.0.0'),
@@ -35,11 +46,11 @@ const BaseEnvSchema = z.object({
   PUBLIC_BASE_URL: z.string().trim().min(1).optional(),
   WS_TICKET_TTL_MS: z.coerce.number().int().positive().default(60_000),
   SESSION_TTL_MS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60 * 1000),
-  BOTS_LLM_MODEL: z.string().trim().min(1).default('claude-sonnet-4-6'),
-  BOTS_LLM_TIER_FAST: z.string().trim().min(1).optional(),
-  BOTS_LLM_TIER_BALANCED: z.string().trim().min(1).optional(),
-  BOTS_LLM_TIER_DEEP: z.string().trim().min(1).optional(),
-  BOTS_GROUP_ROUTER_MODEL: z.string().trim().min(1).optional(),
+  BOTS_LLM_MODEL: LlmModelIdSchema.default('claude-sonnet-4-6'),
+  BOTS_LLM_TIER_FAST: LlmModelIdSchema.optional(),
+  BOTS_LLM_TIER_BALANCED: LlmModelIdSchema.optional(),
+  BOTS_LLM_TIER_DEEP: LlmModelIdSchema.optional(),
+  BOTS_GROUP_ROUTER_MODEL: LlmModelIdSchema.optional(),
   BOTS_SESSION_LEASE_TTL_MS: z.coerce.number().int().positive().default(5 * 60 * 1000),
   BOTS_RUN_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().positive().default(5_000),
   BOTS_RUN_STALE_THRESHOLD_MS: z.coerce.number().int().positive().default(30_000),

@@ -166,4 +166,136 @@ describe('loadServerConfig (YAML)', () => {
     expect(withOverrides.env.BOTS_LLM_TIER_BALANCED).toBe('yaml-balanced');
     expect(withOverrides.env.BOTS_LLM_TIER_DEEP).toBe('env-deep');
   });
+
+  it('rejects empty, blank, null, whitespace, and control-char LLM model IDs in YAML while preserving llm.anthropic.apiKey: "" and proxy-prefixed IDs', () => {
+    const validDir = createTempWorkspace();
+    writeFileSync(
+      join(validDir, 'config/bots.local.yaml'),
+      [
+        'auth:',
+        '  sessionSecret: strict-llm-secret-0123456789',
+        'llm:',
+        '  model: "  agy-cli/claude-sonnet-5-5  "',
+        '  routerModel: "  openrouter/anthropic/claude-haiku-4-5  "',
+        '  tiers:',
+        '    fast: "  proxy/claude-haiku-4-5  "',
+        '  anthropic:',
+        '    apiKey: ""',
+      ].join('\n'),
+    );
+
+    const loaded = loadServerConfig({
+      rootDir: validDir,
+      baseEnv: { NODE_ENV: 'development' },
+    });
+    expect(loaded.env.BOTS_LLM_MODEL).toBe('agy-cli/claude-sonnet-5-5');
+    expect(loaded.env.BOTS_GROUP_ROUTER_MODEL).toBe(
+      'openrouter/anthropic/claude-haiku-4-5',
+    );
+    expect(loaded.env.BOTS_LLM_TIER_FAST).toBe('proxy/claude-haiku-4-5');
+    expect(loaded.env.BOTS_LLM_TIER_BALANCED).toBeUndefined();
+    expect(loaded.env.ANTHROPIC_API_KEY).toBeUndefined();
+
+    const invalidYamlValues = [
+      '""',
+      '"   "',
+      'null',
+      '"claude sonnet"',
+      '"claude\\u0007sonnet"',
+      '"claude\\u007fsonnet"',
+    ];
+    const llmYamlFields: Array<{ name: string; buildBlock: (raw: string) => string }> = [
+      { name: 'llm.model', buildBlock: (raw) => `  model: ${raw}` },
+      { name: 'llm.routerModel', buildBlock: (raw) => `  routerModel: ${raw}` },
+      {
+        name: 'llm.tiers.fast',
+        buildBlock: (raw) => `  tiers:\n    fast: ${raw}`,
+      },
+      {
+        name: 'llm.tiers.balanced',
+        buildBlock: (raw) => `  tiers:\n    balanced: ${raw}`,
+      },
+      {
+        name: 'llm.tiers.deep',
+        buildBlock: (raw) => `  tiers:\n    deep: ${raw}`,
+      },
+    ];
+
+    for (const field of llmYamlFields) {
+      for (const badRaw of invalidYamlValues) {
+        const dir = createTempWorkspace();
+        writeFileSync(
+          join(dir, 'config/bots.local.yaml'),
+          [
+            'auth:',
+            '  sessionSecret: strict-llm-secret-0123456789',
+            'llm:',
+            field.buildBlock(badRaw),
+          ].join('\n'),
+        );
+        expect(
+          () =>
+            loadServerConfig({
+              rootDir: dir,
+              baseEnv: { NODE_ENV: 'development' },
+            }),
+          `expected ${field.name}=${badRaw} to fail`,
+        ).toThrow(/Invalid YAML configuration/);
+      }
+    }
+  });
+
+  it('rejects explicitly empty, blank, whitespace, or control-char LLM env vars during baseEnv merge', () => {
+    const dir = createTempWorkspace();
+    writeFileSync(
+      join(dir, 'config/bots.local.yaml'),
+      [
+        'auth:',
+        '  sessionSecret: strict-env-secret-0123456789',
+        'llm:',
+        '  model: claude-sonnet-4-6',
+        '  routerModel: claude-haiku-4-5',
+        '  tiers:',
+        '    fast: claude-haiku-4-5',
+        '    balanced: claude-sonnet-4-6',
+        '    deep: claude-opus-4-6',
+      ].join('\n'),
+    );
+
+    // Unrelated empty env var and undefined LLM env vars remain allowed
+    const ok = loadServerConfig({
+      rootDir: dir,
+      baseEnv: {
+        NODE_ENV: 'development',
+        ANTHROPIC_API_KEY: '',
+        BOTS_LLM_TIER_FAST: undefined,
+      },
+    });
+    expect(ok.env.BOTS_LLM_TIER_FAST).toBe('claude-haiku-4-5');
+    expect(ok.env.ANTHROPIC_API_KEY).toBeUndefined();
+
+    const strictEnvKeys = [
+      'BOTS_LLM_MODEL',
+      'BOTS_GROUP_ROUTER_MODEL',
+      'BOTS_LLM_TIER_FAST',
+      'BOTS_LLM_TIER_BALANCED',
+      'BOTS_LLM_TIER_DEEP',
+    ] as const;
+
+    for (const key of strictEnvKeys) {
+      for (const badVal of ['', '   ', 'claude sonnet', 'claude\x07sonnet']) {
+        expect(
+          () =>
+            loadServerConfig({
+              rootDir: dir,
+              baseEnv: {
+                NODE_ENV: 'development',
+                [key]: badVal,
+              },
+            }),
+          `expected ${key}=${JSON.stringify(badVal)} to fail`,
+        ).toThrow(new RegExp(`Invalid server environment configuration:.*${key}`));
+      }
+    }
+  });
 });

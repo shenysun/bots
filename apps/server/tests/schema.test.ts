@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getTableConfig } from 'drizzle-orm/mysql-core';
 import { describe, expect, it } from 'vitest';
-import { parseServerEnv } from '../src/config/env.js';
+import { LlmModelIdSchema, parseServerEnv } from '../src/config/env.js';
 import {
   botsArtifactRevisions,
   botsArtifacts,
@@ -169,5 +169,65 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
         ENABLE_DEV_LOGIN: 'true',
       }),
     ).toThrow(/ENABLE_DEV_LOGIN/);
+  });
+
+  it('validates LlmModelIdSchema and all five LLM model environment variables strictly', () => {
+    expect(LlmModelIdSchema.parse('  agy-cli/claude-sonnet-5-5  ')).toBe(
+      'agy-cli/claude-sonnet-5-5',
+    );
+
+    const invalidIds = [
+      '',
+      '   ',
+      'claude sonnet',
+      'claude\tsonnet',
+      'claude\nsonnet',
+      'claude\x00sonnet',
+      'claude\x07sonnet',
+      'claude\x1fsonnet',
+      'claude\x7fsonnet',
+    ];
+    for (const bad of invalidIds) {
+      expect(LlmModelIdSchema.safeParse(bad).success).toBe(false);
+    }
+
+    const baseValid = {
+      SESSION_SECRET: 'super-secret-value-at-least-16',
+    };
+
+    const trimmed = parseServerEnv({
+      ...baseValid,
+      BOTS_LLM_MODEL: '  agy-cli/claude-sonnet-5-5  ',
+      BOTS_GROUP_ROUTER_MODEL: '  openrouter/anthropic/claude-haiku-4-5  ',
+      BOTS_LLM_TIER_FAST: '  claude-haiku-4-5  ',
+      BOTS_LLM_TIER_BALANCED: '  claude-sonnet-4-6  ',
+      BOTS_LLM_TIER_DEEP: '  claude-opus-4-6  ',
+    });
+    expect(trimmed.BOTS_LLM_MODEL).toBe('agy-cli/claude-sonnet-5-5');
+    expect(trimmed.BOTS_GROUP_ROUTER_MODEL).toBe(
+      'openrouter/anthropic/claude-haiku-4-5',
+    );
+    expect(trimmed.BOTS_LLM_TIER_FAST).toBe('claude-haiku-4-5');
+    expect(trimmed.BOTS_LLM_TIER_BALANCED).toBe('claude-sonnet-4-6');
+    expect(trimmed.BOTS_LLM_TIER_DEEP).toBe('claude-opus-4-6');
+
+    const llmEnvKeys = [
+      'BOTS_LLM_MODEL',
+      'BOTS_GROUP_ROUTER_MODEL',
+      'BOTS_LLM_TIER_FAST',
+      'BOTS_LLM_TIER_BALANCED',
+      'BOTS_LLM_TIER_DEEP',
+    ] as const;
+
+    for (const key of llmEnvKeys) {
+      for (const bad of ['', '   ', 'model with space', 'model\x07bell', 'model\x7fdel']) {
+        expect(() =>
+          parseServerEnv({
+            ...baseValid,
+            [key]: bad,
+          }),
+        ).toThrow(new RegExp(key));
+      }
+    }
   });
 });

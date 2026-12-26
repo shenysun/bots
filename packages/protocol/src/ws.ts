@@ -7,6 +7,7 @@ import {
   ExecutionApprovalOutcomeSchema,
   ExecutionTargetStatusSchema,
   GroupDtoSchema,
+  ModelTierStatusesSchema,
   SubagentTaskProjectionSchema,
   ToolCallProjectionSchema,
   UserDtoSchema,
@@ -371,6 +372,7 @@ export const ConnectionReadyPayloadSchema = z.object({
   cloudSandboxStatus: ExecutionTargetStatusSchema.optional(),
   voiceSttEnabled: z.boolean().optional(),
   routineWriteGuardEnabled: z.boolean().optional(),
+  modelTierStatuses: ModelTierStatusesSchema.optional(),
 });
 
 export const ExecutionTargetUpdatedPayloadSchema = z.object({

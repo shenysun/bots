@@ -23,6 +23,28 @@ export type UserDto = z.infer<typeof UserDtoSchema>;
 export const ModelTierSchema = z.enum(['fast', 'balanced', 'deep']);
 export type ModelTier = z.infer<typeof ModelTierSchema>;
 
+export const ModelTierWarningCodeSchema = z.enum([
+  'unmapped_tier',
+  'missing_tool_use',
+  'missing_vision',
+  'non_chat_model',
+]);
+export type ModelTierWarningCode = z.infer<typeof ModelTierWarningCodeSchema>;
+
+export const ModelTierStatusSchema = z.object({
+  configured: z.boolean(),
+  warnings: z.array(ModelTierWarningCodeSchema),
+});
+export type ModelTierStatus = z.infer<typeof ModelTierStatusSchema>;
+
+export const ModelTierStatusesSchema = z.object({
+  default: ModelTierStatusSchema,
+  fast: ModelTierStatusSchema,
+  balanced: ModelTierStatusSchema,
+  deep: ModelTierStatusSchema,
+});
+export type ModelTierStatuses = z.infer<typeof ModelTierStatusesSchema>;
+
 export const TargetPreferenceSchema = z.enum([
   'auto',
   'cloud_only',

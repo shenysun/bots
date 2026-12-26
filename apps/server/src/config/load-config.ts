@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import {
+  LlmModelIdSchema,
   parseServerEnv,
   type ParseServerEnvOptions,
   type ServerEnv,
@@ -17,6 +18,14 @@ const OptionalNonEmptyStringSchema = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
   z.string().trim().min(1).optional(),
 );
+
+const STRICT_LLM_ENV_KEYS = new Set([
+  'BOTS_LLM_MODEL',
+  'BOTS_GROUP_ROUTER_MODEL',
+  'BOTS_LLM_TIER_FAST',
+  'BOTS_LLM_TIER_BALANCED',
+  'BOTS_LLM_TIER_DEEP',
+]);
 
 const BotsYamlConfigSchema = z
   .object({
@@ -46,13 +55,13 @@ const BotsYamlConfigSchema = z
       .optional(),
     llm: z
       .object({
-        model: OptionalNonEmptyStringSchema,
-        routerModel: OptionalNonEmptyStringSchema,
+        model: LlmModelIdSchema.optional(),
+        routerModel: LlmModelIdSchema.optional(),
         tiers: z
           .object({
-            fast: OptionalNonEmptyStringSchema,
-            balanced: OptionalNonEmptyStringSchema,
-            deep: OptionalNonEmptyStringSchema,
+            fast: LlmModelIdSchema.optional(),
+            balanced: LlmModelIdSchema.optional(),
+            deep: LlmModelIdSchema.optional(),
           })
           .strict()
           .optional(),
@@ -342,11 +351,13 @@ function yamlConfigToEnvMap(
 
 function omitUndefinedEntries(
   source: Readonly<Record<string, string | undefined>>,
+  preserveEmptyKeys?: ReadonlySet<string>,
 ): Record<string, string> {
   return Object.fromEntries(
     Object.entries(source).filter(
       (entry): entry is [string, string] =>
-        typeof entry[1] === 'string' && entry[1].length > 0,
+        typeof entry[1] === 'string' &&
+        (entry[1].length > 0 || (preserveEmptyKeys?.has(entry[0]) ?? false)),
     ),
   );
 }
@@ -385,7 +396,7 @@ export function loadServerConfig(
   const mergedEnv: Record<string, string | undefined> = {
     ...omitUndefinedEntries(options.defaults ?? {}),
     ...omitUndefinedEntries(yamlConfigToEnvMap(parsedYaml.data)),
-    ...omitUndefinedEntries(baseEnv),
+    ...omitUndefinedEntries(baseEnv, STRICT_LLM_ENV_KEYS),
   };
 
   const env = parseServerEnv(mergedEnv, {
