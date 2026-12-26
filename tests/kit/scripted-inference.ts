@@ -235,7 +235,7 @@ async function* executeScriptedTool<
   readonly name: string;
   readonly summary: string;
   readonly input: unknown;
-  readonly invoke: () => Promise<TResult>;
+  readonly invoke: (toolCallId: string) => Promise<TResult>;
   readonly formatOutputText?: (result: TResult) => string;
   readonly rawCompletedOutput?: boolean;
 }): AsyncGenerator<
@@ -250,7 +250,7 @@ async function* executeScriptedTool<
     summary: params.summary,
     input: params.input,
   };
-  const result = await params.invoke();
+  const result = await params.invoke(toolCallId);
   const outputText = params.formatOutputText
     ? params.formatOutputText(result)
     : JSON.stringify(result);
@@ -322,8 +322,10 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         name: prepared.eventName,
         summary: prepared.summary,
         input: prepared.input,
-        invoke: () =>
-          request.computerTools.invoke(prepared.toolName, prepared.input),
+        invoke: (toolCallId) =>
+          request.computerTools.invoke(prepared.toolName, prepared.input, {
+            toolCallId,
+          }),
         ...(prepared.formatOutputText
           ? { formatOutputText: prepared.formatOutputText }
           : {}),
@@ -380,8 +382,10 @@ export class ScriptedInferenceRunner implements InferenceRunner {
         name: 'mcp__computer__browser_request_handoff',
         summary: `browser_request_handoff: ${reason}`,
         input,
-        invoke: () =>
-          request.computerTools.invoke('browser_request_handoff', input),
+        invoke: (toolCallId) =>
+          request.computerTools.invoke('browser_request_handoff', input, {
+            toolCallId,
+          }),
         rawCompletedOutput: true,
       });
       persistedTools = [executed.persistedTool];

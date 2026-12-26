@@ -61,7 +61,7 @@ const EXECUTION_TOOLS_LIST =
   '`shell`, `read_file`, `write_file`, `edit_file`, `list_directory`, `find_files`, `search_content`, `browser_navigate`, `browser_snapshot`, `browser_screenshot`, `browser_act`, `browser_request_handoff`';
 
 const BROWSER_AUTH_POLICY =
-  '- Browser authentication policy: NEVER ask the user for plaintext passwords, 2FA codes, or credentials in chat. When you encounter a login, 2FA, or CAPTCHA wall in Cloud Sandbox, call `browser_request_handoff` with a concise `reason` and user-facing `prompt` so the user can complete authentication via Live View, then continue from the resumed tab state. On a Desktop Host, pause and ask the user to complete authentication directly in the visible Desktop Host browser window, then resume once they confirm.';
+  '- Browser authentication policy: NEVER ask the user for plaintext passwords, 2FA codes, or credentials in chat. In Cloud Sandbox, unambiguous bot-wall and CAPTCHA challenges automatically trigger Human Handoff inside the active browser tool call; for ordinary login or 2FA walls (or when automatic detection does not fire), call `browser_request_handoff` with a concise `reason` and user-facing `prompt` so the user can complete authentication via Live View, then continue from the resumed tab state. If a user declines a Human Handoff, if it times out, or if a page remains blocked after resume (`stillBlocked`), NEVER retry the blocked site in a loop and NEVER re-request Human Handoff for that page unless the user explicitly asks you to try again. On a Desktop Host, pause and ask the user to complete authentication or verification directly in the visible Desktop Host browser window, then resume once they confirm.';
 
 function buildExecutionWorkspaceSection(
   botId: string,

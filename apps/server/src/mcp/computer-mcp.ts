@@ -10,7 +10,6 @@ import {
   MachineBrowserNavigateArgsSchema,
   MachineBrowserScreenshotArgsSchema,
   MachineBrowserSnapshotArgsSchema,
-  type BrowserRequestHandoffResult,
   type DesktopHostDto,
   type TargetPreference,
 } from '@bots/protocol';
@@ -20,6 +19,12 @@ import {
   assertToolArgsBudget,
 } from '../execution/guards.js';
 import type { AutoHandoffSuppressionHooks } from '../execution/handoff-registry.js';
+import {
+  finalizeBrowserToolResult,
+  handleBrowserRequestHandoff,
+  isActEligibleForChallenge,
+  isNavigateEligibleForChallenge,
+} from './computer-browser-handoff.js';
 import {
   ExecutionTargetError,
   type ExecutionTarget,
@@ -112,7 +117,10 @@ export const SearchContentShape = {
   caseSensitive: z.boolean().optional(),
 };
 export const BrowserNavigateShape = MachineBrowserNavigateArgsSchema.shape;
-export const BrowserSnapshotShape = MachineBrowserSnapshotArgsSchema.shape;
+const BrowserSnapshotSchema = MachineBrowserSnapshotArgsSchema.omit({
+  clearChallengeCache: true,
+});
+export const BrowserSnapshotShape = BrowserSnapshotSchema.shape;
 export const BrowserScreenshotShape = MachineBrowserScreenshotArgsSchema.shape;
 
 export const BrowserActShape = MachineBrowserActArgsSchema.shape;
@@ -129,7 +137,6 @@ const ListDirectorySchema = z.object(ListDirectoryShape);
 const FindFilesSchema = z.object(FindFilesShape);
 const SearchContentSchema = z.object(SearchContentShape);
 const BrowserNavigateSchema = MachineBrowserNavigateArgsSchema;
-const BrowserSnapshotSchema = MachineBrowserSnapshotArgsSchema;
 const BrowserScreenshotSchema = MachineBrowserScreenshotArgsSchema;
 const BrowserActSchema = MachineBrowserActArgsSchema;
 
@@ -191,10 +198,15 @@ export interface ComputerToolResult {
   readonly images?: readonly ComputerToolImageBlock[];
 }
 
+export interface ComputerToolInvokeOptions {
+  readonly toolCallId?: string;
+}
+
 export interface ComputerToolDispatcher {
   invoke(
     name: ComputerToolName,
     rawArgs?: unknown,
+    options?: ComputerToolInvokeOptions,
   ): Promise<ComputerToolResult>;
 }
 
@@ -269,6 +281,7 @@ async function dispatchBrowserTool(
   name: BrowserToolName,
   rawArgs: unknown,
   ctx: ComputerToolContext,
+  toolCallId?: string,
 ): Promise<ComputerToolResult> {
   const target = ctx.target!;
   const defaultThreadId = ctx.threadId;
@@ -284,22 +297,28 @@ async function dispatchBrowserTool(
         assertBrowserHttpUrl(args.url);
       }
       const data = await target.browserNavigate(args);
-      return {
-        ok: true,
+      return finalizeBrowserToolResult({
+        name: 'browser_navigate',
         code: 'BROWSER_NAVIGATED',
         message: `Browser on ${data.url || 'about:blank'} (${data.tabs.length} open tab(s)).`,
-        data,
-      };
+        rawData: data,
+        eligible: isNavigateEligibleForChallenge(args),
+        ctx,
+        ...(toolCallId ? { toolCallId } : {}),
+      });
     }
     case 'browser_snapshot': {
       const args = withThread(parseOrThrow(BrowserSnapshotSchema, rawArgs ?? {}));
       const data = await target.browserSnapshot(args);
-      return {
-        ok: true,
+      return finalizeBrowserToolResult({
+        name: 'browser_snapshot',
         code: 'BROWSER_SNAPSHOT',
         message: `Captured ARIA snapshot for ${data.url || 'about:blank'}.`,
-        data,
-      };
+        rawData: data,
+        eligible: true,
+        ctx,
+        ...(toolCallId ? { toolCallId } : {}),
+      });
     }
     case 'browser_screenshot': {
       const args = withThread(
@@ -317,48 +336,20 @@ async function dispatchBrowserTool(
     case 'browser_act': {
       const args = withThread(parseOrThrow(BrowserActSchema, rawArgs));
       const data = await target.browserAct(args);
-      return {
-        ok: true,
+      return finalizeBrowserToolResult({
+        name: 'browser_act',
         code: 'BROWSER_ACTED',
         message: `Executed browser action "${data.action}" on ${data.url || 'about:blank'}.`,
-        data,
-      };
+        rawData: data,
+        eligible: isActEligibleForChallenge(args.action),
+        ctx,
+        ...(toolCallId ? { toolCallId } : {}),
+        actAction: data.action,
+      });
     }
     case 'browser_request_handoff': {
       const args = parseOrThrow(BrowserRequestHandoffInputSchema, rawArgs);
-      if (!ctx.requestHumanHandoff) {
-        return {
-          ok: false,
-          code: 'BROWSER_UNAVAILABLE',
-          message:
-            'Human Handoff live takeover is only available in Cloud Sandbox. On Desktop Host, ask the user to authenticate directly in the visible browser window.',
-        };
-      }
-      const before = await target.browserSnapshot(
-        defaultThreadId !== undefined ? { threadId: defaultThreadId } : {},
-      );
-      await ctx.requestHumanHandoff({
-        reason: args.reason,
-        prompt: args.prompt,
-        tabId: before.activeTabId,
-        url: before.url,
-        title: before.title,
-      });
-      const after = await target.browserSnapshot({
-        ...(defaultThreadId !== undefined ? { threadId: defaultThreadId } : {}),
-        tabId: before.activeTabId,
-      });
-      const result: BrowserRequestHandoffResult = {
-        resumed: true,
-        url: after.url,
-        title: after.title,
-      };
-      return {
-        ok: true,
-        code: 'HANDOFF_RESUMED',
-        message: `Human Handoff completed. Browser tab is now at ${after.url || 'about:blank'} (${after.title || 'untitled'}).`,
-        data: result,
-      };
+      return handleBrowserRequestHandoff(args, ctx, toolCallId);
     }
   }
 }
@@ -436,6 +427,7 @@ async function dispatchExecutionTool(
   name: ComputerExecutionToolName,
   rawArgs: unknown,
   ctx: ComputerToolContext,
+  options?: ComputerToolInvokeOptions,
 ): Promise<ComputerToolResult> {
   if (!ctx.executionEnabled || !ctx.target) {
     return {
@@ -460,7 +452,7 @@ async function dispatchExecutionTool(
     };
   }
   if (isBrowserToolName(name)) {
-    return dispatchBrowserTool(name, rawArgs, ctx);
+    return dispatchBrowserTool(name, rawArgs, ctx, options?.toolCallId);
   }
   return dispatchFileOrSearchTool(name, rawArgs, ctx.target);
 }
@@ -469,12 +461,12 @@ export function createComputerToolDispatcher(
   ctx: ComputerToolContext,
 ): ComputerToolDispatcher {
   return {
-    async invoke(name, rawArgs): Promise<ComputerToolResult> {
+    async invoke(name, rawArgs, options): Promise<ComputerToolResult> {
       try {
         if (name === 'list_machines') {
           return await handleListMachines(rawArgs, ctx);
         }
-        return await dispatchExecutionTool(name, rawArgs, ctx);
+        return await dispatchExecutionTool(name, rawArgs, ctx, options);
       } catch (err) {
         return formatErrorResult(err);
       }
