@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import {
-  isSessionExemptibleApprovalCategory,
+  isApprovalSessionExemptible,
   type ExecutionApprovalDecision,
   type ToolCallProjection,
 } from '@bots/protocol';
-import { APPROVAL_CATEGORY_LABELS } from '../utils/activityFormat.js';
+import {
+  APPROVAL_CATEGORY_LABELS,
+  TAINT_SOURCE_LABELS,
+} from '../utils/activityFormat.js';
 
 const props = defineProps<{
   toolCalls: readonly ToolCallProjection[];
@@ -78,6 +81,15 @@ function submitDecision(
         {{ tool.approval!.summary }}
       </div>
 
+      <div
+        v-if="tool.approval!.taintSource"
+        data-testid="approval-taint-banner"
+        role="note"
+        class="rounded-item bg-warn-soft px-3 py-2 text-[11.5px] leading-relaxed text-warn-foreground ring-1 ring-inset ring-warn/25"
+      >
+        本轮已读取外部内容（{{ TAINT_SOURCE_LABELS[tool.approval!.taintSource] }}），已临时暂停本会话自动放行，请单次确认。
+      </div>
+
       <pre
         v-if="tool.input !== undefined"
         class="max-h-36 overflow-auto rounded-control border border-code-border bg-code p-2.5 text-[11.5px] leading-relaxed text-ink-secondary font-mono"
@@ -117,7 +129,12 @@ function submitDecision(
           }}
         </button>
         <button
-          v-if="isSessionExemptibleApprovalCategory(tool.approval!.category)"
+          v-if="
+            isApprovalSessionExemptible(
+              tool.approval!.category,
+              tool.approval!.taintSource,
+            )
+          "
           type="button"
           data-testid="approval-allow-session"
           :disabled="isSubmittingApproval(tool.approval!.approvalId)"

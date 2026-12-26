@@ -1,25 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import {
-  isSessionExemptibleApprovalCategory,
-  type ActivityItem,
-  type AttentionItem,
-  type BotDto,
-  type ConnectorsSetupRequestedPayload,
-  type ExecutionApprovalDecision,
-  type GroupDto,
-  type PushCapability,
-  type RoutineDigestDto,
+import type {
+  ActivityItem,
+  AttentionItem,
+  BotDto,
+  ConnectorsSetupRequestedPayload,
+  ExecutionApprovalDecision,
+  GroupDto,
+  PushCapability,
+  RoutineDigestDto,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import ActivityDigestView from './ActivityDigestView.vue';
+import AttentionApprovalCard from './AttentionApprovalCard.vue';
 import {
-  APPROVAL_CATEGORY_LABELS,
   detectBrowserPushSupport,
   formatActivityDuration,
   formatActivityStatusMeta,
   formatActivityTriggerKind,
-  formatRemainingExpiry,
   resolveSessionLabel,
   truncateActivityText,
 } from '../utils/activityFormat.js';
@@ -264,88 +262,17 @@ function handleSelectDigestWindow(hours: number): void {
             当前没有待审批操作
           </div>
 
-          <article
+          <AttentionApprovalCard
             v-for="item in props.attentionItems"
             :key="item.approvalId"
-            :data-testid="`attention-card-${item.approvalId}`"
-            class="rounded-item border border-warn/30 bg-code p-3.5 space-y-2.5"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="w-1.5 h-1.5 rounded-pill bg-warn animate-pulse shrink-0" />
-                <span class="rounded-pill bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold text-warn-foreground shrink-0">
-                  {{ APPROVAL_CATEGORY_LABELS[item.category] }}
-                </span>
-                <span class="text-xs font-semibold text-ink truncate">
-                  {{ item.machineLabel }}
-                </span>
-              </div>
-              <span
-                :data-testid="`attention-expiry-${item.approvalId}`"
-                class="text-[10px] font-mono text-ink-muted shrink-0 tabular-nums"
-              >
-                {{ formatRemainingExpiry(item.expiresAt, effectiveNowMs) }}
-              </span>
-            </div>
-
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] text-ink-secondary truncate">
-                {{ resolveSessionLabel(item.sessionId, props.bots, props.groups).label }}
-                · {{ item.toolName }}
-              </span>
-              <button
-                type="button"
-                :data-testid="`attention-jump-${item.approvalId}`"
-                class="inline-flex items-center gap-1 rounded-pill bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent hover:opacity-85 transition-opacity shrink-0"
-                @click="emit('jumpToSession', item.sessionId)"
-              >
-                跳转会话 ↗
-              </button>
-            </div>
-
-            <p class="font-mono text-[11.5px] text-ink break-all">
-              {{ item.summary }}
-            </p>
-
-            <div
-              v-if="props.approvalErrors[item.approvalId]"
-              role="alert"
-              class="rounded-control bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger-foreground"
-            >
-              {{ props.approvalErrors[item.approvalId] }}
-            </div>
-
-            <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <button
-                type="button"
-                :data-testid="`attention-allow-once-${item.approvalId}`"
-                :disabled="Boolean(props.pendingApprovalIds[item.approvalId])"
-                class="min-h-[32px] md:min-h-0 rounded-pill bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 transition-opacity"
-                @click="submitApproval(item, 'allow_once')"
-              >
-                仅本次允许
-              </button>
-              <button
-                v-if="isSessionExemptibleApprovalCategory(item.category)"
-                type="button"
-                :data-testid="`attention-allow-session-${item.approvalId}`"
-                :disabled="Boolean(props.pendingApprovalIds[item.approvalId])"
-                class="min-h-[32px] md:min-h-0 rounded-pill bg-warn-soft px-2.5 py-1 text-[11px] font-medium text-warn-foreground hover:opacity-85 disabled:opacity-45 transition-opacity"
-                @click="submitApproval(item, 'allow_for_session')"
-              >
-                本会话均允许
-              </button>
-              <button
-                type="button"
-                :data-testid="`attention-deny-${item.approvalId}`"
-                :disabled="Boolean(props.pendingApprovalIds[item.approvalId])"
-                class="min-h-[32px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.04] px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:bg-danger-soft hover:text-danger-foreground disabled:opacity-45 transition-colors"
-                @click="submitApproval(item, 'deny')"
-              >
-                拒绝
-              </button>
-            </div>
-          </article>
+            :item="item"
+            :session-label="resolveSessionLabel(item.sessionId, props.bots, props.groups).label"
+            :now-ms="effectiveNowMs"
+            :submitting="Boolean(props.pendingApprovalIds[item.approvalId])"
+            :error="props.approvalErrors[item.approvalId]"
+            @resolve="(decision) => submitApproval(item, decision)"
+            @jump-to-session="(sessionId) => emit('jumpToSession', sessionId)"
+          />
 
           <!-- Optional Read-Only Pending Connector Setup Card -->
           <article
