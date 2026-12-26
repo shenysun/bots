@@ -2,6 +2,9 @@ import { z } from 'zod';
 import {
   DesktopHostDtoSchema,
   DesktopPlatformSchema,
+  DestructiveActionPreviewSchema,
+  DestructiveDeleteModeSchema,
+  DestructivePreviewTargetKindSchema,
   ExecutionApprovalCategorySchema,
 } from './domain.js';
 import {
@@ -9,6 +12,7 @@ import {
   EXECUTION_TOOL_ARGS_MAX_BYTES,
   EXECUTION_WS_MAX_PAYLOAD_BYTES,
   ExecutionErrorCodeSchema,
+  MAX_DELETE_PATHS,
   type ExecutionErrorCode,
 } from './execution.js';
 
@@ -40,6 +44,8 @@ export const MachineToolNameSchema = z.enum([
   'browser_snapshot',
   'browser_screenshot',
   'browser_act',
+  'preview_delete',
+  'delete_path',
 ]);
 
 export type MachineToolName = z.infer<typeof MachineToolNameSchema>;
@@ -152,6 +158,27 @@ export const MachineBrowserActArgsSchema = z.object({
   threadId: z.string().min(1).optional(),
 });
 
+export const MachineDeleteTargetSchema = z.object({
+  path: z.string().min(1),
+  kind: DestructivePreviewTargetKindSchema,
+});
+export type MachineDeleteTarget = z.infer<typeof MachineDeleteTargetSchema>;
+
+export const MachinePreviewDeleteArgsSchema = z.object({
+  paths: z.array(z.string().min(1)).min(1).max(MAX_DELETE_PATHS),
+  permanent: z.boolean().optional(),
+});
+
+export const MachineDeletePathArgsSchema = z.object({
+  paths: z.array(z.string().min(1)).min(1).max(MAX_DELETE_PATHS),
+  permanent: z.boolean().optional(),
+  expectedTargets: z
+    .array(MachineDeleteTargetSchema)
+    .max(MAX_DELETE_PATHS)
+    .optional(),
+  expectedDigest: z.string().min(1).optional(),
+});
+
 export const MachineToolArgsSchemas = {
   shell: MachineShellArgsSchema,
   read_file: MachineReadFileArgsSchema,
@@ -164,6 +191,8 @@ export const MachineToolArgsSchemas = {
   browser_snapshot: MachineBrowserSnapshotArgsSchema,
   browser_screenshot: MachineBrowserScreenshotArgsSchema,
   browser_act: MachineBrowserActArgsSchema,
+  preview_delete: MachinePreviewDeleteArgsSchema,
+  delete_path: MachineDeletePathArgsSchema,
 } as const;
 
 export const MachineShellResultSchema = z.object({
@@ -265,6 +294,31 @@ export const MachineBrowserActResultSchema = z.object({
   activeTabId: z.string(),
 });
 
+export const MachinePreviewDeleteResultSchema = z.object({
+  mode: DestructiveDeleteModeSchema,
+  resolvedTargets: z.array(MachineDeleteTargetSchema).max(MAX_DELETE_PATHS),
+  missingPaths: z.array(z.string().min(1)).max(MAX_DELETE_PATHS),
+  allMissing: z.boolean(),
+  expectedDigest: z.string().min(1).optional(),
+  destructivePreview: DestructiveActionPreviewSchema,
+});
+
+export const MachineDeletePathFailureSchema = z.object({
+  path: z.string().min(1),
+  code: ExecutionErrorCodeSchema,
+  message: z.string(),
+});
+export type MachineDeletePathFailure = z.infer<
+  typeof MachineDeletePathFailureSchema
+>;
+
+export const MachineDeletePathResultSchema = z.object({
+  mode: DestructiveDeleteModeSchema,
+  deleted: z.array(MachineDeleteTargetSchema).max(MAX_DELETE_PATHS),
+  missing: z.array(z.string().min(1)).max(MAX_DELETE_PATHS),
+  failed: z.array(MachineDeletePathFailureSchema).max(MAX_DELETE_PATHS),
+});
+
 export const MachineToolResultSchemas = {
   shell: MachineShellResultSchema,
   read_file: MachineReadFileResultSchema,
@@ -277,6 +331,8 @@ export const MachineToolResultSchemas = {
   browser_snapshot: MachineBrowserSnapshotResultSchema,
   browser_screenshot: MachineBrowserScreenshotResultSchema,
   browser_act: MachineBrowserActResultSchema,
+  preview_delete: MachinePreviewDeleteResultSchema,
+  delete_path: MachineDeletePathResultSchema,
 } as const;
 
 const NO_CONTROL_CHARS_REGEX = /^[^\x00-\x1f\x7f]+$/;
@@ -298,6 +354,7 @@ export const MachineHelloFrameSchema = z.object({
   arch: singleLineMeta(32),
   appVersion: singleLineMeta(64),
   defaultCwd: singleLineMeta(1024).optional(),
+  capabilities: z.array(singleLineMeta(64)).max(32).optional(),
 });
 
 export type MachineHelloFrame = z.infer<typeof MachineHelloFrameSchema>;

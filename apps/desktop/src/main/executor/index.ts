@@ -106,6 +106,12 @@ export function createDesktopToolCallHandler(
           parseToolArgs(tool, rawArgs),
           context.signal,
         );
+      case 'preview_delete':
+      case 'delete_path':
+        throw new DesktopToolError(
+          'EXECUTION_ERROR',
+          'delete_path executor not yet implemented',
+        );
     }
   };
 }

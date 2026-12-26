@@ -10,6 +10,7 @@ import type {
 export const APPROVAL_CATEGORY_LABELS: Record<ExecutionApprovalCategory, string> = {
   shell: 'Shell',
   file_write: '写入文件',
+  file_delete: '删除文件',
   external_mcp: '外部 MCP',
   browser_action: '浏览器操作',
   human_handoff: '人工接管',

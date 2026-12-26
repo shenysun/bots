@@ -43,6 +43,7 @@ export class MachineBridgeClient {
   private readonly label: string;
   private readonly platform: DesktopPlatform;
   private readonly arch: string;
+  private readonly capabilities: readonly string[] | undefined;
 
   private readonly listeners = new Set<
     (snapshot: MachineBridgeSnapshot) => void
@@ -80,6 +81,8 @@ export class MachineBridgeClient {
     this.label = options.label?.trim() || 'Desktop Host';
     this.platform = options.platform ?? 'linux';
     this.arch = options.arch?.trim() || 'unknown';
+    this.capabilities =
+      options.capabilities !== undefined ? [...options.capabilities] : undefined;
     this.dispatcher = new MachineCallDispatcher({
       toolHandler: options.toolHandler,
       tombstoneMaxEntries: options.tombstoneMaxEntries,
@@ -395,6 +398,9 @@ export class MachineBridgeClient {
         arch: this.arch,
         appVersion: this.options.appVersion,
         ...(this.options.defaultCwd ? { defaultCwd: this.options.defaultCwd } : {}),
+        ...(this.capabilities !== undefined
+          ? { capabilities: [...this.capabilities] }
+          : {}),
       });
     };
 

@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  MAX_DELETE_PATHS,
+  MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS,
+  MAX_DELETE_PREVIEW_JSON_BYTES,
+  MAX_DELETE_PREVIEW_SAMPLE_PATHS,
+  utf8ByteLength,
+} from './execution.js';
 
 export const RoutineTriggerKindSchema = z.enum(['schedule', 'webhook']);
 export type RoutineTriggerKind = z.infer<typeof RoutineTriggerKindSchema>;
@@ -205,6 +212,7 @@ export type GroupDto = z.infer<typeof GroupDtoSchema>;
 
 export const ExecutionApprovalCategorySchema = z.enum([
   'file_write',
+  'file_delete',
   'shell',
   'external_mcp',
   'browser_action',
@@ -226,7 +234,11 @@ export type TaintSource = z.infer<typeof TaintSourceSchema>;
 export function isSessionExemptibleApprovalCategory(
   category: ExecutionApprovalCategory,
 ): boolean {
-  return category !== 'human_handoff' && category !== 'routine_write';
+  return (
+    category !== 'human_handoff' &&
+    category !== 'routine_write' &&
+    category !== 'file_delete'
+  );
 }
 
 export function isApprovalSessionExemptible(
@@ -236,6 +248,72 @@ export function isApprovalSessionExemptible(
   return (
     isSessionExemptibleApprovalCategory(category) && taintSource === undefined
   );
+}
+
+export const DestructiveDeleteModeSchema = z.enum(['trash', 'permanent']);
+export type DestructiveDeleteMode = z.infer<typeof DestructiveDeleteModeSchema>;
+
+export const DestructivePreviewTargetKindSchema = z.enum([
+  'file',
+  'dir',
+  'symlink',
+]);
+export type DestructivePreviewTargetKind = z.infer<
+  typeof DestructivePreviewTargetKindSchema
+>;
+
+export const DestructiveActionPreviewTargetSchema = z.object({
+  path: z.string().min(1).max(MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS),
+  kind: DestructivePreviewTargetKindSchema,
+});
+export type DestructiveActionPreviewTarget = z.infer<
+  typeof DestructiveActionPreviewTargetSchema
+>;
+
+const DestructiveActionPreviewObjectSchema = z.object({
+  mode: DestructiveDeleteModeSchema,
+  targets: z.array(DestructiveActionPreviewTargetSchema).max(MAX_DELETE_PATHS),
+  fileCount: z.number().int().nonnegative(),
+  dirCount: z.number().int().nonnegative(),
+  symlinkCount: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+  samplePaths: z
+    .array(z.string().min(1).max(MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS))
+    .max(MAX_DELETE_PREVIEW_SAMPLE_PATHS),
+  missingPaths: z
+    .array(z.string().min(1).max(MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS))
+    .max(MAX_DELETE_PATHS),
+  truncated: z.boolean(),
+});
+
+export type DestructiveActionPreview = z.infer<
+  typeof DestructiveActionPreviewObjectSchema
+>;
+
+export function isDestructiveActionPreviewWithinBudget(
+  preview: DestructiveActionPreview,
+  maxBytes: number = MAX_DELETE_PREVIEW_JSON_BYTES,
+): boolean {
+  return utf8ByteLength(JSON.stringify(preview)) <= maxBytes;
+}
+
+export const DestructiveActionPreviewSchema =
+  DestructiveActionPreviewObjectSchema.refine(
+    (preview) => isDestructiveActionPreviewWithinBudget(preview),
+    {
+      message: `DestructiveActionPreview exceeds ${MAX_DELETE_PREVIEW_JSON_BYTES} byte serialized JSON limit`,
+    },
+  );
+
+export function cloneDestructiveActionPreview(
+  preview: DestructiveActionPreview,
+): DestructiveActionPreview {
+  return {
+    ...preview,
+    targets: preview.targets.map((target) => ({ ...target })),
+    samplePaths: [...preview.samplePaths],
+    missingPaths: [...preview.missingPaths],
+  };
 }
 
 export const ExecutionApprovalDecisionSchema = z.enum([
@@ -268,6 +346,7 @@ export const ToolApprovalMetadataSchema = z.object({
   expiresAt: z.string(),
   outcome: ExecutionApprovalOutcomeSchema.optional(),
   taintSource: TaintSourceSchema.optional(),
+  destructivePreview: DestructiveActionPreviewSchema.optional(),
 });
 export type ToolApprovalMetadata = z.infer<typeof ToolApprovalMetadataSchema>;
 

@@ -137,6 +137,7 @@ describe('TaintSource protocol contract', () => {
     const nonExemptible: readonly ExecutionApprovalCategory[] = [
       'human_handoff',
       'routine_write',
+      'file_delete',
     ];
     const sources: readonly TaintSource[] = [
       'webhook',

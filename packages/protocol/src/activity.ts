@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DestructiveActionPreviewSchema,
   ExecutionApprovalCategorySchema,
   TaintSourceSchema,
 } from './domain.js';
@@ -18,6 +19,7 @@ export const AttentionItemSchema = z.object({
   expiresAt: z.string(),
   createdAt: z.string(),
   taintSource: TaintSourceSchema.optional(),
+  destructivePreview: DestructiveActionPreviewSchema.optional(),
 });
 export type AttentionItem = z.infer<typeof AttentionItemSchema>;
 
