@@ -374,4 +374,179 @@ describe('MachineCallDispatcher', () => {
       vi.useRealTimers();
     }
   });
+
+  it('forwards secretEnv on MachineToolCallContext and enforces combined args + secretEnv budget without leaking secret values', async () => {
+    const sent: MachineCallResultFrame[] = [];
+    const seenContexts: Array<Record<string, string> | undefined> = [];
+    const secretVal = 'sec_test_alpha_9911223344';
+
+    const dispatcher = new MachineCallDispatcher({
+      sendResult: (frame) => sent.push(frame),
+      toolHandler: async (_tool, _args, ctx) => {
+        seenContexts.push(
+          ctx.secretEnv ? { ...ctx.secretEnv } : undefined,
+        );
+        return { exitCode: 0, stdout: 'ok', stderr: '', stdoutTruncated: false, stderrTruncated: false, cwd: '/tmp' };
+      },
+    });
+    dispatcher.setGeneration(1);
+    dispatcher.setRemoteUseEnabled(true);
+
+    dispatcher.handleCall({
+      type: 'machine.call',
+      callId: 'secret-ctx-ok',
+      generation: 1,
+      tool: 'shell',
+      args: { command: 'echo ok' },
+      secretEnv: { API_TOKEN: secretVal },
+    });
+    await flushMicrotasks();
+
+    expect(seenContexts).toEqual([{ API_TOKEN: secretVal }]);
+    expect(sent[0]).toMatchObject({ callId: 'secret-ctx-ok', ok: true });
+
+    // Args alone fit inside 256 KiB, but args + secretEnv exceeds 256 KiB -> PAYLOAD_TOO_LARGE
+    const largeSecret = `sec_test_big_${'k'.repeat(2_000)}`;
+    const pad = 'a'.repeat(MACHINE_CALL_ARGS_MAX_BYTES - 500);
+    dispatcher.handleCall({
+      type: 'machine.call',
+      callId: 'secret-budget-overflow',
+      generation: 1,
+      tool: 'shell',
+      args: { command: pad },
+      secretEnv: { BIG_KEY: largeSecret },
+    });
+    await flushMicrotasks();
+
+    expect(seenContexts).toHaveLength(1);
+    const rejected = sent.find((f) => f.callId === 'secret-budget-overflow');
+    expect(rejected).toMatchObject({
+      callId: 'secret-budget-overflow',
+      ok: false,
+      error: { code: 'PAYLOAD_TOO_LARGE' },
+    });
+    expect(JSON.stringify(rejected)).not.toContain(largeSecret);
+    expect(JSON.stringify(rejected)).not.toContain('sec_test_big_');
+  });
+
+  it('scrubs typed results and errors before result budget enforcement and Tombstone recording', async () => {
+    const sent: MachineCallResultFrame[] = [];
+    let execCount = 0;
+    const secretVal = 'sec_test_tombstone_778899';
+
+    const dispatcher = new MachineCallDispatcher({
+      sendResult: (frame) => sent.push(frame),
+      toolHandler: async (tool, args) => {
+        execCount += 1;
+        if (args.mode === 'error') {
+          throw new MachineToolExecutionError(
+            'EXECUTION_ERROR',
+            `Command failed with token=${secretVal}`,
+          );
+        }
+        if (args.mode === 'overflow') {
+          return {
+            content: `${secretVal}${'x'.repeat(MACHINE_CALL_RESULT_MAX_BYTES + 128)}`,
+          };
+        }
+        if (tool === 'shell') {
+          return {
+            exitCode: 0,
+            stdout: `raw=${secretVal} url=${encodeURIComponent(secretVal)}`,
+            stderr: `err=${secretVal}`,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            cwd: '/tmp',
+          };
+        }
+        return { content: `file=${secretVal}` };
+      },
+    });
+    dispatcher.setGeneration(3);
+    dispatcher.setRemoteUseEnabled(true);
+
+    // 1. Typed shell result is scrubbed before sending and on Tombstone replay
+    const shellCall = {
+      type: 'machine.call' as const,
+      callId: 'scrub-shell',
+      generation: 3,
+      tool: 'shell' as const,
+      args: { command: 'echo $MY_SECRET' },
+      secretEnv: { MY_SECRET: secretVal },
+    };
+    dispatcher.handleCall(shellCall);
+    await flushMicrotasks();
+    // Replay same callId -> must serve scrubbed Tombstone without re-executing
+    dispatcher.handleCall(shellCall);
+    await flushMicrotasks();
+
+    expect(execCount).toBe(1);
+    expect(sent).toHaveLength(2);
+    for (const frame of [sent[0]!, sent[1]!]) {
+      expect(frame).toMatchObject({
+        callId: 'scrub-shell',
+        ok: true,
+        result: {
+          stdout: 'raw=[REDACTED:MY_SECRET] url=[REDACTED:MY_SECRET]',
+          stderr: 'err=[REDACTED:MY_SECRET]',
+        },
+      });
+      expect(JSON.stringify(frame)).not.toContain(secretVal);
+    }
+
+    // 2. Thrown error message is scrubbed before sending and on Tombstone replay
+    const errCall = {
+      type: 'machine.call' as const,
+      callId: 'scrub-err',
+      generation: 3,
+      tool: 'shell' as const,
+      args: { command: 'fail', mode: 'error' },
+      secretEnv: { MY_SECRET: secretVal },
+    };
+    dispatcher.handleCall(errCall);
+    await flushMicrotasks();
+    dispatcher.handleCall(errCall);
+    await flushMicrotasks();
+
+    expect(execCount).toBe(2);
+    const errFrames = sent.filter((f) => f.callId === 'scrub-err');
+    expect(errFrames).toHaveLength(2);
+    for (const frame of errFrames) {
+      expect(frame).toMatchObject({
+        callId: 'scrub-err',
+        ok: false,
+        error: {
+          code: 'EXECUTION_ERROR',
+          message: 'Command failed with token=[REDACTED:MY_SECRET]',
+        },
+      });
+      expect(JSON.stringify(frame)).not.toContain(secretVal);
+    }
+
+    // 3. >4 MiB result containing secret fails closed with secret-free PAYLOAD_TOO_LARGE
+    const overflowCall = {
+      type: 'machine.call' as const,
+      callId: 'scrub-overflow',
+      generation: 3,
+      tool: 'read_file' as const,
+      args: { path: 'huge.txt', mode: 'overflow' },
+      secretEnv: { MY_SECRET: secretVal },
+    };
+    dispatcher.handleCall(overflowCall);
+    await flushMicrotasks();
+    dispatcher.handleCall(overflowCall);
+    await flushMicrotasks();
+
+    expect(execCount).toBe(3);
+    const overflowFrames = sent.filter((f) => f.callId === 'scrub-overflow');
+    expect(overflowFrames).toHaveLength(2);
+    for (const frame of overflowFrames) {
+      expect(frame).toMatchObject({
+        callId: 'scrub-overflow',
+        ok: false,
+        error: { code: 'PAYLOAD_TOO_LARGE' },
+      });
+      expect(JSON.stringify(frame)).not.toContain(secretVal);
+    }
+  });
 });
