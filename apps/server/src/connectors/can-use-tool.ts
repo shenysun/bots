@@ -35,6 +35,7 @@ export interface ExternalMcpApprovalContext {
     category: 'external_mcp';
     machineId: string;
     machineLabel: string;
+    serverName: string;
     toolName: string;
     summary: string;
     input: Record<string, unknown>;
@@ -239,6 +240,7 @@ export function createExternalMcpCanUseTool(
             category: 'external_mcp',
             machineId: notice.machineId,
             machineLabel: notice.machineLabel,
+            serverName: connector.slug,
             toolName: notice.tool,
             summary: notice.summary,
             input: notice.input,

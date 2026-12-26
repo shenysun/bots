@@ -106,6 +106,16 @@ export class AutoContinuationCoordinator {
     });
   }
 
+  updatePendingSetupPromptTaint(
+    sessionId: string,
+    taintSource: TaintSource,
+  ): void {
+    const recorded = this.pendingSetupBySession.get(sessionId);
+    if (recorded && !recorded.taintSource) {
+      this.pendingSetupBySession.set(sessionId, { ...recorded, taintSource });
+    }
+  }
+
   /**
    * Returns the user-message sequence baseline for an OAuth flow starting on
    * `sessionId`: preserves the earlier `setup_connector` baseline if present.
@@ -259,6 +269,7 @@ export async function dispatchScopeContinuationTurn(
         readonly routineMeta?: RoutineTriggerMeta;
         readonly taintSource?: TaintSource;
       },
+      taintSource?: TaintSource,
     ): void;
   },
 ): Promise<boolean> {
@@ -299,7 +310,8 @@ export async function dispatchScopeContinuationTurn(
       ...(input.taintSource ? { initialTaintSource: input.taintSource } : {}),
       runDeps: deps.runDeps,
       host: deps.groupRelayHost(),
-      onSettled: (sid, rid, cont) => deps.onSettled(sid, rid, input.userId, cont),
+      onSettled: (sid, rid, cont, taint) =>
+        deps.onSettled(sid, rid, input.userId, cont, taint),
     });
     deps.trackAndPublishGroupRun(input.sessionId, tracked);
     return true;

@@ -22,6 +22,7 @@ import {
 } from './guards.js';
 import {
   ExecutionTargetError,
+  type BrowserActHooks,
   type BrowserActInput,
   type BrowserActResult,
   type BrowserNavigateInput,
@@ -455,11 +456,15 @@ export function createBotExecutionTarget(
       );
     },
 
-    async browserAct(input: BrowserActInput): Promise<BrowserActResult> {
+    async browserAct(
+      input: BrowserActInput,
+      hooks?: BrowserActHooks,
+    ): Promise<BrowserActResult> {
       return invokeSandboxBrowser(
         'browser_act',
         input,
         MachineToolResultSchemas.browser_act,
+        hooks?.onDispatched,
       );
     },
   };
@@ -468,6 +473,7 @@ export function createBotExecutionTarget(
     method: SandboxBrowserMethod,
     args: Record<string, unknown>,
     resultSchema: z.ZodType<T>,
+    onDispatched?: () => void,
   ): Promise<T> {
     assertToolArgsBudget(args);
     const payloadBase64 = Buffer.from(
@@ -484,6 +490,7 @@ export function createBotExecutionTarget(
           'Cloud Sandbox browser daemon is not installed in the active sandbox template. Configure sandbox.e2b.template using infra/e2b-browser/e2b.Dockerfile.',
         );
       }
+      onDispatched?.();
       return instance.runCommand(command, {
         cwd: botDir,
         timeoutMs: SANDBOX_BROWSER_COMMAND_TIMEOUT_MS,

@@ -100,7 +100,7 @@ export class SessionOrchestrator {
             this.activeRuns.set(sid, tracked);
             this.publishRunStarted(tracked.run);
           },
-          onSettled: (sid, rid, uid, cont) => this.onRunSettled(sid, rid, uid, cont),
+          onSettled: (sid, rid, uid, cont, taint) => this.onRunSettled(sid, rid, uid, cont, taint),
         }),
     });
     this.runSource = {
@@ -301,7 +301,7 @@ export class SessionOrchestrator {
       ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
       clientTimezone: resolveEffectiveTimezone(input.clientTimezone),
       runDeps: this.runDeps, host: this.groupRelayHost(),
-      onSettled: (sid, rid, cont) => this.onRunSettled(sid, rid, userId, cont),
+      onSettled: (sid, rid, cont, taint) => this.onRunSettled(sid, rid, userId, cont, taint),
     });
     this.activeRuns.set(sessionId, tracked);
     input.onRunClaimed?.(claimed.runId);
@@ -417,6 +417,7 @@ export class SessionOrchestrator {
                 ...(taintSource ? { taintSource } : {}),
               }
             : undefined,
+          taintSource,
         );
       });
     // Tracked before anything is published, so a stop can reach it at once.
@@ -436,7 +437,11 @@ export class SessionOrchestrator {
       readonly routineMeta?: RoutineTriggerMeta;
       readonly taintSource?: TaintSource;
     },
+    taintSource?: TaintSource,
   ): void {
+    if (taintSource) {
+      this.continuation.updatePendingSetupPromptTaint(sessionId, taintSource);
+    }
     if (this.pending.has(sessionId)) {
       this.pending.scheduleDrain(sessionId, runId);
       return;

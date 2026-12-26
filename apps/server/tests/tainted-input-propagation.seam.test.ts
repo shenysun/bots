@@ -116,6 +116,27 @@ async function resolveFirstPending(
   };
 }
 
+async function seedShellExemption(opts: {
+  client: BotsClient;
+  sessionId: string;
+  content: string;
+  mentionBotIds?: string[];
+  approvalFrames: ApprovalEventFrame[];
+  turns: Array<{ botId: string; sessionId: string; text: string }>;
+}) {
+  const prevApprovals = opts.approvalFrames.length;
+  const prevTurns = opts.turns.length;
+  await opts.client.ws.call('chat.send', {
+    sessionId: opts.sessionId,
+    content: opts.content,
+    ...(opts.mentionBotIds ? { mentionBotIds: opts.mentionBotIds } : {}),
+  });
+  await waitFor(() => opts.approvalFrames.length === prevApprovals + 1, `${opts.content} approval`);
+  const res = await resolveFirstPending(opts.client, opts.sessionId, 'allow_for_session');
+  await waitFor(() => opts.turns.length === prevTurns + 1, `${opts.content} done`);
+  return res;
+}
+
 function defaultMachineToolHandler(executed: string[]): MachineToolCallHandler {
   return async (tool, args) => {
     executed.push(`${tool}:${String(args.command ?? args.path ?? '')}`);
@@ -218,18 +239,10 @@ describe('Tainted-Input Propagation Seam (Group Relay, Auto-Continuation, Connec
       approvalFrames.push(frame);
     });
     const client = createBotsClient({
-      baseUrl,
-      wsUrl: `${baseUrl.replace(/^http/, 'ws')}/ws`,
-      bridge,
+      baseUrl, wsUrl: `${baseUrl.replace(/^http/, 'ws')}/ws`, bridge,
     });
-    cleanups.push(async () => {
-      client.dispose();
-    });
-    await client.register({
-      email,
-      password: 'password1234',
-      displayName: email,
-    });
+    cleanups.push(async () => { client.dispose(); });
+    await client.register({ email, password: 'password1234', displayName: email });
     await client.refreshMachines();
     const userId = client.getState().user!.id;
     const threadId = client.getState().selectedSessionId!;
@@ -242,32 +255,19 @@ describe('Tainted-Input Propagation Seam (Group Relay, Auto-Continuation, Connec
       onTokenChange: () => () => undefined,
     };
     const machineBridge = new MachineBridgeClient({
-      serverBaseUrl: baseUrl,
-      serverMachineWsUrl: `${baseUrl.replace(/^http/, 'ws')}/ws/machine`,
-      credentialStore,
-      appVersion: '0.2.0',
-      label: 'Test Mac',
-      platform: 'darwin',
-      arch: 'arm64',
-      defaultCwd: '/Users/test/repo',
+      serverBaseUrl: baseUrl, serverMachineWsUrl: `${baseUrl.replace(/^http/, 'ws')}/ws/machine`,
+      credentialStore, appVersion: '0.2.0', label: 'Test Mac',
+      platform: 'darwin', arch: 'arm64', defaultCwd: '/Users/test/repo',
       fetchFn: (url, init) => globalThis.fetch(url, init),
-      createWebSocket: (url) => createNodeMachineWsAdapter(url),
-      toolHandler,
+      createWebSocket: (url) => createNodeMachineWsAdapter(url), toolHandler,
     });
-    cleanups.push(async () => {
-      machineBridge.dispose();
-    });
+    cleanups.push(async () => { machineBridge.dispose(); });
     machineBridge.start();
     await waitFor(
-      () =>
-        client
-          .getState()
-          .machines.some((m) => m.machineId === machineId && m.online),
+      () => client.getState().machines.some((m) => m.machineId === machineId && m.online),
       'machine online',
     );
-    const machine = client
-      .getState()
-      .machines.find((m) => m.machineId === machineId)!;
+    const machine = client.getState().machines.find((m) => m.machineId === machineId)!;
     if (!machine.remoteUseEnabled) {
       await client.toggleMachineRemoteUse(machineId, true);
     }
@@ -331,52 +331,29 @@ describe('Tainted-Input Propagation Seam (Group Relay, Auto-Continuation, Connec
     );
 
     const conn = await repository.createConnector({
-      userId,
-      name: 'Auto Docs',
-      slug: 'auto_docs',
-      transport: 'http',
-      url: 'http://127.0.0.1:1/mcp',
-      encryptedHeaders: '',
-      headerKeys: [],
-      approvalMode: 'auto_allow',
-      enabled: true,
+      userId, name: 'Auto Docs', slug: 'auto_docs', transport: 'http',
+      url: 'http://127.0.0.1:1/mcp', encryptedHeaders: '', headerKeys: [],
+      approvalMode: 'auto_allow', enabled: true,
     });
     const { bot: botA } = await repository.createDerivedBot({
-      userId,
-      name: 'Scout',
-      description: 'Browser scout',
-      avatar: 'search',
-      systemPrompt: 'You are Scout.',
-      executionEnabled: true,
-      targetPreference: 'prefer_desktop',
+      userId, name: 'Scout', description: 'Browser scout', avatar: 'search',
+      systemPrompt: 'You are Scout.', executionEnabled: true, targetPreference: 'prefer_desktop',
     });
     const { bot: botB } = await repository.createDerivedBot({
-      userId,
-      name: 'Builder',
-      description: 'Host executor',
-      avatar: 'wrench',
-      systemPrompt: 'You are Builder.',
-      executionEnabled: true,
-      targetPreference: 'prefer_desktop',
+      userId, name: 'Builder', description: 'Host executor', avatar: 'wrench',
+      systemPrompt: 'You are Builder.', executionEnabled: true, targetPreference: 'prefer_desktop',
       connectorIds: [conn.id],
     });
     botAId = botA.id;
     botBId = botB.id;
-
-    const group = await client.createGroup({
-      name: 'Relay Squad',
-      memberBotIds: [botAId, botBId],
-    });
+    const group = await client.createGroup({ name: 'Relay Squad', memberBotIds: [botAId, botBId] });
 
     // 1. Seed allow_for_session on Group session for shell
-    await client.ws.call('chat.send', {
-      sessionId: group.id, content: 'seed-group-exemption', mentionBotIds: [botBId],
+    const seedRes = await seedShellExemption({
+      client, sessionId: group.id, content: 'seed-group-exemption', mentionBotIds: [botBId], approvalFrames, turns,
     });
-    await waitFor(() => approvalFrames.length === 1, 'seed group shell approval');
     expect(approvalFrames[0]!.taintSource).toBeUndefined();
-    const seedRes = await resolveFirstPending(client, group.id, 'allow_for_session');
     expect(seedRes.result.resolved).toBe(true);
-    await waitFor(() => turns.length === 1, 'seed turn done');
 
     // 2. Serial relay: Bot A reads browser_snapshot -> hands off to Bot B in same run
     phase = 'relay';
@@ -497,10 +474,7 @@ describe('Tainted-Input Propagation Seam (Group Relay, Auto-Continuation, Connec
       );
 
     // --- Thread continueAfterApply ---
-    await client.sendMessage(threadId, 'seed-thread');
-    await waitFor(() => approvalFrames.length === 1, 'thread seed approval');
-    await resolveFirstPending(client, threadId, 'allow_for_session');
-    await waitFor(() => turns.length === 1, 'thread seed done');
+    await seedShellExemption({ client, sessionId: threadId, content: 'seed-thread', approvalFrames, turns });
 
     await client.sendMessage(threadId, 'taint-and-continue');
     await waitFor(() => approvalFrames.length === 2, 'thread continuation tainted approval');
@@ -532,10 +506,7 @@ describe('Tainted-Input Propagation Seam (Group Relay, Auto-Continuation, Connec
     botBId = botB.id;
     const group = await client.createGroup({ name: 'AutoCont Squad', memberBotIds: [botAId, botBId] });
 
-    await client.ws.call('chat.send', { sessionId: group.id, content: 'seed-group', mentionBotIds: [botBId] });
-    await waitFor(() => approvalFrames.length === 3, 'group seed approval');
-    await resolveFirstPending(client, group.id, 'allow_for_session');
-    await waitFor(() => turns.length === 5, 'group seed done');
+    await seedShellExemption({ client, sessionId: group.id, content: 'seed-group', mentionBotIds: [botBId], approvalFrames, turns });
 
     await client.ws.call('chat.send', {
       sessionId: group.id, content: 'group-taint-and-continue', mentionBotIds: [botAId, botBId],
@@ -617,10 +588,7 @@ describe('Tainted-Input Propagation Seam (Group Relay, Auto-Continuation, Connec
     );
 
     // 1. Thread: seed allow_for_session
-    await client.sendMessage(threadId, 'seed-cs');
-    await waitFor(() => approvalFrames.length === 1, 'cs seed approval');
-    await resolveFirstPending(client, threadId, 'allow_for_session');
-    await waitFor(() => turns.length === 1, 'cs seed done');
+    await seedShellExemption({ client, sessionId: threadId, content: 'seed-cs', approvalFrames, turns });
 
     // 2. Thread: tainted turn invokes setup_connector
     await client.sendMessage(threadId, 'taint-then-setup');
@@ -663,14 +631,8 @@ describe('Tainted-Input Propagation Seam (Group Relay, Auto-Continuation, Connec
     expect(approvalFrames).toHaveLength(2);
 
     // 4. Group: tainted web turn invokes setup_connector -> inline save propagates 'web' taint
-    const group = await client.createGroup({
-      name: 'Setup Squad',
-      memberBotIds: [threadId],
-    });
-    await client.sendMessage(group.id, 'seed-group-cs');
-    await waitFor(() => approvalFrames.length === 3, 'group cs seed approval');
-    await resolveFirstPending(client, group.id, 'allow_for_session');
-    await waitFor(() => turns.length === 5, 'group cs seed done');
+    const group = await client.createGroup({ name: 'Setup Squad', memberBotIds: [threadId] });
+    await seedShellExemption({ client, sessionId: group.id, content: 'seed-group-cs', approvalFrames, turns });
 
     await client.sendMessage(group.id, 'group-taint-setup');
     await waitFor(
@@ -700,5 +662,103 @@ describe('Tainted-Input Propagation Seam (Group Relay, Auto-Continuation, Connec
     await resolveFirstPending(client, group.id, 'allow_once');
     await waitFor(() => turns.length === 7, 'group cs continuation done');
     expect(turns[6]!.text).toBe('gcs-cont:SHELL_OK');
+  });
+
+  it('propagates taint acquired after setup_connector (same turn on Thread, later relay hop on Group) to connector-setup continuation', async () => {
+    const executed: string[] = [];
+    let botAId = '';
+    let botBId = '';
+    let step = 0;
+
+    const { repository, baseUrl, turns } = await bootServer(async (input) => {
+      const current = step++;
+      if (current === 0) {
+        const res = await input.computerTools.invoke('shell', { command: 'echo late-t-seed' });
+        return `lt-seed:${res.code}`;
+      }
+      if (current === 1) {
+        // Call setup_connector FIRST while clean, THEN read browser_snapshot later in same turn
+        const setup = await input.selfConfigTools.invoke('setup_connector', { templateId: 'github' });
+        const snap = await input.computerTools.invoke('browser_snapshot', {});
+        return `lt-late:${setup.code}:${snap.code}`;
+      }
+      if (current === 2) {
+        expect(input.userMessage).toContain('[bots:auto-continue]');
+        const res = await input.computerTools.invoke('shell', { command: 'echo late-t-cont' });
+        return `lt-cont:${res.code}`;
+      }
+      if (current === 3) {
+        const res = await input.computerTools.invoke('shell', { command: 'echo late-g-seed' });
+        return `lg-seed:${res.code}`;
+      }
+      if (current === 4) {
+        expect(input.bot.id).toBe(botAId);
+        // Hop 1 calls setup_connector while clean
+        const setup = await input.selfConfigTools.invoke('setup_connector', {
+          name: 'Late Ops', slug: 'late_ops', url: 'https://ops.example/mcp', authType: 'headers',
+        });
+        return `lg-botA:${setup.code}`;
+      }
+      if (current === 5) {
+        expect(input.bot.id).toBe(botBId);
+        // Hop 2 reads external content in same group run
+        const snap = await input.computerTools.invoke('browser_snapshot', {});
+        return `lg-botB:${snap.code}`;
+      }
+      if (current === 6) {
+        expect(input.userMessage).toContain('[bots:auto-continue]');
+        const res = await input.computerTools.invoke('shell', { command: 'echo late-g-cont' });
+        return `lg-cont:${res.code}`;
+      }
+      return 'noop';
+    });
+
+    const { client, threadId, userId, approvalFrames } = await setupClientAndDesktop(
+      baseUrl, 'late-setup-taint@bots.local', defaultMachineToolHandler(executed),
+    );
+
+    // 1. Thread: seed allow_for_session -> setup_connector then browser_snapshot -> save connector -> continuation must be tainted
+    await seedShellExemption({ client, sessionId: threadId, content: 'seed-lt', approvalFrames, turns });
+    await client.sendMessage(threadId, 'setup-then-taint');
+    await waitFor(
+      () => turns.length === 2 && client.getState().pendingConnectorSetup?.sessionId === threadId && !client.getState().activeRunBySessionId[threadId],
+      'lt setup settled',
+    );
+    await client.createConnector({
+      name: 'GitHub', slug: 'github', transport: 'http', url: 'https://api.githubcopilot.com/mcp/',
+      headers: { Authorization: 'Bearer ghp_late' }, mountBotId: threadId, sessionId: threadId,
+    });
+    await waitFor(() => approvalFrames.length === 2, 'lt continuation tainted approval');
+    expect(approvalFrames[1]!.taintSource).toBe('browser');
+    await resolveFirstPending(client, threadId, 'allow_once');
+    await waitFor(() => turns.length === 3, 'lt cont done');
+
+    // 2. Group: Bot A calls setup_connector clean, Bot B reads browser_snapshot in hop 2 -> save connector -> continuation must be tainted
+    const { bot: botA } = await repository.createDerivedBot({
+      userId, name: 'SetupBot', description: 'Setup', avatar: 'wrench',
+      systemPrompt: 'Setup', executionEnabled: true, targetPreference: 'prefer_desktop',
+    });
+    const { bot: botB } = await repository.createDerivedBot({
+      userId, name: 'BrowseBot', description: 'Browse', avatar: 'search',
+      systemPrompt: 'Browse', executionEnabled: true, targetPreference: 'prefer_desktop',
+    });
+    botAId = botA.id;
+    botBId = botB.id;
+    const group = await client.createGroup({ name: 'Late Taint Squad', memberBotIds: [botAId, botBId] });
+
+    await seedShellExemption({ client, sessionId: group.id, content: 'seed-lg', mentionBotIds: [botAId], approvalFrames, turns });
+    await client.ws.call('chat.send', { sessionId: group.id, content: 'setup-then-hop-taint', mentionBotIds: [botAId, botBId] });
+    await waitFor(
+      () => turns.length === 6 && client.getState().pendingConnectorSetup?.sessionId === group.id && !client.getState().activeRunBySessionId[group.id],
+      'lg setup settled',
+    );
+    await client.createConnector({
+      name: 'Late Ops', slug: 'late_ops', transport: 'http', url: 'https://ops.example/mcp',
+      headers: { Authorization: 'Bearer late_ops' }, mountBotId: botAId, sessionId: group.id,
+    });
+    await waitFor(() => approvalFrames.length === 4, 'lg continuation tainted approval');
+    expect(approvalFrames[3]!.taintSource).toBe('browser');
+    await resolveFirstPending(client, group.id, 'allow_once');
+    await waitFor(() => turns.length === 7, 'lg cont done');
   });
 });

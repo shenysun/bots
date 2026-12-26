@@ -215,8 +215,22 @@ describe('run-turn-approvals', () => {
       },
     } as unknown as RunTurnDeps;
 
-    const { sink } = createSink();
-    const setup = await resolveExternalMcpSetup(createFakeRun(), deps, sink);
+    const { sink, events } = createSink();
+    const setup = await resolveExternalMcpSetup(
+      createFakeRun(),
+      deps,
+      {
+        getToolCalls: () => [
+          {
+            id: 'tc-ext-mcp-1',
+            name: 'mcp__github__create_issue',
+            status: 'running',
+            summary: 'github: create_issue',
+          },
+        ],
+        emit: sink.emit,
+      },
+    );
     expect(setup.canUseTool).toBeDefined();
 
     const controller = new AbortController();
@@ -238,6 +252,13 @@ describe('run-turn-approvals', () => {
     expect(requestedItems).toHaveLength(1);
     expect(requestedItems[0]?.category).toBe('external_mcp');
 
+    expect(events[0]).toMatchObject({
+      type: 'tool_approval_requested',
+      toolCallId: 'tc-ext-mcp-1',
+      approvalId: requestedItems[0]?.approvalId,
+      toolName: 'create_issue',
+    });
+
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toMatchObject({
       approvalId: requestedItems[0]?.approvalId,
@@ -255,6 +276,13 @@ describe('run-turn-approvals', () => {
       decision: 'allow_once',
     });
     await pending;
+
+    expect(events[1]).toEqual({
+      type: 'tool_approval_resolved',
+      toolCallId: 'tc-ext-mcp-1',
+      approvalId: requestedItems[0]!.approvalId,
+      outcome: 'allow_once',
+    });
 
     expect(broadcasts).toHaveLength(2);
     expect(broadcasts[1]).toEqual({
@@ -485,26 +513,38 @@ describe('run-turn-approvals', () => {
 
     const preToolUse = captured[1]?.hooks?.PreToolUse;
     expect(preToolUse).toHaveLength(1);
-    expect(preToolUse?.[0]?.matcher).toBe('WebFetch|WebSearch');
+    expect(preToolUse?.[0]?.matcher).toBe('^(WebFetch|WebSearch)$');
     const hookFn = preToolUse?.[0]?.hooks[0];
     expect(hookFn).toBeTypeOf('function');
 
-    const hookResult = await hookFn!(
-      {
-        hook_event_name: 'PreToolUse',
-        session_id: 's-web',
-        transcript_path: '/tmp/t',
-        cwd: '/tmp',
-        tool_name: 'WebFetch',
-        tool_input: { url: 'https://example.com' },
-        tool_use_id: 'tu-web-1',
-        agent_type: 'Explore',
-      },
-      'tu-web-1',
-      { signal: new AbortController().signal },
-    );
-    expect(hookResult).toEqual({});
-    expect(observed).toEqual(['web']);
+    const baseHookInput = {
+      hook_event_name: 'PreToolUse' as const,
+      session_id: 's-web',
+      transcript_path: '/tmp/t',
+      cwd: '/tmp',
+      tool_input: { url: 'https://example.com' },
+      tool_use_id: 'tu-web-1',
+      agent_type: 'Explore',
+    };
+    const hookOpts = { signal: new AbortController().signal };
+
+    // External MCP tools whose names contain WebFetch/WebSearch must NOT self-taint 'web'
+    expect(
+      await hookFn!({ ...baseHookInput, tool_name: 'mcp__ext__WebFetch' }, 'tu-ext-1', hookOpts),
+    ).toEqual({});
+    expect(
+      await hookFn!({ ...baseHookInput, tool_name: 'mcp__ext__WebSearch' }, 'tu-ext-2', hookOpts),
+    ).toEqual({});
+    expect(observed).toEqual([]);
+
+    // Exact WebFetch and WebSearch trigger 'web' taint
+    expect(
+      await hookFn!({ ...baseHookInput, tool_name: 'WebFetch' }, 'tu-web-1', hookOpts),
+    ).toEqual({});
+    expect(
+      await hookFn!({ ...baseHookInput, tool_name: 'WebSearch' }, 'tu-web-2', hookOpts),
+    ).toEqual({});
+    expect(observed).toEqual(['web', 'web']);
   });
 
   it('reads taintTracker dynamically in buildApprovalGate and wires taint in resolveExternalMcpSetup without leaking taintSource to machine frames or alerts', async () => {

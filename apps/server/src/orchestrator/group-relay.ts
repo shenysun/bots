@@ -10,7 +10,10 @@ import type {
   TurnOverrides,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
-import { TurnTaintTracker } from '../execution/turn-taint.js';
+import {
+  resolveInitialTaintSource,
+  TurnTaintTracker,
+} from '../execution/turn-taint.js';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -198,9 +201,7 @@ export function createInitialGroupRun(
     userMessage,
     controller: new AbortController(),
     taintTracker: new TurnTaintTracker(
-      input.routineMeta?.triggerKind === 'webhook'
-        ? 'webhook'
-        : input.initialTaintSource,
+      resolveInitialTaintSource(input.routineMeta, input.initialTaintSource),
     ),
     buffer: input.buffer,
     projection: EMPTY_RUN_PROJECTION,
@@ -434,6 +435,7 @@ export async function launchGroupChatTurn(input: {
       readonly routineMeta?: RoutineTriggerMeta;
       readonly taintSource?: TaintSource;
     },
+    taintSource?: TaintSource,
   ) => void;
 }): Promise<TrackedRun> {
   const { firstBot, responders, history } = input.prepared;
@@ -498,6 +500,7 @@ export async function launchGroupChatTurn(input: {
               ...(taintSource ? { taintSource } : {}),
             }
           : undefined,
+        taintSource,
       );
     });
   return { run, done, groupBaselineCount: history.length };

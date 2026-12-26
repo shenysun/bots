@@ -396,7 +396,14 @@ describe('computer MCP', () => {
 
   it('calls onExternalContentRead("browser") with exact pre/post timing for browser tools only', async () => {
     const events: string[] = [];
-    let browserActBehavior: 'ok' | 'exec_err' | 'denied' = 'ok';
+    let browserActBehavior:
+      | 'ok'
+      | 'exec_err'
+      | 'denied'
+      | 'timeout'
+      | 'sandbox_unavailable'
+      | 'pre_abort'
+      | 'mid_flight_abort' = 'ok';
     const target: ExecutionTarget = {
       shell: async () => {
         events.push('target:shell');
@@ -430,15 +437,30 @@ describe('computer MCP', () => {
         events.push('target:browser_screenshot');
         return { url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }], mimeType: 'image/jpeg', width: 100, height: 100, base64: 'AA==' };
       },
-      browserAct: async () => {
+      browserAct: async (_input, hooks) => {
         events.push('target:browser_act');
         if (browserActBehavior === 'denied') {
           throw new ExecutionTargetError('APPROVAL_DENIED', 'Denied');
         }
+        if (browserActBehavior === 'timeout') {
+          throw new ExecutionTargetError('APPROVAL_TIMEOUT', 'Timed out');
+        }
+        if (browserActBehavior === 'sandbox_unavailable') {
+          throw new ExecutionTargetError('SANDBOX_UNAVAILABLE', 'Offline');
+        }
+        if (browserActBehavior === 'pre_abort') {
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
+        }
+        if (browserActBehavior === 'mid_flight_abort') {
+          hooks?.onDispatched?.();
+          throw new ExecutionTargetError('EXECUTION_ERROR', 'Execution aborted');
+        }
         if (browserActBehavior === 'exec_err') {
+          hooks?.onDispatched?.();
           throw new ExecutionTargetError('EXECUTION_ERROR', 'Selector missing');
         }
-        return { action: 'click', url: 'https://example.com', title: 'Ex', activeTabId: 't1', tabs: [{ tabId: 't1', url: 'https://example.com', title: 'Ex', active: true }] };
+        hooks?.onDispatched?.();
+        return { action: 'click', url: 'https://example.com', title: 'Ex', activeTabId: 't1' };
       },
     };
 
@@ -450,9 +472,11 @@ describe('computer MCP', () => {
       },
     });
 
-    // Validation error on browser_navigate must NOT taint
+    // Validation errors on browser_navigate and browser_act must NOT taint
     const badNav = await dispatcher.invoke('browser_navigate', { url: 'file:///etc/passwd' });
     expect(badNav.ok).toBe(false);
+    const badAct = await dispatcher.invoke('browser_act', { action: 'evaluate', text: '1+1' });
+    expect(badAct.code).toBe('VALIDATION_ERROR');
     expect(events).toEqual([]);
 
     // Non-browser tools must NOT taint
@@ -471,7 +495,7 @@ describe('computer MCP', () => {
       'taint:browser', 'target:browser_screenshot',
     ]);
 
-    // browser_act taints AFTER target completion (and on post-approval execution error), NOT on approval deny
+    // browser_act taints AFTER target execution (success, post-dispatch error, mid-flight abort)
     events.length = 0;
     browserActBehavior = 'ok';
     await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
@@ -484,9 +508,23 @@ describe('computer MCP', () => {
     expect(events).toEqual(['target:browser_act', 'taint:browser']);
 
     events.length = 0;
-    browserActBehavior = 'denied';
-    const actDenied = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
-    expect(actDenied.code).toBe('APPROVAL_DENIED');
-    expect(events).toEqual(['target:browser_act']);
+    browserActBehavior = 'mid_flight_abort';
+    const actMidAbort = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+    expect(actMidAbort.ok).toBe(false);
+    expect(events).toEqual(['target:browser_act', 'taint:browser']);
+
+    // Pre-execution failures NEVER taint a clean turn
+    for (const [mode, expectedCode] of [
+      ['denied', 'APPROVAL_DENIED'],
+      ['timeout', 'APPROVAL_TIMEOUT'],
+      ['sandbox_unavailable', 'SANDBOX_UNAVAILABLE'],
+      ['pre_abort', 'EXECUTION_ERROR'],
+    ] as const) {
+      events.length = 0;
+      browserActBehavior = mode;
+      const res = await dispatcher.invoke('browser_act', { action: 'click', ref: 'e1' });
+      expect(res.code).toBe(expectedCode);
+      expect(events).toEqual(['target:browser_act']);
+    }
   });
 });

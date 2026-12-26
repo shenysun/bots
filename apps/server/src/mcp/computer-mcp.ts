@@ -220,7 +220,7 @@ function formatErrorResult(err: unknown): ComputerToolResult {
   };
 }
 
-function parseOrThrow<T>(schema: z.ZodType<T>, rawArgs: unknown): T {
+export function parseOrThrow<T>(schema: z.ZodType<T>, rawArgs: unknown): T {
   const parsed = schema.safeParse(rawArgs);
   if (!parsed.success) {
     throw new ExecutionTargetError(

@@ -23,6 +23,10 @@ export const TAINT_SOURCE_LABELS: Record<TaintSource, string> = {
   external_mcp: '外部 MCP 返回',
 };
 
+export function formatTaintBanner(source: TaintSource): string {
+  return `本轮已读取外部内容（${TAINT_SOURCE_LABELS[source]}），已临时暂停本会话自动放行，请单次确认。`;
+}
+
 export interface ActivityStatusMeta {
   readonly label: string;
   readonly badgeClass: string;

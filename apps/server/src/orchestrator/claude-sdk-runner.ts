@@ -264,10 +264,16 @@ export class ClaudeSdkInferenceRunner implements InferenceRunner {
             hooks: {
               PreToolUse: [
                 {
-                  matcher: 'WebFetch|WebSearch',
+                  matcher: '^(WebFetch|WebSearch)$',
                   hooks: [
-                    async () => {
-                      request.onExternalContentRead?.('web');
+                    async (input) => {
+                      if (
+                        input.hook_event_name === 'PreToolUse' &&
+                        (input.tool_name === 'WebFetch' ||
+                          input.tool_name === 'WebSearch')
+                      ) {
+                        request.onExternalContentRead?.('web');
+                      }
                       return {};
                     },
                   ],

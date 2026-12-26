@@ -10,7 +10,10 @@ import type {
   TurnOverrides,
 } from '@bots/protocol';
 import type { ResolvedExecutionTarget } from '../execution/execution-target-router.js';
-import { TurnTaintTracker } from '../execution/turn-taint.js';
+import {
+  resolveInitialTaintSource,
+  TurnTaintTracker,
+} from '../execution/turn-taint.js';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -132,8 +135,6 @@ export function createActiveRun(
     : routineMeta
       ? wrapPromptWithRoutineMeta(seed.prompt, routineMeta)
       : escapeUserRoutineTag(seed.prompt);
-  const resolvedInitialTaint =
-    routineMeta?.triggerKind === 'webhook' ? 'webhook' : initialTaintSource;
   return {
     ...rest,
     ...(routineMeta ? { routineMeta } : {}),
@@ -149,7 +150,9 @@ export function createActiveRun(
       createdAt: new Date().toISOString(),
     },
     controller: new AbortController(),
-    taintTracker: new TurnTaintTracker(resolvedInitialTaint),
+    taintTracker: new TurnTaintTracker(
+      resolveInitialTaintSource(routineMeta, initialTaintSource),
+    ),
     buffer,
     projection: EMPTY_RUN_PROJECTION,
   };

@@ -310,6 +310,7 @@ export async function resolveExternalMcpSetup(
         sink.getToolCalls(),
         notice.toolName,
         notice.approvalId,
+        notice.serverName,
       );
       toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
       sink.emit({

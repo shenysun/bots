@@ -144,6 +144,10 @@ export type BrowserScreenshotResult = z.infer<
 export type BrowserActInput = z.infer<typeof MachineBrowserActArgsSchema>;
 export type BrowserActResult = z.infer<typeof MachineBrowserActResultSchema>;
 
+export interface BrowserActHooks {
+  readonly onDispatched?: () => void;
+}
+
 /**
  * Host-agnostic Execution Target domain port.
  * Both personal E2B Cloud Sandbox and future Desktop Host implement this interface.
@@ -161,7 +165,10 @@ export interface ExecutionTarget {
   browserScreenshot(
     input: BrowserScreenshotInput,
   ): Promise<BrowserScreenshotResult>;
-  browserAct(input: BrowserActInput): Promise<BrowserActResult>;
+  browserAct(
+    input: BrowserActInput,
+    hooks?: BrowserActHooks,
+  ): Promise<BrowserActResult>;
 }
 
 export interface SandboxCommandOptions {

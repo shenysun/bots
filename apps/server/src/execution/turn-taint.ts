@@ -1,4 +1,14 @@
-import type { TaintSource } from '@bots/protocol';
+import type { RoutineTriggerMeta, TaintSource } from '@bots/protocol';
+
+/** Resolves initial turn taint: webhook routines always start tainted. */
+export function resolveInitialTaintSource(
+  routineMeta?: RoutineTriggerMeta,
+  initialTaintSource?: TaintSource,
+): TaintSource | undefined {
+  return routineMeta?.triggerKind === 'webhook'
+    ? 'webhook'
+    : initialTaintSource;
+}
 
 /**
  * Run-scoped mutable taint handle owned by an active run alongside its

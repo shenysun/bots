@@ -6,26 +6,35 @@ import {
   MachineBrowserSnapshotArgsSchema,
   type BrowserRequestHandoffResult,
 } from '@bots/protocol';
-import type { z } from 'zod';
 import { assertBrowserHttpUrl } from '../execution/guards.js';
-import { ExecutionTargetError } from '../execution/types.js';
-import type {
-  BrowserToolName,
-  ComputerToolContext,
-  ComputerToolResult,
+import {
+  ExecutionTargetError,
+  type ExecutionErrorCode,
+} from '../execution/types.js';
+import {
+  parseOrThrow,
+  type BrowserToolName,
+  type ComputerToolContext,
+  type ComputerToolResult,
 } from './computer-mcp.js';
 
-function parseBrowserArgs<T>(schema: z.ZodType<T>, rawArgs: unknown): T {
-  const parsed = schema.safeParse(rawArgs);
-  if (!parsed.success) {
-    throw new ExecutionTargetError(
-      'VALIDATION_ERROR',
-      parsed.error.issues
-        .map((i) => `${i.path.join('.') || 'args'}: ${i.message}`)
-        .join('; '),
-    );
-  }
-  return parsed.data;
+const PRE_EXECUTION_BROWSER_ACT_ERRORS: ReadonlySet<ExecutionErrorCode> =
+  new Set([
+    'VALIDATION_ERROR',
+    'PAYLOAD_TOO_LARGE',
+    'APPROVAL_DENIED',
+    'APPROVAL_TIMEOUT',
+    'SANDBOX_UNAVAILABLE',
+    'BROWSER_UNAVAILABLE',
+    'BROWSER_TAKEOVER_ACTIVE',
+  ]);
+
+function isPreExecutionBrowserActError(err: unknown): boolean {
+  return (
+    err instanceof ExecutionTargetError &&
+    (PRE_EXECUTION_BROWSER_ACT_ERRORS.has(err.code) ||
+      (err.code === 'EXECUTION_ERROR' && err.message === 'Execution aborted'))
+  );
 }
 
 export async function dispatchBrowserTool(
@@ -43,7 +52,7 @@ export async function dispatchBrowserTool(
   switch (name) {
     case 'browser_navigate': {
       const args = withThread(
-        parseBrowserArgs(MachineBrowserNavigateArgsSchema, rawArgs ?? {}),
+        parseOrThrow(MachineBrowserNavigateArgsSchema, rawArgs ?? {}),
       );
       if (args.url !== undefined) {
         assertBrowserHttpUrl(args.url);
@@ -59,7 +68,7 @@ export async function dispatchBrowserTool(
     }
     case 'browser_snapshot': {
       const args = withThread(
-        parseBrowserArgs(MachineBrowserSnapshotArgsSchema, rawArgs ?? {}),
+        parseOrThrow(MachineBrowserSnapshotArgsSchema, rawArgs ?? {}),
       );
       ctx.onExternalContentRead?.('browser');
       const data = await target.browserSnapshot(args);
@@ -72,7 +81,7 @@ export async function dispatchBrowserTool(
     }
     case 'browser_screenshot': {
       const args = withThread(
-        parseBrowserArgs(MachineBrowserScreenshotArgsSchema, rawArgs ?? {}),
+        parseOrThrow(MachineBrowserScreenshotArgsSchema, rawArgs ?? {}),
       );
       ctx.onExternalContentRead?.('browser');
       const { base64, ...meta } = await target.browserScreenshot(args);
@@ -86,11 +95,17 @@ export async function dispatchBrowserTool(
     }
     case 'browser_act': {
       const args = withThread(
-        parseBrowserArgs(MachineBrowserActArgsSchema, rawArgs),
+        parseOrThrow(MachineBrowserActArgsSchema, rawArgs),
       );
-      let blockedBeforeExec = false;
+      let dispatched = false;
+      let shouldTaint = false;
       try {
-        const data = await target.browserAct(args);
+        const data = await target.browserAct(args, {
+          onDispatched: () => {
+            dispatched = true;
+          },
+        });
+        shouldTaint = true;
         return {
           ok: true,
           code: 'BROWSER_ACTED',
@@ -98,21 +113,16 @@ export async function dispatchBrowserTool(
           data,
         };
       } catch (err) {
-        if (
-          err instanceof ExecutionTargetError &&
-          (err.code === 'APPROVAL_DENIED' || err.code === 'APPROVAL_TIMEOUT')
-        ) {
-          blockedBeforeExec = true;
-        }
+        shouldTaint = dispatched || !isPreExecutionBrowserActError(err);
         throw err;
       } finally {
-        if (!blockedBeforeExec) {
+        if (shouldTaint) {
           ctx.onExternalContentRead?.('browser');
         }
       }
     }
     case 'browser_request_handoff': {
-      const args = parseBrowserArgs(BrowserRequestHandoffInputSchema, rawArgs);
+      const args = parseOrThrow(BrowserRequestHandoffInputSchema, rawArgs);
       if (!ctx.requestHumanHandoff) {
         return {
           ok: false,

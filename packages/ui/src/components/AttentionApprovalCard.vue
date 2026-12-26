@@ -6,8 +6,8 @@ import {
 } from '@bots/protocol';
 import {
   APPROVAL_CATEGORY_LABELS,
-  TAINT_SOURCE_LABELS,
   formatRemainingExpiry,
+  formatTaintBanner,
 } from '../utils/activityFormat.js';
 
 const props = defineProps<{
@@ -76,7 +76,7 @@ function submit(decision: ExecutionApprovalDecision): void {
       role="note"
       class="rounded-control bg-warn-soft px-2.5 py-1.5 text-[11px] leading-relaxed text-warn-foreground ring-1 ring-inset ring-warn/25"
     >
-      本轮已读取外部内容（{{ TAINT_SOURCE_LABELS[props.item.taintSource] }}），已临时暂停本会话自动放行，请单次确认。
+      {{ formatTaintBanner(props.item.taintSource) }}
     </div>
 
     <div
