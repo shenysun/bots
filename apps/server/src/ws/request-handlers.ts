@@ -92,6 +92,8 @@ import {
 import { handleActivityList } from './handlers/activity.js';
 import { handleAttentionList } from './handlers/attention.js';
 import { digestRequestHandlers } from './handlers/digest.js';
+import { sessionsArchiveRequestHandlers } from './handlers/sessions-archive.js';
+import { sessionsSearchRequestHandlers } from './handlers/sessions-search.js';
 import {
   handlePushStatus,
   handlePushSubscribe,
@@ -320,7 +322,7 @@ const handlers: Record<string, RequestHandler> = {
       return;
     }
     reply.ok(
-      await orchestrator.startChatTurn({ userId: conn.userId, ...params }),
+      await orchestrator.startChatTurn({ userId: conn.userId, ...params, autoUnarchive: true }),
     );
   },
 
@@ -523,6 +525,8 @@ const handlers: Record<string, RequestHandler> = {
   'channels.bindings.update': (_req, ctx) => handleChannelsBindingsUpdate(ctx),
   'channels.bindings.delete': (_req, ctx) => handleChannelsBindingsDelete(ctx),
   ...digestRequestHandlers,
+  ...sessionsArchiveRequestHandlers,
+  ...sessionsSearchRequestHandlers,
 };
 
 /**

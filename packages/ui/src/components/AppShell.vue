@@ -7,6 +7,7 @@ import type {
 import { useAppShellOverlays } from '../composables/useAppShellOverlays.js';
 import { useArtifactPreview } from '../composables/useArtifactPreview.js';
 import { useBrowserLiveView } from '../composables/useBrowserLiveView.js';
+import { useGroupModalActions } from '../composables/useGroupModalActions.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
 import { useSessionDoneFeedback } from '../composables/useSessionDoneFeedback.js';
 import {
@@ -29,6 +30,7 @@ const props = defineProps<AppShellProps>();
 
 const emit = defineEmits<{
   selectSession: [sessionId: string];
+  archiveSession: [sessionId: string, archived: boolean];
   sendMessage: [sessionId: string, payload: SendMessagePayload];
   stopRun: [sessionId: string];
   interruptAndSend: [sessionId: string];
@@ -71,6 +73,12 @@ const emit = defineEmits<{
 const shellRootRef = ref<HTMLElement | null>(null);
 const isDesktopSidebarCollapsed = ref(false);
 const userSendCount = ref(0);
+const pendingHighlight = ref<{ sessionId: string; messageId: string } | null>(null);
+const activeHighlightMessageId = computed(() =>
+  pendingHighlight.value?.sessionId === props.state.selectedSessionId
+    ? pendingHighlight.value.messageId
+    : null,
+);
 
 const enabledConnectorCount = computed(
   () => props.state.connectors.filter((c) => c.enabled).length,
@@ -221,12 +229,18 @@ const activeBotIdBySessionId = computed(() =>
   buildActiveBotIdBySessionId(props.state.activeRunBySessionId),
 );
 
-function handleSelectSession(sessionId: string): void {
+function handleSelectSession(sessionId: string, preserveHighlight = false): void {
+  if (!preserveHighlight) pendingHighlight.value = null;
   if (artifactPreview.mode.value === 'full') {
     artifactPreview.closePreview();
   }
   emit('selectSession', sessionId);
   isMobileDrawerOpen.value = false;
+}
+
+function handleSelectSearchHit(payload: { sessionId: string; messageId: string }): void {
+  pendingHighlight.value = payload;
+  handleSelectSession(payload.sessionId, true);
 }
 
 function handleSelectSpace(artifactId: string): void {
@@ -292,38 +306,13 @@ async function handleInlineConnectorSave(
   return true;
 }
 
-function handleGroupSubmit(payload: {
-  groupId?: string;
-  name: string;
-  description: string;
-  memberBotIds: string[];
-}): void {
-  if (props.isSavingGroup) return;
-  if (payload.groupId) {
-    emit('updateGroup', {
-      groupId: payload.groupId,
-      name: payload.name,
-      description: payload.description,
-      memberBotIds: payload.memberBotIds,
-      onSuccess: forceCloseGroupModal,
-    });
-  } else {
-    emit('createGroup', {
-      name: payload.name,
-      description: payload.description,
-      memberBotIds: payload.memberBotIds,
-      onSuccess: forceCloseGroupModal,
-    });
-  }
-}
-
-function handleGroupDelete(groupId: string): void {
-  if (props.isSavingGroup) return;
-  emit('deleteGroup', {
-    groupId,
-    onSuccess: forceCloseGroupModal,
-  });
-}
+const { handleGroupSubmit, handleGroupDelete } = useGroupModalActions({
+  isSavingGroup: () => Boolean(props.isSavingGroup),
+  onCreateGroup: (p) => emit('createGroup', p),
+  onUpdateGroup: (p) => emit('updateGroup', p),
+  onDeleteGroup: (p) => emit('deleteGroup', p),
+  onSuccess: forceCloseGroupModal,
+});
 
 const liveView = useBrowserLiveView({
   getSelectedSessionId: () => props.state.selectedSessionId,
@@ -355,10 +344,13 @@ const liveView = useBrowserLiveView({
       :connector-count="enabledConnectorCount"
       :routine-count="enabledRoutineCount"
       :attention-count="attentionCount"
+      :search-sessions="props.searchSessions"
       @select-session="handleSelectSession"
+      @select-search-hit="handleSelectSearchHit"
       @select-space="handleSelectSpace"
       @create-group="openCreateGroupModal"
       @edit-group="openEditGroupModal"
+      @archive-session="(id, archived) => emit('archiveSession', id, archived)"
       @open-marketplace="openMarketplaceModal"
       @open-connectors="openConnectorsModal"
       @open-routines="toggleRoutinesDrawer"
@@ -422,14 +414,17 @@ const liveView = useBrowserLiveView({
         :transcribe-audio="props.transcribeAudio"
         :active-artifact-id="artifactPreview.isOpen.value ? artifactPreview.activeArtifactId.value : null"
         :active-artifact-version="artifactPreview.isOpen.value ? artifactPreview.activeVersion.value : null"
+        :highlight-message-id="activeHighlightMessageId"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
         @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
         @select-session="handleSelectSession"
+        @archive-session="(id, archived) => emit('archiveSession', id, archived)"
         @resolve-approval="handleResolveApproval"
         @open-live-view="liveView.open"
         @retry-action-error="handleRetryActionError"
         @dismiss-action-error="handleDismissActionError"
+        @clear-highlight="pendingHighlight = null"
         @open-artifact="artifactPreview.openArtifact"
       >
         <template #inline-card>
@@ -510,6 +505,7 @@ const liveView = useBrowserLiveView({
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
       @open-connectors="openConnectorsModal"
+      @archive-session="(id, archived) => emit('archiveSession', id, archived)"
       @open-routines="openRoutinesDrawer"
       @publish-bot="openPublishListingDialog"
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"

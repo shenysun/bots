@@ -37,6 +37,23 @@ function toGroupDto(stored: StoredGroup): GroupDto {
   return { ...dto, memberBotIds: [...dto.memberBotIds] };
 }
 
+function toMySqlGroupDto(
+  row: typeof botsGroups.$inferSelect,
+  memberBotIds: string[],
+  overrides?: { name?: string; description?: string; updatedAt?: Date },
+): GroupDto {
+  return {
+    id: row.id,
+    userId: row.userId,
+    name: overrides?.name ?? row.name,
+    description: overrides?.description ?? row.description,
+    memberBotIds,
+    archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: (overrides?.updatedAt ?? row.updatedAt).toISOString(),
+  };
+}
+
 export class InMemoryGroupsStore {
   private readonly groupsById = new Map<string, StoredGroup>();
 
@@ -82,6 +99,7 @@ export class InMemoryGroupsStore {
       name: input.name.trim(),
       description: (input.description ?? '').trim(),
       memberBotIds,
+      archivedAt: null,
       deletedAt: null,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -116,6 +134,26 @@ export class InMemoryGroupsStore {
         : {}),
       memberBotIds: nextMemberBotIds,
       updatedAt: new Date().toISOString(),
+    };
+    this.groupsById.set(groupId, updated);
+    return toGroupDto(updated);
+  }
+
+  setArchived(
+    groupId: string,
+    userId: string,
+    archived: boolean,
+  ): GroupDto | null {
+    const existing = this.groupsById.get(groupId);
+    if (!existing || existing.userId !== userId || existing.deletedAt !== null) {
+      return null;
+    }
+    const nextArchivedAt = archived
+      ? (existing.archivedAt ?? new Date().toISOString())
+      : null;
+    const updated: StoredGroup = {
+      ...existing,
+      archivedAt: nextArchivedAt,
     };
     this.groupsById.set(groupId, updated);
     return toGroupDto(updated);
@@ -202,15 +240,7 @@ export class MySqlGroupsStore {
     }
 
     return groupRows
-      .map((row) => ({
-        id: row.id,
-        userId: row.userId,
-        name: row.name,
-        description: row.description,
-        memberBotIds: membersByGroup.get(row.id) ?? [],
-        createdAt: row.createdAt.toISOString(),
-        updatedAt: row.updatedAt.toISOString(),
-      }))
+      .map((row) => toMySqlGroupDto(row, membersByGroup.get(row.id) ?? []))
       .filter((g) => g.memberBotIds.length > 0);
   }
 
@@ -241,15 +271,10 @@ export class MySqlGroupsStore {
     if (memberRows.length === 0) {
       return null;
     }
-    return {
-      id: group.id,
-      userId: group.userId,
-      name: group.name,
-      description: group.description,
-      memberBotIds: memberRows.map((m) => m.botId),
-      createdAt: group.createdAt.toISOString(),
-      updatedAt: group.updatedAt.toISOString(),
-    };
+    return toMySqlGroupDto(
+      group,
+      memberRows.map((m) => m.botId),
+    );
   }
 
   async create(input: CreateGroupInput): Promise<GroupDto> {
@@ -279,6 +304,7 @@ export class MySqlGroupsStore {
         userId: input.userId,
         name,
         description,
+        archivedAt: null,
         deletedAt: null,
         createdAt: now,
         updatedAt: now,
@@ -298,6 +324,7 @@ export class MySqlGroupsStore {
         name,
         description,
         memberBotIds,
+        archivedAt: null,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
       };
@@ -377,15 +404,63 @@ export class MySqlGroupsStore {
         .set({ name, description, updatedAt: now })
         .where(eq(botsGroups.id, groupId));
 
-      return {
-        id: existing.id,
-        userId: existing.userId,
+      return toMySqlGroupDto(existing, memberBotIds, {
         name,
         description,
-        memberBotIds,
-        createdAt: existing.createdAt.toISOString(),
-        updatedAt: now.toISOString(),
-      };
+        updatedAt: now,
+      });
+    });
+  }
+
+  async setArchived(
+    groupId: string,
+    userId: string,
+    archived: boolean,
+  ): Promise<GroupDto | null> {
+    return this.db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(botsGroups)
+        .where(
+          and(
+            eq(botsGroups.id, groupId),
+            eq(botsGroups.userId, userId),
+            isNull(botsGroups.deletedAt),
+          ),
+        )
+        .limit(1);
+      const existing = existingRows[0];
+      if (!existing) {
+        return null;
+      }
+      const memberRows = await tx
+        .select({ botId: botsGroupMembers.botId })
+        .from(botsGroupMembers)
+        .where(eq(botsGroupMembers.groupId, groupId))
+        .orderBy(
+          asc(botsGroupMembers.position),
+          asc(botsGroupMembers.createdAt),
+        );
+      if (memberRows.length === 0) {
+        return null;
+      }
+
+      const nextArchivedAt = archived
+        ? (existing.archivedAt ?? new Date())
+        : null;
+      if (
+        (existing.archivedAt?.getTime() ?? null) !==
+        (nextArchivedAt?.getTime() ?? null)
+      ) {
+        await tx
+          .update(botsGroups)
+          .set({ archivedAt: nextArchivedAt })
+          .where(eq(botsGroups.id, groupId));
+      }
+      return toMySqlGroupDto(
+        { ...existing, archivedAt: nextArchivedAt },
+        memberRows.map((m) => m.botId),
+      );
     });
   }
 
@@ -496,15 +571,9 @@ export class MySqlGroupsStore {
             .update(botsGroups)
             .set({ updatedAt: now })
             .where(eq(botsGroups.id, group.id));
-          updatedGroups.push({
-            id: group.id,
-            userId: group.userId,
-            name: group.name,
-            description: group.description,
-            memberBotIds: remaining,
-            createdAt: group.createdAt.toISOString(),
-            updatedAt: now.toISOString(),
-          });
+          updatedGroups.push(
+            toMySqlGroupDto(group, remaining, { updatedAt: now }),
+          );
         }
       }
 

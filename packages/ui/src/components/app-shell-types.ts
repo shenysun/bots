@@ -28,6 +28,7 @@ import type {
   McpConnectorApprovalMode,
   McpConnectorTransport,
   MemoriesUpdateParams,
+  SessionsSearchResult,
   VoiceTranscribeResult,
 } from '@bots/protocol';
 import type { DigestUiState } from './ActivityDigestView.vue';
@@ -128,4 +129,5 @@ export interface AppShellProps {
     params: BrowserLiveOpenParams,
   ) => Promise<BrowserLiveOpenResult>;
   resolveBrowserLiveWsUrl?: (wsPath: string, ticket: string) => string;
+  searchSessions?: (query: string) => Promise<SessionsSearchResult>;
 }

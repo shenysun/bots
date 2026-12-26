@@ -16,6 +16,7 @@ import { formatModelTier, formatModelTierWarningSummary, resolveModelTierWarning
 import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
+import ProfileArchiveAction from './ProfileArchiveAction.vue';
 import ProfileConnectorsSection from './ProfileConnectorsSection.vue';
 import ProfileRoutinesSummary from './ProfileRoutinesSummary.vue';
 import ProfileSkillsSection from './ProfileSkillsSection.vue';
@@ -61,6 +62,7 @@ const emit = defineEmits<{
   openConnectors: [];
   openRoutines: [];
   publishBot: [botId: string];
+  archiveSession: [sessionId: string, archived: boolean];
 }>();
 
 const drawerRef = ref<HTMLElement | null>(null);
@@ -326,8 +328,8 @@ const targetStatusLabel = computed(() => {
         @open-routines="emit('openRoutines')"
       />
 
-      <!-- Edit Group Action -->
-      <section class="pt-2 border-t border-hairline">
+      <!-- Edit & Archive Group Actions -->
+      <section class="pt-2 border-t border-hairline space-y-2">
         <button
           type="button"
           data-testid="group-drawer-edit-btn"
@@ -336,6 +338,10 @@ const targetStatusLabel = computed(() => {
         >
           编辑群组与成员
         </button>
+        <ProfileArchiveAction
+          :archived="Boolean(props.group.archivedAt)"
+          @toggle="emit('archiveSession', props.group.id, !Boolean(props.group.archivedAt))"
+        />
       </section>
     </div>
 
@@ -550,8 +556,8 @@ const targetStatusLabel = computed(() => {
         </div>
       </section>
 
-      <!-- Publish as Marketplace Listing Action -->
-      <section class="pt-2 border-t border-hairline">
+      <!-- Publish & Archive Bot Actions -->
+      <section class="pt-2 border-t border-hairline space-y-2">
         <button
           type="button"
           data-testid="publish-listing-btn"
@@ -560,6 +566,11 @@ const targetStatusLabel = computed(() => {
         >
           发布为模板
         </button>
+        <ProfileArchiveAction
+          v-if="!props.bot.isDefault"
+          :archived="Boolean(props.bot.archivedAt)"
+          @toggle="emit('archiveSession', props.bot.id, !Boolean(props.bot.archivedAt))"
+        />
       </section>
     </div>
     </aside>

@@ -70,6 +70,8 @@ import {
   type DeleteConnectorResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
+  type FindCandidateTranscriptSessionsInput,
+  type FindCandidateTranscriptSessionsResult,
   type FinishRoutineRunInput,
   type GetArtifactResult,
   type GetShareResult,
@@ -173,6 +175,7 @@ export class MySqlBotsRepository implements BotsRepository {
           ...DEFAULT_PRIME_BOT_CONFIG,
           isDefault: true,
           sdkSessionId: null,
+          archivedAt: null,
           deletedAt: null,
           createdAt: now,
           updatedAt: now,
@@ -287,18 +290,21 @@ export class MySqlBotsRepository implements BotsRepository {
   }
 
   listBotsByUserId(userId: string): Promise<BotDto[]> { return this.bots.listByUserId(userId); }
+  listBotRecordsByUserId(userId: string): Promise<BotRecord[]> { return this.bots.listRecordsByUserId(userId); }
   findBotByIdForUser(botId: string, userId: string): Promise<BotDto | null> { return this.bots.findByIdForUser(botId, userId); }
   findBotRecordByIdForUser(botId: string, userId: string): Promise<BotRecord | null> { return this.bots.findRecordByIdForUser(botId, userId); }
   updateBotSdkSessionId(botId: string, userId: string, sdkSessionId: string): Promise<BotRecord | null> { return this.bots.updateSdkSessionId(botId, userId, sdkSessionId); }
   createDerivedBot(input: CreateDerivedBotInput): Promise<CreateDerivedBotResult> { return this.bots.createDerived(input); }
   updateBot(botId: string, userId: string, patch: BotUpdatePatch): Promise<BotDto | null> { return this.bots.update(botId, userId, patch); }
   resetBotToDefaults(botId: string, userId: string): Promise<BotDto | null> { return this.bots.resetToDefaults(botId, userId); }
+  setBotArchived(botId: string, userId: string, archived: boolean): Promise<BotDto | null> { return this.bots.setArchived(botId, userId, archived); }
   deleteBot(botId: string, userId: string): Promise<boolean> { return this.bots.delete(botId, userId); }
 
   listGroupsByUserId(userId: string): Promise<GroupDto[]> { return this.groups.listByUserId(userId); }
   findGroupByIdForUser(groupId: string, userId: string): Promise<GroupDto | null> { return this.groups.findByIdForUser(groupId, userId); }
   createGroup(input: CreateGroupInput): Promise<GroupDto> { return this.groups.create(input); }
   updateGroup(groupId: string, userId: string, patch: GroupUpdatePatch): Promise<GroupDto | null> { return this.groups.update(groupId, userId, patch); }
+  setGroupArchived(groupId: string, userId: string, archived: boolean): Promise<GroupDto | null> { return this.groups.setArchived(groupId, userId, archived); }
   deleteGroup(groupId: string, userId: string): Promise<boolean> { return this.groups.delete(groupId, userId); }
   removeBotFromGroups(botId: string, userId: string): Promise<RemoveBotFromGroupsResult> { return this.groups.removeBotFromGroups(botId, userId); }
 
@@ -306,6 +312,7 @@ export class MySqlBotsRepository implements BotsRepository {
   loadTranscriptEntries(input: { sessionId: string; subpath: string }): Promise<string[] | null> { return this.transcript.loadEntries(input); }
   listTranscriptSubkeys(sessionId: string): Promise<string[]> { return this.transcript.listSubkeys(sessionId); }
   listTranscriptSessions(projectKey: string): Promise<Array<{ sessionId: string; mtime: number }>> { return this.transcript.listSessions(projectKey); }
+  findCandidateTranscriptSessions(input: FindCandidateTranscriptSessionsInput): Promise<FindCandidateTranscriptSessionsResult> { return this.transcript.findCandidateSessions(input); }
   deleteTranscriptEntries(input: { sessionId: string; subpath: string }): Promise<void> { return this.transcript.deleteEntries(input); }
 
   findCloudSandboxByUserId(userId: string): Promise<CloudSandboxRecord | null> { return this.sandboxes.findByUserId(userId); }

@@ -89,6 +89,7 @@ import type { ListingsWsMethodMap } from './listings.js';
 import type { BrowserLiveWsMethodMap } from './browser-live.js';
 import type { ActivityWsEventMap, ActivityWsMethodMap } from './activity.js';
 import type { DigestWsEventMap, DigestWsMethodMap } from './digest.js';
+import type { SessionsWsMethodMap } from './sessions.js';
 
 export * from './channels.js';
 export * from './chat-events.js';
@@ -412,7 +413,7 @@ export const MachinesUpdatedPayloadSchema = z.object({
   machines: z.array(DesktopHostDtoSchema),
 });
 
-export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, ListingsWsMethodMap, ArtifactStateWsMethodMap, ArtifactSharesWsMethodMap, ActivityWsMethodMap, DigestWsMethodMap, BrowserLiveWsMethodMap {
+export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, ListingsWsMethodMap, ArtifactStateWsMethodMap, ArtifactSharesWsMethodMap, ActivityWsMethodMap, DigestWsMethodMap, BrowserLiveWsMethodMap, SessionsWsMethodMap {
   'system.ping': {
     params: z.infer<typeof SystemPingParamsSchema>;
     result: z.infer<typeof SystemPingResultSchema>;

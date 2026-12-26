@@ -185,6 +185,7 @@ export class MysqlListingStore {
         modelTier: null,
         isDefault: false,
         sdkSessionId: null,
+        archivedAt: null,
         deletedAt: null,
         createdAt: now,
         updatedAt: now,
