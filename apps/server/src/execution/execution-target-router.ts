@@ -88,6 +88,7 @@ function createUnavailableExecutionTarget(message: string): ExecutionTarget {
     browserSnapshot: fail,
     browserScreenshot: fail,
     browserAct: fail,
+    deletePath: fail,
   };
 }
 
@@ -306,6 +307,7 @@ export class ExecutionTargetRouter {
         userId,
         machineId: record.machineId,
         expectedGeneration: conn.generation,
+        capabilities: conn.capabilities,
         coordinator: this.deps.machineCallCoordinator,
         signal,
         approvalGate,
