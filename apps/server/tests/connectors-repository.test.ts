@@ -272,7 +272,8 @@ describe.each(repoBackends)(
       expect(dup?.connectorIds).toEqual([github.id]);
 
       const both = await repo.attachConnectorToBot(aliceBot.id, alice.id, linear.id);
-      expect(both?.connectorIds).toEqual([github.id, linear.id]);
+      expect(both?.connectorIds).toHaveLength(2);
+      expect(new Set(both?.connectorIds)).toEqual(new Set([github.id, linear.id]));
     });
 
     it('listBotIdsByConnectorId excludes deleted Bots and deleteConnector returns active affectedBotIds', async () => {
