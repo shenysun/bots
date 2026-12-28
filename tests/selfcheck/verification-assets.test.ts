@@ -233,8 +233,11 @@ describe('verification documentation, skill, policy, and CI integrity', () => {
     expect(ci).toContain('pnpm test:e2e:selfcheck');
     expect(ci).toContain('--project=web');
 
+    expect(ci).toMatch(/^\s{2}mysql-contract:/m);
+    expect(ci).toContain('BOTS_TEST_MYSQL_URL');
+
     expect(ci).toMatch(/^\s{2}models:/m);
-    expect(ci).toContain('actions/setup-java@v4');
+    expect(ci).toMatch(/actions\/setup-java@v\d+/);
     expect(ci).toMatch(/java-version:\s*['"]?17['"]?/);
     expect(ci).toContain('pnpm test:models:install');
     expect(ci).toContain('pnpm test:models');

@@ -307,7 +307,8 @@ export class MysqlConnectorStore {
         connectorId: botsBotConnectors.connectorId,
       })
       .from(botsBotConnectors)
-      .where(inArray(botsBotConnectors.botId, [...botIds]));
+      .where(inArray(botsBotConnectors.botId, [...botIds]))
+      .orderBy(asc(botsBotConnectors.createdAt), asc(botsBotConnectors.connectorId));
 
     for (const row of rows) {
       const list = map.get(row.botId) ?? [];
