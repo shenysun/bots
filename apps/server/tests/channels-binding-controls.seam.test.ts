@@ -230,7 +230,7 @@ describe('Channel Binding controls: inbound-only & Desktop Host pin (runtime)', 
       targetId: botId,
       notifyProactive: true,
       inboundOnly: false,
-    } as never);
+    });
     const binding = await repository.channels.consumePairingCodeAndUpsertBinding({
       channelId: channel.id,
       code,
@@ -284,7 +284,7 @@ describe('Channel Binding controls: inbound-only & Desktop Host pin (runtime)', 
       targetId: botId,
       notifyProactive: false,
       inboundOnly: false,
-    } as never);
+    });
     const binding = await repository.channels.consumePairingCodeAndUpsertBinding({
       channelId: channel.id,
       code,
