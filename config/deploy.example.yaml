@@ -1,0 +1,7 @@
+# Copy to config/deploy.local.yaml (gitignored, never committed).
+# Used by .agents/skills/deploy/SKILL.md for automated remote deployment.
+
+sshHost: bots-hk
+remoteDir: /opt/bots
+domain: bots.example.com
+serverConfigFile: config/bots.production.yaml

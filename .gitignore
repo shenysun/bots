@@ -9,6 +9,8 @@ release/
 .env.*.local
 config/bots.*.yaml
 !config/bots.example.yaml
+config/deploy.*.yaml
+!config/deploy.example.yaml
 coverage/
 *.tsbuildinfo
 .DS_Store
@@ -21,5 +23,6 @@ tests/models/specs/*_TTrace_*
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/verify
+!.claude/skills/deploy
 .agents/*
 !.agents/skills/
