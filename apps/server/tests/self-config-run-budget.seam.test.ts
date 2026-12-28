@@ -666,6 +666,7 @@ describe('Self-Configuration Run Budget caps', () => {
       maxSteps: null,
       maxSpendUsd: null,
       connectorIds: [],
+      secretIds: [],
       skillIds: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

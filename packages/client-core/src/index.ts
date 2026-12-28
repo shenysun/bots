@@ -8,6 +8,7 @@ export * from './bots-client-artifacts.js';
 export * from './bots-client-channels.js';
 export * from './bots-client-digest.js';
 export * from './bots-client-listings.js';
+export * from './bots-client-secrets.js';
 export * from './bots-client-skills.js';
 export * from './bots-client-routines.js';
 export { detectClientTimezone } from './bots-client-sessions.js';

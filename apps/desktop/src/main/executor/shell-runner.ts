@@ -1,5 +1,10 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { stat } from 'node:fs/promises';
+import {
+  EXECUTION_SECRET_VALUE_MAX_BYTES,
+  scrubSecrets,
+  type SecretScrubEntry,
+} from '@bots/protocol';
 import { resolveTargetPath } from './path-guard.js';
 import {
   assertAborted,
@@ -7,7 +12,9 @@ import {
   MAX_COMMAND_LENGTH,
   MAX_SHELL_OUTPUT_BYTES,
   resolveProtocolShellTimeoutMs,
+  TRUNCATION_MARKER,
   truncateUtf8WithMarker,
+  utf8ByteLength,
 } from './types.js';
 
 const SIGKILL_GRACE_MS = 400;
@@ -63,40 +70,105 @@ async function assertValidCwd(cwd: string): Promise<void> {
   }
 }
 
-function createBoundedCollector(maxBytes: number) {
-  const cap = maxBytes + 64;
+export interface BoundedCollectorOptions {
+  readonly extraBytes?: number;
+  readonly scrub?: (text: string) => string;
+}
+
+export function createBoundedCollector(
+  maxBytes: number,
+  options?: BoundedCollectorOptions,
+) {
+  const extraBytes = Number.isFinite(options?.extraBytes)
+    ? Math.min(
+        EXECUTION_SECRET_VALUE_MAX_BYTES,
+        Math.max(0, Math.floor(options!.extraBytes!)),
+      )
+    : 0;
+  const cap = maxBytes + extraBytes + 64;
   const chunks: Buffer[] = [];
   let totalBytes = 0;
+  let overflowed = false;
 
   return {
     push(chunk: Buffer) {
-      if (totalBytes >= cap) return;
+      if (chunk.byteLength === 0) return;
+      if (totalBytes >= cap) {
+        overflowed = true;
+        return;
+      }
       const remaining = cap - totalBytes;
-      chunks.push(
-        chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk,
-      );
-      totalBytes += Math.min(chunk.byteLength, remaining);
+      if (chunk.byteLength > remaining) {
+        chunks.push(chunk.subarray(0, remaining));
+        totalBytes = cap;
+        overflowed = true;
+        return;
+      }
+      chunks.push(chunk);
+      totalBytes += chunk.byteLength;
     },
     finalize() {
-      return truncateUtf8WithMarker(
-        Buffer.concat(chunks).toString('utf8'),
-        maxBytes,
-      );
+      const raw = Buffer.concat(chunks).toString('utf8');
+      const scrubbed = options?.scrub ? options.scrub(raw) : raw;
+      const result = truncateUtf8WithMarker(scrubbed, maxBytes);
+      if (!result.truncated && overflowed) {
+        const withMarker = `${result.text}${TRUNCATION_MARKER}`;
+        if (utf8ByteLength(withMarker) <= maxBytes) {
+          return { text: withMarker, truncated: true };
+        }
+        return truncateUtf8WithMarker(withMarker, maxBytes);
+      }
+      return result;
     },
   };
 }
 
-function spawnShellProcess(command: string, cwd: string): ChildProcess {
+function buildSecretCollectorOptions(
+  secretEnv?: Readonly<Record<string, string>>,
+): BoundedCollectorOptions | undefined {
+  if (!secretEnv) {
+    return undefined;
+  }
+  const entries: SecretScrubEntry[] = Object.entries(secretEnv).map(
+    ([name, value]) => ({ name, value }),
+  );
+  if (entries.length === 0) {
+    return undefined;
+  }
+  let maxSecretBytes = 0;
+  for (const entry of entries) {
+    const len = utf8ByteLength(entry.value);
+    if (len > maxSecretBytes) {
+      maxSecretBytes = len;
+    }
+  }
+  return {
+    extraBytes: Math.min(EXECUTION_SECRET_VALUE_MAX_BYTES, maxSecretBytes),
+    scrub: (raw) => scrubSecrets(raw, entries),
+  };
+}
+
+function spawnShellProcess(
+  command: string,
+  cwd: string,
+  secretEnv?: Readonly<Record<string, string>>,
+): ChildProcess {
+  const env =
+    secretEnv && Object.keys(secretEnv).length > 0
+      ? { ...process.env, ...secretEnv }
+      : undefined;
   if (process.platform === 'win32') {
     return spawn(command, {
       shell: true,
       cwd,
+      ...(env ? { env } : {}),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   }
   return spawn('/bin/sh', ['-c', command], {
     cwd,
+    ...(env ? { env } : {}),
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -283,11 +355,19 @@ function runShellCommand(
   cwd: string,
   timeoutMs: number,
   signal?: AbortSignal,
+  secretEnv?: Readonly<Record<string, string>>,
 ): Promise<ShellExecResult> {
   return new Promise((resolve, reject) => {
-    const child = spawnShellProcess(command, cwd);
-    const stdoutCollector = createBoundedCollector(MAX_SHELL_OUTPUT_BYTES);
-    const stderrCollector = createBoundedCollector(MAX_SHELL_OUTPUT_BYTES);
+    const child = spawnShellProcess(command, cwd, secretEnv);
+    const collectorOptions = buildSecretCollectorOptions(secretEnv);
+    const stdoutCollector = createBoundedCollector(
+      MAX_SHELL_OUTPUT_BYTES,
+      collectorOptions,
+    );
+    const stderrCollector = createBoundedCollector(
+      MAX_SHELL_OUTPUT_BYTES,
+      collectorOptions,
+    );
 
     let settled = false;
     let timedOut = false;
@@ -347,6 +427,7 @@ export async function executeShell(
   args: { command: string; cwd?: string; timeoutMs?: number },
   defaultCwd: string,
   signal?: AbortSignal,
+  secretEnv?: Readonly<Record<string, string>>,
 ): Promise<ShellExecResult> {
   assertAborted(signal);
   assertShellCommand(args.command);
@@ -354,5 +435,5 @@ export async function executeShell(
   const cwd = args.cwd ? resolveTargetPath(args.cwd, defaultCwd) : defaultCwd;
   await assertValidCwd(cwd);
   assertAborted(signal);
-  return runShellCommand(args.command, cwd, timeoutMs, signal);
+  return runShellCommand(args.command, cwd, timeoutMs, signal, secretEnv);
 }

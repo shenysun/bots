@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { hasSettledMessages } from '@bots/client-core';
+import { hasSettledMessages, type UpdateChannelBindingInput } from '@bots/client-core';
 import type {
   BotDto, DigestSettingsUpdateParams, ExecutionApprovalDecision,
   McpConnectorApprovalMode, McpConnectorTransport, MemoryScope,
@@ -47,7 +47,7 @@ const emit = defineEmits<{
   removeMachine: [machineId: string];
   toggleChannel: [channelId: string, enabled: boolean];
   deleteChannel: [channelId: string];
-  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  updateBinding: [input: UpdateChannelBindingInput];
   unbindChannel: [bindingId: string];
   createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
   updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
@@ -158,6 +158,7 @@ const {
   editingGroup,
   toggleMobileDrawer,
   toggleProfileDrawer,
+  openSettingsDrawer,
   toggleSettingsDrawer,
   openConnectorsModal,
   openMarketplaceModal,
@@ -181,6 +182,7 @@ const {
   onRefreshRoutines: () => emit('refreshRoutines'),
   onRefreshActivity: () => emit('refreshActivity'),
   onRefreshSkills: () => emit('refreshSkills'),
+  onRefreshSecrets: () => void props.secretsUi?.refreshSecrets?.(),
   onProfileWillOpen: () => artifactPreview.closePreview(),
 });
 
@@ -477,6 +479,7 @@ const liveView = useBrowserLiveView({
       :group="activeGroup"
       :group-members="activeGroupMembers"
       :connectors="props.state.connectors"
+      :secrets="props.state.secrets"
       :skills="props.state.skills"
       :routines="props.state.routines"
       :bot-memories="activeBot ? (props.state.botMemoriesByBotId[activeBot.id] ?? []) : []"
@@ -491,6 +494,7 @@ const liveView = useBrowserLiveView({
       @edit-group="openEditGroupModal"
       @select-session="handleSelectSession"
       @open-connectors="openConnectorsModal"
+      @open-secrets="openSettingsDrawer"
       @archive-session="(id, archived) => emit('archiveSession', id, archived)"
       @open-routines="openRoutinesDrawer"
       @publish-bot="openPublishListingDialog"
@@ -527,6 +531,7 @@ const liveView = useBrowserLiveView({
       :create-skill="props.createSkill"
       :routine-ui="props.routineUi"
       :digest-ui="props.digestUi"
+      :secrets-ui="props.secretsUi"
       :pending-approval-ids="props.pendingApprovalIds"
       :approval-errors="props.approvalErrors"
       :push-busy="props.pushBusy"
@@ -556,7 +561,7 @@ const liveView = useBrowserLiveView({
       @remove-machine="(id) => emit('removeMachine', id)"
       @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
       @delete-channel="(id) => emit('deleteChannel', id)"
-      @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+      @update-binding="(input) => emit('updateBinding', input)"
       @unbind-channel="(id) => emit('unbindChannel', id)"
       @create-connector="(p) => emit('createConnector', p)"
       @update-connector="(p) => emit('updateConnector', p)"

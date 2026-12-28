@@ -38,6 +38,7 @@ function createSubagentUiChannel() {
       webSearchEnabled: true,
       targetPreference: 'auto',
       skillIds: [],
+      secretIds: [],
       isDefault: true,
       createdAt: now,
       updatedAt: now,

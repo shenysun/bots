@@ -9,6 +9,7 @@ import type {
   BotListingDetailDto,
   BotListingSnapshot,
   BotListingSummaryDto,
+  ExecutionSecretDto,
   GroupDto,
   McpConnectorDto,
   RoutineTargetType,
@@ -33,6 +34,7 @@ import { InMemoryDigestSettingsStore } from './memory-digest.js';
 import { InMemoryListingStore } from './memory-listings.js';
 import { InMemoryRoutineStore } from './memory-routines.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
+import { InMemorySecretStore } from './memory-secrets.js';
 import { InMemorySkillStore } from './memory-skills.js';
 import { InMemoryTranscriptStore } from './memory-transcript.js';
 import {
@@ -53,6 +55,7 @@ import {
   type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
+  type CreateExecutionSecretInput,
   type CreateGroupInput,
   type CreateMcpConnectorInput,
   type CreateOrReplaceShareInput,
@@ -62,8 +65,10 @@ import {
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type DeleteConnectorResult,
+  type DeleteExecutionSecretResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
+  type ExecutionSecretRecord,
   type FindCandidateTranscriptSessionsInput,
   type FindCandidateTranscriptSessionsResult,
   type FinishRoutineRunInput,
@@ -84,6 +89,7 @@ import {
   type RoutineRecord,
   type TranscriptEntryInsert,
   type UpdateArtifactInput,
+  type UpdateExecutionSecretPatch,
   type UpdateMcpConnectorPatch,
   type UpdateRoutinePatch,
   type UpdateSkillPatch,
@@ -100,6 +106,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   private readonly desktopHosts = new InMemoryDesktopHostStore();
   private readonly connectors: InMemoryConnectorStore;
   private readonly skills: InMemorySkillStore;
+  private readonly secrets: InMemorySecretStore;
   private readonly bots: InMemoryBotsStore;
   private readonly attachments = new InMemoryAttachmentStore();
   private readonly artifacts = new InMemoryArtifactStore();
@@ -116,11 +123,13 @@ export class InMemoryBotsRepository implements BotsRepository {
     this.bots = new InMemoryBotsStore({
       getConnectorIds: (botId) => this.connectors.getBotConnectorIds(botId),
       getSkillIds: (botId) => this.skills.getBotSkillIds(botId),
+      getSecretIds: (botId) => this.secrets.getBotSecretIds(botId),
     });
     const isActiveBot = (botId: string, userId: string): boolean =>
       this.bots.hasActiveBot(botId, userId);
     this.connectors = new InMemoryConnectorStore(isActiveBot);
     this.skills = new InMemorySkillStore(isActiveBot);
+    this.secrets = new InMemorySecretStore(isActiveBot);
     this.groups = new InMemoryGroupsStore(isActiveBot);
     this.channels = new InMemoryChannelStore(
       (targetType, targetId, userId) =>
@@ -283,6 +292,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     if (!this.bots.hasActiveBot(botId, userId)) return null;
     this.connectors.clearBotConnectors(botId);
     this.skills.clearBotSkills(botId);
+    this.secrets.clearBotSecrets(botId);
     return this.bots.resetToDefaults(botId, userId);
   }
   async setBotArchived(botId: string, userId: string, archived: boolean): Promise<BotDto | null> { return this.bots.setArchived(botId, userId, archived); }
@@ -292,6 +302,7 @@ export class InMemoryBotsRepository implements BotsRepository {
     if (!deleted) return false;
     this.connectors.clearBotConnectors(botId);
     this.skills.clearBotSkills(botId);
+    this.secrets.clearBotSecrets(botId);
     await this.routines.cascadeDeleteRoutinesByTarget('bot', botId, userId, now);
     await this.channels.cascadeDeleteBindingsByTarget('bot', botId, userId);
     return true;
@@ -337,7 +348,13 @@ export class InMemoryBotsRepository implements BotsRepository {
   async upsertDesktopHost(input: UpsertDesktopHostInput): Promise<DesktopHostRecord> { return this.desktopHosts.upsert(input); }
   async updateDesktopHostRemoteUse(userId: string, machineId: string, enabled: boolean): Promise<DesktopHostRecord | null> { return this.desktopHosts.updateRemoteUse(userId, machineId, enabled); }
   async touchDesktopHostLastSeen(userId: string, machineId: string, seenAt?: Date): Promise<void> { this.desktopHosts.touchLastSeen(userId, machineId, seenAt); }
-  async deleteDesktopHost(userId: string, machineId: string): Promise<boolean> { return this.desktopHosts.delete(userId, machineId); }
+  async deleteDesktopHost(userId: string, machineId: string): Promise<boolean> {
+    const deleted = this.desktopHosts.delete(userId, machineId);
+    if (deleted) {
+      this.channels.clearPreferredMachine(userId, machineId);
+    }
+    return deleted;
+  }
 
   async listConnectorsByUserId(userId: string): Promise<McpConnectorDto[]> { return this.connectors.listByUserId(userId); }
   async listConnectorRecordsByIds(userId: string, connectorIds: readonly string[]): Promise<McpConnectorRecord[]> { return this.connectors.listRecordsByIds(userId, connectorIds); }
@@ -369,6 +386,20 @@ export class InMemoryBotsRepository implements BotsRepository {
     this.skills.setBotSkillIds(botId, userId, skillIds);
     return this.bots.findByIdForUser(botId, userId);
   }
+
+  async listSecretsByUserId(userId: string): Promise<ExecutionSecretDto[]> { return this.secrets.listByUserId(userId); }
+  async listSecretsByIds(userId: string, secretIds: readonly string[]): Promise<ExecutionSecretDto[]> { return this.secrets.listByIds(userId, secretIds); }
+  async listSecretRecordsByIds(userId: string, secretIds: readonly string[]): Promise<ExecutionSecretRecord[]> { return this.secrets.listRecordsByIds(userId, secretIds); }
+  async findSecretByIdForUser(secretId: string, userId: string): Promise<ExecutionSecretDto | null> { return this.secrets.findByIdForUser(secretId, userId); }
+  async createSecret(input: CreateExecutionSecretInput): Promise<ExecutionSecretDto> { return this.secrets.create(input); }
+  async updateSecret(secretId: string, userId: string, patch: UpdateExecutionSecretPatch): Promise<ExecutionSecretDto | null> { return this.secrets.update(secretId, userId, patch); }
+  async deleteSecret(secretId: string, userId: string): Promise<DeleteExecutionSecretResult> { return this.secrets.delete(secretId, userId); }
+  async setBotSecrets(botId: string, userId: string, secretIds: readonly string[]): Promise<BotDto | null> {
+    if (!this.bots.hasActiveBot(botId, userId)) return null;
+    this.secrets.setBotSecretIds(botId, userId, secretIds);
+    return this.bots.findByIdForUser(botId, userId);
+  }
+  async listBotIdsBySecretId(userId: string, secretId: string): Promise<string[]> { return this.secrets.listBotIdsBySecretId(userId, secretId); }
 
   async close(): Promise<void> {}
 

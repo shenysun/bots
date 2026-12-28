@@ -11,6 +11,7 @@ import {
   type ConnectorsSetupRequestedPayload,
   type DesktopHostDto,
   type DigestSettingsDto,
+  type ExecutionSecretDto,
   type ExecutionTargetStatus,
   type ExternalChannelDto,
   type GroupDto,
@@ -48,6 +49,7 @@ export interface ClientState extends RunSyncState {
   machines: DesktopHostDto[];
   channels: readonly ExternalChannelDto[];
   connectors: McpConnectorDto[];
+  secrets: ExecutionSecretDto[];
   skills: SkillDto[];
   routines: RoutineDto[];
   routineWriteGuardEnabled: boolean;
@@ -111,6 +113,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   machines: [],
   channels: [],
   connectors: [],
+  secrets: [],
   skills: [],
   routines: [],
   routineWriteGuardEnabled: true,
@@ -429,6 +432,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     machines: [],
     channels: [],
     connectors: [],
+    secrets: [],
     skills: [],
     routines: [],
     routineWriteGuardEnabled: true,

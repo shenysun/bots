@@ -10,6 +10,7 @@ export interface AppShellOverlayCallbacks {
   readonly onRefreshRoutines: () => void;
   readonly onRefreshActivity?: () => void;
   readonly onRefreshSkills: () => void;
+  readonly onRefreshSecrets?: () => void;
   readonly onProfileWillOpen?: () => void;
 }
 
@@ -61,17 +62,24 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     if (nextOpen && callbacks.activeBot.value) {
       callbacks.onRefreshBotMemories(callbacks.activeBot.value.id);
       callbacks.onRefreshSkills();
+      callbacks.onRefreshSecrets?.();
     }
   }
 
-  function toggleSettingsDrawer(): void {
-    const nextOpen = !isSettingsDrawerOpen.value;
+  function openSettingsDrawer(): void {
     closeAllOverlays();
-    isSettingsDrawerOpen.value = nextOpen;
-    if (nextOpen) {
-      callbacks.onRefreshUserMemories();
-      callbacks.onRefreshSkills();
+    isSettingsDrawerOpen.value = true;
+    callbacks.onRefreshUserMemories();
+    callbacks.onRefreshSkills();
+    callbacks.onRefreshSecrets?.();
+  }
+
+  function toggleSettingsDrawer(): void {
+    if (isSettingsDrawerOpen.value) {
+      isSettingsDrawerOpen.value = false;
+      return;
     }
+    openSettingsDrawer();
   }
 
   function openConnectorsModal(): void {
@@ -169,6 +177,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     editingGroup,
     toggleMobileDrawer,
     toggleProfileDrawer,
+    openSettingsDrawer,
     toggleSettingsDrawer,
     openConnectorsModal,
     openMarketplaceModal,

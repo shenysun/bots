@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type {
-  BotDto, ExecutionTargetStatus, GroupDto, McpConnectorDto, MemoryDto,
+  BotDto, ExecutionSecretDto, ExecutionTargetStatus, GroupDto, McpConnectorDto, MemoryDto,
   ModelTierStatuses, RoutineDto, SkillDto, TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
@@ -13,6 +13,7 @@ import MemoryListSection from './MemoryListSection.vue';
 import ProfileArchiveAction from './ProfileArchiveAction.vue';
 import ProfileConnectorsSection from './ProfileConnectorsSection.vue';
 import ProfileRoutinesSummary from './ProfileRoutinesSummary.vue';
+import ProfileSecretsSection from './ProfileSecretsSection.vue';
 import ProfileSkillsSection from './ProfileSkillsSection.vue';
 import SkillPreviewModal from './SkillPreviewModal.vue';
 
@@ -25,6 +26,7 @@ const props = withDefaults(
     group?: GroupDto | null;
     groupMembers?: readonly BotDto[];
     connectors?: readonly McpConnectorDto[];
+    secrets?: readonly ExecutionSecretDto[];
     skills?: readonly SkillDto[];
     routines?: readonly RoutineDto[];
     botMemories?: readonly MemoryDto[];
@@ -37,8 +39,8 @@ const props = withDefaults(
     modelTierStatuses?: ModelTierStatuses | null;
   }>(),
   {
-    group: null, groupMembers: () => [], connectors: () => [], skills: () => [],
-    routines: () => [], botMemories: () => [], memoryError: null,
+    group: null, groupMembers: () => [], connectors: () => [], secrets: () => [],
+    skills: () => [], routines: () => [], botMemories: () => [], memoryError: null,
     deletingMemoryIds: () => ({}), canSaveAsSkill: false, modelTierStatuses: null,
   },
 );
@@ -49,6 +51,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   deleteBotMemory: [memoryId: string];
   openConnectors: [];
+  openSecrets: [];
   openRoutines: [];
   publishBot: [botId: string];
   openSkillWorkshop: [];
@@ -115,21 +118,18 @@ const modelTierWarningText = computed(() =>
     : '',
 );
 
-function formatTargetPreference(pref: TargetPreference): string {
-  switch (pref) {
-    case 'auto':
-      return '自动选择';
-    case 'cloud_only':
-      return '仅云端';
-    case 'prefer_desktop':
-      return '优先桌面';
-  }
-}
+const TARGET_PREF_LABELS: Record<TargetPreference, string> = {
+  auto: '自动选择',
+  cloud_only: '仅云端',
+  prefer_desktop: '优先桌面',
+};
+const formatTargetPreference = (pref: TargetPreference): string => TARGET_PREF_LABELS[pref];
 
 const mountedConnectors = computed(() => {
   const ids = new Set(props.bot?.connectorIds ?? []);
   return props.connectors.filter((c) => ids.has(c.id));
 });
+const mountedSecrets = computed(() => props.secrets.filter((s) => props.bot?.secretIds.includes(s.id)));
 
 const scopedRoutines = computed(() => {
   if (props.group) {
@@ -147,45 +147,30 @@ const scopedRoutines = computed(() => {
   return [];
 });
 
-const targetStatusDotClass = computed(() => {
-  switch (props.executionTargetStatus.status) {
-    case 'ready':
-    case 'connected':
-      return 'bg-ok shadow-[0_0_8px_var(--ok)]';
-    case 'sleeping':
-      return 'bg-accent';
-    case 'waking':
-      return 'bg-warn animate-pulse';
-    case 'recreating':
-      return 'bg-accent animate-pulse';
-    case 'offline':
-    case 'unavailable':
-      return 'bg-danger';
-    default:
-      return 'bg-ink-muted';
-  }
-});
-
-const targetStatusLabel = computed(() => {
-  switch (props.executionTargetStatus.status) {
-    case 'ready':
-      return '就绪';
-    case 'connected':
-      return '已连接';
-    case 'sleeping':
-      return '休眠中';
-    case 'waking':
-      return '唤醒中…';
-    case 'recreating':
-      return '重建中…';
-    case 'offline':
-      return '已离线';
-    case 'unavailable':
-      return '暂不可用';
-    default:
-      return '待启动';
-  }
-});
+const TARGET_STATUS_DOT: Record<string, string> = {
+  ready: 'bg-ok shadow-[0_0_8px_var(--ok)]',
+  connected: 'bg-ok shadow-[0_0_8px_var(--ok)]',
+  sleeping: 'bg-accent',
+  waking: 'bg-warn animate-pulse',
+  recreating: 'bg-accent animate-pulse',
+  offline: 'bg-danger',
+  unavailable: 'bg-danger',
+};
+const TARGET_STATUS_LABEL: Record<string, string> = {
+  ready: '就绪',
+  connected: '已连接',
+  sleeping: '休眠中',
+  waking: '唤醒中…',
+  recreating: '重建中…',
+  offline: '已离线',
+  unavailable: '暂不可用',
+};
+const targetStatusDotClass = computed(
+  () => TARGET_STATUS_DOT[props.executionTargetStatus.status] ?? 'bg-ink-muted',
+);
+const targetStatusLabel = computed(
+  () => TARGET_STATUS_LABEL[props.executionTargetStatus.status] ?? '待启动',
+);
 </script>
 
 <template>
@@ -475,6 +460,8 @@ const targetStatusLabel = computed(() => {
         :total-count="props.connectors.length"
         @open-connectors="emit('openConnectors')"
       />
+
+      <ProfileSecretsSection :mounted-secrets="mountedSecrets" :total-count="props.secrets.length" @open-secrets="emit('openSecrets')" />
 
       <!-- Mounted Reusable Skills (Read-only, click to preview Markdown) -->
       <ProfileSkillsSection

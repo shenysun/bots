@@ -43,6 +43,7 @@ const TEST_ENCRYPTION_KEY = randomBytes(32);
 async function createSeedContext(options?: {
   readonly channelEnabled?: boolean;
   readonly chatType?: 'dm' | 'group';
+  readonly inboundOnly?: boolean;
 }): Promise<SeedContext> {
   const repo = new InMemoryBotsRepository();
   const registry = new WsConnectionRegistry();
@@ -75,6 +76,7 @@ async function createSeedContext(options?: {
     channelId: channel.id,
     targetType: 'bot',
     targetId: defaultBot.id,
+    inboundOnly: options?.inboundOnly,
   });
   const dmBinding = await repo.channels.consumePairingCodeAndUpsertBinding({
     channelId: channel.id,
@@ -521,6 +523,42 @@ describe('DigestScheduler', () => {
     const groupSaved = await groupCtx.repo.digest.getByUserId(groupCtx.userId);
     expect(groupSaved?.lastError).toMatch(/DM/i);
     expect(groupSaved?.lastDeliveredAt).toBe(prevDelivered.toISOString());
+  });
+
+  it('records lastError without sending when the saved DM binding is inbound-only', async () => {
+    const ctx = await createSeedContext({ inboundOnly: true });
+    disposers.push(async () => {
+      ctx.approvals.dispose();
+      await ctx.repo.close();
+    });
+    const now = new Date('2026-03-08T08:02:00.000Z');
+    await ctx.repo.digest.upsertByUserId(ctx.userId, {
+      enabled: true,
+      deliveryTimeLocal: '08:00',
+      timezone: 'UTC',
+      lookbackHours: 24,
+      skipIfEmpty: false,
+      channelBindingId: ctx.dmBinding.id,
+      nextDeliveryAt: new Date('2026-03-08T08:00:00.000Z'),
+    });
+    let sendCalls = 0;
+    const scheduler = new DigestScheduler({
+      repository: ctx.repo,
+      registry: ctx.registry,
+      approvalCoordinator: ctx.approvals,
+      channelBridge: {
+        async sendTextOrThrow() {
+          sendCalls += 1;
+        },
+      },
+      nowMs: () => now.getTime(),
+    });
+    disposers.push(() => scheduler.stop());
+    expect(await scheduler.tickOnce()).toBe(1);
+    expect(sendCalls).toBe(0);
+    const saved = await ctx.repo.digest.getByUserId(ctx.userId);
+    expect(saved?.lastError).toMatch(/inbound-only/i);
+    expect(saved?.lastDeliveredAt).toBeNull();
   });
 
   it('persists truncated lastError and broadcasts after DB settlement when Telegram send fails', async () => {

@@ -11,6 +11,7 @@ import { useChannelActions } from '../composables/useChannelActions.js';
 import { useConnectorActions } from '../composables/useConnectorActions.js';
 import { useDigestActions } from '../composables/useDigestActions.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
+import { useSecretActions } from '../composables/useSecretActions.js';
 import { useTheme } from '../composables/useTheme.js';
 import { useWorkspaceSkills } from '../composables/useWorkspaceSkills.js';
 import AppShell from './AppShell.vue';
@@ -34,7 +35,7 @@ const {
 } = useWorkspaceSkills(() => props.client);
 const {
   channelError, handleCreateChannel, handleTestChannel, handleToggleChannel,
-  handleDeleteChannel, handleCreatePairingCode, handleToggleBindingNotify, handleUnbindChannel,
+  handleDeleteChannel, handleCreatePairingCode, handleUpdateBinding, handleUnbindChannel,
 } = useChannelActions(() => props.client);
 const {
   connectorError, busyConnectorBotIds, handleCreateConnector, handleUpdateConnector,
@@ -48,6 +49,7 @@ const {
 const {
   digestUi, handleRefreshDigest, handleUpdateDigestSettings, handleSendDigestNow,
 } = useDigestActions(() => props.client);
+const { secretsUi } = useSecretActions(() => props.client);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -418,6 +420,7 @@ async function handleDeleteMemory(payload: {
     :create-skill="(params) => props.client.createSkill(params)"
     :routine-ui="routineUi"
     :digest-ui="digestUi"
+    :secrets-ui="secretsUi"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
@@ -466,7 +469,7 @@ async function handleDeleteMemory(payload: {
     @remove-machine="handleRemoveMachine"
     @toggle-channel="handleToggleChannel"
     @delete-channel="handleDeleteChannel"
-    @toggle-binding-notify="handleToggleBindingNotify"
+    @update-binding="handleUpdateBinding"
     @unbind-channel="handleUnbindChannel"
     @create-connector="handleCreateConnector"
     @update-connector="handleUpdateConnector"

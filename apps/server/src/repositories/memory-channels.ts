@@ -19,6 +19,7 @@ import {
   type CreateChannelInput,
   type CreatePairingCodeInput,
   type ExternalChannelRecord,
+  type UpdateChannelBindingPatch,
   type UpdateChannelPatch,
 } from './channel-types.js';
 
@@ -29,6 +30,7 @@ interface StoredPairingCode {
   readonly targetType: ChannelTargetType;
   readonly targetId: string;
   readonly notifyProactive: boolean;
+  readonly inboundOnly: boolean;
   readonly expiresAt: Date;
   consumedAt: Date | null;
   readonly createdAt: Date;
@@ -257,20 +259,44 @@ export class InMemoryChannelStore implements ChannelStore {
     return null;
   }
 
-  async updateBindingProactive(
+  async updateBinding(
     bindingId: string,
     userId: string,
-    notifyProactive: boolean,
+    patch: UpdateChannelBindingPatch,
   ): Promise<ChannelBindingDto | null> {
     const existing = this.bindingsById.get(bindingId);
     if (!existing || existing.userId !== userId) return null;
     const updated: ChannelBindingDto = {
       ...existing,
-      notifyProactive,
+      ...(patch.notifyProactive !== undefined
+        ? { notifyProactive: patch.notifyProactive }
+        : {}),
+      ...(patch.inboundOnly !== undefined
+        ? { inboundOnly: patch.inboundOnly }
+        : {}),
+      ...(patch.preferredMachineId !== undefined
+        ? { preferredMachineId: patch.preferredMachineId }
+        : {}),
       updatedAt: new Date().toISOString(),
     };
     this.bindingsById.set(bindingId, updated);
     return { ...updated };
+  }
+
+  clearPreferredMachine(userId: string, machineId: string): number {
+    let cleared = 0;
+    const nowIso = new Date().toISOString();
+    for (const [id, b] of this.bindingsById.entries()) {
+      if (b.userId === userId && b.preferredMachineId === machineId) {
+        this.bindingsById.set(id, {
+          ...b,
+          preferredMachineId: null,
+          updatedAt: nowIso,
+        });
+        cleared += 1;
+      }
+    }
+    return cleared;
   }
 
   async deleteBinding(
@@ -325,6 +351,7 @@ export class InMemoryChannelStore implements ChannelStore {
       now.getTime() + (input.ttlMs ?? CHANNEL_PAIRING_CODE_TTL_MS),
     );
     const notifyProactive = input.notifyProactive ?? false;
+    const inboundOnly = input.inboundOnly ?? false;
     this.pairingByHash.set(codeHash, {
       codeHash,
       userId: input.userId,
@@ -332,6 +359,7 @@ export class InMemoryChannelStore implements ChannelStore {
       targetType: input.targetType,
       targetId: input.targetId,
       notifyProactive,
+      inboundOnly,
       expiresAt,
       consumedAt: null,
       createdAt: now,
@@ -342,6 +370,7 @@ export class InMemoryChannelStore implements ChannelStore {
       targetType: input.targetType,
       targetId: input.targetId,
       notifyProactive,
+      inboundOnly,
       expiresAt: expiresAt.toISOString(),
     };
   }
@@ -401,6 +430,8 @@ export class InMemoryChannelStore implements ChannelStore {
           targetType: entry.targetType,
           targetId: entry.targetId,
           notifyProactive: entry.notifyProactive,
+          inboundOnly: entry.inboundOnly,
+          preferredMachineId: null,
           updatedAt: nowIso,
         }
       : {
@@ -414,6 +445,8 @@ export class InMemoryChannelStore implements ChannelStore {
           targetType: entry.targetType,
           targetId: entry.targetId,
           notifyProactive: entry.notifyProactive,
+          inboundOnly: entry.inboundOnly,
+          preferredMachineId: null,
           createdAt: nowIso,
           updatedAt: nowIso,
         };

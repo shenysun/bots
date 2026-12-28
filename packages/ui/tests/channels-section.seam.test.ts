@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import type {
+  DesktopHostDto,
   BotDto,
   ChannelBindingDto,
   ChannelPairingCodeDto,
@@ -32,6 +33,7 @@ const BOT_PRIME: BotDto = {
   webSearchEnabled: true,
   targetPreference: 'auto',
   skillIds: [],
+  secretIds: [],
   isDefault: true,
   createdAt: NOW,
   updatedAt: NOW,
@@ -61,6 +63,8 @@ function makeBinding(
     targetType: 'bot',
     targetId: 'bot-prime',
     notifyProactive: false,
+    inboundOnly: false,
+    preferredMachineId: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -224,6 +228,7 @@ describe('ChannelsSection UI seam', () => {
       targetType: 'group',
       targetId: 'grp-1',
       notifyProactive: false,
+      inboundOnly: false,
       expiresAt: '2026-12-23T10:10:00.000Z',
     };
     const createPairingCode = vi.fn().mockResolvedValue(pairing);
@@ -279,7 +284,9 @@ describe('ChannelsSection UI seam', () => {
 
     // Toggle notifyProactive
     await wrapper.get('[data-testid="channel-binding-notify-bind-1"]').trigger('click');
-    expect(wrapper.emitted('toggleBindingNotify')?.[0]).toEqual(['bind-1', true]);
+    expect(wrapper.emitted('updateBinding')?.[0]).toEqual([
+      { bindingId: 'bind-1', notifyProactive: true },
+    ]);
 
     // Unbind
     await wrapper.get('[data-testid="channel-binding-unbind-bind-1"]').trigger('click');
@@ -316,5 +323,82 @@ describe('ChannelsSection UI seam', () => {
     expect(wrapper.find('[data-testid="account-channels-section"]').exists()).toBe(true);
     await wrapper.get('[data-testid="channel-toggle-ch-1"]').trigger('click');
     expect(wrapper.emitted('toggleChannel')?.[0]).toEqual(['ch-1', false]);
+  });
+
+  describe('binding read-only mode and Desktop Host pinning', () => {
+    const host = (id: string, o: Partial<DesktopHostDto> = {}): DesktopHostDto => ({
+      id: `h-${id}`, machineId: id, label: `Mac ${id}`, platform: 'darwin', arch: 'arm64',
+      appVersion: '1.0.0', online: true, remoteUseEnabled: true,
+      lastSeenAt: NOW, createdAt: NOW, updatedAt: NOW, ...o,
+    });
+    const mountWith = (binding: Partial<ChannelBindingDto>, extra: Record<string, unknown> = {}) => {
+      const w = mount(ChannelsSection, {
+        props: {
+          channels: [makeChannel({ bindings: [makeBinding(binding)] })],
+          bots: [BOT_PRIME], groups: [GROUP_TEAM], ...extra,
+        },
+      });
+      wrappers.push(w);
+      return w;
+    };
+
+    it('forwards inboundOnly when generating a pairing code', async () => {
+      const createPairingCode = vi.fn().mockResolvedValue(null);
+      const w = mountWith({}, { createPairingCode });
+      await w.get('[data-testid="channel-pair-inbound-only-ch-1"]').setValue(true);
+      await w.get('[data-testid="channel-pair-generate-ch-1"]').trigger('click');
+      await flushPromises();
+      expect(createPairingCode).toHaveBeenCalledWith(
+        expect.objectContaining({ channelId: 'ch-1', inboundOnly: true }),
+      );
+    });
+
+    it('shows badge, toggles inboundOnly and disables notify with hint', async () => {
+      const w = mountWith({ inboundOnly: true });
+      const b = w.get('[data-testid="channel-binding-bind-1"]');
+      expect(b.text()).toContain('只读入站');
+      expect(b.get('[data-testid="channel-binding-notify-bind-1"]').attributes('disabled')).toBeDefined();
+      expect(b.text()).toContain('只读入站模式下不会同步');
+      await b.get('[data-testid="channel-binding-inbound-only-bind-1"]').trigger('click');
+      expect(w.emitted('updateBinding')?.[0]).toEqual([{ bindingId: 'bind-1', inboundOnly: false }]);
+    });
+
+    it('renders host selector with status labels and emits pin/clear patches', async () => {
+      const machines = [host('m1'), host('m2', { remoteUseEnabled: false }), host('m3', { online: false })];
+      const w = mountWith({ preferredMachineId: 'gone' }, { machines });
+      const sel = w.get('[data-testid="channel-binding-machine-bind-1"]');
+      const text = sel.text();
+      expect(text).toContain('跟随 Bot 默认');
+      expect(text).toContain('在线');
+      expect(text).toContain('已禁远程');
+      expect(text).toContain('离线');
+      const missing = sel.findAll('option').find((o) => o.attributes('value') === 'gone');
+      expect(missing?.attributes('disabled')).toBeDefined();
+      await sel.setValue('m1');
+      expect(w.emitted('updateBinding')?.[0]).toEqual([{ bindingId: 'bind-1', preferredMachineId: 'm1' }]);
+      await sel.setValue('');
+      expect(w.emitted('updateBinding')?.[1]).toEqual([{ bindingId: 'bind-1', preferredMachineId: null }]);
+    });
+
+    it('hides selector without machines or pin, and notes precedence for cloud_only / execution off', async () => {
+      expect(mountWith({}).find('[data-testid="channel-binding-machine-bind-1"]').exists()).toBe(false);
+      const m = [host('m1')];
+      const cloud = mount(ChannelsSection, {
+        props: {
+          channels: [makeChannel({ bindings: [makeBinding({ preferredMachineId: 'm1' })] })],
+          bots: [{ ...BOT_PRIME, targetPreference: 'cloud_only' }], machines: m,
+        },
+      });
+      wrappers.push(cloud);
+      expect(cloud.get('[data-testid="channel-binding-host-note-bind-1"]').text()).toContain('cloud_only');
+      const off = mount(ChannelsSection, {
+        props: {
+          channels: [makeChannel({ bindings: [makeBinding({ preferredMachineId: 'm1' })] })],
+          bots: [{ ...BOT_PRIME, executionEnabled: false }], machines: m,
+        },
+      });
+      wrappers.push(off);
+      expect(off.get('[data-testid="channel-binding-host-note-bind-1"]').text()).toContain('仍会阻止');
+    });
   });
 });

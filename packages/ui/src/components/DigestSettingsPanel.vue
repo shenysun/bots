@@ -179,12 +179,16 @@ function handleSave(): void {
       savedBindingStatus.value.kind === 'channel_disabled' &&
       normalizedBindingId === savedBindingStatus.value.option.bindingId
         ? '当前私聊绑定的渠道已停用，请先重新启用或选择其他私聊渠道'
-        : '开启定时推送前请选择一个已启用的私聊渠道绑定';
+        : savedBindingStatus.value.kind === 'binding_inbound_only' &&
+            normalizedBindingId === savedBindingStatus.value.option.bindingId
+          ? '当前私聊绑定为只读入站，请先切换为双向私聊绑定或选择其他私聊渠道'
+          : '开启定时推送前请选择一个已启用的私聊渠道绑定';
     return;
   }
 
   const isUnchangedDisabledBinding =
-    savedBindingStatus.value.kind === 'channel_disabled' &&
+    (savedBindingStatus.value.kind === 'channel_disabled' ||
+      savedBindingStatus.value.kind === 'binding_inbound_only') &&
     normalizedBindingId === savedBindingStatus.value.option.bindingId;
 
   explicitSavedTimezone.value = trimmedTz;
@@ -363,13 +367,19 @@ function handleSendNow(): void {
             <option value="">未选择私聊渠道</option>
             <option
               v-if="
-                savedBindingStatus.kind === 'channel_disabled' &&
+                (savedBindingStatus.kind === 'channel_disabled' ||
+                  savedBindingStatus.kind === 'binding_inbound_only') &&
                 draftBindingId === savedBindingStatus.option.bindingId
               "
               :value="savedBindingStatus.option.bindingId"
               disabled
             >
-              {{ savedBindingStatus.option.label }}（渠道已停用）
+              {{ savedBindingStatus.option.label
+              }}{{
+                savedBindingStatus.kind === 'binding_inbound_only'
+                  ? '（只读入站）'
+                  : '（渠道已停用）'
+              }}
             </option>
             <option
               v-for="opt in eligibleBindings"
@@ -387,6 +397,14 @@ function handleSendNow(): void {
           class="text-[10.5px] text-warn-foreground leading-relaxed"
         >
           已保存的私聊绑定（{{ savedBindingStatus.option.label }}）所属渠道已停用，请重新启用渠道或切换其他私聊绑定。
+        </p>
+
+        <p
+          v-if="savedBindingStatus.kind === 'binding_inbound_only'"
+          data-testid="digest-binding-inbound-only-hint"
+          class="text-[10.5px] text-warn-foreground leading-relaxed"
+        >
+          已保存的私聊绑定（{{ savedBindingStatus.option.label }}）为只读入站，无法接收推送，请切换为双向私聊绑定后再开启定时推送。
         </p>
 
         <p

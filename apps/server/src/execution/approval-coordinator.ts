@@ -38,6 +38,7 @@ export interface ApprovalRequestedNotice {
   readonly tool: string; readonly category: ExecutionApprovalCategory;
   readonly summary: string; readonly input: Record<string, unknown>; readonly expiresAt: string;
   readonly taintSource?: TaintSource;
+  readonly secretNames?: readonly string[];
   readonly destructivePreview?: DestructiveActionPreview;
 }
 
@@ -57,6 +58,7 @@ export interface RequestApprovalInput {
   readonly category?: ExecutionApprovalCategory;
   readonly timeoutMs?: number;
   readonly taintSource?: TaintSource;
+  readonly secretNames?: readonly string[];
   readonly destructivePreview?: DestructiveActionPreview;
   readonly args: Record<string, unknown>;
   readonly signal?: AbortSignal;
@@ -91,6 +93,7 @@ interface PendingApproval {
   readonly expiresAt: string;
   readonly createdAt: string;
   readonly taintSource?: TaintSource;
+  readonly secretNames?: readonly string[];
   readonly destructivePreview?: DestructiveActionPreview;
   readonly timer: ReturnType<typeof setTimeout>;
   readonly cleanupSignal: () => void;
@@ -157,6 +160,23 @@ function exemptionKey(s: ExemptionScope): string {
   return JSON.stringify([s.userId, s.sessionId, s.machineId, s.category]);
 }
 
+function normalizeSecretNames(
+  names?: readonly string[],
+): readonly string[] | undefined {
+  if (!names || names.length === 0) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const name of names) {
+    const trimmed = name.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    unique.push(trimmed);
+  }
+  return unique.length > 0 ? Object.freeze(unique) : undefined;
+}
+
 /**
  * Coordinates interactive cross-device execution approvals and session-scoped
  * category exemptions for Desktop Host tools.
@@ -204,6 +224,7 @@ export class ApprovalCoordinator {
           expiresAt: entry.expiresAt,
           createdAt: entry.createdAt,
           ...(entry.taintSource ? { taintSource: entry.taintSource } : {}),
+          ...(entry.secretNames ? { secretNames: [...entry.secretNames] } : {}),
           ...(entry.destructivePreview
             ? {
                 destructivePreview: freezeDestructiveActionPreview(
@@ -249,6 +270,9 @@ export class ApprovalCoordinator {
     }
     if (input.taintSource) {
       return this.awaitInteractiveApproval(input, category, input.taintSource);
+    }
+    if (normalizeSecretNames(input.secretNames)) {
+      return this.awaitInteractiveApproval(input, category);
     }
     if (
       this.hasSessionExemption(
@@ -302,6 +326,9 @@ export class ApprovalCoordinator {
       return { resolved: false, approvalId: input.approvalId };
     }
     if (entry.taintSource && input.decision === 'allow_for_session') {
+      return { resolved: false, approvalId: input.approvalId };
+    }
+    if (entry.secretNames?.length && input.decision === 'allow_for_session') {
       return { resolved: false, approvalId: input.approvalId };
     }
 
@@ -388,6 +415,7 @@ export class ApprovalCoordinator {
       input.timeoutMs ??
       (category === 'human_handoff' ? HANDOFF_TIMEOUT_MS : this.approvalTimeoutMs);
     const expiresAt = new Date(createdAtMs + timeoutMs).toISOString();
+    const secretNames = normalizeSecretNames(input.secretNames);
     const destructivePreview = input.destructivePreview
       ? freezeDestructiveActionPreview(
           sanitizeDestructiveActionPreview(input.destructivePreview),
@@ -438,6 +466,7 @@ export class ApprovalCoordinator {
         expiresAt,
         createdAt,
         ...(taintSource ? { taintSource } : {}),
+        ...(secretNames ? { secretNames } : {}),
         ...(destructivePreview ? { destructivePreview } : {}),
         timer,
         cleanupSignal,
@@ -460,6 +489,7 @@ export class ApprovalCoordinator {
           input: inputPreview,
           expiresAt,
           ...(taintSource ? { taintSource } : {}),
+          ...(secretNames ? { secretNames: [...secretNames] } : {}),
           ...(destructivePreview
             ? { destructivePreview: cloneDestructiveActionPreview(destructivePreview) }
             : {}),

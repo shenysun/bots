@@ -348,6 +348,9 @@ export function toRunEnvelope(
           ...(event.input !== undefined ? { input: event.input } : {}),
           expiresAt: event.expiresAt,
           ...(event.taintSource ? { taintSource: event.taintSource } : {}),
+          ...(event.secretNames?.length
+            ? { secretNames: [...event.secretNames] }
+            : {}),
           ...(event.destructivePreview
             ? {
                 destructivePreview: cloneDestructiveActionPreview(

@@ -4,6 +4,7 @@ import type {
   BotDto,
   ChannelPairingCodeDto,
   DesktopHostDto,
+  ExecutionSecretDto,
   ExternalChannelDto,
   GroupDto,
   MemoryDto,
@@ -15,12 +16,15 @@ import type {
   CreateChannelPairingInput,
   TestChannelInput,
   TestChannelResult,
+  UpdateChannelBindingInput,
   WsConnectionStatus,
 } from '@bots/client-core';
 import { useDesktopHostMode } from '../composables/useDesktopHostMode.js';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import type { SecretsUiControl } from '../composables/useSecretActions.js';
 import ChannelsSection from './ChannelsSection.vue';
 import MemoryListSection from './MemoryListSection.vue';
+import SecretsSection from './SecretsSection.vue';
 import SkillListSection from './SkillListSection.vue';
 import SkillPreviewModal from './SkillPreviewModal.vue';
 import {
@@ -43,6 +47,8 @@ const props = withDefaults(
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
     updateUserMemory?: (memoryId: string, content: string) => Promise<boolean>;
     skills?: readonly SkillDto[];
+    secrets?: readonly ExecutionSecretDto[];
+    secretsUi?: SecretsUiControl;
     bots?: readonly BotDto[];
     groups?: readonly GroupDto[];
     channels?: readonly ExternalChannelDto[];
@@ -62,6 +68,8 @@ const props = withDefaults(
     memoryError: null,
     deletingMemoryIds: () => ({}),
     skills: () => [],
+    secrets: () => [],
+    secretsUi: undefined,
     bots: () => [],
     groups: () => [],
     channels: () => [],
@@ -79,7 +87,7 @@ const emit = defineEmits<{
   deleteSkill: [skillId: string];
   toggleChannel: [channelId: string, enabled: boolean];
   deleteChannel: [channelId: string];
-  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  updateBinding: [input: UpdateChannelBindingInput];
   unbindChannel: [bindingId: string];
   logout: [];
 }>();
@@ -439,19 +447,29 @@ const wsStatusDotClass = computed(() => {
         </div>
       </section>
 
+      <!-- Execution Secrets (Account-wide write-only + per-Bot mounting) -->
+      <div class="pt-2 border-t border-hairline">
+        <SecretsSection
+          :secrets="props.secrets"
+          :bots="props.bots"
+          :secrets-ui="props.secretsUi"
+        />
+      </div>
+
       <!-- External IM Channels -->
       <div class="pt-2 border-t border-hairline">
         <ChannelsSection
           :channels="props.channels"
           :bots="props.bots"
           :groups="props.groups"
+          :machines="props.machines"
           :error="props.channelError"
           :test-channel="props.testChannel"
           :create-channel="props.createChannel"
           :create-pairing-code="props.createPairingCode"
           @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
           @delete-channel="(id) => emit('deleteChannel', id)"
-          @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+          @update-binding="(input) => emit('updateBinding', input)"
           @unbind-channel="(id) => emit('unbindChannel', id)"
         />
       </div>

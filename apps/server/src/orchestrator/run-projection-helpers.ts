@@ -27,6 +27,9 @@ function cloneApprovalMetadata(
 ): ToolApprovalMetadata {
   return {
     ...approval,
+    ...(approval.secretNames
+      ? { secretNames: [...approval.secretNames] }
+      : {}),
     ...(approval.destructivePreview
       ? {
           destructivePreview: cloneDestructiveActionPreview(
@@ -156,6 +159,9 @@ export function applyApprovalRequested(
     summary: event.summary,
     expiresAt: event.expiresAt,
     ...(event.taintSource ? { taintSource: event.taintSource } : {}),
+    ...(event.secretNames?.length
+      ? { secretNames: [...event.secretNames] }
+      : {}),
     ...(event.destructivePreview
       ? {
           destructivePreview: cloneDestructiveActionPreview(

@@ -8,6 +8,7 @@ import type {
   ListingsPreviewResult,
   TestChannelInput,
   TestChannelResult,
+  UpdateChannelBindingInput,
 } from '@bots/client-core';
 import type {
   BotListingDetailDto,
@@ -29,6 +30,7 @@ import type {
   SkillsDraftFromSessionResult,
 } from '@bots/protocol';
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
+import type { SecretsUiControl } from '../composables/useSecretActions.js';
 import type { DigestUiState } from './ActivityDigestView.vue';
 import ActivityDrawer from './ActivityDrawer.vue';
 import ConnectorModal from './ConnectorModal.vue';
@@ -71,6 +73,7 @@ const props = defineProps<{
   createSkill?: (params: SkillsCreateParams) => Promise<SkillDto>;
   routineUi?: RoutineUiFeedback;
   digestUi?: DigestUiState;
+  secretsUi?: SecretsUiControl;
   pendingApprovalIds?: Readonly<Record<string, boolean>>;
   approvalErrors?: Readonly<Record<string, string | undefined>>;
   pushBusy?: boolean;
@@ -121,7 +124,7 @@ const emit = defineEmits<{
   removeMachine: [machineId: string];
   toggleChannel: [channelId: string, enabled: boolean];
   deleteChannel: [channelId: string];
-  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  updateBinding: [input: UpdateChannelBindingInput];
   unbindChannel: [bindingId: string];
   createConnector: [
     payload: {
@@ -263,6 +266,8 @@ const workshopDefaultMountBotIds = computed<readonly string[]>(() => {
     :deleting-memory-ids="props.deletingMemoryIds"
     :update-user-memory="props.updateMemory ? (memoryId, content) => props.updateMemory!({ scope: 'user', memoryId, content }) : undefined"
     :skills="props.state.skills"
+    :secrets="props.state.secrets"
+    :secrets-ui="props.secretsUi"
     :bots="props.state.bots"
     :groups="props.state.groups"
     :channels="props.state.channels"
@@ -277,7 +282,7 @@ const workshopDefaultMountBotIds = computed<readonly string[]>(() => {
     @remove-machine="(id) => emit('removeMachine', id)"
     @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
     @delete-channel="(id) => emit('deleteChannel', id)"
-    @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+    @update-binding="(input) => emit('updateBinding', input)"
     @unbind-channel="(id) => emit('unbindChannel', id)"
     @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
     @delete-skill="(id) => emit('deleteSkill', id)"

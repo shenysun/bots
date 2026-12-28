@@ -136,6 +136,7 @@ function stripRoutineTagForReply(message: string): string {
 function parseDirective(message: string): {
   readonly kind:
     | 'shell'
+    | 'shell-secrets'
     | 'delete-path'
     | 'run-trace'
     | 'handoff'
@@ -153,6 +154,10 @@ function parseDirective(message: string): {
   readonly arg: string;
 } {
   const trimmed = stripRoutineTagForReply(message.trim());
+  const shellSecretsMatch = /^\[e2e:shell-secrets\]\s+(.+)$/is.exec(trimmed);
+  if (shellSecretsMatch?.[1]) {
+    return { kind: 'shell-secrets', arg: shellSecretsMatch[1].trim() };
+  }
   const shellMatch = /^\[e2e:shell\]\s+(.+)$/is.exec(trimmed);
   if (shellMatch?.[1]) {
     return { kind: 'shell', arg: shellMatch[1].trim() };
@@ -362,6 +367,25 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       });
       persistedTools = [executed.persistedTool];
       replyText = prepared.formatReply(executed.result);
+    } else if (directive.kind === 'shell-secrets') {
+      const [rawSecrets, rawCommand] = splitFirstPipe(directive.arg);
+      const secrets = rawSecrets
+        .split(',')
+        .map((name) => name.trim())
+        .filter((name) => name.length > 0);
+      const command = rawCommand.trim();
+      const input = { command, secrets };
+      const executed = yield* executeScriptedTool({
+        name: 'shell',
+        summary: `shell: ${command}`,
+        input,
+        invoke: () => request.computerTools.invoke('shell', input),
+        rawCompletedOutput: true,
+      });
+      persistedTools = [executed.persistedTool];
+      replyText = executed.result.ok
+        ? `Shell executed: ${JSON.stringify(executed.result.data ?? {})}`
+        : `Shell failed (${executed.result.code}): ${executed.result.message}`;
     } else if (directive.kind === 'shell') {
       const input = { command: directive.arg };
       const executed = yield* executeScriptedTool({

@@ -29,6 +29,7 @@ function makeBot(modelTier: ModelTier | null | undefined): BotDto {
     targetPreference: 'auto',
     modelTier,
     skillIds: [],
+    secretIds: [],
     isDefault: true,
     createdAt: now,
     updatedAt: now,

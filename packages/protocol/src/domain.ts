@@ -228,6 +228,7 @@ export const BotDtoSchema = z.object({
   maxSpendUsd: RunBudgetMaxSpendUsdSchema.nullable().optional(),
   connectorIds: z.array(z.string().min(1)).optional(),
   skillIds: z.array(z.string().min(1)).default([]),
+  secretIds: z.array(z.string().min(1)).default([]),
   isDefault: z.boolean(),
   archivedAt: z.string().nullable().optional(),
   createdAt: z.string(),
@@ -285,9 +286,12 @@ export function isSessionExemptibleApprovalCategory(
 export function isApprovalSessionExemptible(
   category: ExecutionApprovalCategory,
   taintSource?: TaintSource,
+  secretNames?: readonly string[],
 ): boolean {
   return (
-    isSessionExemptibleApprovalCategory(category) && taintSource === undefined
+    isSessionExemptibleApprovalCategory(category) &&
+    taintSource === undefined &&
+    (secretNames === undefined || secretNames.length === 0)
   );
 }
 
@@ -321,6 +325,7 @@ export const ToolApprovalMetadataSchema = z.object({
   expiresAt: z.string(),
   outcome: ExecutionApprovalOutcomeSchema.optional(),
   taintSource: TaintSourceSchema.optional(),
+  secretNames: z.array(z.string().min(1)).optional(),
   destructivePreview: DestructiveActionPreviewSchema.optional(),
 });
 export type ToolApprovalMetadata = z.infer<typeof ToolApprovalMetadataSchema>;

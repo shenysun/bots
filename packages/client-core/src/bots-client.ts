@@ -5,7 +5,7 @@ import type {
   BotListingSummaryDto, ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
   ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
   DesktopHostDto, DigestSendNowParams, DigestSendNowResult, DigestSettingsDto,
-  DigestSettingsUpdateParams, ExecutionApprovalDecision, ExternalChannelDto,
+  DigestSettingsUpdateParams, ExecutionApprovalDecision, ExecutionSecretDto, ExternalChannelDto,
   GroupDto, JsonObject, LoginRequest, McpConnectorDto, MemoriesUpdateParams, MemoryDto, MemoryScope,
   PushCapability, RegisterRequest, RoutineDigestDto, RoutineDto, SkillDto,
   SkillsCreateParams, SkillsDraftFromSessionParams, SkillsDraftFromSessionResult,
@@ -60,6 +60,11 @@ import {
   setRoutineWriteGuardInClient, toggleRoutineInClient,
   type RotatedRoutineWebhookSecret,
 } from './bots-client-routines.js';
+import {
+  createSecretInClient, deleteSecretInClient, listSecretsInClient,
+  setBotSecretsInClient, updateSecretInClient,
+  type CreateSecretInput, type UpdateSecretInput,
+} from './bots-client-secrets.js';
 import {
   createSkillInClient, deleteSkillInClient, draftSkillFromSessionInClient, refreshSkillsInClient,
 } from './bots-client-skills.js';
@@ -270,6 +275,11 @@ export class BotsClient {
     if (this.state.pendingConnectorSetup !== null) this.updateState({ pendingConnectorSetup: null });
   }
   setBotConnectors(botId: string, connectorIds: string[]): Promise<BotDto> { return setBotConnectorsInClient(this.sessionContext(), botId, connectorIds); }
+  listSecrets(): Promise<ExecutionSecretDto[]> { return listSecretsInClient(this.sessionContext()); }
+  createSecret(input: CreateSecretInput): Promise<ExecutionSecretDto> { return createSecretInClient(this.sessionContext(), input); }
+  updateSecret(input: UpdateSecretInput): Promise<ExecutionSecretDto> { return updateSecretInClient(this.sessionContext(), input); }
+  deleteSecret(secretId: string): Promise<void> { return deleteSecretInClient(this.sessionContext(), secretId); }
+  setBotSecrets(botId: string, secretIds: string[]): Promise<BotDto> { return setBotSecretsInClient(this.sessionContext(), botId, secretIds); }
   refreshRoutines(): Promise<RoutineDto[]> { return refreshRoutinesInClient(this.sessionContext()); }
   toggleRoutine(routineId: string, enabled: boolean): Promise<RoutineDto> { return toggleRoutineInClient(this.sessionContext(), routineId, enabled); }
   runRoutineNow(routineId: string): Promise<WsMethodMap['routines.runNow']['result']> { return runRoutineNowInClient(this.sessionContext(), routineId); }
@@ -516,6 +526,7 @@ export class BotsClient {
     await this.refreshMachines().catch(() => []);
     void this.listChannels().catch(() => []);
     void this.refreshConnectors().catch(() => []);
+    void this.listSecrets().catch(() => []);
     void this.refreshRoutines().catch(() => []);
     void this.refreshMemories({ scope: 'user' }).catch(() => []);
     void this.listArtifacts().catch(() => []);

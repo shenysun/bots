@@ -23,6 +23,7 @@ function bot(id: string, overrides: Partial<BotDto> = {}): BotDto {
     webSearchEnabled: false,
     targetPreference: 'auto',
     skillIds: [],
+    secretIds: [],
     isDefault: false,
     createdAt: NOW,
     updatedAt: NOW,

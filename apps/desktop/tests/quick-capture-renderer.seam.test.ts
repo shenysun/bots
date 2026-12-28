@@ -38,6 +38,7 @@ const DEFAULT_BOT = {
   webSearchEnabled: false,
   targetPreference: 'auto' as const,
   skillIds: [] as string[],
+  secretIds: [],
   isDefault: true,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',

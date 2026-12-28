@@ -29,7 +29,8 @@ export type DigestDmTargetErrorKind =
   | 'binding_not_found'
   | 'not_dm'
   | 'channel_not_found'
-  | 'channel_disabled';
+  | 'channel_disabled'
+  | 'binding_inbound_only';
 
 export type DigestDmTargetResult =
   | {
@@ -70,6 +71,14 @@ export async function resolveDigestDmDeliveryTarget(
       reason: 'not_dm',
       message:
         'Routine Digest can only be delivered to a private DM channel binding',
+    };
+  }
+  if (binding.inboundOnly === true) {
+    return {
+      ok: false,
+      reason: 'binding_inbound_only',
+      message:
+        'Configured digest delivery channel binding is set to inbound-only (read-only)',
     };
   }
   const channel = await repository.channels.findChannelByIdForUser(

@@ -60,6 +60,13 @@ import type {
   UpdateRoutinePatch,
 } from './routine-types.js';
 import type {
+  CreateExecutionSecretInput,
+  DeleteExecutionSecretResult,
+  ExecutionSecretRecord,
+  SecretStore,
+  UpdateExecutionSecretPatch,
+} from './secret-types.js';
+import type {
   CreateSkillInput,
   DeleteSkillResult,
   SkillStore,
@@ -84,13 +91,16 @@ export type {
   CreateAttachmentInput,
   CreateDerivedBotInput,
   CreateDerivedBotResult,
+  CreateExecutionSecretInput,
   CreateOrReplaceShareInput,
   CreateOrReplaceShareResult,
   CreateRoutineInput,
   CreateSkillInput,
+  DeleteExecutionSecretResult,
   DeleteSkillResult,
   DigestSettingsRecord,
   DigestSettingsStore,
+  ExecutionSecretRecord,
   FinishRoutineRunInput,
   GetArtifactResult,
   GetShareResult,
@@ -107,8 +117,10 @@ export type {
   RotateRoutineWebhookTokenInput,
   RoutineRecord,
   RoutineStore,
+  SecretStore,
   SkillStore,
   UpdateArtifactInput,
+  UpdateExecutionSecretPatch,
   UpdateRoutinePatch,
   UpdateSkillPatch,
   UpsertDigestSettingsInput,
@@ -131,6 +143,10 @@ export {
   MAX_AUTO_RUNS_PER_HOUR_PER_USER,
   toRoutineDto,
 } from './routine-types.js';
+export {
+  DuplicateSecretNameError,
+  SecretNotFoundError,
+} from './secret-types.js';
 export {
   DuplicateSkillSlugError,
   SkillLimitExceededError,
@@ -332,6 +348,7 @@ export interface BotsRepository
     AttachmentStore,
     ArtifactStore,
     SkillStore,
+    SecretStore,
     RoutineStore,
     ListingStore {
   readonly channels: ChannelStore;

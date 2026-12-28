@@ -52,6 +52,7 @@ export interface ApprovalCardTextInput {
   readonly summary: string;
   readonly expiresAt: string;
   readonly taintSource?: TaintSource;
+  readonly secretNames?: readonly string[];
 }
 
 export function encodeApprovalCallbackData(
@@ -82,13 +83,18 @@ export function buildApprovalKeyboard(
   approvalId: string,
   category: ExecutionApprovalCategory,
   taintSource?: TaintSource,
+  secretNames?: readonly string[],
 ) {
   const isRunBudget = category === 'run_budget';
   const allowOnce = {
     text: isRunBudget ? 'Continue' : 'Allow once',
     callback_data: encodeApprovalCallbackData(approvalId, 'allow_once'),
   };
-  const allowRow = isApprovalSessionExemptible(category, taintSource)
+  const allowRow = isApprovalSessionExemptible(
+    category,
+    taintSource,
+    secretNames,
+  )
     ? [
         allowOnce,
         {
@@ -138,6 +144,11 @@ export function formatApprovalCardText(
     `Tool: ${tracked.toolName}`,
     `Action: ${tracked.summary}`,
   ];
+  if (tracked.secretNames && tracked.secretNames.length > 0) {
+    lines.push(
+      `Secrets: ${tracked.secretNames.join(', ')} (single-use approval only)`,
+    );
+  }
   if (tracked.taintSource) {
     lines.push(
       `Reason: External content read (${TAINT_SOURCE_EN_LABEL[tracked.taintSource]}) — session auto-approval paused`,

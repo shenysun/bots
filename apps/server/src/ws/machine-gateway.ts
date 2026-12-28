@@ -5,6 +5,7 @@ import {
   type MachineToServerFrame,
 } from '@bots/protocol';
 import type { WebSocket } from 'ws';
+import { broadcastUserChannels } from '../channels/channel-broadcast.js';
 import type { ApprovalCoordinator } from '../execution/approval-coordinator.js';
 import type { ExecutionTargetRouter } from '../execution/execution-target-router.js';
 import type { BotsRepository } from '../repositories/types.js';
@@ -53,6 +54,19 @@ interface MachineSocketState {
   heartbeatTimer: ReturnType<typeof setInterval> | null;
   readCheckTimer: ReturnType<typeof setInterval> | null;
   messageChain: Promise<void>;
+}
+
+export async function deleteDesktopHostAndDetectBindings(
+  repository: BotsRepository,
+  userId: string,
+  machineId: string,
+): Promise<{ deleted: boolean; hadPinnedBinding: boolean }> {
+  const bindings = await repository.channels.listBindingsByUserId(userId);
+  const hadPinnedBinding = bindings.some(
+    (b) => b.preferredMachineId === machineId,
+  );
+  const deleted = await repository.deleteDesktopHost(userId, machineId);
+  return { deleted, hadPinnedBinding };
 }
 
 export async function broadcastMachinesUpdated(
@@ -180,6 +194,7 @@ function registerHelloConnection(
     connectionId: state.conn.connectionId,
     socket: state.socket,
     defaultCwd: frame.defaultCwd,
+    supportsSecretInjection: frame.supportsSecretInjection === true,
     capabilities: frame.capabilities,
     now: state.now(),
   });
@@ -264,10 +279,12 @@ async function handleHello(
         helloSeq,
       )
     ) {
-      const deleted = await state.deps.repository.deleteDesktopHost(
-        state.conn.userId,
-        frame.machineId,
-      );
+      const { deleted, hadPinnedBinding } =
+        await deleteDesktopHostAndDetectBindings(
+          state.deps.repository,
+          state.conn.userId,
+          frame.machineId,
+        );
       if (deleted) {
         await broadcastMachinesUpdated(
           state.conn.userId,
@@ -275,6 +292,13 @@ async function handleHello(
           state.deps.machineRegistry,
           state.deps.registry,
         );
+        if (hadPinnedBinding) {
+          await broadcastUserChannels(
+            state.deps.repository,
+            state.deps.registry,
+            state.conn.userId,
+          );
+        }
         await state.deps.executionTargetRouter?.broadcastStatus(
           state.conn.userId,
         );

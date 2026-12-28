@@ -28,6 +28,8 @@ describe('channels protocol schemas', () => {
     targetType: 'bot' as const,
     targetId: 'bot-1',
     notifyProactive: false,
+    inboundOnly: false,
+    preferredMachineId: null,
     createdAt: '2026-12-23T00:00:00.000Z',
     updatedAt: '2026-12-23T00:00:00.000Z',
   };
@@ -64,8 +66,46 @@ describe('channels protocol schemas', () => {
     expect('cursor' in parsed).toBe(false);
   });
 
-  it('validates ChannelBindingDto and ChannelPairingCodeDto', () => {
+  it('validates ChannelBindingDto and ChannelPairingCodeDto including legacy defaults', () => {
     expect(ChannelBindingDtoSchema.parse(sampleBinding)).toEqual(sampleBinding);
+
+    // Legacy payload missing inboundOnly and preferredMachineId gets safe defaults
+    const {
+      inboundOnly: _inboundOnly,
+      preferredMachineId: _preferredMachineId,
+      ...legacyBinding
+    } = sampleBinding;
+    expect(ChannelBindingDtoSchema.parse(legacyBinding)).toEqual({
+      ...legacyBinding,
+      inboundOnly: false,
+      preferredMachineId: null,
+    });
+
+    expect(
+      ChannelBindingDtoSchema.parse({
+        ...sampleBinding,
+        inboundOnly: true,
+        preferredMachineId: '  machine-1  ',
+      }),
+    ).toMatchObject({
+      inboundOnly: true,
+      preferredMachineId: 'machine-1',
+    });
+
+    expect(() =>
+      ChannelBindingDtoSchema.parse({
+        ...sampleBinding,
+        preferredMachineId: '   ',
+      }),
+    ).toThrow();
+    expect(() =>
+      ChannelBindingDtoSchema.parse({
+        ...sampleBinding,
+        preferredMachineId: 'm'.repeat(65),
+      }),
+    ).toThrow();
+
+    // Legacy pairing payload missing inboundOnly gets default false
     expect(
       ChannelPairingCodeDtoSchema.parse({
         code: 'ABCD1234',
@@ -75,7 +115,25 @@ describe('channels protocol schemas', () => {
         notifyProactive: false,
         expiresAt: '2026-12-23T00:10:00.000Z',
       }),
-    ).toMatchObject({ code: 'ABCD1234', targetType: 'group' });
+    ).toMatchObject({
+      code: 'ABCD1234',
+      targetType: 'group',
+      inboundOnly: false,
+    });
+
+    expect(
+      ChannelPairingCodeDtoSchema.parse({
+        code: 'ABCD1234',
+        channelId: 'channel-1',
+        targetType: 'bot',
+        targetId: 'bot-1',
+        notifyProactive: false,
+        inboundOnly: true,
+        expiresAt: '2026-12-23T00:10:00.000Z',
+      }),
+    ).toMatchObject({
+      inboundOnly: true,
+    });
   });
 
   it('validates channel RPC params and event payloads', () => {
@@ -131,11 +189,76 @@ describe('channels protocol schemas', () => {
     });
 
     expect(
+      ChannelsPairingCreateParamsSchema.parse({
+        channelId: 'channel-1',
+        targetType: 'bot',
+        targetId: 'bot-1',
+        inboundOnly: true,
+      }),
+    ).toEqual({
+      channelId: 'channel-1',
+      targetType: 'bot',
+      targetId: 'bot-1',
+      inboundOnly: true,
+    });
+
+    expect(
       ChannelsBindingsUpdateParamsSchema.parse({
         bindingId: 'binding-1',
         notifyProactive: true,
       }),
     ).toEqual({ bindingId: 'binding-1', notifyProactive: true });
+
+    expect(
+      ChannelsBindingsUpdateParamsSchema.parse({
+        bindingId: 'binding-1',
+        inboundOnly: true,
+      }),
+    ).toEqual({ bindingId: 'binding-1', inboundOnly: true });
+
+    expect(
+      ChannelsBindingsUpdateParamsSchema.parse({
+        bindingId: 'binding-1',
+        preferredMachineId: ' mac-studio ',
+      }),
+    ).toEqual({ bindingId: 'binding-1', preferredMachineId: 'mac-studio' });
+
+    expect(
+      ChannelsBindingsUpdateParamsSchema.parse({
+        bindingId: 'binding-1',
+        preferredMachineId: null,
+      }),
+    ).toEqual({ bindingId: 'binding-1', preferredMachineId: null });
+
+    expect(
+      ChannelsBindingsUpdateParamsSchema.parse({
+        bindingId: 'binding-1',
+        notifyProactive: false,
+        inboundOnly: true,
+        preferredMachineId: 'mac-1',
+      }),
+    ).toEqual({
+      bindingId: 'binding-1',
+      notifyProactive: false,
+      inboundOnly: true,
+      preferredMachineId: 'mac-1',
+    });
+
+    expect(() =>
+      ChannelsBindingsUpdateParamsSchema.parse({ bindingId: 'binding-1' }),
+    ).toThrow();
+    expect(() =>
+      ChannelsBindingsUpdateParamsSchema.parse({
+        bindingId: 'binding-1',
+        preferredMachineId: '   ',
+      }),
+    ).toThrow();
+    expect(() =>
+      ChannelsBindingsUpdateParamsSchema.parse({
+        bindingId: 'binding-1',
+        preferredMachineId: 'x'.repeat(65),
+      }),
+    ).toThrow();
 
     expect(
       ChannelsBindingsDeleteParamsSchema.parse({ bindingId: 'binding-1' }),

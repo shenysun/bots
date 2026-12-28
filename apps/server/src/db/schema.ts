@@ -532,3 +532,4 @@ export {
   botsChannels,
 } from './channels-schema.js';
 export { botsDigestSettings } from './digest-schema.js';
+export { botsBotSecrets, botsExecutionSecrets } from './secrets-schema.js';

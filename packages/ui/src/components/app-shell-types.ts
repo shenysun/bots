@@ -36,6 +36,7 @@ import type {
   VoiceTranscribeResult,
 } from '@bots/protocol';
 import type { DigestUiState } from './ActivityDigestView.vue';
+import type { SecretsUiControl } from '../composables/useSecretActions.js';
 import type { ChatActionError } from './ChatStage.vue';
 import type { InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
 import type { RoutineUiFeedback } from './RoutinesDrawer.vue';
@@ -63,6 +64,7 @@ export interface AppShellProps {
   createSkill?: (params: SkillsCreateParams) => Promise<SkillDto>;
   routineUi?: RoutineUiFeedback;
   digestUi?: DigestUiState;
+  secretsUi?: SecretsUiControl;
   testConnector?: (
     input:
       | { connectorId: string }

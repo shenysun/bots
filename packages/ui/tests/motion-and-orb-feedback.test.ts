@@ -48,6 +48,7 @@ function createFixtureState(overrides?: Partial<ClientState>): ClientState {
     webSearchEnabled: true,
     targetPreference: 'auto',
     skillIds: [],
+    secretIds: [],
     isDefault: true,
     createdAt: now,
     updatedAt: now,

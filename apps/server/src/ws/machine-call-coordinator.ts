@@ -25,6 +25,7 @@ export interface MachineCallInput {
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
   readonly onDispatched?: () => void;
+  readonly resolveSecretEnv?: () => Promise<Record<string, string> | undefined>;
 }
 
 export interface MachineCallCoordinatorDeps {
@@ -49,17 +50,26 @@ function keyOf(userId: string, machineId: string): string {
   return `${userId}:${machineId}`;
 }
 
-function assertArgsBudget(args: Record<string, unknown>): void {
+function assertArgsBudget(
+  args: Record<string, unknown>,
+  secretEnv?: Readonly<Record<string, string>>,
+): void {
   let serializedArgs: string;
+  let serializedSecretEnv = '';
   try {
     serializedArgs = JSON.stringify(args);
+    if (secretEnv !== undefined) {
+      serializedSecretEnv = JSON.stringify(secretEnv);
+    }
   } catch {
     throw new ExecutionTargetError(
       'VALIDATION_ERROR',
       'Tool arguments must be JSON-serializable.',
     );
   }
-  const argBytes = utf8ByteLength(serializedArgs);
+  const argBytes =
+    utf8ByteLength(serializedArgs) +
+    (serializedSecretEnv ? utf8ByteLength(serializedSecretEnv) : 0);
   if (argBytes > MACHINE_CALL_ARGS_MAX_BYTES) {
     throw new ExecutionTargetError(
       'PAYLOAD_TOO_LARGE',
@@ -88,8 +98,25 @@ export class MachineCallCoordinator {
 
   async call(input: MachineCallInput): Promise<unknown> {
     assertArgsBudget(input.args);
-    const conn = await this.verifyCallableConnection(input);
-    return this.dispatchPendingCall(input, conn);
+    let conn = await this.verifyCallableConnection(input);
+    let secretEnv: Record<string, string> | undefined;
+    if (input.resolveSecretEnv) {
+      if (!conn.supportsSecretInjection) {
+        throw new ExecutionTargetError(
+          'EXECUTION_ERROR',
+          'This Desktop Host app version does not support masked execution secret injection. Please update the Desktop Host app and reconnect.',
+        );
+      }
+      secretEnv = await input.resolveSecretEnv();
+      conn = await this.verifyCallableConnection({
+        ...input,
+        expectedGeneration: conn.generation,
+      });
+      if (secretEnv !== undefined) {
+        assertArgsBudget(input.args, secretEnv);
+      }
+    }
+    return this.dispatchPendingCall(input, conn, secretEnv);
   }
 
   handleCallResult(
@@ -236,11 +263,14 @@ export class MachineCallCoordinator {
   private dispatchPendingCall(
     input: MachineCallInput,
     conn: RegisteredMachineConnection,
+    secretEnv?: Readonly<Record<string, string>>,
   ): Promise<unknown> {
     const callId = randomUUID();
     const generation = conn.generation;
     const timeoutBudgetMs =
       input.timeoutMs !== undefined ? input.timeoutMs + 5_000 : this.defaultCallTimeoutMs;
+    const hasSecretEnv =
+      secretEnv !== undefined && Object.keys(secretEnv).length > 0;
 
     return new Promise((resolve, reject) => {
       const onAbort = () =>
@@ -285,6 +315,7 @@ export class MachineCallCoordinator {
         generation,
         tool: input.tool,
         args: input.args,
+        ...(hasSecretEnv ? { secretEnv } : {}),
         ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
       });
       input.onDispatched?.();

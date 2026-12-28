@@ -24,6 +24,7 @@ export function makeBot(id: string, name: string, isDefault = false): BotDto {
     modelTier: null,
     connectorIds: [],
     skillIds: [],
+    secretIds: [],
     createdAt: now,
     updatedAt: now,
   };

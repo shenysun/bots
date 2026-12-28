@@ -59,6 +59,7 @@ export interface TrackedApproval {
   readonly summary: string;
   readonly expiresAt: string;
   readonly taintSource?: TaintSource;
+  readonly secretNames?: readonly string[];
   readonly deliveries: Map<string, ApprovalCardDelivery>;
 }
 
@@ -147,6 +148,17 @@ export class ChannelApprovals implements ChannelApprovalHook {
         ? payload['expiresAt']
         : new Date(this.now() + 5 * 60_000).toISOString();
     const parsedTaint = TaintSourceSchema.safeParse(payload['taintSource']);
+    const rawSecretNames = payload['secretNames'];
+    const secretNames = Array.isArray(rawSecretNames)
+      ? [
+          ...new Set(
+            rawSecretNames
+              .filter((v): v is string => typeof v === 'string')
+              .map((v) => sanitizeApprovalSummaryText(v, 64))
+              .filter((v) => v.length > 0),
+          ),
+        ]
+      : [];
 
     const tracked: TrackedApproval = {
       approvalId,
@@ -159,6 +171,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
       summary,
       expiresAt,
       ...(parsedTaint.success ? { taintSource: parsedTaint.data } : {}),
+      ...(secretNames.length > 0 ? { secretNames } : {}),
       deliveries: new Map(),
     };
     boundedSet(this.activeApprovals, approvalId, tracked, MAX_ACTIVE_APPROVALS);
@@ -173,7 +186,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
     for (const channel of channels) {
       if (!channel.enabled) continue;
       for (const binding of channel.bindings) {
-        if (binding.targetId === tracked.sessionId) {
+        if (binding.targetId === tracked.sessionId && !binding.inboundOnly) {
           targets.push(binding);
         }
       }
@@ -185,6 +198,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
       tracked.approvalId,
       tracked.category,
       tracked.taintSource,
+      tracked.secretNames,
     );
 
     for (const binding of targets) {
@@ -192,6 +206,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
         binding.channelId,
         binding.externalChatId,
         async () => {
+          if (await this.isInboundOnly(binding.channelId, binding.externalChatId)) return;
           const token = await this.resolveBotToken(binding.channelId, true);
           if (!token) return;
           const sent = await this.options.telegramClient.sendMessage(token, {
@@ -263,6 +278,8 @@ export class ChannelApprovals implements ChannelApprovalHook {
     update: TelegramCallbackQueryUpdate;
   }): Promise<void> {
     const { channelId, botToken, update } = ctx;
+    // Inbound-only bindings never initiate Telegram API calls, even for stale buttons.
+    if (await this.isInboundOnly(channelId, update.chatId)) return;
     const parsed = parseApprovalCallbackData(update.data);
     if (!parsed) {
       await this.answerSilently(botToken, update.callbackQueryId, 'Unsupported action');
@@ -322,12 +339,18 @@ export class ChannelApprovals implements ChannelApprovalHook {
     }
 
     if (
-      !isApprovalSessionExemptible(tracked.category, tracked.taintSource) &&
+      !isApprovalSessionExemptible(
+        tracked.category,
+        tracked.taintSource,
+        tracked.secretNames,
+      ) &&
       parsed.decision === 'allow_for_session'
     ) {
-      const reason = tracked.taintSource
-        ? 'Session-wide approval is paused after reading external content.'
-        : 'Session-wide approval is not supported for this action.';
+      const reason = tracked.secretNames?.length
+        ? 'Session-wide approval is disabled when execution secrets are requested.'
+        : tracked.taintSource
+          ? 'Session-wide approval is paused after reading external content.'
+          : 'Session-wide approval is not supported for this action.';
       await this.answerSilently(botToken, update.callbackQueryId, reason, true);
       return;
     }
@@ -390,10 +413,18 @@ export class ChannelApprovals implements ChannelApprovalHook {
     channels: readonly ExternalChannelDto[],
   ): Promise<void> {
     const activeBindingIds = new Set<string>();
+    const inboundOnlyIds = new Set<string>();
     for (const channel of channels) {
-      if (!channel.enabled) continue;
       for (const binding of channel.bindings) {
-        activeBindingIds.add(binding.id);
+        if (binding.inboundOnly) inboundOnlyIds.add(binding.id);
+        else if (channel.enabled) activeBindingIds.add(binding.id);
+      }
+    }
+    // Memory-only revocation: no editMessageText once a binding is inbound-only.
+    if (inboundOnlyIds.size > 0) {
+      for (const tracked of this.activeApprovals.values()) {
+        if (tracked.userId !== userId) continue;
+        for (const id of inboundOnlyIds) tracked.deliveries.delete(id);
       }
     }
     await this.stripDeliveries(
@@ -442,6 +473,14 @@ export class ChannelApprovals implements ChannelApprovalHook {
         ),
       ),
     );
+  }
+
+  private async isInboundOnly(channelId: string, chatId: string): Promise<boolean> {
+    const binding = await this.options.repository.channels.findBindingByChannelChat(
+      channelId,
+      chatId,
+    );
+    return binding?.inboundOnly === true;
   }
 
   private recordSeenCallbackId(id: string): void {

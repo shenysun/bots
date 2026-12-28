@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DesktopPlatformSchema, type DesktopPlatform } from '@bots/protocol';
 import { and, asc, eq } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
-import { botsDesktopHosts } from '../db/schema.js';
+import { botsChannelBindings, botsDesktopHosts } from '../db/schema.js';
 import type { DesktopHostRecord, UpsertDesktopHostInput } from './types.js';
 
 function parsePlatform(value: string): DesktopPlatform {
@@ -136,18 +136,31 @@ export class MySqlDesktopHostHelpers {
   }
 
   async delete(userId: string, machineId: string): Promise<boolean> {
-    const existing = await this.find(userId, machineId);
-    if (!existing) {
-      return false;
-    }
-    await this.db
-      .delete(botsDesktopHosts)
-      .where(
-        and(
-          eq(botsDesktopHosts.userId, userId),
-          eq(botsDesktopHosts.machineId, machineId),
-        ),
-      );
-    return true;
+    return this.db.transaction(async (tx) => {
+      const [res] = await tx
+        .delete(botsDesktopHosts)
+        .where(
+          and(
+            eq(botsDesktopHosts.userId, userId),
+            eq(botsDesktopHosts.machineId, machineId),
+          ),
+        );
+      if (res.affectedRows === 0) {
+        return false;
+      }
+      await tx
+        .update(botsChannelBindings)
+        .set({
+          preferredMachineId: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(botsChannelBindings.userId, userId),
+            eq(botsChannelBindings.preferredMachineId, machineId),
+          ),
+        );
+      return true;
+    });
   }
 }
