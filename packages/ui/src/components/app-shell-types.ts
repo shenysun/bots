@@ -29,6 +29,10 @@ import type {
   McpConnectorTransport,
   MemoriesUpdateParams,
   SessionsSearchResult,
+  SkillDto,
+  SkillsCreateParams,
+  SkillsDraftFromSessionParams,
+  SkillsDraftFromSessionResult,
   VoiceTranscribeResult,
 } from '@bots/protocol';
 import type { DigestUiState } from './ActivityDigestView.vue';
@@ -53,6 +57,10 @@ export interface AppShellProps {
   updateMemory?: (payload: MemoriesUpdateParams) => Promise<boolean>;
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
+  draftSkillFromSession?: (
+    params: SkillsDraftFromSessionParams,
+  ) => Promise<SkillsDraftFromSessionResult>;
+  createSkill?: (params: SkillsCreateParams) => Promise<SkillDto>;
   routineUi?: RoutineUiFeedback;
   digestUi?: DigestUiState;
   testConnector?: (

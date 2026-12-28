@@ -1,15 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type {
-  BotDto,
-  ExecutionTargetStatus,
-  GroupDto,
-  McpConnectorDto,
-  MemoryDto,
-  ModelTierStatuses,
-  RoutineDto,
-  SkillDto,
-  TargetPreference,
+  BotDto, ExecutionTargetStatus, GroupDto, McpConnectorDto, MemoryDto,
+  ModelTierStatuses, RoutineDto, SkillDto, TargetPreference,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import { formatModelTier, formatModelTierWarningSummary, resolveModelTierWarnings } from '../utils/formatModelTier.js';
@@ -39,19 +32,14 @@ const props = withDefaults(
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
     updateBotMemory?: (memoryId: string, content: string) => Promise<boolean>;
     open: boolean;
+    canSaveAsSkill?: boolean;
     executionTargetStatus: ExecutionTargetStatus;
     modelTierStatuses?: ModelTierStatuses | null;
   }>(),
   {
-    group: null,
-    groupMembers: () => [],
-    connectors: () => [],
-    skills: () => [],
-    routines: () => [],
-    botMemories: () => [],
-    memoryError: null,
-    deletingMemoryIds: () => ({}),
-    modelTierStatuses: null,
+    group: null, groupMembers: () => [], connectors: () => [], skills: () => [],
+    routines: () => [], botMemories: () => [], memoryError: null,
+    deletingMemoryIds: () => ({}), canSaveAsSkill: false, modelTierStatuses: null,
   },
 );
 
@@ -63,6 +51,7 @@ const emit = defineEmits<{
   openConnectors: [];
   openRoutines: [];
   publishBot: [botId: string];
+  openSkillWorkshop: [];
   archiveSession: [sessionId: string, archived: boolean];
 }>();
 
@@ -333,6 +322,16 @@ const targetStatusLabel = computed(() => {
       <section class="pt-2 border-t border-hairline space-y-2">
         <button
           type="button"
+          data-testid="group-drawer-save-skill-btn"
+          :disabled="!props.canSaveAsSkill"
+          :title="props.canSaveAsSkill ? '从当前对话提取可复用技能' : '完成至少一轮对话后即可提取技能'"
+          class="w-full min-h-[44px] md:min-h-0 rounded-pill border border-hairline bg-ink/[0.035] px-4 py-2 text-xs font-medium text-ink hover:bg-[var(--glass-item-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors duration-200 ease-liquid"
+          @click="emit('openSkillWorkshop')"
+        >
+          从当前对话提取技能
+        </button>
+        <button
+          type="button"
           data-testid="group-drawer-edit-btn"
           class="w-full min-h-[44px] md:min-h-0 rounded-pill bg-accent text-accent-foreground px-4 py-2 text-xs font-medium shadow-glass-sm hover:opacity-92 transition-all duration-200 ease-liquid active:scale-[0.98]"
           @click="emit('editGroup', props.group)"
@@ -480,7 +479,9 @@ const targetStatusLabel = computed(() => {
       <!-- Mounted Reusable Skills (Read-only, click to preview Markdown) -->
       <ProfileSkillsSection
         :skills="mountedSkills"
+        :can-save-as-skill="props.canSaveAsSkill"
         @preview-skill="(id) => (previewSkillId = id)"
+        @open-skill-workshop="emit('openSkillWorkshop')"
       />
 
       <!-- Scoped Bot Routines Summary (Read-only) -->

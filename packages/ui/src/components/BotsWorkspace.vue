@@ -414,6 +414,8 @@ async function handleDeleteMemory(payload: {
     :update-memory="handleUpdateMemory"
     :skill-error="skillError"
     :deleting-skill-ids="deletingSkillIds"
+    :draft-skill-from-session="(params) => props.client.draftSkillFromSession(params)"
+    :create-skill="(params) => props.client.createSkill(params)"
     :routine-ui="routineUi"
     :digest-ui="digestUi"
     :test-connector="handleTestConnector"

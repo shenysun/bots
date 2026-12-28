@@ -5,8 +5,13 @@ import type {
   ChatRunEventName,
   ChatRunSnapshot,
   ErrorCode,
+  GroupDto,
   PendingChatMessage,
   RoutineDto,
+  SkillDto,
+  SkillsCreateParams,
+  SkillsDraftFromSessionParams,
+  SkillsDraftFromSessionResult,
   ToolCallProjection,
   WsEventFrame,
   WsMethodMap,
@@ -40,6 +45,10 @@ interface Turn {
 interface ServerState {
   /** Every Bot (1-Bot-1-Session) there is. */
   readonly bots: readonly BotDto[];
+  /** Every Group owned by the user. */
+  readonly groups: readonly GroupDto[];
+  /** Every Skill owned by the user. */
+  readonly skills: readonly SkillDto[];
   /** Every Routine owned by the user. */
   readonly routines: readonly RoutineDto[];
   /** What each Session stores, which only an ended turn is part of. */
@@ -82,6 +91,8 @@ export class FakeBotsServer {
 
   private state: ServerState = {
     bots: [this.defaultBot],
+    groups: [],
+    skills: [],
     routines: [],
     messages: { [BOT_ID]: [] },
     turns: {},
@@ -91,6 +102,11 @@ export class FakeBotsServer {
 
   readonly listings = new FakeListingsStore();
   private listingPreviewOverrides: FakeListingRpcContext['previewOverrides'] = {};
+  private skillDraftHandler?: (
+    params: SkillsDraftFromSessionParams,
+    messages: readonly ChatMessageDto[],
+  ) => SkillsDraftFromSessionResult;
+  private skillCount = 0;
   private readonly sockets = new Set<FakeSocket>();
   private readonly sent: ChatSendParams[] = [];
   private readonly subscribed: SubscribeParams[] = [];
@@ -176,6 +192,71 @@ export class FakeBotsServer {
     };
   }
 
+  /** Adds a Bot to the fake server before or during a test. */
+  addBot(bot: Partial<BotDto> & { id: string; name: string }): BotDto {
+    const full: BotDto = {
+      userId: DEV_USER.id,
+      description: '',
+      avatar: 'bot',
+      systemPrompt: 'Helpful',
+      memoryNotes: '',
+      executionEnabled: false,
+      webSearchEnabled: false,
+      targetPreference: 'auto',
+      skillIds: [],
+      isDefault: false,
+      createdAt: NOW,
+      updatedAt: NOW,
+      ...bot,
+    };
+    this.state = {
+      ...this.state,
+      bots: [...this.state.bots, full],
+      messages: { ...this.state.messages, [full.id]: this.state.messages[full.id] ?? [] },
+    };
+    return full;
+  }
+
+  /** Adds a Group to the fake server. */
+  addGroup(group: Partial<GroupDto> & { id: string; name: string; memberBotIds: string[] }): GroupDto {
+    const full: GroupDto = {
+      userId: DEV_USER.id,
+      description: '',
+      createdAt: NOW,
+      updatedAt: NOW,
+      ...group,
+    };
+    this.state = {
+      ...this.state,
+      groups: [...this.state.groups, full],
+      messages: { ...this.state.messages, [full.id]: this.state.messages[full.id] ?? [] },
+    };
+    return full;
+  }
+
+  /** Seeds settled messages for a Session. */
+  seedMessages(sessionId: string, messages: readonly ChatMessageDto[]): void {
+    this.state = {
+      ...this.state,
+      messages: { ...this.state.messages, [sessionId]: [...messages] },
+    };
+  }
+
+  /** Overrides `skills.draftFromSession` response. */
+  setSkillDraftHandler(
+    handler: (
+      params: SkillsDraftFromSessionParams,
+      messages: readonly ChatMessageDto[],
+    ) => SkillsDraftFromSessionResult,
+  ): void {
+    this.skillDraftHandler = handler;
+  }
+
+  /** Current skills stored on the fake server. */
+  currentSkills(): SkillDto[] {
+    return [...this.state.skills];
+  }
+
   /** Cuts every connection at once, as a lost network does. */
   dropConnections(): void {
     for (const socket of [...this.sockets]) {
@@ -194,8 +275,66 @@ export class FakeBotsServer {
         this.answer(socket, id, { bots: [...this.state.bots] });
         return;
       case 'groups.list':
-        this.answer(socket, id, { groups: [] });
+        this.answer(socket, id, { groups: [...this.state.groups] });
         return;
+      case 'skills.list':
+        this.answer(socket, id, { skills: [...this.state.skills] });
+        return;
+      case 'skills.draftFromSession': {
+        const draftParams = of as SkillsDraftFromSessionParams;
+        if (!this.hasSession(draftParams.sessionId)) {
+          this.refuse(socket, id, 'NOT_FOUND', `Session not found: ${draftParams.sessionId}`);
+          return;
+        }
+        const settled = this.state.messages[draftParams.sessionId] ?? [];
+        if (settled.length === 0) {
+          this.refuse(socket, id, 'VALIDATION_ERROR', 'No settled messages');
+          return;
+        }
+        const result: SkillsDraftFromSessionResult = this.skillDraftHandler
+          ? this.skillDraftHandler(draftParams, settled)
+          : {
+              draft: {
+                name: 'Drafted Workflow',
+                slug: 'drafted-workflow',
+                description: 'Reusable workflow extracted from conversation.',
+                content: '## Steps\n1. Follow the workflow.',
+              },
+              redactions: [],
+              warnings: [],
+              sourceMessageCount: settled.length,
+              truncated: false,
+            };
+        this.answer(socket, id, result);
+        return;
+      }
+      case 'skills.create': {
+        const createParams = of as SkillsCreateParams;
+        const mountBotIds = [...new Set(createParams.mountBotIds ?? [])];
+        const skill: SkillDto = {
+          id: `skill-${++this.skillCount}`,
+          name: createParams.name,
+          slug: createParams.slug ?? `skill-${this.skillCount}`,
+          description: createParams.description,
+          content: createParams.content,
+          mountedBotIds: mountBotIds,
+          createdAt: NOW,
+          updatedAt: NOW,
+        };
+        const nextSkills = [...this.state.skills, skill];
+        const nextBots = this.state.bots.map((bot) =>
+          mountBotIds.includes(bot.id)
+            ? { ...bot, skillIds: [...new Set([...(bot.skillIds ?? []), skill.id])] }
+            : bot,
+        );
+        this.state = { ...this.state, skills: nextSkills, bots: nextBots };
+        this.broadcastEvent('skills.updated', { skills: nextSkills });
+        if (mountBotIds.length > 0) {
+          this.broadcastEvent('bots.updated', { bots: nextBots });
+        }
+        this.answer(socket, id, { skill });
+        return;
+      }
       case 'routines.list':
         this.answer(socket, id, { routines: [...this.state.routines] });
         return;
@@ -557,7 +696,17 @@ export class FakeBotsServer {
   }
 
   private hasSession(sessionId: string): boolean {
-    return this.state.bots.some((bot) => bot.id === sessionId);
+    return (
+      this.state.bots.some((bot) => bot.id === sessionId) ||
+      this.state.groups.some((group) => group.id === sessionId)
+    );
+  }
+
+  private broadcastEvent(event: WsEventFrame['event'], payload: unknown): void {
+    const frame: WsEventFrame = { type: 'event', event, payload };
+    for (const socket of this.sockets) {
+      socket.deliver(frame);
+    }
   }
 
   private broadcastRoutines(): void {

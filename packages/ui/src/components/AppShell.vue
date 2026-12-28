@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { hasSettledMessages } from '@bots/client-core';
 import type {
   BotDto, DigestSettingsUpdateParams, ExecutionApprovalDecision,
   McpConnectorApprovalMode, McpConnectorTransport, MemoryScope,
@@ -119,6 +120,9 @@ const activeMessages = computed(() =>
     ? (props.state.messagesBySessionId[props.state.selectedSessionId] ?? [])
     : [],
 );
+const canSaveAsSkill = computed(() =>
+  hasSettledMessages(props.state, props.state.selectedSessionId),
+);
 const activeRun = computed(() =>
   props.state.selectedSessionId
     ? props.state.activeRunBySessionId[props.state.selectedSessionId]
@@ -149,6 +153,7 @@ const {
   isConnectorModalOpen,
   isMarketplaceModalOpen,
   publishingBotId,
+  skillWorkshopSessionId,
   isGroupModalOpen,
   editingGroup,
   toggleMobileDrawer,
@@ -158,6 +163,8 @@ const {
   openMarketplaceModal,
   openPublishListingDialog,
   closePublishListingDialog,
+  openSkillWorkshop,
+  closeSkillWorkshop,
   openRoutinesDrawer,
   toggleRoutinesDrawer,
   toggleActivityDrawer,
@@ -359,12 +366,14 @@ const liveView = useBrowserLiveView({
         :is-desktop-sidebar-collapsed="isDesktopSidebarCollapsed"
         :is-context-drawer-open="isProfileDrawerOpen"
         :attention-count="attentionCount"
+        :can-save-as-skill="canSaveAsSkill"
         @toggle-mobile-drawer="toggleMobileDrawer"
         @toggle-desktop-sidebar="
           isDesktopSidebarCollapsed = !isDesktopSidebarCollapsed
         "
         @open-presence="toggleProfileDrawer"
         @open-activity="toggleActivityDrawer"
+        @open-skill-workshop="props.state.selectedSessionId && openSkillWorkshop(props.state.selectedSessionId)"
       />
 
       <!-- Streaming Chat Stage -->
@@ -475,6 +484,7 @@ const liveView = useBrowserLiveView({
       :deleting-memory-ids="props.deletingMemoryIds"
       :update-bot-memory="updateBotMemoryHandler"
       :open="isProfileDrawerOpen"
+      :can-save-as-skill="canSaveAsSkill"
       :execution-target-status="props.state.executionTargetStatus"
       :model-tier-statuses="props.state.modelTierStatuses"
       @close="isProfileDrawerOpen = false"
@@ -484,6 +494,7 @@ const liveView = useBrowserLiveView({
       @archive-session="(id, archived) => emit('archiveSession', id, archived)"
       @open-routines="openRoutinesDrawer"
       @publish-bot="openPublishListingDialog"
+      @open-skill-workshop="props.state.selectedSessionId && openSkillWorkshop(props.state.selectedSessionId)"
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
     />
 
@@ -496,6 +507,7 @@ const liveView = useBrowserLiveView({
       :is-connector-modal-open="isConnectorModalOpen"
       :is-marketplace-modal-open="isMarketplaceModalOpen"
       :publishing-bot-id="publishingBotId"
+      :skill-workshop-session-id="skillWorkshopSessionId"
       :is-group-modal-open="isGroupModalOpen"
       :editing-group="editingGroup"
       :machine-error="props.machineError"
@@ -511,6 +523,8 @@ const liveView = useBrowserLiveView({
       :update-memory="props.updateMemory"
       :skill-error="props.skillError"
       :deleting-skill-ids="props.deletingSkillIds"
+      :draft-skill-from-session="props.draftSkillFromSession"
+      :create-skill="props.createSkill"
       :routine-ui="props.routineUi"
       :digest-ui="props.digestUi"
       :pending-approval-ids="props.pendingApprovalIds"
@@ -536,6 +550,7 @@ const liveView = useBrowserLiveView({
       @close-marketplace="isMarketplaceModalOpen = false"
       @open-connectors-from-marketplace="openConnectorsModal"
       @close-publish-listing="closePublishListingDialog"
+      @close-skill-workshop="closeSkillWorkshop"
       @close-group="closeGroupModal"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
       @remove-machine="(id) => emit('removeMachine', id)"

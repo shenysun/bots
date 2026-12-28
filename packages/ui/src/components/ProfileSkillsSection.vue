@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { SkillDto } from '@bots/protocol';
 
-defineProps<{
+const props = defineProps<{
   skills: readonly SkillDto[];
+  canSaveAsSkill?: boolean;
 }>();
 
 const emit = defineEmits<{
   previewSkill: [skillId: string];
+  openSkillWorkshop: [];
 }>();
 </script>
 
@@ -16,16 +18,28 @@ const emit = defineEmits<{
       <div class="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
         已挂载技能
       </div>
-      <span
-        v-if="skills.length > 0"
-        data-testid="profile-drawer-skills-count"
-        class="rounded-pill bg-ink/[0.05] px-2 py-0.5 text-[10px] font-medium text-ink-secondary tabular-nums"
-      >
-        {{ skills.length }}
-      </span>
+      <div class="flex items-center gap-2">
+        <span
+          v-if="props.skills.length > 0"
+          data-testid="profile-drawer-skills-count"
+          class="rounded-pill bg-ink/[0.05] px-2 py-0.5 text-[10px] font-medium text-ink-secondary tabular-nums"
+        >
+          {{ props.skills.length }}
+        </span>
+        <button
+          type="button"
+          data-testid="profile-save-skill-btn"
+          :disabled="!props.canSaveAsSkill"
+          :title="props.canSaveAsSkill ? '从当前对话提取可复用技能' : '完成至少一轮对话后即可提取技能'"
+          class="text-[11px] font-medium text-accent hover:underline disabled:opacity-45 disabled:no-underline disabled:cursor-not-allowed"
+          @click="emit('openSkillWorkshop')"
+        >
+          从当前对话提取技能
+        </button>
+      </div>
     </div>
     <div
-      v-if="skills.length === 0"
+      v-if="props.skills.length === 0"
       data-testid="profile-drawer-skills-empty"
       class="rounded-item border border-hairline bg-code px-3 py-2.5 text-xs text-ink-muted italic"
     >

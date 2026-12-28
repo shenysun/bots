@@ -25,6 +25,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
   const isConnectorModalOpen = ref(false);
   const isMarketplaceModalOpen = ref(false);
   const publishingBotId = ref<string | null>(null);
+  const skillWorkshopSessionId = ref<string | null>(null);
   const isGroupModalOpen = ref(false);
   const editingGroup = ref<GroupDto | null>(null);
 
@@ -37,6 +38,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isConnectorModalOpen.value = false;
     isMarketplaceModalOpen.value = false;
     publishingBotId.value = null;
+    skillWorkshopSessionId.value = null;
     if (!callbacks.isSavingGroup()) {
       isGroupModalOpen.value = false;
       editingGroup.value = null;
@@ -89,6 +91,15 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
 
   function closePublishListingDialog(): void {
     publishingBotId.value = null;
+  }
+
+  function openSkillWorkshop(sessionId: string): void {
+    closeAllOverlays();
+    skillWorkshopSessionId.value = sessionId;
+  }
+
+  function closeSkillWorkshop(): void {
+    skillWorkshopSessionId.value = null;
   }
 
   function openRoutinesDrawer(): void {
@@ -153,6 +164,7 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isConnectorModalOpen,
     isMarketplaceModalOpen,
     publishingBotId,
+    skillWorkshopSessionId,
     isGroupModalOpen,
     editingGroup,
     toggleMobileDrawer,
@@ -162,6 +174,8 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     openMarketplaceModal,
     openPublishListingDialog,
     closePublishListingDialog,
+    openSkillWorkshop,
+    closeSkillWorkshop,
     openRoutinesDrawer,
     toggleRoutinesDrawer,
     openActivityDrawer,
