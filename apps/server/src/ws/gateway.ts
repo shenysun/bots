@@ -81,13 +81,20 @@ async function handleClientSocket(
   deps: WsGatewayDeps,
   requestDeps: RequestDeps,
 ): Promise<void> {
+  // Buffer frames sent immediately after WS open while async DB admission is in flight.
+  const earlyMessages: WebSocket.RawData[] = [];
   let earlyClosed = socket.readyState !== socket.OPEN;
+  const onEarlyMessage = (raw: WebSocket.RawData) => {
+    if (earlyMessages.length < 16) earlyMessages.push(raw);
+  };
   const onEarlyClose = () => {
     earlyClosed = true;
   };
+  socket.on('message', onEarlyMessage);
   socket.once('close', onEarlyClose);
 
   const admitted = await admit(socket, query, deps);
+  socket.off('message', onEarlyMessage);
   socket.off('close', onEarlyClose);
   if (!admitted || earlyClosed || socket.readyState !== socket.OPEN) {
     return;
@@ -97,13 +104,17 @@ async function handleClientSocket(
   deps.registry.register(conn);
   sendFrame(socket, ready);
 
-  socket.on('message', (raw) => {
+  const onMessage = (raw: WebSocket.RawData) => {
     const frame = parseFrame(raw);
     if (frame?.type !== 'req') return;
     void handleReqFrame(frame, conn, requestDeps).catch(() => {
       sendError(conn.socket, frame.id, 'INTERNAL_ERROR', 'Internal server error');
     });
-  });
+  };
+  socket.on('message', onMessage);
+  for (const raw of earlyMessages) {
+    onMessage(raw);
+  }
 
   socket.on('close', () => {
     deps.registry.unregister(conn);

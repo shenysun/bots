@@ -227,6 +227,70 @@ describe('Primary Seam: buildServer preflight & /ws connection.ready modelTierSt
       await repository.close();
     }
   });
+
+  it('buffers client req frames sent immediately on open while async admission is pending', async () => {
+    const app = Fastify({ logger: false });
+    const repository = new InMemoryBotsRepository();
+    const wsTicketStore = new WsTicketStore(60_000);
+    const registry = new WsConnectionRegistry();
+    const machineRegistry = new MachineRegistry();
+    const machineCallCoordinator = new MachineCallCoordinator({
+      repository,
+      machineRegistry,
+    });
+    const { user } = await repository.createUserWithDefaultBot({
+      email: 'early-frame@example.com',
+      passwordHash: 'unused-hash',
+      displayName: 'Early Frame',
+    });
+    const origFindUser = repository.findUserById.bind(repository);
+    repository.findUserById = async (id: string) => {
+      await new Promise((r) => setTimeout(r, 25));
+      return origFindUser(id);
+    };
+    const { ticket } = wsTicketStore.issue(user.id, 'sess-early-frame');
+
+    registerWsGateway(app, {
+      repository,
+      wsTicketStore,
+      registry,
+      machineRegistry,
+      machineCallCoordinator,
+      orchestrator: {
+        subscribeThread: vi.fn(),
+        unsubscribeThread: vi.fn(),
+      } as unknown as BotsServerContext['orchestrator'],
+    });
+
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const addr = app.server.address() as AddressInfo;
+      const wsUrl = `ws://127.0.0.1:${addr.port}/ws?ticket=${encodeURIComponent(ticket)}`;
+      const frames = await new Promise<Array<{ type: string; id?: string; ok?: boolean; event?: string }>>(
+        (resolve, reject) => {
+          const seen: Array<{ type: string; id?: string; ok?: boolean; event?: string }> = [];
+          const ws = new WebSocket(wsUrl);
+          ws.once('error', reject);
+          ws.once('open', () => {
+            ws.send(JSON.stringify({ type: 'req', id: 'early-1', method: 'bots.list', params: {} }));
+          });
+          ws.on('message', (data) => {
+            seen.push(JSON.parse(data.toString('utf8')) as { type: string; id?: string; ok?: boolean; event?: string });
+            if (seen.some((f) => f.type === 'res' && f.id === 'early-1')) {
+              ws.close();
+              resolve(seen);
+            }
+          });
+        },
+      );
+      expect(frames[0]?.event).toBe('connection.ready');
+      expect(frames.find((f) => f.id === 'early-1')?.ok).toBe(true);
+    } finally {
+      machineCallCoordinator.dispose();
+      await app.close();
+      await repository.close();
+    }
+  });
 });
 
 const TSX_BIN = fileURLToPath(
