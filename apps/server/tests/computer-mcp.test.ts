@@ -19,6 +19,29 @@ import {
   computeDisallowedTools,
 } from '../src/orchestrator/claude-sdk-runner.js';
 
+function makeStubTarget(
+  overrides: Partial<ExecutionTarget> = {},
+): ExecutionTarget {
+  const unused = async (): Promise<never> => {
+    throw new Error('unused');
+  };
+  return {
+    shell: unused,
+    readFile: unused,
+    writeFile: unused,
+    editFile: unused,
+    listDirectory: unused,
+    findFiles: unused,
+    searchContent: unused,
+    browserNavigate: unused,
+    browserSnapshot: unused,
+    browserScreenshot: unused,
+    browserAct: unused,
+    deletePath: unused,
+    ...overrides,
+  };
+}
+
 function makeMachine(overrides: Partial<DesktopHostDto> = {}): DesktopHostDto {
   return {
     id: 'host-row-1',
@@ -138,42 +161,14 @@ describe('computer MCP', () => {
 
   it('dispatches browser tools, blocks disallowed URL schemes, rejects evaluate/upload, and returns multimodal image block for screenshots', async () => {
     const received: Array<{ method: string; input: unknown }> = [];
-    const target: ExecutionTarget = {
-      shell: async () => {
-        throw new Error('unused');
-      },
-      readFile: async () => {
-        throw new Error('unused');
-      },
-      writeFile: async () => {
-        throw new Error('unused');
-      },
-      editFile: async () => {
-        throw new Error('unused');
-      },
-      listDirectory: async () => {
-        throw new Error('unused');
-      },
-      findFiles: async () => {
-        throw new Error('unused');
-      },
-      searchContent: async () => {
-        throw new Error('unused');
-      },
+    const target = makeStubTarget({
       browserNavigate: async (input) => {
         received.push({ method: 'browserNavigate', input });
         return {
           url: input.url ?? 'https://example.com',
           title: 'Example',
           activeTabId: 'tab-1',
-          tabs: [
-            {
-              tabId: 'tab-1',
-              url: input.url ?? 'https://example.com',
-              title: 'Example',
-              active: true,
-            },
-          ],
+          tabs: [{ tabId: 'tab-1', url: input.url ?? 'https://example.com', title: 'Example', active: true }],
         };
       },
       browserSnapshot: async (input) => {
@@ -182,14 +177,7 @@ describe('computer MCP', () => {
           url: 'https://example.com',
           title: 'Example',
           activeTabId: 'tab-1',
-          tabs: [
-            {
-              tabId: 'tab-1',
-              url: 'https://example.com',
-              title: 'Example',
-              active: true,
-            },
-          ],
+          tabs: [{ tabId: 'tab-1', url: 'https://example.com', title: 'Example', active: true }],
           snapshot: '- button "Login" [ref=e1]',
           truncated: false,
         };
@@ -207,17 +195,9 @@ describe('computer MCP', () => {
       },
       browserAct: async (input) => {
         received.push({ method: 'browserAct', input });
-        return {
-          action: input.action,
-          url: 'https://example.com/ok',
-          title: 'OK',
-          activeTabId: 'tab-1',
-        };
+        return { action: input.action, url: 'https://example.com/ok', title: 'OK', activeTabId: 'tab-1' };
       },
-      deletePath: async () => {
-        throw new Error('unused');
-      },
-    };
+    });
 
     const dispatcher = createComputerToolDispatcher({
       executionEnabled: true,
@@ -314,15 +294,7 @@ describe('computer MCP', () => {
   it('handles browser_request_handoff: rejects model-supplied threadId/tabId, re-reads same tab on resume, and returns error on deny/timeout', async () => {
     let snapshotCalls = 0;
     const snapshotInputs: unknown[] = [];
-    const target: ExecutionTarget = {
-      shell: async () => { throw new Error('unused'); },
-      readFile: async () => { throw new Error('unused'); },
-      writeFile: async () => { throw new Error('unused'); },
-      editFile: async () => { throw new Error('unused'); },
-      listDirectory: async () => { throw new Error('unused'); },
-      findFiles: async () => { throw new Error('unused'); },
-      searchContent: async () => { throw new Error('unused'); },
-      browserNavigate: async () => { throw new Error('unused'); },
+    const target = makeStubTarget({
       browserSnapshot: async (input) => {
         snapshotCalls += 1;
         snapshotInputs.push(input);
@@ -344,10 +316,7 @@ describe('computer MCP', () => {
               truncated: false,
             };
       },
-      browserScreenshot: async () => { throw new Error('unused'); },
-      browserAct: async () => { throw new Error('unused'); },
-      deletePath: async () => { throw new Error('unused'); },
-    };
+    });
 
     const handoffRequests: Array<{ reason: string; prompt: string; tabId: string }> = [];
     const dispatcher = createComputerToolDispatcher({
@@ -544,44 +513,11 @@ describe('computer MCP', () => {
   it('surfaces NETWORK_BLOCKED from browser tools through computer-mcp with clear reason', async () => {
     const blockedReason =
       'Network egress to "169.254.169.254" is blocked by cloud_sandbox policy (matched 169.254.0.0/16).';
-    const target: ExecutionTarget = {
-      shell: async () => {
-        throw new Error('unused');
-      },
-      readFile: async () => {
-        throw new Error('unused');
-      },
-      writeFile: async () => {
-        throw new Error('unused');
-      },
-      editFile: async () => {
-        throw new Error('unused');
-      },
-      listDirectory: async () => {
-        throw new Error('unused');
-      },
-      findFiles: async () => {
-        throw new Error('unused');
-      },
-      searchContent: async () => {
-        throw new Error('unused');
-      },
+    const target = makeStubTarget({
       browserNavigate: async () => {
         throw new ExecutionTargetError('NETWORK_BLOCKED', blockedReason);
       },
-      browserSnapshot: async () => {
-        throw new Error('unused');
-      },
-      browserScreenshot: async () => {
-        throw new Error('unused');
-      },
-      browserAct: async () => {
-        throw new Error('unused');
-      },
-      deletePath: async () => {
-        throw new Error('unused');
-      },
-    };
+    });
 
     const dispatcher = createComputerToolDispatcher({
       executionEnabled: true,
@@ -611,6 +547,46 @@ describe('computer MCP', () => {
     });
   });
 
+  it('validates and forwards shell.secrets to ExecutionTarget.shell', async () => {
+    const receivedInputs: unknown[] = [];
+    const target = {
+      shell: async (input: unknown) => {
+        receivedInputs.push(input);
+        return {
+          exitCode: 0, stdout: 'ok\n', stderr: '',
+          stdoutTruncated: false, stderrTruncated: false,
+          cwd: '/home/user/workspace/bots/b1',
+        };
+      },
+    } as unknown as ExecutionTarget;
+    const dispatcher = createComputerToolDispatcher({ executionEnabled: true, target });
+
+    const validRes = await dispatcher.invoke('shell', {
+      command: 'echo $API_TOKEN',
+      secrets: ['API_TOKEN', 'STRIPE_KEY'],
+    });
+    expect(validRes.ok).toBe(true);
+    expect(receivedInputs).toEqual([
+      { command: 'echo $API_TOKEN', secrets: ['API_TOKEN', 'STRIPE_KEY'] },
+    ]);
+
+    const invalidReserved = await dispatcher.invoke('shell', {
+      command: 'echo $PATH',
+      secrets: ['PATH'],
+    });
+    expect(invalidReserved.ok).toBe(false);
+    expect(invalidReserved.code).toBe('VALIDATION_ERROR');
+    expect(receivedInputs).toHaveLength(1);
+
+    const invalidDuplicate = await dispatcher.invoke('shell', {
+      command: 'echo $API_TOKEN',
+      secrets: ['API_TOKEN', 'API_TOKEN'],
+    });
+    expect(invalidDuplicate.ok).toBe(false);
+    expect(invalidDuplicate.code).toBe('VALIDATION_ERROR');
+    expect(receivedInputs).toHaveLength(1);
+  });
+
   it('validates and dispatches delete_path with structured counts and error propagation', async () => {
     const received: Array<{ paths: readonly string[]; permanent?: boolean }> = [];
     let nextBehavior:
@@ -620,18 +596,7 @@ describe('computer MCP', () => {
       | 'trash_unavailable'
       | 'approval_denied' = 'trash_ok';
 
-    const target: ExecutionTarget = {
-      shell: async () => { throw new Error('unused'); },
-      readFile: async () => { throw new Error('unused'); },
-      writeFile: async () => { throw new Error('unused'); },
-      editFile: async () => { throw new Error('unused'); },
-      listDirectory: async () => { throw new Error('unused'); },
-      findFiles: async () => { throw new Error('unused'); },
-      searchContent: async () => { throw new Error('unused'); },
-      browserNavigate: async () => { throw new Error('unused'); },
-      browserSnapshot: async () => { throw new Error('unused'); },
-      browserScreenshot: async () => { throw new Error('unused'); },
-      browserAct: async () => { throw new Error('unused'); },
+    const target = makeStubTarget({
       deletePath: async (input) => {
         received.push(input);
         if (nextBehavior === 'trash_unavailable') {
@@ -675,12 +640,9 @@ describe('computer MCP', () => {
           failed: [],
         };
       },
-    };
-
-    const dispatcher = createComputerToolDispatcher({
-      executionEnabled: true,
-      target,
     });
+
+    const dispatcher = createComputerToolDispatcher({ executionEnabled: true, target });
 
     // Validation errors reject before calling target.deletePath
     const emptyPaths = await dispatcher.invoke('delete_path', { paths: [] });

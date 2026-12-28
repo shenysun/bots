@@ -598,4 +598,95 @@ describe('run-events Run Trace reducers', () => {
       snapshot.toolCalls[0]?.approval,
     );
   });
+
+  it('folds and clones optional secretNames on toolApprovalRequested and activeRunFromSnapshot without adding undefined keys', () => {
+    const started = makeStartedState();
+    const inputSecrets = ['API_TOKEN', 'DEPLOY_KEY'];
+
+    const withSecrets = toolApprovalRequested(
+      started,
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-sec',
+        approvalId: 'apr-sec',
+        category: 'shell',
+        machineId: 'm-1',
+        machineLabel: 'Work Mac',
+        toolName: 'mcp__computer__shell',
+        summary: 'shell: curl $API_TOKEN',
+        expiresAt: '2026-01-01T00:05:00.000Z',
+        secretNames: inputSecrets,
+      },
+      2,
+    );
+    const approval =
+      withSecrets.state?.activeRunBySessionId?.['bot-1']?.toolCalls[0]?.approval;
+    expect(approval?.secretNames).toEqual(['API_TOKEN', 'DEPLOY_KEY']);
+    expect(approval?.secretNames).not.toBe(inputSecrets);
+    inputSecrets.push('MUTATED');
+    expect(approval?.secretNames).toEqual(['API_TOKEN', 'DEPLOY_KEY']);
+
+    const withoutSecrets = toolApprovalRequested(
+      deepFreeze({ ...started, ...withSecrets.state }),
+      {
+        sessionId: 'bot-1',
+        runId: 'run-1',
+        toolCallId: 'tc-plain',
+        approvalId: 'apr-plain',
+        category: 'shell',
+        machineId: 'm-1',
+        machineLabel: 'Work Mac',
+        toolName: 'mcp__computer__shell',
+        summary: 'shell: ls',
+        expiresAt: '2026-01-01T00:05:00.000Z',
+      },
+      3,
+    );
+    const plainApproval =
+      withoutSecrets.state?.activeRunBySessionId?.['bot-1']?.toolCalls[1]
+        ?.approval;
+    expect(plainApproval?.secretNames).toBeUndefined();
+    expect('secretNames' in (plainApproval ?? {})).toBe(false);
+
+    const snapSecrets = ['STRIPE_KEY'];
+    const snapshot: ChatRunSnapshot = {
+      runId: 'run-1',
+      botId: 'bot-1',
+      userMessage: {
+        id: 'u-1',
+        role: 'user',
+        content: 'charge',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      seq: 4,
+      status: 'streaming',
+      thinking: '',
+      content: '',
+      toolCalls: [
+        {
+          id: 'tc-snap-sec',
+          name: 'mcp__computer__shell',
+          status: 'awaiting_approval',
+          summary: 'shell: stripe',
+          approval: {
+            approvalId: 'apr-snap-sec',
+            category: 'shell',
+            machineId: 'cloud_sandbox',
+            machineLabel: 'Cloud Sandbox',
+            toolName: 'mcp__computer__shell',
+            summary: 'shell: stripe',
+            expiresAt: '2026-01-01T00:05:00.000Z',
+            secretNames: snapSecrets,
+          },
+        },
+      ],
+      subagents: [],
+    };
+    const resumed = activeRunFromSnapshot(snapshot);
+    expect(resumed.toolCalls[0]?.approval?.secretNames).toEqual(['STRIPE_KEY']);
+    expect(resumed.toolCalls[0]?.approval?.secretNames).not.toBe(snapSecrets);
+    snapSecrets.push('MUTATED');
+    expect(resumed.toolCalls[0]?.approval?.secretNames).toEqual(['STRIPE_KEY']);
+  });
 });

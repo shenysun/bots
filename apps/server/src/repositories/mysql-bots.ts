@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { BotDto } from '@bots/protocol';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
-import { botsBotConnectors, botsBotSkills, botsBots } from '../db/schema.js';
+import {
+  botsBotConnectors,
+  botsBotSecrets,
+  botsBotSkills,
+  botsBots,
+} from '../db/schema.js';
 import {
   buildResetBotValues,
   DEFAULT_BOT_CAPABILITIES,
@@ -23,6 +28,7 @@ import {
   type MysqlConnectorStore,
 } from './mysql-connectors.js';
 import { cascadeDeleteRoutinesByTargetTx } from './mysql-routines.js';
+import type { MysqlSecretStore } from './mysql-secrets.js';
 import type { MysqlSkillStore } from './mysql-skills.js';
 import { DefaultBotProtectedError, type BotRecord } from './types.js';
 
@@ -31,29 +37,34 @@ export class MySqlBotHelpers {
     private readonly db: MySql2Database,
     private readonly connectors: MysqlConnectorStore,
     private readonly skills: MysqlSkillStore,
+    private readonly secrets: MysqlSecretStore,
   ) {}
 
   async hydrateDto(row: typeof botsBots.$inferSelect): Promise<BotDto> {
-    const [connectorMap, skillMap] = await Promise.all([
+    const [connectorMap, skillMap, secretMap] = await Promise.all([
       this.connectors.loadBotConnectorIdsMap([row.id]),
       this.skills.loadBotSkillIdsMap([row.id]),
+      this.secrets.loadBotSecretIdsMap([row.id]),
     ]);
     return toBotDto(
       row,
       connectorMap.get(row.id) ?? [],
       skillMap.get(row.id) ?? [],
+      secretMap.get(row.id) ?? [],
     );
   }
 
   async hydrateRecord(row: typeof botsBots.$inferSelect): Promise<BotRecord> {
-    const [connectorMap, skillMap] = await Promise.all([
+    const [connectorMap, skillMap, secretMap] = await Promise.all([
       this.connectors.loadBotConnectorIdsMap([row.id]),
       this.skills.loadBotSkillIdsMap([row.id]),
+      this.secrets.loadBotSecretIdsMap([row.id]),
     ]);
     return toBotRecord(
       row,
       connectorMap.get(row.id) ?? [],
       skillMap.get(row.id) ?? [],
+      secretMap.get(row.id) ?? [],
     );
   }
 
@@ -69,12 +80,18 @@ export class MySqlBotHelpers {
       .where(and(eq(botsBots.userId, userId), isNull(botsBots.deletedAt)))
       .orderBy(desc(botsBots.isDefault), asc(botsBots.createdAt));
     const botIds = rows.map((r) => r.id);
-    const [connectorMap, skillMap] = await Promise.all([
+    const [connectorMap, skillMap, secretMap] = await Promise.all([
       this.connectors.loadBotConnectorIdsMap(botIds),
       this.skills.loadBotSkillIdsMap(botIds),
+      this.secrets.loadBotSecretIdsMap(botIds),
     ]);
     return rows.map((r) =>
-      toBotRecord(r, connectorMap.get(r.id) ?? [], skillMap.get(r.id) ?? []),
+      toBotRecord(
+        r,
+        connectorMap.get(r.id) ?? [],
+        skillMap.get(r.id) ?? [],
+        secretMap.get(r.id) ?? [],
+      ),
     );
   }
 
@@ -287,7 +304,8 @@ export class MySqlBotHelpers {
         .delete(botsBotConnectors)
         .where(eq(botsBotConnectors.botId, botId));
       await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
-      return toBotDto({ ...existing, ...nextValues }, [], []);
+      await tx.delete(botsBotSecrets).where(eq(botsBotSecrets.botId, botId));
+      return toBotDto({ ...existing, ...nextValues }, [], [], []);
     });
   }
 
@@ -374,6 +392,7 @@ export class MySqlBotHelpers {
         .delete(botsBotConnectors)
         .where(eq(botsBotConnectors.botId, botId));
       await tx.delete(botsBotSkills).where(eq(botsBotSkills.botId, botId));
+      await tx.delete(botsBotSecrets).where(eq(botsBotSecrets.botId, botId));
       await cascadeDeleteRoutinesByTargetTx(tx, 'bot', botId, userId, now);
       await cascadeDeleteChannelBindingsByTargetTx(tx, 'bot', botId, userId);
       return true;

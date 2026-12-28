@@ -345,6 +345,7 @@ describe('Self-Configuration Routine Write Guard tool seams', () => {
       modelTier: null,
       connectorIds: [],
       skillIds: [],
+      secretIds: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });

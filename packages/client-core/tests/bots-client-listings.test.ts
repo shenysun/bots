@@ -33,6 +33,7 @@ function makeBot(overrides: Partial<BotDto> = {}): BotDto {
     webSearchEnabled: false,
     targetPreference: 'auto',
     skillIds: [],
+    secretIds: [],
     isDefault: true,
     createdAt: NOW,
     updatedAt: NOW,
@@ -118,6 +119,7 @@ function createFakeListingsServer(options?: { emitBotsCreatedBeforeReply?: boole
     name: 'SQL Mentor',
     isDefault: false,
     skillIds: ['skill-clone-1'],
+    secretIds: [],
   });
   const clonedSkill: SkillDto = {
     id: 'skill-clone-1',

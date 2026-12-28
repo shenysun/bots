@@ -94,6 +94,7 @@ import { handleAttentionList } from './handlers/attention.js';
 import { digestRequestHandlers } from './handlers/digest.js';
 import { sessionsArchiveRequestHandlers } from './handlers/sessions-archive.js';
 import { sessionsSearchRequestHandlers } from './handlers/sessions-search.js';
+import { secretRequestHandlers } from './secret-handlers.js';
 import {
   handlePushStatus,
   handlePushSubscribe,
@@ -124,6 +125,7 @@ export interface RequestDeps {
   readonly machineRegistry?: MachineRegistry;
   readonly machineCallCoordinator?: MachineCallCoordinator;
   readonly connectorEncryptionKey?: Buffer;
+  readonly secretEncryptionKey?: Buffer;
   readonly connectorOAuthService?: ConnectorOAuthService;
   readonly memoryProvider?: MemoryProvider;
   readonly attachmentStorage?: AttachmentStorage;
@@ -527,6 +529,7 @@ const handlers: Record<string, RequestHandler> = {
   ...digestRequestHandlers,
   ...sessionsArchiveRequestHandlers,
   ...sessionsSearchRequestHandlers,
+  ...secretRequestHandlers,
 };
 
 /**

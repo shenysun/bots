@@ -158,4 +158,34 @@ describe('createE2eSandboxDriver', () => {
       wafHeaders: ['cf-mitigated:challenge'],
     });
   });
+
+  it('expands $VAR, ${VAR}, and ${#VAR} from options.envs for non-browser shell commands while keeping unmatched commands unchanged', async () => {
+    const driver = createE2eSandboxDriver();
+    const sandbox = await driver.createSandbox();
+
+    const plain = await sandbox.runCommand('echo slash-cloud-ok', {
+      cwd: '/home/user/workspace',
+      timeoutMs: 5_000,
+    });
+    expect(plain).toEqual({
+      exitCode: 0,
+      stdout: 'executed:echo slash-cloud-ok\n',
+      stderr: '',
+    });
+
+    const expanded = await sandbox.runCommand(
+      'echo "a=$DEMO_API_TOKEN b=${DEMO_API_TOKEN} len=${#DEMO_API_TOKEN} miss=$OTHER_VAR"',
+      {
+        cwd: '/home/user/workspace',
+        timeoutMs: 5_000,
+        envs: { DEMO_API_TOKEN: 'sec_test_alpha_v1_1234' },
+      },
+    );
+    expect(expanded).toEqual({
+      exitCode: 0,
+      stdout:
+        'executed:echo "a=sec_test_alpha_v1_1234 b=sec_test_alpha_v1_1234 len=22 miss=$OTHER_VAR"\n',
+      stderr: '',
+    });
+  });
 });

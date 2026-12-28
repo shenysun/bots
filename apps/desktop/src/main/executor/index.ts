@@ -54,6 +54,7 @@ export function createDesktopToolCallHandler(
           parseToolArgs(tool, rawArgs),
           defaultCwd,
           context.signal,
+          context.secretEnv,
         );
       case 'read_file':
         return executeReadFile(

@@ -60,6 +60,7 @@ function makeBot(overrides: Partial<BotDto> = {}): BotDto {
     targetPreference: 'auto',
     connectorIds: [],
     skillIds: [],
+    secretIds: [],
     isDefault: true,
     createdAt: now,
     updatedAt: now,

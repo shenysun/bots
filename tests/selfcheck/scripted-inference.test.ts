@@ -34,6 +34,7 @@ function createRequest(
       modelTier: null,
       connectorIds: [],
       skillIds: [],
+      secretIds: [],
       isDefault: true,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
@@ -466,6 +467,78 @@ describe('ScriptedInferenceRunner external MCP directives', () => {
     const completed = events.find((e) => e.type === 'completed');
     expect(completed?.type === 'completed' && completed.message.content).toContain(
       'VALIDATION_ERROR',
+    );
+  });
+});
+
+describe('ScriptedInferenceRunner [e2e:shell-secrets] directive', () => {
+  it('forwards secrets array and command to computerTools.invoke(shell) and persists scrubbed output', async () => {
+    const invokeComputer = vi.fn(async () => ({
+      ok: true,
+      code: 'SHELL_OK',
+      message: 'Command exited with code 0 in /home/user/workspace.',
+      data: {
+        exitCode: 0,
+        stdout: 'executed:echo [REDACTED:DEMO_API_TOKEN]\n',
+        stderr: '',
+        truncated: false,
+      },
+    }));
+    const runner = new ScriptedInferenceRunner(0);
+    const request = createRequest(
+      '[e2e:shell-secrets] DEMO_API_TOKEN, OTHER_SECRET | echo "$DEMO_API_TOKEN"',
+      vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+      { computerTools: { invoke: invokeComputer } },
+    );
+    const events = await collectEvents(runner, request);
+
+    expect(invokeComputer).toHaveBeenCalledWith('shell', {
+      command: 'echo "$DEMO_API_TOKEN"',
+      secrets: ['DEMO_API_TOKEN', 'OTHER_SECRET'],
+    });
+    expect(events.find((e) => e.type === 'tool_started')).toMatchObject({
+      name: 'shell',
+      summary: 'shell: echo "$DEMO_API_TOKEN"',
+      input: {
+        command: 'echo "$DEMO_API_TOKEN"',
+        secrets: ['DEMO_API_TOKEN', 'OTHER_SECRET'],
+      },
+    });
+    expect(events.find((e) => e.type === 'tool_completed')).toMatchObject({
+      name: 'shell',
+      isError: false,
+    });
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toContain(
+      '[REDACTED:DEMO_API_TOKEN]',
+    );
+    expect(request.sessionStore.append).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces fail-closed errors from computerTools.invoke(shell)', async () => {
+    const invokeComputer = vi.fn(async () => ({
+      ok: false,
+      code: 'VALIDATION_ERROR',
+      message:
+        'Execution secret "DEMO_API_TOKEN" is not mounted on this Bot or no longer exists.',
+    }));
+    const runner = new ScriptedInferenceRunner(0);
+    const events = await collectEvents(
+      runner,
+      createRequest(
+        '[e2e:shell-secrets] DEMO_API_TOKEN | echo "$DEMO_API_TOKEN"',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { computerTools: { invoke: invokeComputer } },
+      ),
+    );
+
+    expect(events.find((e) => e.type === 'tool_completed')).toMatchObject({
+      name: 'shell',
+      isError: true,
+    });
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      'Shell failed (VALIDATION_ERROR): Execution secret "DEMO_API_TOKEN" is not mounted on this Bot or no longer exists.',
     );
   });
 });

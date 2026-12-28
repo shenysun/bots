@@ -4,6 +4,7 @@ import type {
   BotDto,
   ChannelPairingCodeDto,
   DesktopHostDto,
+  ExecutionSecretDto,
   ExternalChannelDto,
   GroupDto,
   MemoryDto,
@@ -20,8 +21,10 @@ import type {
 } from '@bots/client-core';
 import { useDesktopHostMode } from '../composables/useDesktopHostMode.js';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import type { SecretsUiControl } from '../composables/useSecretActions.js';
 import ChannelsSection from './ChannelsSection.vue';
 import MemoryListSection from './MemoryListSection.vue';
+import SecretsSection from './SecretsSection.vue';
 import SkillListSection from './SkillListSection.vue';
 import SkillPreviewModal from './SkillPreviewModal.vue';
 import {
@@ -44,6 +47,8 @@ const props = withDefaults(
     deletingMemoryIds?: Readonly<Record<string, boolean>>;
     updateUserMemory?: (memoryId: string, content: string) => Promise<boolean>;
     skills?: readonly SkillDto[];
+    secrets?: readonly ExecutionSecretDto[];
+    secretsUi?: SecretsUiControl;
     bots?: readonly BotDto[];
     groups?: readonly GroupDto[];
     channels?: readonly ExternalChannelDto[];
@@ -63,6 +68,8 @@ const props = withDefaults(
     memoryError: null,
     deletingMemoryIds: () => ({}),
     skills: () => [],
+    secrets: () => [],
+    secretsUi: undefined,
     bots: () => [],
     groups: () => [],
     channels: () => [],
@@ -439,6 +446,15 @@ const wsStatusDotClass = computed(() => {
           </div>
         </div>
       </section>
+
+      <!-- Execution Secrets (Account-wide write-only + per-Bot mounting) -->
+      <div class="pt-2 border-t border-hairline">
+        <SecretsSection
+          :secrets="props.secrets"
+          :bots="props.bots"
+          :secrets-ui="props.secretsUi"
+        />
+      </div>
 
       <!-- External IM Channels -->
       <div class="pt-2 border-t border-hairline">

@@ -18,7 +18,11 @@ export type InMemoryCommandHandler = (
 export class InMemorySandboxInstance implements SandboxInstance {
   readonly files = new Map<string, string>();
   readonly dirs = new Set<string>(['/', '/home', '/home/user', '/home/user/workspace']);
-  readonly executedCommands: Array<{ command: string; cwd: string }> = [];
+  readonly executedCommands: Array<{
+    command: string;
+    cwd: string;
+    envs?: Record<string, string>;
+  }> = [];
   killed = false;
   paused = false;
   expired = false;
@@ -49,7 +53,14 @@ export class InMemorySandboxInstance implements SandboxInstance {
     options: SandboxCommandOptions,
   ): Promise<SandboxCommandResult> {
     this.assertOperational();
-    this.executedCommands.push({ command, cwd: options.cwd });
+    const hasEnvs = Boolean(
+      options.envs && Object.keys(options.envs).length > 0,
+    );
+    this.executedCommands.push({
+      command,
+      cwd: options.cwd,
+      ...(hasEnvs ? { envs: { ...options.envs } } : {}),
+    });
 
     if (this.commandHandler) {
       return this.commandHandler(command, options, this);
@@ -77,7 +88,24 @@ export class InMemorySandboxInstance implements SandboxInstance {
     }
 
     if (trimmed.startsWith('echo ')) {
-      const body = trimmed.slice(5).replace(/^['"]|['"]$/g, '');
+      const rawArg = trimmed.slice(5);
+      const singleQuoted =
+        rawArg.startsWith("'") && rawArg.endsWith("'") && rawArg.length >= 2;
+      const unquoted = singleQuoted
+        ? rawArg.slice(1, -1)
+        : rawArg.replace(/^"|"$/g, '');
+      const body =
+        !singleQuoted && options.envs
+          ? unquoted.replace(
+              /\$\{([A-Z][A-Z0-9_]*)\}|\$([A-Z][A-Z0-9_]*)/g,
+              (match, braced: string | undefined, bare: string | undefined) => {
+                const key = braced ?? bare ?? '';
+                return Object.prototype.hasOwnProperty.call(options.envs, key)
+                  ? (options.envs![key] ?? '')
+                  : match;
+              },
+            )
+          : unquoted;
       return { exitCode: 0, stdout: `${body}\n`, stderr: '' };
     }
 

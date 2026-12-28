@@ -44,6 +44,7 @@ export function buildOrchestratorRunTurnDeps(
     awaitHandoffTeardown: options.awaitHandoffTeardown,
     machineRegistry: options.machineRegistry,
     connectorEncryptionKey: options.connectorEncryptionKey,
+    secretEncryptionKey: options.secretEncryptionKey,
     connectorOAuthService: options.connectorOAuthService,
     memoryProvider: options.memoryProvider,
     attachmentStorage: options.attachmentStorage,

@@ -1,4 +1,5 @@
 import {
+  ExecutionSecretTargetScopeSchema,
   McpConnectorApprovalModeSchema,
   McpConnectorTransportSchema,
   ModelTierSchema,
@@ -10,6 +11,8 @@ import {
   RUN_BUDGET_MIN_STEPS,
   TargetPreferenceSchema,
   type BotDto,
+  type ExecutionSecretDto,
+  type ExecutionSecretTargetScope,
   type McpConnectorApprovalMode,
   type McpConnectorDto,
   type McpConnectorTransport,
@@ -19,12 +22,14 @@ import {
 } from '@bots/protocol';
 import type {
   botsBots,
+  botsExecutionSecrets,
   botsMcpConnectors,
   botsSkills,
   botsUsers,
 } from '../db/schema.js';
 import type {
   BotRecord,
+  ExecutionSecretRecord,
   McpConnectorRecord,
   UserRecord,
 } from './types.js';
@@ -135,6 +140,7 @@ export function toBotDto(
   row: typeof botsBots.$inferSelect,
   connectorIds: string[] = [],
   skillIds: string[] = [],
+  secretIds: string[] = [],
 ): BotDto {
   return {
     id: row.id,
@@ -153,6 +159,7 @@ export function toBotDto(
     maxSpendUsd: spendCentsToUsd(row.maxSpendCents),
     connectorIds: [...connectorIds],
     skillIds: [...skillIds],
+    secretIds: [...secretIds],
     isDefault: row.isDefault,
     archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
@@ -164,9 +171,10 @@ export function toBotRecord(
   row: typeof botsBots.$inferSelect,
   connectorIds: string[] = [],
   skillIds: string[] = [],
+  secretIds: string[] = [],
 ): BotRecord {
   return {
-    ...toBotDto(row, connectorIds, skillIds),
+    ...toBotDto(row, connectorIds, skillIds, secretIds),
     sdkSessionId: row.sdkSessionId ?? null,
   };
 }
@@ -257,5 +265,33 @@ export function toMcpConnectorRecord(
     ...toMcpConnectorDto(row),
     encryptedHeaders: row.encryptedHeaders,
     encryptedOAuthState: row.encryptedOAuthState ?? '',
+  };
+}
+
+function parseSecretTargetScope(value: string): ExecutionSecretTargetScope {
+  const parsed = ExecutionSecretTargetScopeSchema.safeParse(value);
+  return parsed.success ? parsed.data : 'both';
+}
+
+export function toExecutionSecretDto(
+  row: typeof botsExecutionSecrets.$inferSelect,
+): ExecutionSecretDto {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    targetScope: parseSecretTargetScope(row.targetScope),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toExecutionSecretRecord(
+  row: typeof botsExecutionSecrets.$inferSelect,
+): ExecutionSecretRecord {
+  return {
+    ...toExecutionSecretDto(row),
+    userId: row.userId,
+    encryptedValue: row.encryptedValue,
   };
 }

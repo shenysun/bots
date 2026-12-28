@@ -1,4 +1,10 @@
-import type { BotDto, McpConnectorDto } from '@bots/protocol';
+import {
+  sanitizeExecutionSecretDescription,
+  type BotDto,
+  type ExecutionSecretDto,
+  type ExecutionSecretTargetScope,
+  type McpConnectorDto,
+} from '@bots/protocol';
 import type { ExecutionWorkspacePromptContext } from '../execution/execution-target-router.js';
 import {
   buildRecalledMemoriesPromptSection,
@@ -23,16 +29,34 @@ export interface MountedSkillFingerprint {
   readonly updatedAt: string;
 }
 
+export interface MountedSecretFingerprint {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly targetScope: ExecutionSecretTargetScope;
+  readonly updatedAt: string;
+}
+
 export function computeBotConfigFingerprint(
   bot: BotDto,
   resolvedTargetKey?: string,
   mountedSkills: readonly MountedSkillFingerprint[] = [],
+  mountedSecrets: readonly MountedSecretFingerprint[] = [],
 ): string {
   const normalizedSkills = mountedSkills
     .map((skill) => ({
       id: skill.id,
       slug: skill.slug,
       updatedAt: skill.updatedAt,
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const normalizedSecrets = mountedSecrets
+    .map((secret) => ({
+      id: secret.id,
+      name: secret.name,
+      description: secret.description,
+      targetScope: secret.targetScope,
+      updatedAt: secret.updatedAt,
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
   return JSON.stringify({
@@ -48,6 +72,8 @@ export function computeBotConfigFingerprint(
     connectorIds: bot.connectorIds ?? [],
     skillIds: bot.skillIds ?? [],
     mountedSkills: normalizedSkills,
+    secretIds: bot.secretIds ?? [],
+    mountedSecrets: normalizedSecrets,
     resolvedTargetKey: resolvedTargetKey ?? null,
     updatedAt: bot.updatedAt,
   });
@@ -119,6 +145,7 @@ function buildExecutionWorkspaceSection(
 export interface BuildBotSystemPromptOptions {
   readonly workspaceContext?: ExecutionWorkspacePromptContext;
   readonly accountConnectors?: readonly McpConnectorDto[];
+  readonly mountedSecrets?: readonly ExecutionSecretDto[];
   readonly recalledMemories?: RecalledMemoriesContext;
   readonly clientTimezone?: string;
   readonly runtimeContextExtraLines?: readonly string[];
@@ -131,6 +158,7 @@ export function buildBotSystemPrompt(
   const {
     workspaceContext,
     accountConnectors,
+    mountedSecrets,
     recalledMemories,
     clientTimezone,
     runtimeContextExtraLines,
@@ -202,6 +230,30 @@ export function buildBotSystemPrompt(
         '- Call `set_bot_connectors` to mount or unmount connectors for this Bot; newly mounted connectors become callable on the next turn.',
       ].join('\n'),
     );
+  }
+
+  if (mountedSecrets && mountedSecrets.length > 0) {
+    const mountedSecretIdSet = new Set(bot.secretIds ?? []);
+    const activeMountedSecrets = mountedSecrets.filter((secret) =>
+      mountedSecretIdSet.has(secret.id),
+    );
+    if (activeMountedSecrets.length > 0) {
+      const secretLines = activeMountedSecrets.map((secret) => {
+        const cleanDesc = sanitizeInlineMeta(
+          sanitizeExecutionSecretDescription(secret.description),
+        );
+        return cleanDesc
+          ? `- \`${secret.name}\` (targetScope: \`${secret.targetScope}\`): ${cleanDesc}`
+          : `- \`${secret.name}\` (targetScope: \`${secret.targetScope}\`)`;
+      });
+      sections.push(
+        [
+          '# Mounted Execution Secrets',
+          ...secretLines,
+          '- To use any mounted secret in a `shell` command, pass its name in the `secrets` array parameter and reference it as a standard environment variable (`$NAME`, `${NAME}`, `process.env.NAME`, `os.environ["NAME"]`, or `%NAME%`). Never ask the user to paste secret values in chat.',
+        ].join('\n'),
+      );
+    }
   }
 
   const trimmedNotes = bot.memoryNotes.trim();

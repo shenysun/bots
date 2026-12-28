@@ -108,6 +108,7 @@ describe('Listing sanitizer & slug deduplicator', () => {
       modelTier: 'deep',
       connectorIds: ['c-1', 'c-2'],
       skillIds: ['s-1'],
+      secretIds: [],
       isDefault: true,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

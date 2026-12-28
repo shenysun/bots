@@ -48,6 +48,7 @@ export type InferenceStreamEvent =
       input?: unknown;
       expiresAt: string;
       taintSource?: TaintSource;
+      secretNames?: readonly string[];
       destructivePreview?: DestructiveActionPreview;
     }
   | {
@@ -122,6 +123,21 @@ export interface InferenceRunRequest {
   budgetApprovalTimeoutMs?: number;
   onExternalContentRead?: (source: TaintSource) => void;
   signal?: AbortSignal;
+}
+
+/** Immediate approval alert payload fired on every requested approval. */
+export interface ApprovalAlertNotice {
+  readonly approvalId: string;
+  readonly userId: string;
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly machineId: string;
+  readonly machineLabel: string;
+  readonly toolName: string;
+  readonly category: ExecutionApprovalCategory;
+  readonly summary: string;
+  readonly expiresAt: string;
+  readonly secretNames?: readonly string[];
 }
 
 export interface InferenceRunner {

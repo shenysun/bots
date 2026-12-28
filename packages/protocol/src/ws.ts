@@ -87,6 +87,7 @@ import type { BrowserLiveWsMethodMap } from './browser-live.js';
 import type { ActivityWsEventMap, ActivityWsMethodMap } from './activity.js';
 import type { DigestWsEventMap, DigestWsMethodMap } from './digest.js';
 import type { SessionsWsMethodMap } from './sessions.js';
+import type * as Secrets from './secrets.js';
 
 export * from './channels.js';
 export * from './chat-events.js';
@@ -460,6 +461,11 @@ export interface WsMethodMap extends RoutinesWsMethodMap, ChannelsWsMethodMap, L
     params: z.infer<typeof BotsSetConnectorsParamsSchema>;
     result: z.infer<typeof BotsSetConnectorsResultSchema>;
   };
+  'secrets.list': { params: Record<string, never>; result: z.infer<typeof Secrets.SecretsListResultSchema> };
+  'secrets.create': { params: z.infer<typeof Secrets.SecretsCreateParamsSchema>; result: z.infer<typeof Secrets.SecretsCreateResultSchema> };
+  'secrets.update': { params: z.infer<typeof Secrets.SecretsUpdateParamsSchema>; result: z.infer<typeof Secrets.SecretsUpdateResultSchema> };
+  'secrets.delete': { params: z.infer<typeof Secrets.SecretsDeleteParamsSchema>; result: z.infer<typeof Secrets.SecretsDeleteResultSchema> };
+  'bots.setSecrets': { params: z.infer<typeof Secrets.BotsSetSecretsParamsSchema>; result: z.infer<typeof Secrets.BotsSetSecretsResultSchema> };
   'memories.list': {
     params: z.infer<typeof MemoriesListParamsSchema>;
     result: z.infer<typeof MemoriesListResultSchema>;
@@ -527,6 +533,7 @@ export interface WsEventMap extends RoutinesWsEventMap, ArtifactStateWsEventMap,
   'groups.deleted': z.infer<typeof GroupsDeletedPayloadSchema>;
   'machines.updated': z.infer<typeof MachinesUpdatedPayloadSchema>;
   'connectors.updated': z.infer<typeof ConnectorsUpdatedPayloadSchema>;
+  'secrets.updated': z.infer<typeof Secrets.SecretsUpdatedPayloadSchema>;
   'connectors.oauth.completed': z.infer<
     typeof ConnectorsOAuthCompletedPayloadSchema
   >;

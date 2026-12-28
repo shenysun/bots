@@ -12,6 +12,7 @@ import type {
   BotListingDetailDto,
   BotListingSnapshot,
   BotListingSummaryDto,
+  ExecutionSecretDto,
   GroupDto,
   McpConnectorDto,
   RoutineTargetType,
@@ -39,6 +40,7 @@ import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
 import { MysqlListingStore } from './mysql-listings.js';
 import { MysqlRoutineStore } from './mysql-routines.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
+import { MysqlSecretStore } from './mysql-secrets.js';
 import { MysqlSkillStore } from './mysql-skills.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
@@ -59,6 +61,7 @@ import {
   type CreateAttachmentInput,
   type CreateDerivedBotInput,
   type CreateDerivedBotResult,
+  type CreateExecutionSecretInput,
   type CreateGroupInput,
   type CreateMcpConnectorInput,
   type CreateOrReplaceShareInput,
@@ -68,8 +71,10 @@ import {
   type CreateUserWithDefaultBotInput,
   type CreateUserWithDefaultBotResult,
   type DeleteConnectorResult,
+  type DeleteExecutionSecretResult,
   type DeleteSkillResult,
   type DesktopHostRecord,
+  type ExecutionSecretRecord,
   type FindCandidateTranscriptSessionsInput,
   type FindCandidateTranscriptSessionsResult,
   type FinishRoutineRunInput,
@@ -90,6 +95,7 @@ import {
   type RoutineRecord,
   type TranscriptEntryInsert,
   type UpdateArtifactInput,
+  type UpdateExecutionSecretPatch,
   type UpdateMcpConnectorPatch,
   type UpdateRoutinePatch,
   type UpdateSkillPatch,
@@ -107,6 +113,7 @@ export class MySqlBotsRepository implements BotsRepository {
   private readonly desktopHosts: MySqlDesktopHostHelpers;
   private readonly connectors: MysqlConnectorStore;
   private readonly skills: MysqlSkillStore;
+  private readonly secrets: MysqlSecretStore;
   private readonly attachments: MysqlAttachmentStore;
   private readonly artifacts: MysqlArtifactStore;
   private readonly routines: MysqlRoutineStore;
@@ -124,7 +131,8 @@ export class MySqlBotsRepository implements BotsRepository {
     this.desktopHosts = new MySqlDesktopHostHelpers(this.db);
     this.connectors = new MysqlConnectorStore(this.db);
     this.skills = new MysqlSkillStore(this.db);
-    this.bots = new MySqlBotHelpers(this.db, this.connectors, this.skills);
+    this.secrets = new MysqlSecretStore(this.db);
+    this.bots = new MySqlBotHelpers(this.db, this.connectors, this.skills, this.secrets);
     this.attachments = new MysqlAttachmentStore(this.db);
     this.artifacts = new MysqlArtifactStore(this.db);
     this.routines = new MysqlRoutineStore(this.db);
@@ -362,6 +370,19 @@ export class MySqlBotsRepository implements BotsRepository {
     const row = await this.skills.setBotSkills(botId, userId, skillIds);
     return row ? this.bots.hydrateDto(row) : null;
   }
+
+  listSecretsByUserId(userId: string): Promise<ExecutionSecretDto[]> { return this.secrets.listByUserId(userId); }
+  listSecretsByIds(userId: string, ids: readonly string[]): Promise<ExecutionSecretDto[]> { return this.secrets.listByIds(userId, ids); }
+  listSecretRecordsByIds(userId: string, ids: readonly string[]): Promise<ExecutionSecretRecord[]> { return this.secrets.listRecordsByIds(userId, ids); }
+  findSecretByIdForUser(id: string, userId: string): Promise<ExecutionSecretDto | null> { return this.secrets.findByIdForUser(id, userId); }
+  createSecret(input: CreateExecutionSecretInput): Promise<ExecutionSecretDto> { return this.secrets.create(input); }
+  updateSecret(id: string, userId: string, patch: UpdateExecutionSecretPatch): Promise<ExecutionSecretDto | null> { return this.secrets.update(id, userId, patch); }
+  deleteSecret(id: string, userId: string): Promise<DeleteExecutionSecretResult> { return this.secrets.delete(id, userId); }
+  async setBotSecrets(botId: string, userId: string, secretIds: readonly string[]): Promise<BotDto | null> {
+    const row = await this.secrets.setBotSecrets(botId, userId, secretIds);
+    return row ? this.bots.hydrateDto(row) : null;
+  }
+  listBotIdsBySecretId(userId: string, secretId: string): Promise<string[]> { return this.secrets.listBotIdsBySecretId(userId, secretId); }
 
   async close(): Promise<void> { await this.pool.end(); }
 

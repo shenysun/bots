@@ -194,6 +194,7 @@ function registerHelloConnection(
     connectionId: state.conn.connectionId,
     socket: state.socket,
     defaultCwd: frame.defaultCwd,
+    supportsSecretInjection: frame.supportsSecretInjection === true,
     capabilities: frame.capabilities,
     now: state.now(),
   });

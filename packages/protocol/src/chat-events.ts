@@ -80,6 +80,7 @@ export const ChatToolApprovalRequestedPayloadSchema = z.object({
   input: z.unknown().optional(),
   expiresAt: z.string(),
   taintSource: TaintSourceSchema.optional(),
+  secretNames: z.array(z.string().min(1)).optional(),
   destructivePreview: DestructiveActionPreviewSchema.optional(),
 });
 

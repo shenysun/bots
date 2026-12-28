@@ -27,7 +27,7 @@ const makeHost = (id: string, machineId: string, label: string, online: boolean,
 const makeBot = (id: string, name: string, executionEnabled: boolean, skillIds: string[], isDefault = false): BotDto => ({
   id, userId: USER.id, name, description: `${name} bot`, avatar: 'sparkles',
   systemPrompt: `You are ${name}.`, memoryNotes: '', executionEnabled,
-  webSearchEnabled: true, targetPreference: 'auto', skillIds, isDefault, createdAt: NOW, updatedAt: NOW,
+  webSearchEnabled: true, targetPreference: 'auto', skillIds, secretIds: [], isDefault, createdAt: NOW, updatedAt: NOW,
 });
 
 const SKILL_RELEASE = makeSkill('skill-release', 'Release Checklist', 'release-checklist', 'Verify preflight release steps', ['bot-prime']);

@@ -139,6 +139,18 @@ export function withMessages(
   return { ...record, [sessionId]: messages };
 }
 
+function cloneApproval(
+  approval: NonNullable<ToolCallProjection['approval']>,
+): NonNullable<ToolCallProjection['approval']> {
+  return {
+    ...approval,
+    ...(approval.secretNames ? { secretNames: [...approval.secretNames] } : {}),
+    ...(approval.destructivePreview
+      ? { destructivePreview: cloneDestructiveActionPreview(approval.destructivePreview) }
+      : {}),
+  };
+}
+
 /** The run a `resume` answer carries, followed from its last event on. */
 export function activeRunFromSnapshot(
   snapshot: ChatRunSnapshot,
@@ -155,12 +167,7 @@ export function activeRunFromSnapshot(
     toolCalls: snapshot.toolCalls.map((tool) => ({
       ...tool,
       ...(tool.executionTarget ? { executionTarget: { ...tool.executionTarget } } : {}),
-      ...(tool.approval ? {
-        approval: {
-          ...tool.approval,
-          ...(tool.approval.destructivePreview ? { destructivePreview: cloneDestructiveActionPreview(tool.approval.destructivePreview) } : {}),
-        },
-      } : {}),
+      ...(tool.approval ? { approval: cloneApproval(tool.approval) } : {}),
     })),
     subagents: (snapshot.subagents ?? []).map((task) => ({ ...task })),
   };
@@ -388,7 +395,7 @@ export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> =
   seq,
 ) =>
   streamed(state, payload, seq, (run) => {
-    const approval = {
+    const approval = cloneApproval({
       approvalId: payload.approvalId,
       category: payload.category,
       machineId: payload.machineId,
@@ -397,32 +404,21 @@ export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> =
       summary: payload.summary,
       expiresAt: payload.expiresAt,
       ...(payload.taintSource ? { taintSource: payload.taintSource } : {}),
-      ...(payload.destructivePreview ? { destructivePreview: cloneDestructiveActionPreview(payload.destructivePreview) } : {}),
-    };
+      ...(payload.secretNames ? { secretNames: payload.secretNames } : {}),
+      ...(payload.destructivePreview ? { destructivePreview: payload.destructivePreview } : {}),
+    });
     const exists = run.toolCalls.some((tool) => tool.id === payload.toolCallId);
+    const patch = {
+      status: 'awaiting_approval' as const,
+      summary: payload.summary,
+      approval,
+      ...(payload.input !== undefined ? { input: payload.input } : {}),
+    };
     const toolCalls = exists
       ? run.toolCalls.map((tool) =>
-          tool.id === payload.toolCallId
-            ? {
-                ...tool,
-                status: 'awaiting_approval' as const,
-                summary: payload.summary,
-                approval,
-                ...(payload.input !== undefined ? { input: payload.input } : {}),
-              }
-            : tool,
+          tool.id === payload.toolCallId ? { ...tool, ...patch } : tool,
         )
-      : [
-          ...run.toolCalls,
-          {
-            id: payload.toolCallId,
-            name: payload.toolName,
-            status: 'awaiting_approval' as const,
-            summary: payload.summary,
-            approval,
-            ...(payload.input !== undefined ? { input: payload.input } : {}),
-          },
-        ];
+      : [...run.toolCalls, { id: payload.toolCallId, name: payload.toolName, ...patch }];
     return { ...run, toolCalls };
   });
 

@@ -39,6 +39,7 @@ function makeOpenedRun(kind: 'cloud_sandbox' | 'desktop_host'): OpenedRun {
       webSearchEnabled: true,
       targetPreference: kind === 'cloud_sandbox' ? 'auto' : 'prefer_desktop',
       skillIds: [],
+      secretIds: [],
       isDefault: true,
       createdAt: now,
       updatedAt: now,

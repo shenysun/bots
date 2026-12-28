@@ -41,6 +41,7 @@ function makeBot(id: string, name: string, connectorIds?: string[]): BotDto {
     targetPreference: 'auto',
     connectorIds,
     skillIds: [],
+    secretIds: [],
     isDefault: id === 'bot-1',
     createdAt: NOW,
     updatedAt: NOW,

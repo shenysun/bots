@@ -25,6 +25,7 @@ function makeBot(id: string, name: string, description = ''): BotDto {
     webSearchEnabled: false,
     targetPreference: 'auto',
     skillIds: [],
+    secretIds: [],
     isDefault: id === 'bot-1',
     createdAt: NOW,
     updatedAt: NOW,

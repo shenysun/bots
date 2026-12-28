@@ -13,7 +13,29 @@ export { sanitizeDestructiveActionPreview };
 const MAX_SUMMARY_CHARS = 120;
 const MAX_PREVIEW_FIELD_CHARS = 1_024;
 const MAX_PREVIEW_JSON_CHARS = 4_096;
+const MAX_SECRET_NAMES = 20;
 const MAX_PREVIEW_DEPTH = 4;
+
+/** Extracts deduplicated, sanitized secret names declared on tool args. */
+export function extractApprovalSecretNames(
+  args: Record<string, unknown>,
+): string[] {
+  const raw = args.secrets;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const cleaned = sanitizeApprovalSummaryText(item, 64);
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    names.push(cleaned);
+    if (names.length >= MAX_SECRET_NAMES) break;
+  }
+  return names;
+}
 
 /**
  * Strips control/BiDi characters, collapses whitespace to single spaces, and
@@ -150,7 +172,12 @@ export function summarizeApprovalToolCall(
     return summarizeDeletePath(args, destructivePreview);
   }
   if (tool === 'shell' && typeof args.command === 'string') {
-    return sanitizeApprovalSummaryText(args.command);
+    const secretNames = extractApprovalSecretNames(args);
+    return sanitizeApprovalSummaryText(
+      secretNames.length > 0
+        ? `[secrets: ${secretNames.join(', ')}] ${args.command}`
+        : args.command,
+    );
   }
   if (
     (tool === 'write_file' || tool === 'edit_file') &&
@@ -299,12 +326,13 @@ export function sanitizeApprovalInputPreview(
   args: Record<string, unknown>,
   tool?: string,
 ): Record<string, unknown> {
+  const { secretEnv: _omittedSecretEnv, ...safeArgs } = args;
   const isDeletePath = tool === 'delete_path';
   const maxFieldChars = isDeletePath
     ? MAX_DELETE_PREVIEW_DISPLAY_PATH_CHARS
     : MAX_PREVIEW_FIELD_CHARS;
   const candidate = truncatePreviewValue(
-    args,
+    safeArgs,
     0,
     maxFieldChars,
     isDeletePath,
@@ -317,16 +345,18 @@ export function sanitizeApprovalInputPreview(
   } catch {
     return { truncated: true };
   }
+  const secrets = extractApprovalSecretNames(safeArgs);
   return {
-    ...(typeof args.path === 'string'
-      ? { path: sanitizeApprovalSummaryText(args.path, 256) }
+    ...(typeof safeArgs.path === 'string'
+      ? { path: sanitizeApprovalSummaryText(safeArgs.path, 256) }
       : {}),
-    ...(typeof args.command === 'string'
-      ? { command: sanitizeApprovalSummaryText(args.command, 512) }
+    ...(typeof safeArgs.command === 'string'
+      ? { command: sanitizeApprovalSummaryText(safeArgs.command, 512) }
       : {}),
-    ...(Array.isArray(args.paths)
+    ...(secrets.length > 0 ? { secrets } : {}),
+    ...(Array.isArray(safeArgs.paths)
       ? {
-          paths: args.paths
+          paths: safeArgs.paths
             .filter((p): p is string => typeof p === 'string')
             .slice(0, 5)
             .map((p) =>
