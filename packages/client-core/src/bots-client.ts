@@ -1,13 +1,14 @@
 import type {
   ActivityDigestParams, ActivityItem, ActivityItemStatus, ArtifactDetailDto,
   ArtifactShareDto, ArtifactStateDto, ArtifactSummaryDto, AttachmentDto,
-  AttentionItem, BotDto, BotListingDetailDto, BotListingSnapshot,
+  AttentionItem, BotDto, BotListingDetailDto,
   BotListingSummaryDto, ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
   ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
   DesktopHostDto, DigestSendNowParams, DigestSendNowResult, DigestSettingsDto,
   DigestSettingsUpdateParams, ExecutionApprovalDecision, ExecutionSecretDto, ExternalChannelDto,
   GroupDto, JsonObject, LoginRequest, McpConnectorDto, MemoriesUpdateParams, MemoryDto, MemoryScope,
   PushCapability, RegisterRequest, RoutineDigestDto, RoutineDto, SkillDto,
+  SkillsCreateParams, SkillsDraftFromSessionParams, SkillsDraftFromSessionResult,
   TurnOverrides, UserDto, VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
@@ -51,7 +52,7 @@ import {
 import {
   getListingInClient, installListingInClient, listListingsInClient,
   previewListingInClient, publishListingInClient, unpublishListingInClient,
-  type InstallListingResult,
+  type InstallListingResult, type ListingsPreviewResult,
 } from './bots-client-listings.js';
 import {
   clearRotatedRoutineWebhookInClient, deleteRoutineInClient, refreshRoutinesInClient,
@@ -64,7 +65,9 @@ import {
   setBotSecretsInClient, updateSecretInClient,
   type CreateSecretInput, type UpdateSecretInput,
 } from './bots-client-secrets.js';
-import { deleteSkillInClient, refreshSkillsInClient } from './bots-client-skills.js';
+import {
+  createSkillInClient, deleteSkillInClient, draftSkillFromSessionInClient, refreshSkillsInClient,
+} from './bots-client-skills.js';
 import { buildBrowserLiveWsUrl } from './browser-live-client.js';
 import { transcribeAudioViaBridge, type TranscribeAudioOptions } from './bots-client-voice.js';
 import {
@@ -247,7 +250,7 @@ export class BotsClient {
   removeMachine(machineId: string): Promise<void> { return removeMachineInClient(this.groupMachineContext(), machineId); }
   listListings(): Promise<BotListingSummaryDto[]> { return listListingsInClient(this.sessionContext()); }
   getListing(listingId: string): Promise<BotListingDetailDto> { return getListingInClient(this.sessionContext(), listingId); }
-  previewListing(botId: string): Promise<BotListingSnapshot> { return previewListingInClient(this.sessionContext(), botId); }
+  previewListing(botId: string): Promise<ListingsPreviewResult> { return previewListingInClient(this.sessionContext(), botId); }
   publishListing(botId: string): Promise<BotListingDetailDto> { return publishListingInClient(this.sessionContext(), botId); }
   unpublishListing(listingId: string): Promise<void> { return unpublishListingInClient(this.sessionContext(), listingId); }
   installListing(listingId: string): Promise<InstallListingResult> { return installListingInClient(this.sessionContext(), listingId); }
@@ -299,6 +302,8 @@ export class BotsClient {
   deleteMemory(input: { scope: MemoryScope; memoryId: string; botId?: string }): Promise<void> { return deleteMemoryInClient(this.sessionContext(), input); }
   refreshSkills(): Promise<SkillDto[]> { return refreshSkillsInClient(this.sessionContext()); }
   deleteSkill(skillId: string): Promise<void> { return deleteSkillInClient(this.sessionContext(), skillId); }
+  draftSkillFromSession(params: SkillsDraftFromSessionParams): Promise<SkillsDraftFromSessionResult> { return draftSkillFromSessionInClient(this.sessionContext(), params); }
+  createSkill(params: SkillsCreateParams): Promise<SkillDto> { return createSkillInClient(this.sessionContext(), params); }
   uploadAttachment(file: Blob, options?: UploadAttachmentOptions): Promise<AttachmentDto> { return uploadAttachmentViaBridge(this.baseUrl, this.bridge, file, options); }
   fetchAttachmentBlob(urlOrId: string, options?: { signal?: AbortSignal }): Promise<FetchAttachmentBlobResult> { return fetchAttachmentBlobViaBridge(this.baseUrl, this.bridge, urlOrId, options); }
   transcribeAudio(audio: Blob, options?: TranscribeAudioOptions): Promise<VoiceTranscribeResult> { return transcribeAudioViaBridge(this.baseUrl, this.bridge, audio, options); }

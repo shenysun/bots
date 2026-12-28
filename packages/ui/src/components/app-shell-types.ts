@@ -4,6 +4,7 @@ import type {
   CreateChannelPairingInput,
   FetchAttachmentBlobResult,
   InstallListingResult,
+  ListingsPreviewResult,
   TestChannelInput,
   TestChannelResult,
   TranscribeAudioOptions,
@@ -16,7 +17,6 @@ import type {
   ArtifactSummaryDto,
   AttachmentDto,
   BotListingDetailDto,
-  BotListingSnapshot,
   BotListingSummaryDto,
   BrowserLiveOpenParams,
   BrowserLiveOpenResult,
@@ -29,6 +29,10 @@ import type {
   McpConnectorTransport,
   MemoriesUpdateParams,
   SessionsSearchResult,
+  SkillDto,
+  SkillsCreateParams,
+  SkillsDraftFromSessionParams,
+  SkillsDraftFromSessionResult,
   VoiceTranscribeResult,
 } from '@bots/protocol';
 import type { DigestUiState } from './ActivityDigestView.vue';
@@ -54,6 +58,10 @@ export interface AppShellProps {
   updateMemory?: (payload: MemoriesUpdateParams) => Promise<boolean>;
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
+  draftSkillFromSession?: (
+    params: SkillsDraftFromSessionParams,
+  ) => Promise<SkillsDraftFromSessionResult>;
+  createSkill?: (params: SkillsCreateParams) => Promise<SkillDto>;
   routineUi?: RoutineUiFeedback;
   digestUi?: DigestUiState;
   secretsUi?: SecretsUiControl;
@@ -123,7 +131,7 @@ export interface AppShellProps {
   ) => Promise<{ revoked: true; artifactId: string }>;
   listListings?: () => Promise<BotListingSummaryDto[]>;
   getListing?: (listingId: string) => Promise<BotListingDetailDto>;
-  previewListing?: (botId: string) => Promise<BotListingSnapshot>;
+  previewListing?: (botId: string) => Promise<ListingsPreviewResult>;
   publishListing?: (botId: string) => Promise<BotListingDetailDto>;
   unpublishListing?: (listingId: string) => Promise<void>;
   installListing?: (listingId: string) => Promise<InstallListingResult>;

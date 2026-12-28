@@ -1,16 +1,17 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type {
   ClientState,
   CreateChannelInput,
   CreateChannelPairingInput,
   InstallListingResult,
+  ListingsPreviewResult,
   TestChannelInput,
   TestChannelResult,
   UpdateChannelBindingInput,
 } from '@bots/client-core';
 import type {
   BotListingDetailDto,
-  BotListingSnapshot,
   BotListingSummaryDto,
   ChannelPairingCodeDto,
   ConnectorsOAuthStartParams,
@@ -23,6 +24,10 @@ import type {
   McpConnectorTransport,
   MemoriesUpdateParams,
   MemoryScope,
+  SkillDto,
+  SkillsCreateParams,
+  SkillsDraftFromSessionParams,
+  SkillsDraftFromSessionResult,
 } from '@bots/protocol';
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
 import type { SecretsUiControl } from '../composables/useSecretActions.js';
@@ -34,6 +39,7 @@ import GroupModal from './GroupModal.vue';
 import MarketplaceModal from './MarketplaceModal.vue';
 import PublishListingDialog from './PublishListingDialog.vue';
 import RoutinesDrawer, { type RoutineUiFeedback } from './RoutinesDrawer.vue';
+import SkillWorkshopModal from './SkillWorkshopModal.vue';
 
 const props = defineProps<{
   state: ClientState;
@@ -43,6 +49,7 @@ const props = defineProps<{
   isConnectorModalOpen: boolean;
   isMarketplaceModalOpen: boolean;
   publishingBotId: string | null;
+  skillWorkshopSessionId?: string | null;
   isGroupModalOpen: boolean;
   editingGroup: GroupDto | null;
   machineError?: string | null;
@@ -60,6 +67,10 @@ const props = defineProps<{
   updateMemory?: (payload: MemoriesUpdateParams) => Promise<boolean>;
   skillError?: string | null;
   deletingSkillIds?: Readonly<Record<string, boolean>>;
+  draftSkillFromSession?: (
+    params: SkillsDraftFromSessionParams,
+  ) => Promise<SkillsDraftFromSessionResult>;
+  createSkill?: (params: SkillsCreateParams) => Promise<SkillDto>;
   routineUi?: RoutineUiFeedback;
   digestUi?: DigestUiState;
   secretsUi?: SecretsUiControl;
@@ -93,7 +104,7 @@ const props = defineProps<{
   }) => Promise<boolean>;
   listListings?: () => Promise<BotListingSummaryDto[]>;
   getListing?: (listingId: string) => Promise<BotListingDetailDto>;
-  previewListing?: (botId: string) => Promise<BotListingSnapshot>;
+  previewListing?: (botId: string) => Promise<ListingsPreviewResult>;
   publishListing?: (botId: string) => Promise<BotListingDetailDto>;
   unpublishListing?: (listingId: string) => Promise<void>;
   installListing?: (listingId: string) => Promise<InstallListingResult>;
@@ -107,6 +118,7 @@ const emit = defineEmits<{
   closeMarketplace: [];
   openConnectorsFromMarketplace: [];
   closePublishListing: [];
+  closeSkillWorkshop: [];
   closeGroup: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
   removeMachine: [machineId: string];
@@ -164,6 +176,15 @@ const emit = defineEmits<{
   deleteGroup: [groupId: string];
   logout: [];
 }>();
+
+const workshopDefaultMountBotIds = computed<readonly string[]>(() => {
+  const sessionId = props.skillWorkshopSessionId;
+  if (!sessionId) return [];
+  const group = props.state.groups.find((g) => g.id === sessionId);
+  if (group) return group.memberBotIds;
+  const bot = props.state.bots.find((b) => b.id === sessionId);
+  return bot ? [bot.id] : [];
+});
 </script>
 
 <template>
@@ -313,5 +334,16 @@ const emit = defineEmits<{
     :preview-listing="props.previewListing"
     :publish-listing="props.publishListing"
     @close="emit('closePublishListing')"
+  />
+
+  <SkillWorkshopModal
+    v-if="props.draftSkillFromSession && props.createSkill"
+    :open="Boolean(props.skillWorkshopSessionId)"
+    :session-id="props.skillWorkshopSessionId ?? ''"
+    :bots="props.state.bots"
+    :default-mount-bot-ids="workshopDefaultMountBotIds"
+    :draft="props.draftSkillFromSession"
+    :create="props.createSkill"
+    @close="emit('closeSkillWorkshop')"
   />
 </template>

@@ -17,6 +17,7 @@ const props = defineProps<{
   isDesktopSidebarCollapsed: boolean;
   isContextDrawerOpen?: boolean;
   attentionCount?: number;
+  canSaveAsSkill?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -24,6 +25,7 @@ const emit = defineEmits<{
   toggleDesktopSidebar: [];
   openPresence: [];
   openActivity: [];
+  openSkillWorkshop: [];
 }>();
 
 const { resolvedTheme, toggleTheme } = useTheme();
@@ -242,6 +244,23 @@ const { resolvedTheme, toggleTheme } = useTheme();
 
     <!-- Right Quick Controls -->
     <div class="flex items-center justify-end gap-2">
+      <button
+        type="button"
+        data-testid="topbar-save-skill-btn"
+        :disabled="!props.canSaveAsSkill"
+        :title="
+          props.canSaveAsSkill
+            ? '将当前对话存为可复用技能'
+            : '完成至少一轮对话后即可存为技能'
+        "
+        class="liquid-glass-pill liquid-interactive h-9 px-3 rounded-pill inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary hover:text-ink disabled:opacity-45 disabled:pointer-events-none transition-transform duration-200 ease-liquid active:scale-95"
+        @click="emit('openSkillWorkshop')"
+      >
+        <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3z" />
+        </svg>
+        <span>存为技能</span>
+      </button>
       <button
         type="button"
         data-testid="topbar-activity-btn"

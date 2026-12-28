@@ -55,6 +55,7 @@ import { registerRoutineWebhookRoutes } from './routes/routine-webhooks.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { createSttProviderFromEnv, type SttProvider } from './voice/stt-provider.js';
 import { buildWebhookUrl, createDigestWiring, DigestScheduler, RoutineDispatcher, RoutineScheduler, type DigestRuntimeConfig, type RoutineRuntimeConfig } from './routines/index.js';
+import { AnthropicHttpSkillDraftGenerator, type SkillDraftGenerator } from './skills/skill-drafter.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
 import { registerWsGateway } from './ws/gateway.js';
@@ -83,6 +84,8 @@ export interface BuildServerOptions {
   browserLiveSessionManager?: BrowserLiveSessionManager;
   groupResponderRouter?: GroupResponderRouter;
   groupRouterFetchFn?: typeof globalThis.fetch;
+  skillDraftGenerator?: SkillDraftGenerator;
+  skillDraftTimeoutMs?: number;
   connectorOAuthFetchFn?: FetchLike;
   memoryProvider?: MemoryProvider;
   attachmentStorage?: AttachmentStorage;
@@ -260,6 +263,8 @@ async function registerPluginsAndRoutes(
     telegramClient: ctx.telegramClient,
     channelBridge: ctx.channelBridge,
     channelManager: ctx.channelManager,
+    skillDraftGenerator: options.skillDraftGenerator ?? new AnthropicHttpSkillDraftGenerator({ model: env.BOTS_LLM_MODEL, apiKey: env.ANTHROPIC_API_KEY, authToken: env.ANTHROPIC_AUTH_TOKEN, baseUrl: env.ANTHROPIC_BASE_URL }),
+    skillDraftTimeoutMs: options.skillDraftTimeoutMs,
     voiceSttEnabled: Boolean(ctx.sttProvider),
     modelTierStatuses: ctx.modelTierPreflight.clientStatus,
     allowInsecureLocalhost: env.NODE_ENV !== 'production',

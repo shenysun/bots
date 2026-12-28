@@ -10,6 +10,7 @@ import {
   type SkillDto,
 } from '@bots/protocol';
 import {
+  assertListingSnapshotSafe,
   assertListingUserLimit,
   buildListingSnapshot,
   deduplicateSkillSlug,
@@ -93,6 +94,9 @@ export class InMemoryListingStore {
       throw new ListingSourceBotNotFoundError(botId);
     }
 
+    const snapshot = this.buildSnapshotForBot(bot, authorUserId);
+    assertListingSnapshotSafe(snapshot);
+
     let authorCount = 0;
     for (const item of this.listingsById.values()) {
       if (item.authorUserId === authorUserId) {
@@ -101,7 +105,6 @@ export class InMemoryListingStore {
     }
     assertListingUserLimit(authorCount);
 
-    const snapshot = this.buildSnapshotForBot(bot, authorUserId);
     const nowIso = new Date().toISOString();
     const detail: BotListingDetailDto = {
       id: randomUUID(),

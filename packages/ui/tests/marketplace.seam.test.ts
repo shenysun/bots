@@ -252,4 +252,175 @@ describe('Bot Listing Marketplace UI Seam', () => {
 
     wrapper.unmount();
   });
+
+  it('renders blocking safety findings alert listing affected fields/skills and disables confirm publish', async () => {
+    const server = new FakeBotsServer();
+    server.setListingPreview('bot-prime', {
+      bundledSkills: [
+        {
+          name: 'Deploy Key',
+          slug: 'deploy-key',
+          description: 'SSH helper',
+          content: '# Deploy',
+        },
+      ],
+      safetyFindings: [
+        {
+          kind: 'api_key',
+          severity: 'block',
+          location: 'systemPrompt',
+          count: 1,
+          hint: 'Provider API key or token',
+        },
+        {
+          kind: 'private_key',
+          severity: 'block',
+          location: 'bundledSkill',
+          skillSlug: 'deploy-key',
+          field: 'content',
+          count: 1,
+          hint: 'PEM private key block',
+        },
+        {
+          kind: 'email',
+          severity: 'warn',
+          location: 'description',
+          count: 1,
+          hint: 'Email address',
+        },
+      ],
+    });
+
+    const { wrapper } = await mountWorkspace(server);
+    await wrapper.get('[data-testid="open-profile-drawer-btn"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="publish-listing-btn"]').trigger('click');
+    await flushPromises();
+
+    const dialog = document.body.querySelector(
+      '[data-testid="publish-listing-dialog"]',
+    );
+    expect(dialog).not.toBeNull();
+
+    const blockAlert = dialog?.querySelector(
+      '[data-testid="publish-safety-block-alert"]',
+    );
+    expect(blockAlert).not.toBeNull();
+    expect(blockAlert?.getAttribute('role')).toBe('alert');
+    expect(blockAlert?.textContent).toContain('角色指令');
+    expect(blockAlert?.textContent).toContain('deploy-key');
+    expect(blockAlert?.textContent).toContain('PEM private key block');
+
+    const warnNotice = dialog?.querySelector(
+      '[data-testid="publish-safety-warn-notice"]',
+    );
+    expect(warnNotice).not.toBeNull();
+    expect(warnNotice?.textContent).toContain('Bot 简介');
+
+    const confirmBtn = dialog?.querySelector(
+      '[data-testid="confirm-publish-listing-btn"]',
+    ) as HTMLButtonElement;
+    expect(confirmBtn).not.toBeNull();
+    expect(confirmBtn.disabled).toBe(true);
+
+    confirmBtn.click();
+    await flushPromises();
+    expect(server.listings.all()).toHaveLength(0);
+  });
+
+  it('renders soft PII warn findings as non-blocking notice and allows publishing', async () => {
+    const server = new FakeBotsServer();
+    server.setListingPreview('bot-prime', {
+      safetyFindings: [
+        {
+          kind: 'email',
+          severity: 'warn',
+          location: 'description',
+          count: 1,
+          hint: 'Email address',
+        },
+        {
+          kind: 'private_url',
+          severity: 'warn',
+          location: 'systemPrompt',
+          count: 2,
+          hint: 'Private network or loopback URL',
+        },
+      ],
+    });
+
+    const { wrapper } = await mountWorkspace(server);
+    await wrapper.get('[data-testid="open-profile-drawer-btn"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="publish-listing-btn"]').trigger('click');
+    await flushPromises();
+
+    const dialog = document.body.querySelector(
+      '[data-testid="publish-listing-dialog"]',
+    );
+    expect(
+      dialog?.querySelector('[data-testid="publish-safety-block-alert"]'),
+    ).toBeNull();
+
+    const warnNotice = dialog?.querySelector(
+      '[data-testid="publish-safety-warn-notice"]',
+    );
+    expect(warnNotice).not.toBeNull();
+    expect(warnNotice?.textContent).toContain('Bot 简介');
+    expect(warnNotice?.textContent).toContain('角色指令');
+    expect(warnNotice?.textContent).toContain('Email address');
+
+    const confirmBtn = dialog?.querySelector(
+      '[data-testid="confirm-publish-listing-btn"]',
+    ) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(false);
+
+    confirmBtn.click();
+    await flushPromises();
+    expect(server.listings.all()).toHaveLength(1);
+    expect(
+      document.body.querySelector('[data-testid="publish-listing-dialog"]'),
+    ).toBeNull();
+  });
+
+  it('surfaces publish-time TOCTOU secret block findings and disables confirm', async () => {
+    const server = new FakeBotsServer();
+    server.setListingPreview('bot-prime', {
+      safetyFindings: [],
+      publishSafetyFindings: [
+        {
+          kind: 'api_key',
+          severity: 'block',
+          location: 'systemPrompt',
+          count: 1,
+          hint: 'Provider API key or token',
+        },
+      ],
+    });
+
+    const { wrapper } = await mountWorkspace(server);
+    await wrapper.get('[data-testid="open-profile-drawer-btn"]').trigger('click');
+    await flushPromises();
+    await wrapper.get('[data-testid="publish-listing-btn"]').trigger('click');
+    await flushPromises();
+
+    const dialog = document.body.querySelector(
+      '[data-testid="publish-listing-dialog"]',
+    );
+    const confirmBtn = dialog?.querySelector(
+      '[data-testid="confirm-publish-listing-btn"]',
+    ) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(false);
+
+    confirmBtn.click();
+    await flushPromises();
+
+    expect(server.listings.all()).toHaveLength(0);
+    const blockAlert = dialog?.querySelector(
+      '[data-testid="publish-safety-block-alert"]',
+    );
+    expect(blockAlert).not.toBeNull();
+    expect(blockAlert?.textContent).toContain('角色指令');
+    expect(confirmBtn.disabled).toBe(true);
+  });
 });

@@ -4,6 +4,7 @@ import type {
   BotListingDetailDto,
   BotListingSnapshot,
   BotListingSummaryDto,
+  ListingSafetyFinding,
   SkillDto,
   UserDto,
   WsReqFrame,
@@ -12,6 +13,7 @@ import {
   WS_READY_STATE,
   createBotsClient,
   type BotsClient,
+  type ListingsPreviewResult,
   type PlatformBridge,
   type WebSocketCloseEventLike,
   type WebSocketLike,
@@ -106,7 +108,10 @@ function makeListingDetail(
   };
 }
 
-function createFakeListingsServer(options?: { emitBotsCreatedBeforeReply?: boolean }) {
+function createFakeListingsServer(options?: {
+  emitBotsCreatedBeforeReply?: boolean;
+  previewSafetyFindings?: ListingSafetyFinding[];
+}) {
   const user: UserDto = {
     id: 'user-1',
     email: 'buyer@bots.local',
@@ -210,7 +215,10 @@ function createFakeListingsServer(options?: { emitBotsCreatedBeforeReply?: boole
           ok({ listing: detail });
           return;
         case 'listings.preview':
-          ok({ snapshot });
+          ok({
+            snapshot,
+            safetyFindings: options?.previewSafetyFindings ?? [],
+          });
           return;
         case 'listings.publish':
           ok({ listing: detail });
@@ -315,8 +323,11 @@ describe('BotsClient listings API', () => {
     const detail = await client.getListing('listing-1');
     expect(detail).toEqual(server.detail);
 
-    const preview = await client.previewListing('bot-1');
-    expect(preview).toEqual(server.snapshot);
+    const preview: ListingsPreviewResult = await client.previewListing('bot-1');
+    expect(preview).toEqual({
+      snapshot: server.snapshot,
+      safetyFindings: [],
+    });
 
     const published = await client.publishListing('bot-1');
     expect(published).toEqual(server.detail);
@@ -332,6 +343,42 @@ describe('BotsClient listings API', () => {
         'listings.unpublish',
       ]),
     );
+  });
+
+  it('propagates blocking and warning safetyFindings from listings.preview', async () => {
+    const safetyFindings: ListingSafetyFinding[] = [
+      {
+        kind: 'api_key',
+        severity: 'block',
+        location: 'bundledSkill',
+        skillSlug: 'explain-analyzer',
+        field: 'content',
+        count: 1,
+        hint: 'Provider API key or token',
+      },
+      {
+        kind: 'email',
+        severity: 'warn',
+        location: 'description',
+        count: 1,
+        hint: 'Email address',
+      },
+    ];
+    const server = createFakeListingsServer({
+      previewSafetyFindings: safetyFindings,
+    });
+    client = createBotsClient({
+      baseUrl: 'http://localhost:3000',
+      wsUrl: 'ws://localhost:3000/ws',
+      bridge: server.bridge,
+    });
+    await client.initialize();
+
+    const preview: ListingsPreviewResult = await client.previewListing('bot-1');
+    expect(preview).toEqual({
+      snapshot: server.snapshot,
+      safetyFindings,
+    });
   });
 
   it('installs a listing, merges the cloned Bot idempotently with bots.created, and selects it', async () => {

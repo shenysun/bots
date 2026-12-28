@@ -77,10 +77,8 @@ import {
   handleRoutinesToggle,
   handleRoutinesWriteGuardSet,
 } from './routine-handlers.js';
-import {
-  handleSkillsDelete,
-  handleSkillsList,
-} from './skill-handlers.js';
+import type { SkillDraftGenerator } from '../skills/skill-drafter.js';
+import { skillRequestHandlers } from './skill-handlers.js';
 import {
   handleListingsGet,
   handleListingsInstall,
@@ -137,6 +135,8 @@ export interface RequestDeps {
   readonly telegramClient?: TelegramClient;
   readonly channelBridge?: ChannelBridge;
   readonly channelManager?: ChannelManager;
+  readonly skillDraftGenerator?: SkillDraftGenerator;
+  readonly skillDraftTimeoutMs?: number;
   readonly allowInsecureLocalhost?: boolean;
 }
 
@@ -498,8 +498,7 @@ const handlers: Record<string, RequestHandler> = {
   'artifacts.share.get': (_req, ctx) => handleArtifactsShareGet(ctx),
   'artifacts.share.create': (_req, ctx) => handleArtifactsShareCreate(ctx),
   'artifacts.share.revoke': (_req, ctx) => handleArtifactsShareRevoke(ctx),
-  'skills.list': (_req, ctx) => handleSkillsList(ctx),
-  'skills.delete': (_req, ctx) => handleSkillsDelete(ctx),
+  ...skillRequestHandlers,
   'listings.list': (_req, ctx) => handleListingsList(ctx),
   'listings.get': (_req, ctx) => handleListingsGet(ctx),
   'listings.preview': (_req, ctx) => handleListingsPreview(ctx),
