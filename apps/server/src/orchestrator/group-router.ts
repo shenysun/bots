@@ -11,7 +11,7 @@ export const DEFAULT_GROUP_ROUTER_TIMEOUT_MS = 8_000;
 export const MAX_AUTO_GROUP_RESPONDERS = 2;
 const RECENT_CONTEXT_LIMIT = 6;
 const DEFAULT_ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
-const ANTHROPIC_API_VERSION = '2023-06-01';
+export const ANTHROPIC_API_VERSION = '2023-06-01';
 
 export interface GroupResponderRoutingInput {
   readonly group: GroupDto;
@@ -299,7 +299,7 @@ function buildRouterPrompt(input: GroupResponderRoutingInput): string {
   ].join('\n');
 }
 
-function resolveMessagesEndpoint(baseUrl?: string): string {
+export function resolveMessagesEndpoint(baseUrl?: string): string {
   const normalized = (baseUrl?.trim() || DEFAULT_ANTHROPIC_BASE_URL).replace(
     /\/+$/,
     '',
@@ -313,7 +313,7 @@ function resolveMessagesEndpoint(baseUrl?: string): string {
   return `${normalized}/v1/messages`;
 }
 
-function extractAnthropicText(payload: unknown): string {
+export function extractAnthropicText(payload: unknown): string {
   if (!payload || typeof payload !== 'object') {
     return '';
   }

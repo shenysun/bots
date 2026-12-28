@@ -77,6 +77,7 @@ import {
   handleRoutinesToggle,
   handleRoutinesWriteGuardSet,
 } from './routine-handlers.js';
+import type { SkillDraftGenerator } from '../skills/skill-drafter.js';
 import { skillRequestHandlers } from './skill-handlers.js';
 import {
   handleListingsGet,
@@ -132,6 +133,8 @@ export interface RequestDeps {
   readonly telegramClient?: TelegramClient;
   readonly channelBridge?: ChannelBridge;
   readonly channelManager?: ChannelManager;
+  readonly skillDraftGenerator?: SkillDraftGenerator;
+  readonly skillDraftTimeoutMs?: number;
   readonly allowInsecureLocalhost?: boolean;
 }
 
