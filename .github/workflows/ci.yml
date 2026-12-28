@@ -5,25 +5,74 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
 
+  mysql-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: bots
+          MYSQL_DATABASE: bots_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pbots"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      BOTS_TEST_MYSQL_URL: mysql://root:bots@127.0.0.1:3306/bots_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @bots/protocol build && pnpm --filter @bots/client-core build
+      - name: Apply Drizzle migrations
+        working-directory: apps/server
+        run: |
+          node --input-type=module -e "
+            import mysql from 'mysql2/promise';
+            import { drizzle } from 'drizzle-orm/mysql2';
+            import { migrate } from 'drizzle-orm/mysql2/migrator';
+            const conn = await mysql.createConnection(process.env.BOTS_TEST_MYSQL_URL);
+            await migrate(drizzle(conn), { migrationsFolder: './drizzle' });
+            await conn.end();
+          "
+      - name: Run MySQL-backed repository & seam tests
+        run: |
+          FILES=$(git grep -l BOTS_TEST_MYSQL_URL apps/server/tests/ | sed 's|^apps/server/||')
+          pnpm --filter @bots/server test -- $FILES
+
   e2e-web:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -32,7 +81,7 @@ jobs:
       - run: pnpm --filter @bots/e2e exec playwright install --with-deps chromium
       - run: pnpm test:e2e:selfcheck
       - run: pnpm --filter @bots/e2e exec playwright test --project=web
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: e2e-web-artifacts
@@ -41,25 +90,26 @@ jobs:
 
   models:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
       - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: tests/models/.tools
           key: tlc-${{ hashFiles('tests/models/manifest.mjs') }}
       - run: pnpm test:models:install
       - run: pnpm test:models
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: model-check-artifacts
