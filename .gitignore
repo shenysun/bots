@@ -5,6 +5,7 @@ release/
 .worktrees/
 .env
 .env.local
+.env.production
 .env.*.local
 config/bots.*.yaml
 !config/bots.example.yaml

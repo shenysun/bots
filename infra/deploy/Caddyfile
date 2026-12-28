@@ -1,0 +1,21 @@
+{$SITE_ADDRESS::80} {
+  encode zstd gzip
+
+  handle /api/* {
+    reverse_proxy server:3000
+  }
+
+  handle /ws {
+    reverse_proxy server:3000
+  }
+
+  handle /healthz {
+    reverse_proxy server:3000
+  }
+
+  handle {
+    root * /srv/web
+    try_files {path} /index.html
+    file_server
+  }
+}
