@@ -8,6 +8,7 @@ import { TLC_TOOL } from './manifest.mjs';
 
 export async function installTlcJar({
   url,
+  fallbackUrls = [],
   jarPath,
   expectedSha256,
   version,
@@ -28,59 +29,69 @@ export async function installTlcJar({
     };
   }
 
-  let response;
-  try {
-    response = await fetchFn(url);
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
+  const candidateUrls = [url, ...fallbackUrls].filter(Boolean);
+  let lastFailure = null;
+
+  for (const candidateUrl of candidateUrls) {
+    let response;
+    try {
+      response = await fetchFn(candidateUrl);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      lastFailure = {
+        ok: false,
+        reason: 'network',
+        message:
+          `Failed to download TLA+ tools v${version} from ${candidateUrl}: ${detail}. ` +
+          `You may set BOTS_TLC_URL to an internal mirror (SHA-256 is still verified against ${normalizedExpected}).`,
+      };
+      continue;
+    }
+
+    if (!response.ok) {
+      lastFailure = {
+        ok: false,
+        reason: 'http',
+        message: `Download failed (${response.status} ${response.statusText}) from ${candidateUrl}`,
+      };
+      continue;
+    }
+
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const actualSha256 = createHash('sha256').update(bytes).digest('hex');
+
+    if (actualSha256 !== normalizedExpected) {
+      lastFailure = {
+        ok: false,
+        reason: 'mismatch',
+        actualSha256,
+        expectedSha256: normalizedExpected,
+        message:
+          `SHA-256 verification FAILED for downloaded tla2tools.jar from ${candidateUrl}: ` +
+          `expected ${normalizedExpected}, got ${actualSha256}`,
+      };
+      continue;
+    }
+
+    mkdirSync(dirname(jarPath), { recursive: true });
+    const tempPath = `${jarPath}.tmp-${process.pid}`;
+    try {
+      writeFileSync(tempPath, bytes);
+      renameSync(tempPath, jarPath);
+    } catch (err) {
+      rmSync(tempPath, { force: true });
+      throw err;
+    }
+
     return {
-      ok: false,
-      reason: 'network',
-      message:
-        `Failed to download TLA+ tools v${version} from ${url}: ${detail}. ` +
-        `You may set BOTS_TLC_URL to an internal mirror (SHA-256 is still verified against ${normalizedExpected}).`,
+      ok: true,
+      status: 'installed',
+      sha256: actualSha256,
+      jarPath,
     };
   }
 
-  if (!response.ok) {
-    return {
-      ok: false,
-      reason: 'http',
-      message: `Download failed (${response.status} ${response.statusText}) from ${url}`,
-    };
-  }
-
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const actualSha256 = createHash('sha256').update(bytes).digest('hex');
-
-  if (actualSha256 !== normalizedExpected) {
-    return {
-      ok: false,
-      reason: 'mismatch',
-      actualSha256,
-      expectedSha256: normalizedExpected,
-      message:
-        `SHA-256 verification FAILED for downloaded tla2tools.jar: ` +
-        `expected ${normalizedExpected}, got ${actualSha256}`,
-    };
-  }
-
-  mkdirSync(dirname(jarPath), { recursive: true });
-  const tempPath = `${jarPath}.tmp-${process.pid}`;
-  try {
-    writeFileSync(tempPath, bytes);
-    renameSync(tempPath, jarPath);
-  } catch (err) {
-    rmSync(tempPath, { force: true });
-    throw err;
-  }
-
-  return {
-    ok: true,
-    status: 'installed',
-    sha256: actualSha256,
-    jarPath,
-  };
+  return lastFailure;
 }
 
 const isMain =
@@ -101,6 +112,7 @@ if (isMain) {
 
   const result = await installTlcJar({
     url,
+    fallbackUrls: process.env.BOTS_TLC_URL ? [] : [TLC_TOOL.fallbackUrl],
     jarPath,
     expectedSha256: TLC_TOOL.sha256,
     version: TLC_TOOL.version,

@@ -53,6 +53,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: tests/models/.tools
+          key: tlc-${{ hashFiles('tests/models/manifest.mjs') }}
       - run: pnpm test:models:install
       - run: pnpm test:models
       - uses: actions/upload-artifact@v4

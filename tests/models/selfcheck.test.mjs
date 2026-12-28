@@ -479,6 +479,19 @@ describe('installTlcJar', () => {
       assert.equal(badResult.ok, false);
       assert.equal(badResult.reason, 'mismatch');
       assert.equal(existsSync(badJarPath), false);
+
+      const fallbackJarPath = join(dir, 'fallback', 'tla2tools.jar');
+      const fallbackResult = await installTlcJar({
+        url: `http://127.0.0.1:${port}/tampered.jar`,
+        fallbackUrls: [`http://127.0.0.1:${port}/valid.jar`],
+        jarPath: fallbackJarPath,
+        expectedSha256: validSha256,
+        version: '1.8.0',
+      });
+      assert.equal(fallbackResult.ok, true);
+      assert.equal(fallbackResult.status, 'installed');
+      assert.equal(fallbackResult.sha256, validSha256);
+      assert.equal(existsSync(fallbackJarPath), true);
     } finally {
       server.close();
       rmSync(dir, { recursive: true, force: true });
