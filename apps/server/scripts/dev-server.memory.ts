@@ -24,6 +24,20 @@ const context = await buildServer({
   env,
   repository: new InMemoryBotsRepository(),
 });
+
+// Register shutdown handlers before listening/printing readiness so an immediate SIGTERM exits cleanly.
+let closing = false;
+const shutdown = (): void => {
+  if (closing) return;
+  closing = true;
+  void context.app.close().then(
+    () => process.exit(0),
+    () => process.exit(1),
+  );
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
 writeModelTierStartupWarnings(context.modelTierPreflight.startupWarnings);
 await context.app.listen({ port: env.PORT, host: env.HOST });
 
@@ -41,15 +55,3 @@ process.stdout.write(
     '[dev] quick login: dev@bots.local (ENABLE_DEV_LOGIN=true)\n' +
     '[dev] state is not persisted — restart resets every account\n',
 );
-
-let closing = false;
-const shutdown = (): void => {
-  if (closing) return;
-  closing = true;
-  void context.app.close().then(
-    () => process.exit(0),
-    () => process.exit(1),
-  );
-};
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
