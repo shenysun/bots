@@ -53,5 +53,8 @@ process.stdout.write(
     (env.ANTHROPIC_BASE_URL ? ` via ${env.ANTHROPIC_BASE_URL}` : '') +
     ` (credentials: ${hasCredentials ? 'configured' : 'missing'})\n` +
     '[dev] quick login: dev@bots.local (ENABLE_DEV_LOGIN=true)\n' +
+    (env.BOTS_AUTO_APPROVE_ALL
+      ? '[dev] WARNING: BOTS_AUTO_APPROVE_ALL=true — all execution approvals are bypassed\n'
+      : '') +
     '[dev] state is not persisted — restart resets every account\n',
 );

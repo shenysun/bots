@@ -183,6 +183,12 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    security: z
+      .object({
+        autoApproveAll: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -375,6 +381,10 @@ function yamlConfigToEnvMap(
     PUSH_VAPID_PUBLIC_KEY: config.push?.vapidPublicKey,
     PUSH_VAPID_PRIVATE_KEY: config.push?.vapidPrivateKey,
     PUSH_VAPID_SUBJECT: config.push?.subject,
+    BOTS_AUTO_APPROVE_ALL:
+      config.security?.autoApproveAll !== undefined
+        ? String(config.security.autoApproveAll)
+        : undefined,
   };
 }
 

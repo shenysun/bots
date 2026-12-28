@@ -352,7 +352,8 @@ function createServerCoreInfra(options: BuildServerOptions) {
     machineRegistry,
   });
   const approvalCoordinator =
-    options.approvalCoordinator ?? new ApprovalCoordinator();
+    options.approvalCoordinator ??
+    new ApprovalCoordinator({ autoApproveAll: env.BOTS_AUTO_APPROVE_ALL });
   const handoffRegistry =
     options.handoffRegistry ?? new HandoffRegistry();
   const sessionStore =

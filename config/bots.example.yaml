@@ -101,3 +101,7 @@ memory:
 #   # vapidPublicKey: ""
 #   # vapidPrivateKey: ""
 #   # subject: "mailto:admin@example.com"
+
+# 安全审批策略（可选；autoApproveAll: true 或环境变量 BOTS_AUTO_APPROVE_ALL=true 会跳过所有工具审批，类似 ccd/agyd，仅建议本机可信环境开启）
+# security:
+#   autoApproveAll: false

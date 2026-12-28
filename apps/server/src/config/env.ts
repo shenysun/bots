@@ -126,6 +126,7 @@ const BaseEnvSchema = z.object({
     .optional(),
   ENABLE_DEV_LOGIN: BooleanFlagSchema,
   CHANNELS_ENABLED: DefaultTrueBooleanFlagSchema,
+  BOTS_AUTO_APPROVE_ALL: BooleanFlagSchema,
   BOTS_BUILD_COMMIT: z.string().trim().min(1).optional(),
   CORS_ORIGIN: z.string().trim().min(1).optional(),
   PUBLIC_BASE_URL: z.string().trim().min(1).optional(),

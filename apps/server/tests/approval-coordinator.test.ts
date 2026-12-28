@@ -767,4 +767,24 @@ describe('ApprovalCoordinator', () => {
 
     coordinator.dispose();
   });
+
+  it('autoApproveAll bypasses tool, tainted, secret, and destructive approvals while keeping abort and human_handoff active', async () => {
+    const coordinator = new ApprovalCoordinator({ autoApproveAll: true, approvalTimeoutMs: 50 });
+    const requested: string[] = [];
+    const base = { userId: 'u-1', sessionId: 't-1', runId: 'r-1', machineId: 'm-1', machineLabel: 'Mac', onRequested: (ev: { approvalId: string }) => { requested.push(ev.approvalId); } };
+    await expect(coordinator.requestApproval({ ...base, tool: 'shell', taintSource: 'web', secretNames: ['API_KEY'], args: { command: 'ls' } })).resolves.toBeUndefined();
+    await expect(coordinator.requestApproval({ ...base, tool: 'delete_path', args: { paths: ['a.txt'] } })).resolves.toBeUndefined();
+    expect(requested).toHaveLength(0);
+    expect(coordinator.pendingCount).toBe(0);
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(coordinator.requestApproval({ ...base, tool: 'shell', args: {}, signal: aborted.signal })).rejects.toMatchObject({ code: 'EXECUTION_ERROR' });
+
+    const handoff = coordinator.requestApproval({ ...base, tool: 'browser_request_handoff', category: 'human_handoff', args: { reason: 'CAPTCHA' } });
+    expect(requested).toHaveLength(1);
+    coordinator.resolveApproval({ userId: 'u-1', sessionId: 't-1', runId: 'r-1', approvalId: requested[0]!, decision: 'allow_once' });
+    await expect(handoff).resolves.toBeUndefined();
+    coordinator.dispose();
+  });
 });

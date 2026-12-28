@@ -24,7 +24,8 @@
     "test:models:selfcheck": "node --test tests/models/selfcheck.test.mjs",
     "check": "pnpm lint && turbo run build typecheck test --output-logs=errors-only && pnpm test:models:selfcheck && pnpm test:gates",
     "dev": "turbo run dev --parallel",
-    "dev:memory": "turbo run dev:memory --parallel"
+    "dev:memory": "turbo run dev:memory --parallel",
+    "dev:memory:yolo": "BOTS_AUTO_APPROVE_ALL=true turbo run dev:memory --parallel"
   },
   "devDependencies": {
     "turbo": "^2.5.4",

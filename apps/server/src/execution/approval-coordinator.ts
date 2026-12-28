@@ -29,6 +29,7 @@ export const HANDOFF_TIMEOUT_MS = BROWSER_LIVE_HANDOFF_TTL_MS;
 export interface ApprovalCoordinatorOptions {
   readonly approvalTimeoutMs?: number;
   readonly exemptionIdleTtlMs?: number;
+  readonly autoApproveAll?: boolean;
   readonly now?: () => number;
 }
 
@@ -184,6 +185,7 @@ function normalizeSecretNames(
 export class ApprovalCoordinator {
   private readonly approvalTimeoutMs: number;
   private readonly exemptionIdleTtlMs: number;
+  private readonly autoApproveAll: boolean;
   private readonly now: () => number;
   private readonly pending = new Map<string, PendingApproval>();
   private readonly exemptions = new Map<string, ExemptionRecord>();
@@ -194,6 +196,7 @@ export class ApprovalCoordinator {
       options.approvalTimeoutMs ?? EXECUTION_APPROVAL_TIMEOUT_MS;
     this.exemptionIdleTtlMs =
       options.exemptionIdleTtlMs ?? DEFAULT_EXEMPTION_IDLE_TTL_MS;
+    this.autoApproveAll = options.autoApproveAll ?? false;
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -266,6 +269,10 @@ export class ApprovalCoordinator {
     }
     const category = input.category ?? classifyToolApprovalCategory(input.tool);
     if (category === null) {
+      return;
+    }
+    // Opt-in YOLO mode skips all permission prompts while keeping human_handoff (CAPTCHA/login) interactive.
+    if (this.autoApproveAll && category !== 'human_handoff') {
       return;
     }
     if (input.taintSource) {
