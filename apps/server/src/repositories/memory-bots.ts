@@ -7,6 +7,7 @@ import {
   type BotUpdatePatch,
   type CreateDerivedBotInput,
 } from './bot-defaults.js';
+import { normalizeMaxSpendUsdInput, normalizeMaxStepsInput } from './mappers.js';
 import { DefaultBotProtectedError, type BotRecord } from './types.js';
 
 interface StoredBot extends BotRecord {
@@ -148,6 +149,8 @@ export class InMemoryBotsStore {
         input.targetPreference ?? DEFAULT_BOT_CAPABILITIES.targetPreference,
       preferredMachineId: input.preferredMachineId ?? null,
       modelTier: input.modelTier ?? null,
+      maxSteps: normalizeMaxStepsInput(input.maxSteps),
+      maxSpendUsd: normalizeMaxSpendUsdInput(input.maxSpendUsd),
       skillIds: [],
       secretIds: [],
       isDefault: false,
@@ -192,6 +195,12 @@ export class InMemoryBotsStore {
         ? { preferredMachineId: patch.preferredMachineId }
         : {}),
       ...(patch.modelTier !== undefined ? { modelTier: patch.modelTier } : {}),
+      ...(patch.maxSteps !== undefined
+        ? { maxSteps: normalizeMaxStepsInput(patch.maxSteps) }
+        : {}),
+      ...(patch.maxSpendUsd !== undefined
+        ? { maxSpendUsd: normalizeMaxSpendUsdInput(patch.maxSpendUsd) }
+        : {}),
       updatedAt: new Date().toISOString(),
     };
     this.botsById.set(botId, updated);

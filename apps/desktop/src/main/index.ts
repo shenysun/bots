@@ -43,6 +43,7 @@ import {
   type DesktopWindowAdapter,
 } from './lifecycle-controller.js';
 import { MachineBridgeClient } from './machine-bridge-client.js';
+import { createDesktopTrashItemHandler } from './trash-handler.js';
 import { createTrayIconPngBuffer } from './tray-icon.js';
 
 const MAIN_DIR = dirname(fileURLToPath(import.meta.url));
@@ -402,11 +403,18 @@ function bootstrapDesktopMain(): void {
   let lifecycle: DesktopLifecycleController | null = null;
   let mainWindowRef: BrowserWindow | null = null;
   let quickCaptureWindowRef: BrowserWindow | null = null;
+  const trashItem = createDesktopTrashItemHandler({
+    isPackaged: app.isPackaged,
+    env: process.env,
+    shellTrashItem: (targetPath) => shell.trashItem(targetPath),
+  });
+
   const machineBridge = new MachineBridgeClient({
     serverBaseUrl: endpoints.serverBaseUrl,
     serverMachineWsUrl: endpoints.serverMachineWsUrl,
     credentialStore,
     browserController,
+    trashItem,
     appVersion: app.getVersion(),
     onApprovalRequested: (frame) => {
       lifecycle?.notifyApprovalRequested(frame);

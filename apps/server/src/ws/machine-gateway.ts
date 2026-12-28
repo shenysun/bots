@@ -181,6 +181,7 @@ function registerHelloConnection(
     socket: state.socket,
     defaultCwd: frame.defaultCwd,
     supportsSecretInjection: frame.supportsSecretInjection === true,
+    capabilities: frame.capabilities,
     now: state.now(),
   });
   if (superseded) {

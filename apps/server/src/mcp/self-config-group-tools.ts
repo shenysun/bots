@@ -65,6 +65,8 @@ export async function handleListBots(
         targetPreference: b.targetPreference,
         preferredMachineId: b.preferredMachineId ?? null,
         modelTier: b.modelTier ?? null,
+        maxSteps: b.maxSteps ?? null,
+        maxSpendUsd: b.maxSpendUsd ?? null,
         connectorIds: b.connectorIds ?? [],
         archivedAt: b.archivedAt ?? null,
       })),

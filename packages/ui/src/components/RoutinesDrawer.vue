@@ -13,6 +13,7 @@ import {
   formatModelTierWarningSummary,
   resolveModelTierWarnings,
 } from '../utils/formatModelTier.js';
+import { formatRunBudgetPills } from '../utils/formatRunBudget.js';
 import {
   formatRoutineStatusMeta,
   formatRoutineTimestamp,
@@ -273,6 +274,14 @@ function routineTierWarningText(routine: RoutineDto): string {
                     "
                   >
                     {{ MODEL_TIER_LABELS[routine.modelTier] }}
+                  </span>
+                  <span
+                    v-for="pill in formatRunBudgetPills(routine)"
+                    :key="pill.key"
+                    :data-testid="`routine-${pill.key}-${routine.id}`"
+                    class="rounded-pill border border-hairline bg-ink/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary shrink-0"
+                  >
+                    {{ pill.label }}
                   </span>
                 </div>
                 <button

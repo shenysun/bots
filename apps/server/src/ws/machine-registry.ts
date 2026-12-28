@@ -11,6 +11,7 @@ export interface RegisteredMachineConnection {
   readonly generation: number;
   readonly defaultCwd: string;
   readonly supportsSecretInjection: boolean;
+  readonly capabilities: ReadonlySet<string>;
   readonly lastActivityAt: number;
   readonly socket: WebSocket;
 }
@@ -94,6 +95,7 @@ export class MachineRegistry {
     socket: WebSocket;
     defaultCwd?: string;
     supportsSecretInjection?: boolean;
+    capabilities?: readonly string[];
     now?: number;
   }): {
     connection: RegisteredMachineConnection;
@@ -112,6 +114,7 @@ export class MachineRegistry {
       generation,
       defaultCwd: input.defaultCwd ?? '~',
       supportsSecretInjection: input.supportsSecretInjection === true,
+      capabilities: new Set(input.capabilities ?? []),
       lastActivityAt: input.now ?? Date.now(),
       socket: input.socket,
     };

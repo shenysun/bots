@@ -21,6 +21,7 @@ import {
   type BrowserNavigateInput,
   type BrowserScreenshotInput,
   type BrowserSnapshotInput,
+  type DeletePathInput,
   type EditFileInput,
   type ExecutionTarget,
   type FindFilesInput,
@@ -288,6 +289,9 @@ export function createSecretExecutionBoundary(
 
     editFile: (input: EditFileInput) =>
       runAndScrub(() => target.editFile(input)),
+
+    deletePath: (input: DeletePathInput) =>
+      runAndScrub(() => target.deletePath(input)),
 
     listDirectory: (input: ListDirectoryInput) =>
       runAndScrub(() => target.listDirectory(input)),

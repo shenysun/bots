@@ -88,6 +88,11 @@ export function formatRoutineStatusMeta(
         label: '已错过',
         badgeClass: 'bg-ink/[0.06] text-ink-secondary',
       };
+    case 'budget_stopped':
+      return {
+        label: '预算熔断',
+        badgeClass: 'bg-warn-soft text-warn-foreground',
+      };
     default:
       return {
         label: '未运行',

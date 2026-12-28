@@ -13,6 +13,8 @@ export const DEFAULT_PRIME_BOT_CONFIG = {
   targetPreference: 'auto' as TargetPreference,
   preferredMachineId: null as string | null,
   modelTier: null as ModelTier | null,
+  maxSteps: null as number | null,
+  maxSpendUsd: null as number | null,
 } as const;
 
 export const DEFAULT_BOT_CAPABILITIES = {
@@ -22,6 +24,8 @@ export const DEFAULT_BOT_CAPABILITIES = {
   targetPreference: 'auto' as TargetPreference,
   preferredMachineId: null as string | null,
   modelTier: null as ModelTier | null,
+  maxSteps: null as number | null,
+  maxSpendUsd: null as number | null,
 } as const;
 
 export interface BotUpdatePatch {
@@ -35,6 +39,8 @@ export interface BotUpdatePatch {
   targetPreference?: TargetPreference;
   preferredMachineId?: string | null;
   modelTier?: ModelTier | null;
+  maxSteps?: number | null;
+  maxSpendUsd?: number | null;
   connectorIds?: readonly string[];
 }
 
@@ -50,6 +56,8 @@ export interface CreateDerivedBotInput {
   targetPreference?: TargetPreference;
   preferredMachineId?: string | null;
   modelTier?: ModelTier | null;
+  maxSteps?: number | null;
+  maxSpendUsd?: number | null;
   connectorIds?: readonly string[];
 }
 
@@ -68,6 +76,8 @@ export function buildResetBotValues(isDefault: boolean): {
   targetPreference: TargetPreference;
   preferredMachineId: string | null;
   modelTier: ModelTier | null;
+  maxSteps: number | null;
+  maxSpendUsd: number | null;
 } {
   if (isDefault) {
     return { ...DEFAULT_PRIME_BOT_CONFIG };

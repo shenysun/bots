@@ -8,6 +8,10 @@ import type {
   RoutineTrigger,
 } from '@bots/protocol';
 import {
+  normalizeMaxSpendUsdInput,
+  normalizeMaxStepsInput,
+} from './mappers.js';
+import {
   ActiveRoutineLimitExceededError,
   MAX_ACTIVE_ROUTINES_PER_USER,
   MAX_ROUTINE_RUN_HISTORY_PER_USER,
@@ -126,6 +130,8 @@ export class InMemoryRoutineStore implements RoutineStore {
       prompt: input.prompt,
       target: cloneTarget(input.target),
       modelTier: input.modelTier ?? null,
+      maxSteps: normalizeMaxStepsInput(input.maxSteps),
+      maxSpendUsd: normalizeMaxSpendUsdInput(input.maxSpendUsd),
       trigger: cloneTrigger(input.trigger),
       webhookTokenHash: input.webhookTokenHash ?? null,
       enabled,
@@ -167,6 +173,12 @@ export class InMemoryRoutineStore implements RoutineStore {
       ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
       ...(patch.target !== undefined ? { target: cloneTarget(patch.target) } : {}),
       ...(patch.modelTier !== undefined ? { modelTier: patch.modelTier } : {}),
+      ...(patch.maxSteps !== undefined
+        ? { maxSteps: normalizeMaxStepsInput(patch.maxSteps) }
+        : {}),
+      ...(patch.maxSpendUsd !== undefined
+        ? { maxSpendUsd: normalizeMaxSpendUsdInput(patch.maxSpendUsd) }
+        : {}),
       ...(patch.trigger !== undefined
         ? { trigger: cloneTrigger(patch.trigger) }
         : {}),

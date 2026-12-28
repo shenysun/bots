@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import type { ChatMessageDto } from '@bots/protocol';
+import type { ChatMessageDto, RunBudgetStopInfo } from '@bots/protocol';
 import type {
   InferenceRunRequest,
   InferenceRunner,
@@ -89,6 +89,11 @@ export class ControlledTurn implements AsyncIterable<InferenceStreamEvent> {
    */
   complete(): void {
     void this.writeReplyThenComplete();
+  }
+
+  /** Ends the turn with a budget or loop circuit-breaker stop. */
+  budgetStop(budgetStop: RunBudgetStopInfo): void {
+    this.endWith({ type: 'budget_stopped', budgetStop });
   }
 
   /** Ends the turn with a failure, as a model or API error does. */

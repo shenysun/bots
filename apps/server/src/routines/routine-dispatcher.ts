@@ -1,8 +1,10 @@
-import type {
-  ActivityItem,
-  ActivityItemStatus,
-  RoutineTriggerKind,
-  RoutineTriggerMeta,
+import {
+  RUN_BUDGET_EXCEEDED_ERROR_CODE,
+  RUN_LOOP_DETECTED_ERROR_CODE,
+  type ActivityItem,
+  type ActivityItemStatus,
+  type RoutineTriggerKind,
+  type RoutineTriggerMeta,
 } from '@bots/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import {
@@ -64,7 +66,7 @@ export interface DispatchRoutineOptions {
 export type RoutineDispatchResult =
   | { readonly outcome: 'succeeded'; readonly runId: string }
   | {
-      readonly outcome: 'failed';
+      readonly outcome: 'failed' | 'budget_stopped';
       readonly runId: string;
       readonly autoPaused: boolean;
     }
@@ -271,6 +273,10 @@ export class RoutineDispatcher {
               : {}),
             routineMeta,
             routineModelTier: fresh.modelTier,
+            routineBudget: {
+              maxSteps: fresh.maxSteps,
+              maxSpendUsd: fresh.maxSpendUsd,
+            },
           });
           return await this.settleStartedRun(
             fresh.id,
@@ -418,11 +424,19 @@ export class RoutineDispatcher {
       return { outcome: 'succeeded', runId };
     }
 
+    const isBudgetStopped =
+      runRecord?.errorCode === RUN_BUDGET_EXCEEDED_ERROR_CODE ||
+      runRecord?.errorCode === RUN_LOOP_DETECTED_ERROR_CODE;
+    const outcome: 'failed' | 'budget_stopped' = isBudgetStopped
+      ? 'budget_stopped'
+      : 'failed';
     const errorMessage =
       runRecord?.errorMessage ??
-      (runRecord?.status === 'cancelled'
-        ? 'Routine run was cancelled'
-        : 'Routine execution failed');
+      (isBudgetStopped
+        ? 'Routine run stopped by budget limit'
+        : runRecord?.status === 'cancelled'
+          ? 'Routine run was cancelled'
+          : 'Routine execution failed');
     return this.recordFailureOutcome(
       routineId,
       latest.userId,
@@ -430,6 +444,7 @@ export class RoutineDispatcher {
       errorMessage,
       manual,
       routineRunId,
+      outcome,
     );
   }
 
@@ -440,6 +455,7 @@ export class RoutineDispatcher {
     rawError: string,
     manual?: boolean,
     routineRunId?: string,
+    outcome: 'failed' | 'budget_stopped' = 'failed',
   ): Promise<RoutineDispatchResult> {
     const latest = await this.options.repository.findRoutineById(routineId);
     const chatRunId = runId === 'unstarted' ? null : runId;
@@ -459,7 +475,7 @@ export class RoutineDispatcher {
     const lastError = rawError.slice(0, 500);
 
     await this.options.repository.recordRoutineRunOutcome(routineId, {
-      lastRunStatus: 'failed',
+      lastRunStatus: outcome,
       lastRunAt: finishedAt,
       lastError,
       consecutiveFailures: nextFailures,
@@ -468,7 +484,7 @@ export class RoutineDispatcher {
     });
 
     const activity = await this.finalizeRun(latest.userId, routineRunId, {
-      status: 'failed',
+      status: outcome,
       chatRunId,
       errorMessage: lastError,
       finishedAt,
@@ -519,7 +535,7 @@ export class RoutineDispatcher {
         );
       }
     }
-    return { outcome: 'failed', runId, autoPaused };
+    return { outcome, runId, autoPaused };
   }
 
   private async finalizeRun(

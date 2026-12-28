@@ -155,6 +155,7 @@ describe('MachineBridgeClient', () => {
       appVersion: '0.1.0',
       supportsSecretInjection: true,
       defaultCwd: homedir(),
+      capabilities: ['delete_path'],
     });
 
     ws.receive({

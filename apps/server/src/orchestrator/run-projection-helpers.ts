@@ -1,4 +1,9 @@
-import type { ChatMessageDto, ToolCallProjection } from '@bots/protocol';
+import {
+  cloneDestructiveActionPreview,
+  type ChatMessageDto,
+  type ToolApprovalMetadata,
+  type ToolCallProjection,
+} from '@bots/protocol';
 import { computeDurationMs } from '../transcript/tool-target.js';
 import type { RunProjection } from './run-state.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -16,6 +21,24 @@ type ToolApprovalResolvedEvent = Extract<
   InferenceStreamEvent,
   { type: 'tool_approval_resolved' }
 >;
+
+function cloneApprovalMetadata(
+  approval: ToolApprovalMetadata,
+): ToolApprovalMetadata {
+  return {
+    ...approval,
+    ...(approval.secretNames
+      ? { secretNames: [...approval.secretNames] }
+      : {}),
+    ...(approval.destructivePreview
+      ? {
+          destructivePreview: cloneDestructiveActionPreview(
+            approval.destructivePreview,
+          ),
+        }
+      : {}),
+  };
+}
 
 /** Marks the tool calls that were still running or awaiting approval when stopped. */
 export function stopRunningToolCalls(
@@ -36,7 +59,12 @@ export function stopRunningToolCalls(
       completedAt: stoppedAt,
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(toolCall.approval && !toolCall.approval.outcome
-        ? { approval: { ...toolCall.approval, outcome: 'cancelled' } }
+        ? {
+            approval: {
+              ...cloneApprovalMetadata(toolCall.approval),
+              outcome: 'cancelled',
+            },
+          }
         : {}),
     };
   });
@@ -57,17 +85,6 @@ export function toAssistantMessage(
       ? { toolCalls: [...projection.toolCalls] }
       : {}),
     createdAt: new Date().toISOString(),
-  };
-}
-
-function cloneApprovalMetadata(
-  approval: NonNullable<ToolCallProjection['approval']>,
-): NonNullable<ToolCallProjection['approval']> {
-  return {
-    ...approval,
-    ...(approval.secretNames
-      ? { secretNames: [...approval.secretNames] }
-      : {}),
   };
 }
 
@@ -145,6 +162,13 @@ export function applyApprovalRequested(
     ...(event.secretNames?.length
       ? { secretNames: [...event.secretNames] }
       : {}),
+    ...(event.destructivePreview
+      ? {
+          destructivePreview: cloneDestructiveActionPreview(
+            event.destructivePreview,
+          ),
+        }
+      : {}),
   };
   const found = toolCalls.some((tc) => tc.id === event.toolCallId);
   if (found) {
@@ -190,7 +214,7 @@ export function applyApprovalResolved(
         ? statusForApprovalOutcome(event.outcome)
         : toolCall.status,
     approval: {
-      ...toolCall.approval,
+      ...cloneApprovalMetadata(toolCall.approval),
       outcome: event.outcome,
     },
   };

@@ -12,7 +12,6 @@ import { createConnectorToolHintResolver } from '../connectors/probe.js';
 import {
   HANDOFF_TIMEOUT_MS,
   sanitizeApprovalSummaryText,
-  type RequestApprovalInput,
 } from '../execution/approval-coordinator.js';
 import { extractApprovalSecretNames } from '../execution/approval-summary.js';
 import type { DesktopHostExecutionTargetOptions } from '../execution/desktop-target-adapter.js';
@@ -23,127 +22,93 @@ import {
   type HumanHandoffRequest,
 } from '../mcp/computer-mcp.js';
 import type { SelfConfigToolResult } from '../mcp/self-config-mcp.js';
+import {
+  resolveEffectiveRunBudget,
+  RunBudgetGuard,
+  type RunBudgetApprovalDecision,
+  type RunBudgetApprovalRequest,
+} from './run-budget-guard.js';
 import type { ActiveRun, OpenedRun } from './run-state.js';
+import {
+  broadcastAttention,
+  createApprovalCallbacks,
+  findMatchingToolCallId,
+  notifyApprovalAlert,
+  type LiveApprovalSink,
+} from './run-turn-approval-callbacks.js';
 import type { RunTurnDeps } from './run-turn.js';
-import type { ApprovalAlertNotice, InferenceStreamEvent } from './types.js';
 
-function broadcastAttention(deps: RunTurnDeps, userId: string): void {
-  const coordinator = deps.approvalCoordinator;
-  if (!coordinator) {
-    return;
-  }
-  deps.registry?.broadcastToUser(userId, 'attention.updated', {
-    items: [...coordinator.listPendingByUser(userId)],
-  });
-}
+export { findMatchingToolCallId, type LiveApprovalSink };
 
-function notifyApprovalAlert(
-  deps: RunTurnDeps,
-  notice: ApprovalAlertNotice,
-): void {
-  try {
-    deps.onApprovalRequested?.(notice);
-  } catch {
-    // Alert delivery failures must never abort interactive approval requests.
-  }
-}
-
-export interface LiveApprovalSink {
-  getToolCalls(): readonly ToolCallProjection[];
-  emit(event: InferenceStreamEvent): void;
-}
-
-export function findMatchingToolCallId(
+export function stripSyntheticBudgetApprovalToolCalls(
   toolCalls: readonly ToolCallProjection[],
-  toolName: string,
-  fallbackId: string,
-  serverName = COMPUTER_MCP_SERVER_NAME,
-  claimedToolCallIds?: ReadonlySet<string>,
-): string {
-  const mcpName = `mcp__${serverName}__${toolName}`;
-  for (const tc of toolCalls) {
-    if (
-      tc.status === 'running' &&
-      !claimedToolCallIds?.has(tc.id) &&
-      (tc.name === mcpName || tc.name === toolName)
-    ) {
-      return tc.id;
-    }
-  }
-  return fallbackId;
+): ToolCallProjection[] {
+  return toolCalls.filter((tc) => !(tc.name === 'run_budget' && tc.approval?.category === 'run_budget'));
 }
 
-function createApprovalCallbacks(
+export function buildRunBudgetApprovalGate(
+  run: ActiveRun,
   deps: RunTurnDeps,
   sink: LiveApprovalSink,
-  serverName = COMPUTER_MCP_SERVER_NAME,
-): Pick<RequestApprovalInput, 'onRequested' | 'onResolved'> {
-  const toolCallIdByApprovalId = new Map<string, string>();
-  return {
-    onRequested: (notice) => {
-      const toolCallId = findMatchingToolCallId(
-        sink.getToolCalls(),
-        notice.tool,
-        notice.approvalId,
-        serverName,
-      );
-      toolCallIdByApprovalId.set(notice.approvalId, toolCallId);
-      sink.emit({
-        type: 'tool_approval_requested',
-        toolCallId,
-        approvalId: notice.approvalId,
-        category: notice.category,
-        machineId: notice.machineId,
-        machineLabel: notice.machineLabel,
-        toolName: notice.tool,
-        summary: notice.summary,
-        input: notice.input,
-        expiresAt: notice.expiresAt,
-        ...(notice.taintSource ? { taintSource: notice.taintSource } : {}),
-        ...(notice.secretNames?.length
-          ? { secretNames: [...notice.secretNames] }
-          : {}),
+): ((request: RunBudgetApprovalRequest) => Promise<RunBudgetApprovalDecision>) | undefined {
+  const coordinator = deps.approvalCoordinator;
+  if (!coordinator) return undefined;
+  const machineId = run.routineMeta ? `routine:${run.routineMeta.routineId}` : `bot:${run.botId}`;
+  const machineLabel = sanitizeApprovalSummaryText(
+    run.routineMeta ? `Routine: ${run.routineMeta.routineName}` : run.bot.name,
+  );
+  return async (request) => {
+    const callbacks = createApprovalCallbacks(deps, sink, COMPUTER_MCP_SERVER_NAME, request.toolUseId);
+    const signal = AbortSignal.any([run.controller.signal, request.signal]);
+    try {
+      await coordinator.requestApproval({
+        userId: run.userId,
+        sessionId: run.sessionId,
+        runId: run.runId,
+        machineId,
+        machineLabel,
+        tool: 'run_budget',
+        category: 'run_budget',
+        args: {
+          reason: request.reason,
+          toolName: request.toolName,
+          ...(request.toolUseId ? { toolUseId: request.toolUseId } : {}),
+          ...(request.agentId ? { agentId: request.agentId } : {}),
+          laneId: request.laneId,
+          stepsUsed: request.stepsUsed,
+          stepCap: request.stepCap,
+          stepGrant: request.stepGrant,
+          ...(request.consecutiveCount !== undefined ? { consecutiveCount: request.consecutiveCount } : {}),
+          summary: request.summary,
+        },
+        signal,
+        ...callbacks,
       });
-      deps.machineRegistry?.broadcastToUser(notice.userId, {
-        type: 'machine.approval.requested',
-        approvalId: notice.approvalId,
-        sessionId: notice.sessionId,
-        runId: notice.runId,
-        toolName: notice.tool,
-        category: notice.category,
-        summary: notice.summary,
-        expiresAt: notice.expiresAt,
-      });
-      broadcastAttention(deps, notice.userId);
-      notifyApprovalAlert(deps, {
-        approvalId: notice.approvalId,
-        userId: notice.userId,
-        sessionId: notice.sessionId,
-        runId: notice.runId,
-        machineId: notice.machineId,
-        machineLabel: notice.machineLabel,
-        toolName: notice.tool,
-        category: notice.category,
-        summary: notice.summary,
-        expiresAt: notice.expiresAt,
-        ...(notice.secretNames?.length
-          ? { secretNames: [...notice.secretNames] }
-          : {}),
-      });
-    },
-    onResolved: (notice) => {
-      const toolCallId =
-        toolCallIdByApprovalId.get(notice.approvalId) ?? notice.approvalId;
-      toolCallIdByApprovalId.delete(notice.approvalId);
-      sink.emit({
-        type: 'tool_approval_resolved',
-        toolCallId,
-        approvalId: notice.approvalId,
-        outcome: notice.outcome,
-      });
-      broadcastAttention(deps, notice.userId);
-    },
+      return 'continue';
+    } catch {
+      return 'stop';
+    }
   };
+}
+
+export function createTurnRunBudgetGuard(
+  run: ActiveRun,
+  deps: RunTurnDeps,
+  sink: LiveApprovalSink,
+): RunBudgetGuard {
+  if (run.runBudgetGuard) return run.runBudgetGuard;
+  const effective = resolveEffectiveRunBudget({
+    isRoutine: run.routineMeta !== undefined,
+    bot: { maxSteps: run.bot.maxSteps ?? null, maxSpendUsd: run.bot.maxSpendUsd ?? null },
+    routine: run.routineBudget ?? null,
+    defaults: deps.runBudgetDefaults,
+  });
+  return new RunBudgetGuard({
+    maxSteps: effective.maxSteps,
+    maxSpendUsd: effective.maxSpendUsd,
+    loopThresholds: deps.loopThresholds,
+    requestApproval: buildRunBudgetApprovalGate(run, deps, sink),
+  });
 }
 
 export function buildRoutineWriteApprovalGate(
@@ -229,7 +194,7 @@ export function buildApprovalGate(
     return undefined;
   }
   const callbacks = createApprovalCallbacks(deps, sink);
-  return async ({ tool, args, signal }) => {
+  return async ({ tool, args, signal, destructivePreview }) => {
     const meta = getTargetMeta();
     const label = meta.machineLabel ?? 'Desktop Host';
     const machineId = meta.machineId ?? 'unknown';
@@ -244,6 +209,7 @@ export function buildApprovalGate(
       tool,
       ...(taintSource ? { taintSource } : {}),
       ...(secretNames.length > 0 ? { secretNames } : {}),
+      ...(destructivePreview ? { destructivePreview } : {}),
       args,
       signal,
       ...callbacks,

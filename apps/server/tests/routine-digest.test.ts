@@ -85,6 +85,10 @@ describe('buildRoutineDigest', () => {
       makeRun(7, { status: 'target_missing', errorMessage: 'Bot deleted' }),
       makeRun(8, { status: 'running' }),
       makeRun(9, { status: 'succeeded', summary: 'Daily backup complete' }),
+      makeRun(10, {
+        status: 'budget_stopped',
+        errorMessage: 'Spend cap reached ($1.00)',
+      }),
     ];
     const originalOrder = runs.map((r) => r.id);
 
@@ -100,7 +104,7 @@ describe('buildRoutineDigest', () => {
     expect(digest.truncated).toBe(false);
 
     expect(digest.counts).toEqual({
-      total: 9,
+      total: 10,
       succeeded: 2,
       failed: 1,
       skippedBusy: 1,
@@ -108,6 +112,7 @@ describe('buildRoutineDigest', () => {
       missed: 1,
       aborted: 1,
       targetMissing: 1,
+      budgetStopped: 1,
       running: 1,
       openAttention: 3,
     });
@@ -128,6 +133,7 @@ describe('buildRoutineDigest', () => {
 
     // Failures include every non-succeeded, non-running status, most recent first
     expect(digest.failures.map((f) => f.runId)).toEqual([
+      'run-010',
       'run-007',
       'run-006',
       'run-005',
@@ -135,8 +141,13 @@ describe('buildRoutineDigest', () => {
       'run-003',
       'run-002',
     ]);
-    expect(digest.failures[0]!.status).toBe('target_missing');
-    expect(digest.failures[5]!.status).toBe('failed');
+    expect(digest.failures[0]!.status).toBe('budget_stopped');
+    expect(digest.failures[1]!.status).toBe('target_missing');
+    expect(digest.failures[6]!.status).toBe('failed');
+
+    const digestText = formatRoutineDigestText(digest, [], { timezone: 'UTC' });
+    expect(digestText).toContain('1 budget-stopped');
+    expect(digestText).toContain('Routine 10 [budget_stopped]: Spend cap reached ($1.00)');
   });
 
   it('caps highlights and failures at 20 most recent items while preserving exact counts', () => {

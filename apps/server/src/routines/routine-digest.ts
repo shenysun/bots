@@ -172,6 +172,7 @@ export function buildRoutineDigest(
   let missed = 0;
   let aborted = 0;
   let targetMissing = 0;
+  let budgetStopped = 0;
   let running = 0;
 
   for (const run of runs) {
@@ -196,6 +197,9 @@ export function buildRoutineDigest(
         break;
       case 'target_missing':
         targetMissing += 1;
+        break;
+      case 'budget_stopped':
+        budgetStopped += 1;
         break;
       case 'running':
         running += 1;
@@ -248,6 +252,7 @@ export function buildRoutineDigest(
     missed,
     aborted,
     targetMissing,
+    budgetStopped,
     running,
     openAttention: Math.max(0, Math.trunc(openAttentionCount)),
   };
@@ -353,13 +358,16 @@ export function formatRoutineDigestText(
     counts.rateLimited +
     counts.missed +
     counts.aborted +
-    counts.targetMissing;
+    counts.targetMissing +
+    counts.budgetStopped;
 
   if (counts.total === 0 && openAttentionTotal === 0) {
     lines.push('No routine runs and no pending attention items in this window.');
   } else {
     const breakdown: string[] = [`${counts.succeeded} succeeded`];
     if (counts.failed > 0) breakdown.push(`${counts.failed} failed`);
+    if (counts.budgetStopped > 0)
+      breakdown.push(`${counts.budgetStopped} budget-stopped`);
     if (counts.skippedBusy > 0)
       breakdown.push(`${counts.skippedBusy} skipped (busy)`);
     if (counts.rateLimited > 0)

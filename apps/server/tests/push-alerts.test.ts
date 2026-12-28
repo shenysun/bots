@@ -35,5 +35,28 @@ describe('Web Push approval alert titles', () => {
       tag: 'approval:apr-rw-1',
       kind: 'execution_approval',
     });
+
+    notifyApprovalRequested(deps, {
+      userId: 'user-1',
+      sessionId: 'bot-1',
+      runId: 'run-2',
+      approvalId: 'apr-rb-1',
+      machineId: 'run-budget',
+      machineLabel: 'Run Budget',
+      category: 'run_budget',
+      toolName: 'run_budget',
+      summary: 'Run budget: step cap reached (20/20)',
+      expiresAt: '2026-12-25T10:05:00.000Z',
+    });
+
+    await Promise.resolve();
+    expect(sendToUser).toHaveBeenCalledWith('user-1', {
+      title: 'Approval required: Run budget',
+      body: 'Run budget: step cap reached (20/20)',
+      sessionId: 'bot-1',
+      url: '/?session=bot-1',
+      tag: 'approval:apr-rb-1',
+      kind: 'execution_approval',
+    });
   });
 });

@@ -18,6 +18,8 @@ function approvalNotificationTitle(
       return 'Approval required: Shell command';
     case 'file_write':
       return 'Approval required: File write';
+    case 'file_delete':
+      return 'Approval required: File delete';
     case 'external_mcp':
       return 'Approval required: External tool';
     case 'browser_action':
@@ -26,6 +28,8 @@ function approvalNotificationTitle(
       return 'Handoff required: Browser takeover';
     case 'routine_write':
       return 'Approval required: Routine write';
+    case 'run_budget':
+      return 'Approval required: Run budget';
   }
 }
 

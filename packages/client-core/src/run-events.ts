@@ -1,11 +1,12 @@
-import type {
-  ChatMessageDto,
-  ChatRunEventName,
-  ChatRunSnapshot,
-  PendingChatMessage,
-  SubagentTaskProjection,
-  ToolCallProjection,
-  WsEventMap,
+import {
+  cloneDestructiveActionPreview,
+  type ChatMessageDto,
+  type ChatRunEventName,
+  type ChatRunSnapshot,
+  type PendingChatMessage,
+  type SubagentTaskProjection,
+  type ToolCallProjection,
+  type WsEventMap,
 } from '@bots/protocol';
 
 /** A run in progress, as this client has received it so far. */
@@ -138,6 +139,18 @@ export function withMessages(
   return { ...record, [sessionId]: messages };
 }
 
+function cloneApproval(
+  approval: NonNullable<ToolCallProjection['approval']>,
+): NonNullable<ToolCallProjection['approval']> {
+  return {
+    ...approval,
+    ...(approval.secretNames ? { secretNames: [...approval.secretNames] } : {}),
+    ...(approval.destructivePreview
+      ? { destructivePreview: cloneDestructiveActionPreview(approval.destructivePreview) }
+      : {}),
+  };
+}
+
 /** The run a `resume` answer carries, followed from its last event on. */
 export function activeRunFromSnapshot(
   snapshot: ChatRunSnapshot,
@@ -149,29 +162,27 @@ export function activeRunFromSnapshot(
     lastSeq: snapshot.seq,
     status: snapshot.status,
     thinking: snapshot.thinking,
-    ...(snapshot.statusText !== undefined
-      ? { statusText: snapshot.statusText }
-      : {}),
+    ...(snapshot.statusText !== undefined ? { statusText: snapshot.statusText } : {}),
     content: snapshot.content,
     toolCalls: snapshot.toolCalls.map((tool) => ({
       ...tool,
       ...(tool.executionTarget ? { executionTarget: { ...tool.executionTarget } } : {}),
-      ...(tool.approval ? { approval: { ...tool.approval, ...(tool.approval.secretNames ? { secretNames: [...tool.approval.secretNames] } : {}) } } : {}),
+      ...(tool.approval ? { approval: cloneApproval(tool.approval) } : {}),
     })),
     subagents: (snapshot.subagents ?? []).map((task) => ({ ...task })),
   };
 }
 
-function withEntry<T>(
-  record: Record<string, T>,
-  key: string,
-  value: T,
-): Record<string, T> {
+function withEntry<T>(record: Record<string, T>, key: string, value: T): Record<string, T> {
   return { ...record, [key]: value };
 }
 
 function hasReply(message: ChatMessageDto): boolean {
-  return message.content.length > 0 || (message.toolCalls?.length ?? 0) > 0;
+  return (
+    message.content.length > 0 ||
+    (message.toolCalls?.length ?? 0) > 0 ||
+    Boolean(message.runTrace?.budgetStop)
+  );
 }
 
 /**
@@ -384,7 +395,7 @@ export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> =
   seq,
 ) =>
   streamed(state, payload, seq, (run) => {
-    const approval = {
+    const approval = cloneApproval({
       approvalId: payload.approvalId,
       category: payload.category,
       machineId: payload.machineId,
@@ -393,32 +404,21 @@ export const toolApprovalRequested: RunReducer<'chat.tool.approval.requested'> =
       summary: payload.summary,
       expiresAt: payload.expiresAt,
       ...(payload.taintSource ? { taintSource: payload.taintSource } : {}),
-      ...(payload.secretNames ? { secretNames: [...payload.secretNames] } : {}),
-    };
+      ...(payload.secretNames ? { secretNames: payload.secretNames } : {}),
+      ...(payload.destructivePreview ? { destructivePreview: payload.destructivePreview } : {}),
+    });
     const exists = run.toolCalls.some((tool) => tool.id === payload.toolCallId);
+    const patch = {
+      status: 'awaiting_approval' as const,
+      summary: payload.summary,
+      approval,
+      ...(payload.input !== undefined ? { input: payload.input } : {}),
+    };
     const toolCalls = exists
       ? run.toolCalls.map((tool) =>
-          tool.id === payload.toolCallId
-            ? {
-                ...tool,
-                status: 'awaiting_approval' as const,
-                summary: payload.summary,
-                approval,
-                ...(payload.input !== undefined ? { input: payload.input } : {}),
-              }
-            : tool,
+          tool.id === payload.toolCallId ? { ...tool, ...patch } : tool,
         )
-      : [
-          ...run.toolCalls,
-          {
-            id: payload.toolCallId,
-            name: payload.toolName,
-            status: 'awaiting_approval' as const,
-            summary: payload.summary,
-            approval,
-            ...(payload.input !== undefined ? { input: payload.input } : {}),
-          },
-        ];
+      : [...run.toolCalls, { id: payload.toolCallId, name: payload.toolName, ...patch }];
     return { ...run, toolCalls };
   });
 

@@ -3,6 +3,8 @@ import {
   RoutineScheduleKindSchema,
   RoutineTargetTypeSchema,
   RoutineTriggerKindSchema,
+  RunBudgetMaxSpendUsdSchema,
+  RunBudgetMaxStepsSchema,
   type RoutineScheduleTrigger,
   type RoutineTarget,
 } from '@bots/protocol';
@@ -35,6 +37,8 @@ export const CreateRoutineShape = {
   runAt: z.string().trim().min(1).max(64).optional(),
   timezone: z.string().trim().min(1).max(100).optional(),
   modelTier: ModelTierSchema.nullable().optional(),
+  maxSteps: RunBudgetMaxStepsSchema.nullable().optional(),
+  maxSpendUsd: RunBudgetMaxSpendUsdSchema.nullable().optional(),
   enabled: z.boolean().optional(),
 };
 
@@ -51,6 +55,8 @@ export const UpdateRoutineShape = {
   runAt: z.string().trim().min(1).max(64).optional(),
   timezone: z.string().trim().min(1).max(100).optional(),
   modelTier: ModelTierSchema.nullable().optional(),
+  maxSteps: RunBudgetMaxStepsSchema.nullable().optional(),
+  maxSpendUsd: RunBudgetMaxSpendUsdSchema.nullable().optional(),
   enabled: z.boolean().optional(),
 };
 
@@ -85,6 +91,8 @@ export const UpdateRoutineSchema = z
       v.runAt !== undefined ||
       v.timezone !== undefined ||
       v.modelTier !== undefined ||
+      v.maxSteps !== undefined ||
+      v.maxSpendUsd !== undefined ||
       v.enabled !== undefined,
     { message: 'At least one field must be provided to update_routine' },
   );

@@ -1,9 +1,10 @@
-import type {
-  ActivityItem,
-  ActivityItemStatus,
-  AttentionItem,
-  PushCapability,
-  WsMethodMap,
+import {
+  cloneDestructiveActionPreview,
+  type ActivityItem,
+  type ActivityItemStatus,
+  type AttentionItem,
+  type PushCapability,
+  type WsMethodMap,
 } from '@bots/protocol';
 import type { ClientState } from './bots-client-state.js';
 import type { WsClient } from './ws-client.js';
@@ -69,7 +70,18 @@ export function reduceAttentionUpdated(
   items: readonly AttentionItem[],
 ): Partial<ClientState> {
   return {
-    attentionItems: [...items].sort(compareAttentionItems),
+    attentionItems: items
+      .map((item) => ({
+        ...item,
+        ...(item.destructivePreview
+          ? {
+              destructivePreview: cloneDestructiveActionPreview(
+                item.destructivePreview,
+              ),
+            }
+          : {}),
+      }))
+      .sort(compareAttentionItems),
   };
 }
 

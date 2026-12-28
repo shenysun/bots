@@ -86,16 +86,40 @@ describe('@bots/protocol routines contracts', () => {
     const webhookRoutine = {
       ...sampleCronRoutine,
       id: 'rt-3',
+      maxSteps: 15,
+      maxSpendUsd: 2.5,
       trigger: {
         kind: 'webhook' as const,
         tokenPrefix: 'rtk_abc123',
         webhookUrl: 'https://bots.example.com/api/webhooks/routines/rt-3',
       },
       nextRunAt: null,
-      lastRunStatus: 'succeeded' as const,
+      lastRunStatus: 'budget_stopped' as const,
       lastRunAt: '2026-12-22T08:30:00.000Z',
     };
     expect(RoutineDtoSchema.parse(webhookRoutine)).toEqual(webhookRoutine);
+    expect(
+      RoutineDtoSchema.parse({
+        ...sampleCronRoutine,
+        maxSteps: null,
+        maxSpendUsd: null,
+      }),
+    ).toMatchObject({ maxSteps: null, maxSpendUsd: null });
+    expect(
+      RoutineDtoSchema.safeParse({ ...sampleCronRoutine, maxSteps: 0 }).success,
+    ).toBe(false);
+    expect(
+      RoutineDtoSchema.safeParse({ ...sampleCronRoutine, maxSteps: 201 })
+        .success,
+    ).toBe(false);
+    expect(
+      RoutineDtoSchema.safeParse({ ...sampleCronRoutine, maxSpendUsd: 0.005 })
+        .success,
+    ).toBe(false);
+    expect(
+      RoutineDtoSchema.safeParse({ ...sampleCronRoutine, maxSpendUsd: 1000.01 })
+        .success,
+    ).toBe(false);
   });
 
   it('validates every RoutineLastRunStatus and RATE_LIMITED error code', () => {
@@ -105,6 +129,7 @@ describe('@bots/protocol routines contracts', () => {
       'skipped_busy',
       'rate_limited',
       'missed',
+      'budget_stopped',
     ] as const) {
       expect(RoutineLastRunStatusSchema.parse(status)).toBe(status);
     }
@@ -260,12 +285,16 @@ describe('@bots/protocol routines contracts', () => {
     expect(ExecutionApprovalCategorySchema.parse('routine_write')).toBe(
       'routine_write',
     );
+    expect(ExecutionApprovalCategorySchema.parse('run_budget')).toBe(
+      'run_budget',
+    );
     expect(isSessionExemptibleApprovalCategory('file_write')).toBe(true);
     expect(isSessionExemptibleApprovalCategory('shell')).toBe(true);
     expect(isSessionExemptibleApprovalCategory('external_mcp')).toBe(true);
     expect(isSessionExemptibleApprovalCategory('browser_action')).toBe(true);
     expect(isSessionExemptibleApprovalCategory('human_handoff')).toBe(false);
     expect(isSessionExemptibleApprovalCategory('routine_write')).toBe(false);
+    expect(isSessionExemptibleApprovalCategory('run_budget')).toBe(false);
 
     const metadata = ToolApprovalMetadataSchema.parse({
       approvalId: 'apr-1',

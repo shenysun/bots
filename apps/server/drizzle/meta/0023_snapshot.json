@@ -1,7 +1,7 @@
 {
   "version": "5",
   "dialect": "mysql",
-  "id": "05e6a946-eb9b-4474-bf99-782b5ee11b67",
+  "id": "affde206-de35-497c-9de7-8ed15d3637a1",
   "prevId": "c85c40f4-4d8f-4791-8693-d2e7d51c39f8",
   "tables": {
     "bots_artifact_revisions": {
@@ -796,54 +796,6 @@
       "uniqueConstraints": {},
       "checkConstraint": {}
     },
-    "bots_bot_secrets": {
-      "name": "bots_bot_secrets",
-      "columns": {
-        "bot_id": {
-          "name": "bot_id",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "secret_id": {
-          "name": "secret_id",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp(3)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(now())"
-        }
-      },
-      "indexes": {
-        "uq_bots_bot_secrets_bot_secret": {
-          "name": "uq_bots_bot_secrets_bot_secret",
-          "columns": [
-            "bot_id",
-            "secret_id"
-          ],
-          "isUnique": true
-        },
-        "idx_bots_bot_secrets_secret_id": {
-          "name": "idx_bots_bot_secrets_secret_id",
-          "columns": [
-            "secret_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraint": {}
-    },
     "bots_bot_skills": {
       "name": "bots_bot_skills",
       "columns": {
@@ -978,6 +930,20 @@
         "model_tier": {
           "name": "model_tier",
           "type": "varchar(16)",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_steps_per_run": {
+          "name": "max_steps_per_run",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_spend_cents": {
+          "name": "max_spend_cents",
+          "type": "int",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -1846,99 +1812,6 @@
       "uniqueConstraints": {},
       "checkConstraint": {}
     },
-    "bots_execution_secrets": {
-      "name": "bots_execution_secrets",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "varchar(36)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "description": {
-          "name": "description",
-          "type": "varchar(200)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "''"
-        },
-        "encrypted_value": {
-          "name": "encrypted_value",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "target_scope": {
-          "name": "target_scope",
-          "type": "varchar(32)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'both'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp(3)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(now())"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp(3)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(now())"
-        }
-      },
-      "indexes": {
-        "uq_bots_execution_secrets_user_name": {
-          "name": "uq_bots_execution_secrets_user_name",
-          "columns": [
-            "user_id",
-            "name"
-          ],
-          "isUnique": true
-        },
-        "idx_bots_execution_secrets_user_id": {
-          "name": "idx_bots_execution_secrets_user_id",
-          "columns": [
-            "user_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "bots_execution_secrets_id": {
-          "name": "bots_execution_secrets_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraint": {}
-    },
     "bots_group_members": {
       "name": "bots_group_members",
       "columns": {
@@ -2514,6 +2387,20 @@
         "model_tier": {
           "name": "model_tier",
           "type": "varchar(16)",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_steps_per_run": {
+          "name": "max_steps_per_run",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "max_spend_cents": {
+          "name": "max_spend_cents",
+          "type": "int",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

@@ -17,12 +17,18 @@ import {
 } from './session-errors.js';
 import type { TrackedRun } from './session-orchestrator-types.js';
 
+export interface RoutineBudgetOverride {
+  readonly maxSteps: number | null;
+  readonly maxSpendUsd: number | null;
+}
+
 type ChatSendParams = WsMethodMap['chat.send']['params'];
 export type ChatSendInput = ChatSendParams & {
   readonly userId: string;
   readonly autoUnarchive?: boolean;
   readonly routineMeta?: RoutineTriggerMeta;
   readonly routineModelTier?: ModelTier | null;
+  readonly routineBudget?: RoutineBudgetOverride;
   readonly rejectIfPending?: boolean;
   readonly onRunClaimed?: (runId: string) => void;
 };

@@ -1,5 +1,9 @@
 import type { Options, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { SELF_CONFIG_MCP_SERVER_NAME, type TaintSource } from '@bots/protocol';
+import {
+  SELF_CONFIG_MCP_SERVER_NAME,
+  type DestructiveActionPreview,
+  type TaintSource,
+} from '@bots/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { deriveConnectorEncryptionKey, encryptConnectorHeaders } from '../src/connectors/crypto.js';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
@@ -656,6 +660,95 @@ describe('run-turn-approvals', () => {
     });
     expect((await secondMcp)?.behavior).toBe('allow');
 
+    coordinator.dispose();
+  });
+
+  it('forwards destructivePreview through buildApprovalGate to stream events and attention without leaking to machine frames or push alerts', async () => {
+    const coordinator = new ApprovalCoordinator({
+      approvalTimeoutMs: 5_000,
+      now: () => 1_700_000_000_000,
+    });
+    const broadcasts: Array<{ userId: string; event: string; payload: unknown }> = [];
+    const machineFrames: Array<Record<string, unknown>> = [];
+    const alerts: Array<Record<string, unknown>> = [];
+
+    const deps = {
+      approvalCoordinator: coordinator,
+      registry: {
+        broadcastToUser: (userId: string, event: string, payload: unknown) => {
+          broadcasts.push({ userId, event, payload });
+          return 1;
+        },
+      },
+      machineRegistry: {
+        broadcastToUser: (_userId: string, frame: Record<string, unknown>) => {
+          machineFrames.push(frame);
+          return 1;
+        },
+      },
+      onApprovalRequested: (notice: Record<string, unknown>) => {
+        alerts.push(notice);
+      },
+    } as unknown as RunTurnDeps;
+
+    const preview: DestructiveActionPreview = {
+      mode: 'trash',
+      targets: [{ path: '/Users/dev/cleanup', kind: 'dir' }],
+      fileCount: 12,
+      dirCount: 2,
+      symlinkCount: 0,
+      totalBytes: 2048,
+      samplePaths: ['/Users/dev/cleanup/secret-a.txt'],
+      missingPaths: [],
+      truncated: false,
+    };
+
+    const { sink, events } = createSink();
+    const gate = buildApprovalGate(
+      createFakeRun() as unknown as ActiveRun,
+      deps,
+      sink,
+      () => ({ machineId: 'm-1', machineLabel: 'MacBook Pro' }),
+    )!;
+
+    const pending = gate({
+      tool: 'delete_path',
+      args: { paths: ['/Users/dev/cleanup'] },
+      destructivePreview: preview,
+      signal: new AbortController().signal,
+    });
+
+    const reqEvent = events[0] as Extract<
+      InferenceStreamEvent,
+      { type: 'tool_approval_requested' }
+    >;
+    expect(reqEvent.type).toBe('tool_approval_requested');
+    expect(reqEvent.category).toBe('file_delete');
+    expect(reqEvent.summary).toContain('Trash');
+    expect(reqEvent.summary).toContain('12 files');
+    expect(reqEvent.summary).toContain('2.0 KB');
+    expect(reqEvent.destructivePreview).toEqual(preview);
+
+    // Attention inbox carries destructivePreview; OS machine frames and push alerts stay lean
+    const attentionItems = (
+      broadcasts[0]?.payload as {
+        items: Array<{ approvalId: string; destructivePreview?: DestructiveActionPreview }>;
+      }
+    ).items;
+    expect(attentionItems[0]?.destructivePreview).toEqual(preview);
+    expect(machineFrames[0]).not.toHaveProperty('destructivePreview');
+    expect(machineFrames[0]?.summary).toBe(reqEvent.summary);
+    expect(alerts[0]).not.toHaveProperty('destructivePreview');
+    expect(alerts[0]?.summary).toBe(reqEvent.summary);
+
+    coordinator.resolveApproval({
+      userId: 'u-1',
+      sessionId: 's-1',
+      runId: 'r-1',
+      approvalId: reqEvent.approvalId,
+      decision: 'allow_once',
+    });
+    await expect(pending).resolves.toBeUndefined();
     coordinator.dispose();
   });
 });

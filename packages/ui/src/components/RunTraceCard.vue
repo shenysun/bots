@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ToolCallProjection, TurnRunTrace } from '@bots/protocol';
+import { formatRunBudgetStopDisplay } from '../utils/formatRunBudget.js';
 import {
   formatExecutionTargetLabel,
   formatLiveToolSummary,
@@ -78,10 +79,17 @@ const formattedDuration = computed(() =>
   ),
 );
 
+const budgetStop = computed(() => props.runTrace?.budgetStop ?? null);
+
+const budgetStopDisplay = computed(() =>
+  budgetStop.value ? formatRunBudgetStopDisplay(budgetStop.value) : null,
+);
+
 const statusDotClass = computed(() => {
   if (runningCount.value > 0) return 'bg-accent animate-pulse';
   if (awaitingApprovalCount.value > 0) return 'bg-warn animate-pulse';
   if (errorCount.value > 0) return 'bg-danger';
+  if (budgetStop.value) return 'bg-warn';
   if (cancelledCount.value > 0) return 'bg-ink-muted';
   return 'bg-ok';
 });
@@ -117,13 +125,14 @@ onBeforeUnmount(clearTimer);
 
 <template>
   <div
-    v-if="props.toolCalls.length > 0"
+    v-if="props.toolCalls.length > 0 || Boolean(budgetStop)"
     data-testid="run-trace-card"
     role="region"
     aria-label="运行轨迹"
     class="liquid-glass rounded-card overflow-hidden transition-all duration-200 ease-liquid"
   >
     <button
+      v-if="props.toolCalls.length > 0"
       type="button"
       data-testid="run-trace-toggle"
       :aria-expanded="expanded"
@@ -138,6 +147,12 @@ onBeforeUnmount(clearTimer);
         />
         <span class="text-xs font-medium text-ink shrink-0">
           {{ props.toolCalls.length }} 次工具调用
+        </span>
+        <span
+          v-if="budgetStop"
+          class="rounded-pill px-1.5 py-0.5 text-[10px] font-medium bg-warn-soft text-warn-foreground shrink-0"
+        >
+          预算熔断
         </span>
         <span
           v-if="errorCount > 0"
@@ -198,8 +213,62 @@ onBeforeUnmount(clearTimer);
       </div>
     </button>
 
+    <div
+      v-if="budgetStop && budgetStopDisplay"
+      data-testid="run-trace-budget-stop"
+      role="status"
+      class="bg-warn-soft/55 px-3.5 py-2.5 space-y-1 text-xs"
+      :class="props.toolCalls.length > 0 ? 'border-t border-hairline' : ''"
+    >
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+          <span
+            aria-hidden="true"
+            class="w-2 h-2 rounded-pill bg-warn shrink-0"
+          />
+          <span class="rounded-pill bg-warn-soft px-1.5 py-0.5 text-[10px] font-semibold text-warn-foreground shrink-0">
+            预算熔断
+          </span>
+          <span class="font-medium text-warn-foreground">
+            {{ budgetStopDisplay.reasonLabel }}
+          </span>
+          <span class="font-mono text-[11px] text-ink-secondary tabular-nums">
+            · {{ budgetStopDisplay.stepsText }}
+          </span>
+          <span
+            v-if="budgetStopDisplay.costText"
+            class="font-mono text-[11px] text-ink-secondary tabular-nums"
+          >
+            · {{ budgetStopDisplay.costText }}
+          </span>
+        </div>
+        <div
+          v-if="props.toolCalls.length === 0 && (headerTargetLabel || formattedDuration)"
+          class="flex items-center gap-2 shrink-0"
+        >
+          <span
+            v-if="headerTargetLabel"
+            data-testid="run-trace-target"
+            class="rounded-pill px-2 py-0.5 text-[10.5px] font-medium bg-ink/[0.06] text-ink-secondary shrink-0"
+          >
+            {{ headerTargetLabel }}
+          </span>
+          <span
+            v-if="formattedDuration"
+            data-testid="run-trace-duration"
+            class="text-[11px] text-ink-muted tabular-nums font-mono"
+          >
+            {{ formattedDuration }}
+          </span>
+        </div>
+      </div>
+      <p class="text-[11.5px] text-ink-secondary leading-snug break-words">
+        {{ budgetStop.summary }}
+      </p>
+    </div>
+
     <ol
-      v-if="expanded"
+      v-if="expanded && props.toolCalls.length > 0"
       data-testid="run-trace-list"
       class="border-t border-hairline px-3 py-2 space-y-1.5"
     >

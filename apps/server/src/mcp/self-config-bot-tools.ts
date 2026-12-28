@@ -1,4 +1,9 @@
-import { ModelTierSchema, TargetPreferenceSchema } from '@bots/protocol';
+import {
+  ModelTierSchema,
+  RunBudgetMaxSpendUsdSchema,
+  RunBudgetMaxStepsSchema,
+  TargetPreferenceSchema,
+} from '@bots/protocol';
 import { z } from 'zod';
 import { purgeAttachmentsForScope } from '../attachments/cleanup.js';
 import { captureChannelBroadcastOnChange } from '../channels/channel-broadcast.js';
@@ -10,6 +15,10 @@ import {
 } from '../repositories/types.js';
 import { broadcastDigestSettingsIfChanged } from '../routines/digest-wiring.js';
 import { captureRoutineBroadcastOnChange } from '../routines/routine-broadcast.js';
+import {
+  isBotBudgetCreateEscalated,
+  isBotBudgetUpdateEscalated,
+} from './self-config-budget-guard.js';
 import type {
   SelfConfigToolContext,
   SelfConfigToolResult,
@@ -27,6 +36,8 @@ export const UpdateSelfBotShape = {
   targetPreference: TargetPreferenceSchema.optional(),
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   modelTier: ModelTierSchema.nullable().optional(),
+  maxSteps: RunBudgetMaxStepsSchema.nullable().optional(),
+  maxSpendUsd: RunBudgetMaxSpendUsdSchema.nullable().optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
   continueAfterApply: z.boolean().optional(),
 };
@@ -42,6 +53,8 @@ export const CreateBotShape = {
   targetPreference: TargetPreferenceSchema.optional(),
   preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
   modelTier: ModelTierSchema.nullable().optional(),
+  maxSteps: RunBudgetMaxStepsSchema.nullable().optional(),
+  maxSpendUsd: RunBudgetMaxSpendUsdSchema.nullable().optional(),
   connectorIds: z.array(z.string().trim().min(1)).max(50).optional(),
   continueAfterApply: z.boolean().optional(),
 };
@@ -71,6 +84,8 @@ const UpdateSelfBotSchema = z
       v.targetPreference !== undefined ||
       v.preferredMachineId !== undefined ||
       v.modelTier !== undefined ||
+      v.maxSteps !== undefined ||
+      v.maxSpendUsd !== undefined ||
       v.connectorIds !== undefined,
     { message: 'At least one field must be provided to update_self_bot' },
   );
@@ -95,8 +110,10 @@ export async function handleUpdateSelfBot(
   const targetBotId = botId ?? ctx.currentBotId;
   const mutatesPersona =
     botPatch.systemPrompt !== undefined || botPatch.memoryNotes !== undefined;
+  const mutatesBudget =
+    botPatch.maxSteps !== undefined || botPatch.maxSpendUsd !== undefined;
 
-  if (mutatesPersona) {
+  if (mutatesPersona || (mutatesBudget && ctx.guardRoutineWrite)) {
     const existing = await ctx.repository.findBotByIdForUser(
       targetBotId,
       ctx.userId,
@@ -108,12 +125,17 @@ export async function handleUpdateSelfBot(
         message: `Bot not found: ${targetBotId}`,
       };
     }
-    const blocked = await ctx.guardRoutineWrite?.(
-      'update_self_bot',
-      parsed.data,
-    );
-    if (blocked) {
-      return blocked;
+    const requiresGuard =
+      mutatesPersona ||
+      isBotBudgetUpdateEscalated(existing, botPatch, ctx.runBudgetDefaults);
+    if (requiresGuard) {
+      const blocked = await ctx.guardRoutineWrite?.(
+        'update_self_bot',
+        parsed.data,
+      );
+      if (blocked) {
+        return blocked;
+      }
     }
   }
 
@@ -165,6 +187,15 @@ export async function handleCreateBot(
       code: 'VALIDATION_ERROR',
       message: parsed.error.issues.map((i) => i.message).join('; '),
     };
+  }
+  if (
+    ctx.guardRoutineWrite &&
+    isBotBudgetCreateEscalated(parsed.data, ctx.runBudgetDefaults)
+  ) {
+    const blocked = await ctx.guardRoutineWrite('create_bot', parsed.data);
+    if (blocked) {
+      return blocked;
+    }
   }
   const { connectorIds, continueAfterApply, ...createFields } = parsed.data;
   let created;

@@ -58,6 +58,11 @@ memory:
 #   staleThresholdMs: 30000
 #   sweepIntervalMs: 15000
 #   bufferRetentionMs: 60000
+#   budgets:
+#     interactiveMaxSteps: 50
+#     interactiveMaxSpendUsd: null # 可选；不填或 null 表示交互式不启费用硬上限
+#     routineMaxSteps: 20
+#     routineMaxSpendUsd: 1.00
 
 # 附件存储与配额配置（可选；auto 在配置 s3.bucket 时自动选 s3，配置 MySQL 时选 local，内存开发模式选 memory）
 # attachments:

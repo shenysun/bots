@@ -8,7 +8,7 @@ import {
 import type { BotsRepository } from '../repositories/types.js';
 import { projectTranscriptToMessages } from '../transcript/projection.js';
 import type { BotsSessionStore } from '../transcript/session-store.js';
-import { loadTurnTracesByToolCallId } from '../transcript/turn-traces.js';
+import { loadTurnTraces } from '../transcript/turn-traces.js';
 import { loadGroupMessages } from './group-history.js';
 import type { RunEventLog } from './run-buffer.js';
 import { isOpenedRun, type ActiveRun } from './run-state.js';
@@ -39,35 +39,6 @@ function indexAttachments(records: readonly AttachmentRecord[]): {
     }
   }
   return { attachmentsById, attachmentsByMessageId };
-}
-
-function hasToolUseBlock(entries: readonly SessionStoreEntry[] | null): boolean {
-  if (!entries) {
-    return false;
-  }
-  for (const entry of entries) {
-    if (entry.type !== 'assistant' || entry.isMeta === true) {
-      continue;
-    }
-    const msg = entry.message;
-    if (typeof msg !== 'object' || msg === null) {
-      continue;
-    }
-    const content = (msg as { content?: unknown }).content;
-    if (!Array.isArray(content)) {
-      continue;
-    }
-    for (const block of content) {
-      if (
-        typeof block === 'object' &&
-        block !== null &&
-        (block as { type?: unknown }).type === 'tool_use'
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 /**
@@ -122,9 +93,10 @@ export async function deliverSettledSessionMessages(
       reader.sessionStore.loadMainTranscript(sdkSessionId),
       reader.repository.listAttachmentsByScope('thread', sessionId),
     ]);
-    const turnTracesByToolCallId = hasToolUseBlock(entries)
-      ? await loadTurnTracesByToolCallId(reader.repository, sessionId)
-      : undefined;
+    const turnTraces =
+      entries && entries.length > 0
+        ? await loadTurnTraces(reader.repository, sessionId)
+        : undefined;
     if (reader.runLog.get(sessionId)?.latest !== runs) {
       continue;
     }
@@ -140,7 +112,10 @@ export async function deliverSettledSessionMessages(
         ? projectTranscriptToMessages(settled, {
             attachmentsById,
             attachmentsByMessageId,
-            turnTracesByToolCallId,
+            turnTracesByToolCallId: turnTraces?.byToolCallId,
+            budgetStopByToolCallId: turnTraces?.budgetStopByToolCallId,
+            budgetStopByAssistantMessageId:
+              turnTraces?.budgetStopByAssistantMessageId,
           })
         : [],
     );

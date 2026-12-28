@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DestructiveActionPreviewSchema,
   ExecutionApprovalCategorySchema,
   TaintSourceSchema,
 } from './domain.js';
@@ -19,6 +20,7 @@ export const AttentionItemSchema = z.object({
   createdAt: z.string(),
   taintSource: TaintSourceSchema.optional(),
   secretNames: z.array(z.string().min(1)).optional(),
+  destructivePreview: DestructiveActionPreviewSchema.optional(),
 });
 export type AttentionItem = z.infer<typeof AttentionItemSchema>;
 
@@ -38,6 +40,7 @@ export const ActivityItemStatusSchema = z.enum([
   'missed',
   'aborted',
   'target_missing',
+  'budget_stopped',
 ]);
 export type ActivityItemStatus = z.infer<typeof ActivityItemStatusSchema>;
 

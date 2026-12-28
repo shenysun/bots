@@ -42,6 +42,7 @@ function makeDigest(
       missed: 0,
       aborted: 0,
       targetMissing: 0,
+      budgetStopped: 0,
       running: 0,
       openAttention: 1,
     },
