@@ -33,6 +33,8 @@ export const ChannelBindingDtoSchema = z.object({
   targetType: ChannelTargetTypeSchema,
   targetId: z.string().min(1),
   notifyProactive: z.boolean(),
+  inboundOnly: z.boolean().default(false),
+  preferredMachineId: z.string().trim().min(1).max(64).nullable().default(null),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -63,6 +65,7 @@ export const ChannelPairingCodeDtoSchema = z.object({
   targetType: ChannelTargetTypeSchema,
   targetId: z.string().min(1),
   notifyProactive: z.boolean(),
+  inboundOnly: z.boolean().default(false),
   expiresAt: z.string(),
 });
 export type ChannelPairingCodeDto = z.infer<typeof ChannelPairingCodeDtoSchema>;
@@ -123,15 +126,26 @@ export const ChannelsPairingCreateParamsSchema = z.object({
   targetType: ChannelTargetTypeSchema,
   targetId: z.string().trim().min(1),
   notifyProactive: z.boolean().optional(),
+  inboundOnly: z.boolean().optional(),
 });
 export const ChannelsPairingCreateResultSchema = z.object({
   pairing: ChannelPairingCodeDtoSchema,
 });
 
-export const ChannelsBindingsUpdateParamsSchema = z.object({
-  bindingId: z.string().trim().min(1),
-  notifyProactive: z.boolean(),
-});
+export const ChannelsBindingsUpdateParamsSchema = z
+  .object({
+    bindingId: z.string().trim().min(1),
+    notifyProactive: z.boolean().optional(),
+    inboundOnly: z.boolean().optional(),
+    preferredMachineId: z.string().trim().min(1).max(64).nullable().optional(),
+  })
+  .refine(
+    (val) =>
+      val.notifyProactive !== undefined ||
+      val.inboundOnly !== undefined ||
+      val.preferredMachineId !== undefined,
+    { message: 'At least one binding field must be provided' },
+  );
 export const ChannelsBindingsUpdateResultSchema = z.object({
   binding: ChannelBindingDtoSchema,
 });

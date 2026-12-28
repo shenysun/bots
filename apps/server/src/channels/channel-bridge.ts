@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type {
   ChannelBindingDto,
   ChatMessageDto,
@@ -7,6 +6,7 @@ import type {
 import type { FastifyBaseLogger } from 'fastify';
 import { PairingCodeInvalidError } from '../repositories/channel-types.js';
 import {
+  InvalidTurnOverrideError,
   SessionBusyError,
   SessionNotFoundError,
   type SessionOrchestrator,
@@ -29,7 +29,17 @@ import {
   type TelegramMessageUpdate,
 } from './telegram-client.js';
 
-export { ChannelDeliveryError, type ChannelDeliveryErrorCode };
+import {
+  buildEmptyTextFallback,
+  computeChannelClientMessageId,
+  extractMessageText,
+  extractPairingCode,
+  hasBotMention,
+  stripBotMention,
+} from './channel-bridge-helpers.js';
+
+export { ChannelDeliveryError, computeChannelClientMessageId };
+export type { ChannelDeliveryErrorCode };
 
 export interface ChannelApprovalHook {
   handleEvent?(userId: string, frame: WsEventFrame): void;
@@ -67,59 +77,6 @@ type RunOrigin =
 
 export interface UpdateHandlingResult {
   readonly advanceCursor: boolean;
-}
-
-const PAIR_COMMAND_RE = /^(?:@([A-Za-z0-9_]+)\s+)?\/pair(?:@([A-Za-z0-9_]+))?\s+([A-Za-z0-9]+)\s*$/i;
-const EMPTY_TEXT_FALLBACK =
-  'Completed with non-text output (tools or Artifacts). Open Bots Web or Desktop to view the full result.';
-
-export function computeChannelClientMessageId(
-  channelId: string,
-  externalChatId: string,
-  externalMessageId: string,
-): string {
-  const digest = createHash('sha256')
-    .update(`${channelId}\0${externalChatId}\0${externalMessageId}`, 'utf8')
-    .digest('hex')
-    .slice(0, 32);
-  return `ch:${digest}`;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function hasBotMention(text: string, botUsername?: string): boolean {
-  if (!botUsername) return false;
-  const re = new RegExp(`(^|\\s)@${escapeRegExp(botUsername)}(?=\\b|\\s|$)`, 'i');
-  return re.test(text);
-}
-
-function stripBotMention(text: string, botUsername?: string): string {
-  if (!botUsername) return text.trim();
-  const re = new RegExp(`(^|\\s)@${escapeRegExp(botUsername)}(?=\\b|\\s|$)`, 'ig');
-  return text.replace(re, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function extractPairingCode(text: string, botUsername?: string): string | null {
-  const match = PAIR_COMMAND_RE.exec(text.trim());
-  if (!match?.[3]) return null;
-  const target = botUsername?.toLowerCase();
-  if (target && match[1] && match[1].toLowerCase() !== target) return null;
-  if (target && match[2] && match[2].toLowerCase() !== target) return null;
-  return match[3].toUpperCase();
-}
-
-function extractMessageText(message: ChatMessageDto): string {
-  if (typeof message.content === 'string') {
-    return message.content.trim();
-  }
-  return '';
-}
-
-function buildEmptyTextFallback(publicBaseUrl?: string): string {
-  const base = publicBaseUrl?.trim().replace(/\/+$/, '');
-  return base ? `${EMPTY_TEXT_FALLBACK}\n${base}` : EMPTY_TEXT_FALLBACK;
 }
 
 export class ChannelBridge {
@@ -224,6 +181,11 @@ export class ChannelBridge {
   ): Promise<void> {
     const record = await this.options.repository.channels.findChannelById(channelId);
     if (!record) return;
+    const bound = await this.options.repository.channels.findBindingByChannelChat(
+      channelId,
+      update.chatId,
+    );
+    if (bound?.inboundOnly) return;
     if (this.approvalHook?.handleCallbackQuery) {
       await this.approvalHook.handleCallbackQuery({
         channelId,
@@ -284,12 +246,7 @@ export class ChannelBridge {
         return { advanceCursor: true };
       }
       if (update.senderId !== binding.ownerExternalUserId) {
-        void this.sendText(
-          channelId,
-          update.chatId,
-          'Only the paired owner can trigger this Bot in this group.',
-          { botToken, replyToMessageId: update.messageId },
-        );
+        this.reply(binding, botToken, update, 'Only the paired owner can trigger this Bot in this group.');
         return { advanceCursor: true };
       }
       content = stripBotMention(update.text, botInfo?.username);
@@ -314,6 +271,17 @@ export class ChannelBridge {
         content,
         clientMessageId,
         rejectIfPending: true,
+        // Pinned binding host: strict single-turn desktop override (ADR-0028).
+        ...(binding.preferredMachineId
+          ? {
+              turnOverrides: {
+                target: {
+                  targetPreference: 'prefer_desktop' as const,
+                  preferredMachineId: binding.preferredMachineId,
+                },
+              },
+            }
+          : {}),
         onRunClaimed: (runId) => {
           this.runOrigins.set(runId, {
             kind: 'im',
@@ -323,31 +291,20 @@ export class ChannelBridge {
         },
       });
       if (result.queued) {
-        void this.sendText(
-          channelId,
-          update.chatId,
-          'Queued — I will respond as soon as the current turn finishes.',
-          { botToken, replyToMessageId: update.messageId },
-        );
+        this.reply(binding, botToken, update, 'Queued — I will respond as soon as the current turn finishes.');
       }
       return { advanceCursor: true };
     } catch (err) {
       if (err instanceof SessionBusyError) {
-        void this.sendText(
-          channelId,
-          update.chatId,
-          'Still busy with an earlier message and a queued turn. Please wait and resend shortly.',
-          { botToken, replyToMessageId: update.messageId },
-        );
+        this.reply(binding, botToken, update, 'Still busy with an earlier message and a queued turn. Please wait and resend shortly.');
         return { advanceCursor: true };
       }
       if (err instanceof SessionNotFoundError) {
-        void this.sendText(
-          channelId,
-          update.chatId,
-          'The paired Bot or Group is no longer available. Please re-pair this chat.',
-          { botToken, replyToMessageId: update.messageId },
-        );
+        this.reply(binding, botToken, update, 'The paired Bot or Group is no longer available. Please re-pair this chat.');
+        return { advanceCursor: true };
+      }
+      if (err instanceof InvalidTurnOverrideError) {
+        this.reply(binding, botToken, update, 'The Desktop Host pinned to this chat is no longer available. Update the binding in Account Settings.');
         return { advanceCursor: true };
       }
       this.options.logger?.error(
@@ -356,6 +313,19 @@ export class ChannelBridge {
       );
       return { advanceCursor: false };
     }
+  }
+
+  private reply(
+    binding: ChannelBindingDto,
+    botToken: string,
+    update: TelegramMessageUpdate,
+    text: string,
+  ): void {
+    if (binding.inboundOnly) return;
+    void this.sendText(binding.channelId, update.chatId, text, {
+      botToken,
+      replyToMessageId: update.messageId,
+    });
   }
 
   private async handlePairingCommand(
@@ -379,6 +349,7 @@ export class ChannelBridge {
         this.options.registry,
         binding.userId,
       );
+      if (binding.inboundOnly) return;
       const targetLabel =
         binding.targetType === 'group' ? 'Group' : 'Bot';
       void this.sendText(
@@ -562,7 +533,9 @@ export class ChannelBridge {
   ): Promise<ChannelBindingDto[]> {
     const allBindings =
       await this.options.repository.channels.listBindingsByUserId(userId);
-    const targeting = allBindings.filter((b) => b.targetId === sessionId);
+    const targeting = allBindings.filter(
+      (b) => b.targetId === sessionId && !b.inboundOnly,
+    );
     if (targeting.length === 0) return [];
     if (origin?.kind === 'im') {
       return targeting.filter((b) => b.id === origin.bindingId);

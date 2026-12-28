@@ -40,6 +40,8 @@ function makeBinding(
     targetType: 'bot',
     targetId: 'bot-1',
     notifyProactive: false,
+    inboundOnly: false,
+    preferredMachineId: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -292,6 +294,7 @@ describe('@bots/client-core BotsClient channels seam', () => {
                 targetType: 'bot' | 'group';
                 targetId: string;
                 notifyProactive?: boolean;
+                inboundOnly?: boolean;
               };
               const pairing: ChannelPairingCodeDto = {
                 code: 'ABCD1234',
@@ -299,6 +302,7 @@ describe('@bots/client-core BotsClient channels seam', () => {
                 targetType: p.targetType,
                 targetId: p.targetId,
                 notifyProactive: p.notifyProactive ?? false,
+                inboundOnly: p.inboundOnly ?? false,
                 expiresAt: '2026-12-23T10:10:00.000Z',
               };
               sock.deliver({
@@ -312,14 +316,27 @@ describe('@bots/client-core BotsClient channels seam', () => {
             case 'channels.bindings.update': {
               const p = frame.params as {
                 bindingId: string;
-                notifyProactive: boolean;
+                notifyProactive?: boolean;
+                inboundOnly?: boolean;
+                preferredMachineId?: string | null;
               };
               let updatedBinding: ChannelBindingDto | null = null;
               serverChannels = serverChannels.map((c) => ({
                 ...c,
                 bindings: c.bindings.map((b) => {
                   if (b.id !== p.bindingId) return b;
-                  updatedBinding = { ...b, notifyProactive: p.notifyProactive };
+                  updatedBinding = {
+                    ...b,
+                    ...(p.notifyProactive !== undefined
+                      ? { notifyProactive: p.notifyProactive }
+                      : {}),
+                    ...(p.inboundOnly !== undefined
+                      ? { inboundOnly: p.inboundOnly }
+                      : {}),
+                    ...(p.preferredMachineId !== undefined
+                      ? { preferredMachineId: p.preferredMachineId }
+                      : {}),
+                  };
                   return updatedBinding;
                 }),
               }));
@@ -416,6 +433,13 @@ describe('@bots/client-core BotsClient channels seam', () => {
       targetId: 'bot-1',
     });
     expect(pairing.code).toBe('ABCD1234');
+    const roPairing = await client.createChannelPairingCode({
+      channelId: 'ch-1',
+      targetType: 'bot',
+      targetId: 'bot-1',
+      inboundOnly: true,
+    });
+    expect(roPairing.inboundOnly).toBe(true);
 
     // Update binding
     const updatedBinding = await client.updateChannelBinding({
@@ -427,6 +451,20 @@ describe('@bots/client-core BotsClient channels seam', () => {
       client.getState().channels.find((c) => c.id === 'ch-1')?.bindings[0]
         ?.notifyProactive,
     ).toBe(true);
+
+    // Partial patches: inboundOnly and preferredMachineId set/clear
+    const bindingOf = () =>
+      client.getState().channels.find((c) => c.id === 'ch-1')?.bindings[0];
+    await client.updateChannelBinding({ bindingId: 'bind-1', inboundOnly: true });
+    expect(bindingOf()).toMatchObject({ inboundOnly: true, notifyProactive: true });
+    await client.updateChannelBinding({
+      bindingId: 'bind-1',
+      preferredMachineId: 'mac-1',
+    });
+    expect(bindingOf()).toMatchObject({ inboundOnly: true, preferredMachineId: 'mac-1' });
+    await client.updateChannelBinding({ bindingId: 'bind-1', preferredMachineId: null });
+    expect(bindingOf()?.preferredMachineId).toBeNull();
+    expect(bindingOf()?.inboundOnly).toBe(true);
 
     // Delete binding
     await client.deleteChannelBinding('bind-1');

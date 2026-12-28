@@ -6,6 +6,7 @@ import type { TelegramClient } from './telegram-client.js';
 export type ChannelDeliveryErrorCode =
   | 'channel_not_found'
   | 'channel_disabled'
+  | 'binding_inbound_only'
   | 'send_failed';
 
 export class ChannelDeliveryError extends Error {
@@ -85,6 +86,18 @@ async function resolveActiveBotToken(
   return creds?.botToken ?? null;
 }
 
+async function isInboundOnlyBinding(
+  deps: ChannelTextDeliveryDeps,
+  channelId: string,
+  chatId: string,
+): Promise<boolean> {
+  const binding = await deps.repository.channels.findBindingByChannelChat(
+    channelId,
+    chatId,
+  );
+  return binding?.inboundOnly === true;
+}
+
 export function deliverChannelText(
   queue: ChannelOutboundQueue,
   deps: ChannelTextDeliveryDeps,
@@ -94,6 +107,7 @@ export function deliverChannelText(
   options?: { botToken?: string; replyToMessageId?: string },
 ): Promise<void> {
   return queue.enqueue(channelId, chatId, async () => {
+    if (await isInboundOnlyBinding(deps, channelId, chatId)) return;
     const token =
       options?.botToken ?? (await resolveActiveBotToken(deps, channelId));
     if (!token) return;
@@ -124,6 +138,12 @@ export function deliverChannelTextOrThrow(
       throw new ChannelDeliveryError(
         'channel_disabled',
         `Channel ${channelId} is disabled`,
+      );
+    }
+    if (await isInboundOnlyBinding(deps, channelId, chatId)) {
+      throw new ChannelDeliveryError(
+        'binding_inbound_only',
+        `Channel binding for chat ${chatId} is inbound-only`,
       );
     }
     let botToken: string | undefined;
