@@ -403,8 +403,10 @@ describe.each(backends)('DigestStore & Routine window parity ($label)', ({ creat
     expect(winners[0]?.nextDeliveryAt).toBe(nextSlot.toISOString());
     expect(winners[0]?.updatedAt).toBe(now.toISOString());
 
-    // No longer due at `now`
-    expect(await repo.digest.listDue(now)).toEqual([]);
+    // No longer due at `now` (scoped to this test's user so shared MySQL DB rows from earlier tests do not interfere)
+    expect(
+      (await repo.digest.listDue(now)).filter((row) => row.userId === user.id),
+    ).toEqual([]);
 
     // Disabled user cannot be claimed even if nextDeliveryAt matches
     await repo.digest.upsertByUserId(user.id, {

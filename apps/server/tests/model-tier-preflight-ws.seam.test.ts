@@ -293,9 +293,6 @@ describe('Primary Seam: buildServer preflight & /ws connection.ready modelTierSt
   });
 });
 
-const TSX_BIN = fileURLToPath(
-  new URL('../node_modules/.bin/tsx', import.meta.url),
-);
 const MEMORY_ENTRYPOINT = fileURLToPath(
   new URL('../scripts/dev-server.memory.ts', import.meta.url),
 );
@@ -326,7 +323,9 @@ async function bootMemoryEntrypointAndCaptureStderr(
 
   try {
     return await new Promise((resolve, reject) => {
-      const child = spawn(TSX_BIN, [MEMORY_ENTRYPOINT], {
+      // Spawn Node directly with `--import tsx` so SIGTERM hits dev-server.memory.ts's
+      // shutdown handler directly instead of tsx's wrapper exiting 143 on Linux.
+      const child = spawn(process.execPath, ['--import', 'tsx', MEMORY_ENTRYPOINT], {
         env: buildIsolatedEnv({
           CONFIG_PATH: emptyConfigPath,
           HOST: '127.0.0.1',

@@ -63,6 +63,7 @@ jobs:
           "
       - name: Run MySQL-backed repository & seam tests
         run: |
+          FAILED=0
           for file in $(git grep -l BOTS_TEST_MYSQL_URL apps/server/tests/ | sed 's|^apps/server/||'); do
             echo "=== Running $file against clean MySQL ==="
             (cd apps/server && node --input-type=module <<'EOF'
@@ -78,8 +79,11 @@ jobs:
               await conn.end();
           EOF
             )
-            pnpm --filter @bots/server exec vitest run "$file"
+            if ! pnpm --filter @bots/server exec vitest run "$file"; then
+              FAILED=1
+            fi
           done
+          exit $FAILED
 
   e2e-web:
     runs-on: ubuntu-latest
