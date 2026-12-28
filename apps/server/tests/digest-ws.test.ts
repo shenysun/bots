@@ -27,6 +27,7 @@ async function seedBinding(
     chatId?: string;
     enabled?: boolean;
     userId?: string;
+    inboundOnly?: boolean;
   },
 ): Promise<{ channel: ExternalChannelDto; binding: ChannelBindingDto }> {
   const userId = opts.userId ?? rig.userId;
@@ -46,6 +47,7 @@ async function seedBinding(
     channelId: channel.id,
     targetType: opts.targetType ?? 'bot',
     targetId: opts.targetId ?? rig.botId,
+    inboundOnly: opts.inboundOnly,
   });
   const binding = await rig.repository.channels.consumePairingCodeAndUpsertBinding({
     channelId: channel.id,
@@ -350,6 +352,52 @@ describe('Routine Digest WS handlers & server lifecycle', () => {
       deliveryTimeLocal: '09:00',
       nextDeliveryAt: null,
     });
+  });
+
+  it('rejects inbound-only DM bindings: settings.update VALIDATION_ERROR, sendNow CONFLICT, non-enabled saves keep the reference', async () => {
+    const telegram = new FakeTelegramServer();
+    const rig = await startChatRig({
+      disableChannelStartup: true,
+      channelFetchFn: telegram.fetchFn,
+    });
+    cleanups.push(() => rig.close());
+    const { binding } = await seedBinding(rig, {
+      botToken: telegram.validToken,
+      chatId: 'dm-inbound-only',
+      inboundOnly: true,
+    });
+    await expectWsErrorCode(
+      rig.first.client.ws.call('digest.settings.update', {
+        enabled: true,
+        channelBindingId: binding.id,
+        timezone: 'UTC',
+      }),
+      'VALIDATION_ERROR',
+    );
+    await expectWsErrorCode(
+      rig.first.client.ws.call('digest.settings.update', {
+        enabled: false,
+        channelBindingId: binding.id,
+        timezone: 'UTC',
+      }),
+      'VALIDATION_ERROR',
+    );
+    // Seed the reference directly (as if the binding became inbound-only later).
+    await rig.repository.digest.upsertByUserId(rig.userId, {
+      enabled: false,
+      deliveryTimeLocal: '08:00',
+      timezone: 'UTC',
+      lookbackHours: 24,
+      skipIfEmpty: false,
+      channelBindingId: binding.id,
+      nextDeliveryAt: null,
+    });
+    const kept = await rig.first.client.ws.call('digest.settings.update', {
+      enabled: false,
+      lookbackHours: 12,
+    });
+    expect(kept.channelBindingId).toBe(binding.id);
+    await expectWsErrorCode(rig.first.client.ws.call('digest.sendNow', {}), 'CONFLICT');
   });
 
   it('handles digest.sendNow (quiet/disabled override, 10s cooldown, Telegram failure lastError + broadcast, disabled/non-DM CONFLICT)', async () => {

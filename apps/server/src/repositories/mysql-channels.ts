@@ -30,6 +30,7 @@ import {
   type CreateChannelInput,
   type CreatePairingCodeInput,
   type ExternalChannelRecord,
+  type UpdateChannelBindingPatch,
   type UpdateChannelPatch,
 } from './channel-types.js';
 import { clearDigestBindingReferencesTx } from './mysql-digest.js';
@@ -52,7 +53,8 @@ function toBindingDto(row: typeof botsChannelBindings.$inferSelect): ChannelBind
     externalChatId: row.externalChatId, externalChatType: row.externalChatType as ChannelExternalChatType,
     externalChatTitle: row.externalChatTitle ?? null, ownerExternalUserId: row.ownerExternalUserId,
     targetType: row.targetType as ChannelTargetType, targetId: row.targetId,
-    notifyProactive: row.notifyProactive,
+    notifyProactive: row.notifyProactive, inboundOnly: row.inboundOnly,
+    preferredMachineId: row.preferredMachineId ?? null,
     createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -248,9 +250,21 @@ export class MysqlChannelStore implements ChannelStore {
     return rows[0] ? toBindingDto(rows[0]) : null;
   }
 
-  async updateBindingProactive(bindingId: string, userId: string, notifyProactive: boolean): Promise<ChannelBindingDto | null> {
+  async updateBinding(
+    bindingId: string,
+    userId: string,
+    patch: UpdateChannelBindingPatch,
+  ): Promise<ChannelBindingDto | null> {
+    const updates: Partial<typeof botsChannelBindings.$inferInsert> = {
+      ...(patch.notifyProactive !== undefined ? { notifyProactive: patch.notifyProactive } : {}),
+      ...(patch.inboundOnly !== undefined ? { inboundOnly: patch.inboundOnly } : {}),
+      ...(patch.preferredMachineId !== undefined ? { preferredMachineId: patch.preferredMachineId } : {}),
+    };
+    if (Object.keys(updates).length === 0) {
+      return this.findBindingByIdForUser(bindingId, userId);
+    }
     const [res] = await this.db.update(botsChannelBindings)
-      .set({ notifyProactive, updatedAt: new Date() })
+      .set({ ...updates, updatedAt: new Date() })
       .where(and(eq(botsChannelBindings.id, bindingId), eq(botsChannelBindings.userId, userId)));
     return res.affectedRows === 0 ? null : this.findBindingByIdForUser(bindingId, userId);
   }
@@ -270,6 +284,7 @@ export class MysqlChannelStore implements ChannelStore {
     const now = input.now ?? new Date();
     const expiresAt = new Date(now.getTime() + (input.ttlMs ?? CHANNEL_PAIRING_CODE_TTL_MS));
     const notifyProactive = input.notifyProactive ?? false;
+    const inboundOnly = input.inboundOnly ?? false;
     return this.db.transaction(async (tx) => {
       const [countRow] = await tx.select({ total: count() }).from(botsChannelPairingCodes)
         .where(and(eq(botsChannelPairingCodes.userId, input.userId), isNull(botsChannelPairingCodes.consumedAt), gt(botsChannelPairingCodes.expiresAt, now)));
@@ -285,12 +300,12 @@ export class MysqlChannelStore implements ChannelStore {
       const code = generatePairingCode();
       await tx.insert(botsChannelPairingCodes).values({
         codeHash: hashPairingCode(code), userId: input.userId, channelId: input.channelId,
-        targetType: input.targetType, targetId: input.targetId, notifyProactive,
+        targetType: input.targetType, targetId: input.targetId, notifyProactive, inboundOnly,
         expiresAt, consumedAt: null, createdAt: now,
       });
       return {
         code, channelId: input.channelId, targetType: input.targetType,
-        targetId: input.targetId, notifyProactive, expiresAt: expiresAt.toISOString(),
+        targetId: input.targetId, notifyProactive, inboundOnly, expiresAt: expiresAt.toISOString(),
       };
     });
   }
@@ -323,13 +338,15 @@ export class MysqlChannelStore implements ChannelStore {
         await tx.update(botsChannelBindings).set({
           externalChatType: input.externalChatType, externalChatTitle: input.externalChatTitle ?? null,
           ownerExternalUserId: input.senderId, targetType: entry.targetType, targetId: entry.targetId,
-          notifyProactive: entry.notifyProactive, updatedAt: now,
+          notifyProactive: entry.notifyProactive, inboundOnly: entry.inboundOnly,
+          preferredMachineId: null, updatedAt: now,
         }).where(eq(botsChannelBindings.id, existing.id));
         return {
           ...toBindingDto(existing), externalChatType: input.externalChatType,
           externalChatTitle: input.externalChatTitle ?? null, ownerExternalUserId: input.senderId,
           targetType: entry.targetType as ChannelTargetType, targetId: entry.targetId,
-          notifyProactive: entry.notifyProactive, updatedAt: now.toISOString(),
+          notifyProactive: entry.notifyProactive, inboundOnly: entry.inboundOnly,
+          preferredMachineId: null, updatedAt: now.toISOString(),
         };
       }
 
@@ -339,6 +356,7 @@ export class MysqlChannelStore implements ChannelStore {
         externalChatId: input.externalChatId, externalChatType: input.externalChatType,
         externalChatTitle: input.externalChatTitle ?? null, ownerExternalUserId: input.senderId,
         targetType: entry.targetType, targetId: entry.targetId, notifyProactive: entry.notifyProactive,
+        inboundOnly: entry.inboundOnly, preferredMachineId: null,
         createdAt: now, updatedAt: now,
       });
       return {
@@ -346,7 +364,8 @@ export class MysqlChannelStore implements ChannelStore {
         externalChatId: input.externalChatId, externalChatType: input.externalChatType,
         externalChatTitle: input.externalChatTitle ?? null, ownerExternalUserId: input.senderId,
         targetType: entry.targetType as ChannelTargetType, targetId: entry.targetId,
-        notifyProactive: entry.notifyProactive, createdAt: now.toISOString(), updatedAt: now.toISOString(),
+        notifyProactive: entry.notifyProactive, inboundOnly: entry.inboundOnly,
+        preferredMachineId: null, createdAt: now.toISOString(), updatedAt: now.toISOString(),
       };
     });
   }

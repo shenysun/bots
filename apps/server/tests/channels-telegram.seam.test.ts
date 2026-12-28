@@ -666,11 +666,9 @@ describe('Telegram full-stack runtime & WS seam', () => {
       },
     });
     // Enable proactive delivery and confirm relay step forwards with [BotName]
-    await rig.repository.channels.updateBindingProactive(
-      binding.id,
-      rig.userId,
-      true,
-    );
+    await rig.repository.channels.updateBinding(binding.id, rig.userId, {
+      notifyProactive: true,
+    });
     rig.server.registry.broadcastToUser(rig.userId, 'chat.relay.step', {
       sessionId: group.id,
       runId: 'relay-run-2',

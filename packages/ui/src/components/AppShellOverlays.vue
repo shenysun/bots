@@ -6,6 +6,7 @@ import type {
   InstallListingResult,
   TestChannelInput,
   TestChannelResult,
+  UpdateChannelBindingInput,
 } from '@bots/client-core';
 import type {
   BotListingDetailDto,
@@ -111,7 +112,7 @@ const emit = defineEmits<{
   removeMachine: [machineId: string];
   toggleChannel: [channelId: string, enabled: boolean];
   deleteChannel: [channelId: string];
-  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  updateBinding: [input: UpdateChannelBindingInput];
   unbindChannel: [bindingId: string];
   createConnector: [
     payload: {
@@ -260,7 +261,7 @@ const emit = defineEmits<{
     @remove-machine="(id) => emit('removeMachine', id)"
     @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
     @delete-channel="(id) => emit('deleteChannel', id)"
-    @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+    @update-binding="(input) => emit('updateBinding', input)"
     @unbind-channel="(id) => emit('unbindChannel', id)"
     @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
     @delete-skill="(id) => emit('deleteSkill', id)"

@@ -5,6 +5,7 @@ import type {
   CreateChannelPairingInput,
   TestChannelInput,
   TestChannelResult,
+  UpdateChannelBindingInput,
 } from '@bots/client-core';
 import type { ChannelPairingCodeDto } from '@bots/protocol';
 
@@ -67,16 +68,15 @@ export function useChannelActions(getClient: () => BotsClient) {
     }
   }
 
-  async function handleToggleBindingNotify(
-    bindingId: string,
-    notifyProactive: boolean,
+  async function handleUpdateBinding(
+    input: UpdateChannelBindingInput,
   ): Promise<void> {
     channelError.value = null;
     try {
-      await getClient().updateChannelBinding({ bindingId, notifyProactive });
+      await getClient().updateChannelBinding(input);
     } catch (err) {
       channelError.value =
-        err instanceof Error ? err.message : '更新绑定通知设置失败，请重试';
+        err instanceof Error ? err.message : '更新绑定设置失败，请重试';
     }
   }
 
@@ -97,7 +97,7 @@ export function useChannelActions(getClient: () => BotsClient) {
     handleToggleChannel,
     handleDeleteChannel,
     handleCreatePairingCode,
-    handleToggleBindingNotify,
+    handleUpdateBinding,
     handleUnbindChannel,
   };
 }

@@ -186,7 +186,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
     for (const channel of channels) {
       if (!channel.enabled) continue;
       for (const binding of channel.bindings) {
-        if (binding.targetId === tracked.sessionId) {
+        if (binding.targetId === tracked.sessionId && !binding.inboundOnly) {
           targets.push(binding);
         }
       }
@@ -206,6 +206,7 @@ export class ChannelApprovals implements ChannelApprovalHook {
         binding.channelId,
         binding.externalChatId,
         async () => {
+          if (await this.isInboundOnly(binding.channelId, binding.externalChatId)) return;
           const token = await this.resolveBotToken(binding.channelId, true);
           if (!token) return;
           const sent = await this.options.telegramClient.sendMessage(token, {
@@ -277,6 +278,8 @@ export class ChannelApprovals implements ChannelApprovalHook {
     update: TelegramCallbackQueryUpdate;
   }): Promise<void> {
     const { channelId, botToken, update } = ctx;
+    // Inbound-only bindings never initiate Telegram API calls, even for stale buttons.
+    if (await this.isInboundOnly(channelId, update.chatId)) return;
     const parsed = parseApprovalCallbackData(update.data);
     if (!parsed) {
       await this.answerSilently(botToken, update.callbackQueryId, 'Unsupported action');
@@ -410,10 +413,18 @@ export class ChannelApprovals implements ChannelApprovalHook {
     channels: readonly ExternalChannelDto[],
   ): Promise<void> {
     const activeBindingIds = new Set<string>();
+    const inboundOnlyIds = new Set<string>();
     for (const channel of channels) {
-      if (!channel.enabled) continue;
       for (const binding of channel.bindings) {
-        activeBindingIds.add(binding.id);
+        if (binding.inboundOnly) inboundOnlyIds.add(binding.id);
+        else if (channel.enabled) activeBindingIds.add(binding.id);
+      }
+    }
+    // Memory-only revocation: no editMessageText once a binding is inbound-only.
+    if (inboundOnlyIds.size > 0) {
+      for (const tracked of this.activeApprovals.values()) {
+        if (tracked.userId !== userId) continue;
+        for (const id of inboundOnlyIds) tracked.deliveries.delete(id);
       }
     }
     await this.stripDeliveries(
@@ -462,6 +473,14 @@ export class ChannelApprovals implements ChannelApprovalHook {
         ),
       ),
     );
+  }
+
+  private async isInboundOnly(channelId: string, chatId: string): Promise<boolean> {
+    const binding = await this.options.repository.channels.findBindingByChannelChat(
+      channelId,
+      chatId,
+    );
+    return binding?.inboundOnly === true;
   }
 
   private recordSeenCallbackId(id: string): void {

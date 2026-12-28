@@ -188,7 +188,7 @@ describe('ADR-0003 MySQL Schema & Env Validation', () => {
     expect(journal.entries.map((entry) => entry.idx)).toEqual(
       journal.entries.map((_, index) => index),
     );
-    expect(journal.entries.some((entry) => entry.tag === '0024_execution_secrets')).toBe(
+    expect(journal.entries.some((entry) => entry.tag === '0025_execution_secrets')).toBe(
       true,
     );
     for (const entry of journal.entries) {

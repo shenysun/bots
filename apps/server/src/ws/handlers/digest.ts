@@ -103,7 +103,8 @@ function mapDigestTargetErrorCode(
   if (conflictOnAllErrors || reason === 'channel_disabled') {
     return 'CONFLICT';
   }
-  return reason === 'not_dm' ? 'VALIDATION_ERROR' : 'NOT_FOUND';
+  return reason === 'not_dm' || reason === 'binding_inbound_only'
+    ? 'VALIDATION_ERROR' : 'NOT_FOUND';
 }
 
 export async function handleDigestSettingsUpdate(

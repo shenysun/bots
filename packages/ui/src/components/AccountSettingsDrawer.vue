@@ -16,6 +16,7 @@ import type {
   CreateChannelPairingInput,
   TestChannelInput,
   TestChannelResult,
+  UpdateChannelBindingInput,
   WsConnectionStatus,
 } from '@bots/client-core';
 import { useDesktopHostMode } from '../composables/useDesktopHostMode.js';
@@ -86,7 +87,7 @@ const emit = defineEmits<{
   deleteSkill: [skillId: string];
   toggleChannel: [channelId: string, enabled: boolean];
   deleteChannel: [channelId: string];
-  toggleBindingNotify: [bindingId: string, notifyProactive: boolean];
+  updateBinding: [input: UpdateChannelBindingInput];
   unbindChannel: [bindingId: string];
   logout: [];
 }>();
@@ -461,13 +462,14 @@ const wsStatusDotClass = computed(() => {
           :channels="props.channels"
           :bots="props.bots"
           :groups="props.groups"
+          :machines="props.machines"
           :error="props.channelError"
           :test-channel="props.testChannel"
           :create-channel="props.createChannel"
           :create-pairing-code="props.createPairingCode"
           @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
           @delete-channel="(id) => emit('deleteChannel', id)"
-          @toggle-binding-notify="(id, notify) => emit('toggleBindingNotify', id, notify)"
+          @update-binding="(input) => emit('updateBinding', input)"
           @unbind-channel="(id) => emit('unbindChannel', id)"
         />
       </div>

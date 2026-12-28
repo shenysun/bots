@@ -35,7 +35,7 @@ const {
 } = useWorkspaceSkills(() => props.client);
 const {
   channelError, handleCreateChannel, handleTestChannel, handleToggleChannel,
-  handleDeleteChannel, handleCreatePairingCode, handleToggleBindingNotify, handleUnbindChannel,
+  handleDeleteChannel, handleCreatePairingCode, handleUpdateBinding, handleUnbindChannel,
 } = useChannelActions(() => props.client);
 const {
   connectorError, busyConnectorBotIds, handleCreateConnector, handleUpdateConnector,
@@ -467,7 +467,7 @@ async function handleDeleteMemory(payload: {
     @remove-machine="handleRemoveMachine"
     @toggle-channel="handleToggleChannel"
     @delete-channel="handleDeleteChannel"
-    @toggle-binding-notify="handleToggleBindingNotify"
+    @update-binding="handleUpdateBinding"
     @unbind-channel="handleUnbindChannel"
     @create-connector="handleCreateConnector"
     @update-connector="handleUpdateConnector"

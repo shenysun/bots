@@ -173,8 +173,15 @@
     {
       "idx": 24,
       "version": "5",
-      "when": 1798278565841,
-      "tag": "0024_execution_secrets",
+      "when": 1798281253822,
+      "tag": "0024_channel_binding_controls",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1798281254000,
+      "tag": "0025_execution_secrets",
       "breakpoints": true
     }
   ]
