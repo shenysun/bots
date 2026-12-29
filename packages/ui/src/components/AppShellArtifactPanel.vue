@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { ArtifactPreviewController } from '../composables/useArtifactPreview.js';
+import type {
+  ArtifactPreviewController,
+  ArtifactPreviewMode,
+} from '../composables/useArtifactPreview.js';
 import ArtifactHeaderActions from './ArtifactHeaderActions.vue';
 import ArtifactPreviewPanel from './ArtifactPreviewPanel.vue';
 
 const props = withDefaults(
   defineProps<{
     preview: ArtifactPreviewController;
-    mode: 'split' | 'full';
+    mode: ArtifactPreviewMode;
     showSidebarToggle?: boolean;
   }>(),
   {
@@ -29,12 +32,18 @@ const editInChatTitle = computed(() => {
     ? '来源会话已删除，将在默认 Bot 对话中继续编辑'
     : '在来源对话中继续编辑';
 });
+const hasNestedDialogOpen = computed(
+  () =>
+    props.preview.shareCandidate.value !== null ||
+    props.preview.deleteCandidate.value !== null,
+);
 </script>
 
 <template>
   <ArtifactPreviewPanel
     :mode="props.mode"
     :show-sidebar-toggle="props.showSidebarToggle"
+    :focus-trap-paused="hasNestedDialogOpen"
     :detail="props.preview.detail.value"
     :loading="props.preview.loading.value"
     :unavailable="props.preview.unavailable.value"

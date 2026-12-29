@@ -6,6 +6,8 @@ import type {
   ArtifactStateDto,
   JsonObject,
 } from '@bots/protocol';
+import type { ArtifactPreviewMode } from '../composables/useArtifactPreview.js';
+import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import {
   ARTIFACT_KIND_LABELS,
   formatArtifactUpdatedAt,
@@ -26,8 +28,9 @@ const props = withDefaults(
     detail: ArtifactDetailDto | null;
     loading?: boolean;
     unavailable?: ArtifactUnavailableState | null;
-    mode?: 'split' | 'full';
+    mode?: ArtifactPreviewMode;
     showSidebarToggle?: boolean;
+    focusTrapPaused?: boolean;
     fallbackTitle?: string;
     fallbackKind?: ArtifactKind;
     stateSnapshot?: ArtifactStateDto | null;
@@ -43,6 +46,7 @@ const props = withDefaults(
     unavailable: null,
     mode: 'split',
     showSidebarToggle: false,
+    focusTrapPaused: false,
     fallbackTitle: undefined,
     fallbackKind: undefined,
     stateSnapshot: null,
@@ -58,9 +62,29 @@ const emit = defineEmits<{
   selectVersion: [version: number];
 }>();
 
+const panelRef = ref<HTMLElement | null>(null);
 const viewMode = ref<'preview' | 'source'>('preview');
 const copied = ref(false);
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+const isModalMode = computed(() => props.mode === 'modal');
+
+useDialogFocusTrap({
+  containerRef: panelRef,
+  isOpen: isModalMode,
+  onClose: () => emit('close'),
+  paused: computed(() => props.focusTrapPaused),
+});
+
+const panelLayoutClass = computed(() => {
+  if (props.mode === 'full') {
+    return 'flex-1 h-full bg-canvas';
+  }
+  if (props.mode === 'modal') {
+    return 'fixed inset-0 z-40 bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:inset-auto md:left-1/2 md:top-1/2 md:-translate-x-1/2 md:-translate-y-1/2 md:w-[min(92vw,1100px)] md:h-[min(88dvh,860px)] md:liquid-glass-strong md:rounded-modal md:border md:border-hairline md:shadow-glass-lg md:pt-0 md:pb-0 focus:outline-none';
+  }
+  return 'fixed inset-0 z-50 bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:inset-auto md:z-20 md:my-3.5 md:mr-3.5 md:w-[46%] lg:w-[48%] md:min-w-[380px] md:max-w-[720px] md:shrink-0 md:liquid-glass md:rounded-sheet md:pt-0 md:pb-0';
+});
 
 watch(
   () => props.detail?.artifact.id,
@@ -153,16 +177,23 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <div
+    v-if="isModalMode"
+    data-testid="artifact-modal-backdrop"
+    class="fixed inset-0 z-40 bg-black/45 backdrop-blur-xs"
+    @click="emit('close')"
+  />
+
   <section
+    ref="panelRef"
     data-testid="artifact-preview-panel"
     :data-mode="props.mode"
+    :role="isModalMode ? 'dialog' : undefined"
+    :aria-modal="isModalMode ? 'true' : undefined"
+    :tabindex="isModalMode ? -1 : undefined"
     aria-label="Artifact 预览面板"
     class="flex flex-col min-h-0 overflow-hidden text-ink"
-    :class="
-      props.mode === 'full'
-        ? 'flex-1 h-full bg-canvas'
-        : 'fixed inset-0 z-50 bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:inset-auto md:z-20 md:my-3.5 md:mr-3.5 md:w-[46%] lg:w-[48%] md:min-w-[380px] md:max-w-[720px] md:shrink-0 md:liquid-glass md:rounded-sheet md:pt-0 md:pb-0'
-    "
+    :class="panelLayoutClass"
   >
     <!-- Header -->
     <header
@@ -197,10 +228,10 @@ onBeforeUnmount(() => {
         </button>
 
         <button
-          v-if="props.mode === 'split'"
+          v-if="props.mode === 'split' || props.mode === 'modal'"
           type="button"
           data-testid="artifact-preview-back-btn"
-          aria-label="返回对话"
+          :aria-label="props.mode === 'modal' ? '返回作品库' : '返回对话'"
           class="md:hidden w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors shrink-0"
           @click="emit('close')"
         >

@@ -8,6 +8,7 @@ import type {
   TestChannelInput,
   TestChannelResult,
   TranscribeAudioOptions,
+  UpdateChannelBindingInput,
   UploadAttachmentOptions,
 } from '@bots/client-core';
 import type {
@@ -24,10 +25,13 @@ import type {
   ConnectorsOAuthStartParams,
   ConnectorsOAuthStartResult,
   ConnectorsTestResult,
+  DigestSettingsUpdateParams,
+  ExecutionApprovalDecision,
   JsonObject,
   McpConnectorApprovalMode,
   McpConnectorTransport,
   MemoriesUpdateParams,
+  MemoryScope,
   SessionsSearchResult,
   SkillDto,
   SkillsCreateParams,
@@ -37,7 +41,7 @@ import type {
 } from '@bots/protocol';
 import type { DigestUiState } from './ActivityDigestView.vue';
 import type { SecretsUiControl } from '../composables/useSecretActions.js';
-import type { ChatActionError } from './ChatStage.vue';
+import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
 import type { InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
 import type { RoutineUiFeedback } from './RoutinesDrawer.vue';
 
@@ -140,4 +144,46 @@ export interface AppShellProps {
   ) => Promise<BrowserLiveOpenResult>;
   resolveBrowserLiveWsUrl?: (wsPath: string, ticket: string) => string;
   searchSessions?: (query: string) => Promise<SessionsSearchResult>;
+}
+
+export interface AppShellEmits {
+  selectSession: [sessionId: string];
+  archiveSession: [sessionId: string, archived: boolean];
+  sendMessage: [sessionId: string, payload: SendMessagePayload];
+  stopRun: [sessionId: string];
+  interruptAndSend: [sessionId: string];
+  resolveApproval: [payload: { sessionId: string; runId: string; approvalId: string; decision: ExecutionApprovalDecision }];
+  retryActionError: [sessionId: string];
+  dismissActionError: [sessionId: string];
+  createGroup: [payload: { name: string; description: string; memberBotIds: string[]; onSuccess?: () => void }];
+  updateGroup: [payload: { groupId: string; name: string; description: string; memberBotIds: string[]; onSuccess?: () => void }];
+  deleteGroup: [payload: { groupId: string; onSuccess?: () => void }];
+  clearGroupError: [];
+  toggleMachineRemoteUse: [machineId: string, enabled: boolean];
+  removeMachine: [machineId: string];
+  toggleChannel: [channelId: string, enabled: boolean];
+  deleteChannel: [channelId: string];
+  updateBinding: [input: UpdateChannelBindingInput];
+  unbindChannel: [bindingId: string];
+  createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
+  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
+  deleteConnector: [connectorId: string];
+  clearPendingConnectorSetup: [];
+  refreshRoutines: [];
+  refreshActivity: [];
+  refreshDigest: [windowHours: number];
+  updateDigestSettings: [params: DigestSettingsUpdateParams];
+  sendDigestNow: [windowHours: number];
+  togglePush: [enabled: boolean];
+  toggleRoutineWriteGuard: [enabled: boolean];
+  toggleRoutine: [routineId: string, enabled: boolean];
+  runRoutineNow: [routineId: string];
+  rotateRoutineWebhook: [routineId: string];
+  dismissRotatedWebhook: [];
+  deleteRoutine: [routineId: string];
+  refreshMemories: [payload: { scope: MemoryScope; botId?: string }];
+  deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
+  refreshSkills: [];
+  deleteSkill: [skillId: string];
+  logout: [];
 }
