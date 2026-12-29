@@ -19,7 +19,7 @@ import {
 } from './config/env.js';
 import { deriveConnectorEncryptionKey } from './connectors/crypto.js';
 import { deriveSecretEncryptionKey } from './secrets/crypto.js';
-import { ConnectorOAuthService } from './connectors/oauth-service.js';
+import { ConnectorOAuthService, resolveGoogleWorkspaceOAuthClientFromEnv } from './connectors/oauth-service.js';
 import { ApprovalCoordinator } from './execution/approval-coordinator.js';
 import { BrowserLiveSessionManager, type HandoffLookup } from './execution/browser-live-session-manager.js';
 import { CloudSandboxManager } from './execution/cloud-sandbox-manager.js';
@@ -386,11 +386,10 @@ export async function buildServer(
     allowInsecureLocalhost: options.env.NODE_ENV !== 'production',
     publicBaseUrl: options.env.PUBLIC_BASE_URL,
     fallbackPort: options.env.PORT,
+    googleWorkspaceOAuthClient: resolveGoogleWorkspaceOAuthClientFromEnv(options.env),
     fetchFn: options.connectorOAuthFetchFn,
     onBotMounted: (botId) => orchestratorRef?.releaseLeasesForBot(botId),
-    onConnectorSetupCompleted: async (info) => {
-      await orchestratorRef?.triggerConnectorSetupContinuation(info);
-    },
+    onConnectorSetupCompleted: async (info) => { await orchestratorRef?.triggerConnectorSetupContinuation(info); },
   });
   const { cloudSandboxManager, executionTargetRouter } = createExecutionInfra(
     options,

@@ -56,6 +56,27 @@ export interface StoredConnectorOAuthState {
   lastError?: string;
 }
 
+export interface StaticOAuthClientCredentials {
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+
+export function resolveGoogleWorkspaceOAuthClientFromEnv(env: {
+  readonly GOOGLE_WORKSPACE_OAUTH_CLIENT_ID?: string;
+  readonly GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET?: string;
+}): StaticOAuthClientCredentials | undefined {
+  if (
+    env.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID &&
+    env.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET
+  ) {
+    return {
+      clientId: env.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID,
+      clientSecret: env.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET,
+    };
+  }
+  return undefined;
+}
+
 export interface ConnectorOAuthServiceOptions {
   readonly repository: BotsRepository;
   readonly registry: WsConnectionRegistry;
@@ -63,6 +84,7 @@ export interface ConnectorOAuthServiceOptions {
   readonly allowInsecureLocalhost: boolean;
   readonly publicBaseUrl?: string;
   readonly fallbackPort?: number;
+  readonly googleWorkspaceOAuthClient?: StaticOAuthClientCredentials;
   readonly flowStore?: PendingOAuthFlowStore;
   readonly fetchFn?: FetchLike;
   readonly onBotMounted?: (botId: string) => Promise<void> | void;

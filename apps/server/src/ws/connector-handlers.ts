@@ -91,7 +91,9 @@ export async function handleConnectorsList(
   const connectors = await ctx.repository.listConnectorsByUserId(
     ctx.conn.userId,
   );
-  ctx.reply.ok({ connectors });
+  const oauthProvidersConfigured =
+    ctx.connectorOAuthService?.getConfiguredOAuthProviders() ?? [];
+  ctx.reply.ok({ connectors, oauthProvidersConfigured });
 }
 
 export async function handleConnectorsCreate(

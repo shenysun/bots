@@ -405,4 +405,127 @@ describe('loadServerConfig (YAML)', () => {
       ).toThrow(/Invalid YAML configuration/);
     }
   });
+
+  it('loads connectors.googleWorkspace OAuth credentials from YAML and env overrides, rejecting partial config', () => {
+    const dir = createTempWorkspace();
+    writeFileSync(
+      join(dir, 'config/bots.local.yaml'),
+      [
+        'auth:',
+        '  sessionSecret: google-secret-0123456789',
+        'connectors:',
+        '  googleWorkspace:',
+        '    clientId: yaml-google-client-id.apps.googleusercontent.com',
+        '    clientSecret: yaml-google-client-secret',
+      ].join('\n'),
+    );
+
+    const fromYaml = loadServerConfig({
+      rootDir: dir,
+      baseEnv: { NODE_ENV: 'development' },
+    });
+    expect(fromYaml.env.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID).toBe(
+      'yaml-google-client-id.apps.googleusercontent.com',
+    );
+    expect(fromYaml.env.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET).toBe(
+      'yaml-google-client-secret',
+    );
+
+    const fromEnvOverride = loadServerConfig({
+      rootDir: dir,
+      baseEnv: {
+        NODE_ENV: 'development',
+        GOOGLE_WORKSPACE_OAUTH_CLIENT_ID: 'env-client-id',
+        GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: 'env-client-secret',
+      },
+    });
+    expect(fromEnvOverride.env.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID).toBe(
+      'env-client-id',
+    );
+    expect(fromEnvOverride.env.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET).toBe(
+      'env-client-secret',
+    );
+
+    // Both blank in YAML is treated as omitted (unconfigured)
+    const blankDir = createTempWorkspace();
+    writeFileSync(
+      join(blankDir, 'config/bots.local.yaml'),
+      [
+        'auth:',
+        '  sessionSecret: google-secret-0123456789',
+        'connectors:',
+        '  googleWorkspace:',
+        '    clientId: ""',
+        '    clientSecret: ""',
+      ].join('\n'),
+    );
+    const fromBlank = loadServerConfig({
+      rootDir: blankDir,
+      baseEnv: { NODE_ENV: 'development' },
+    });
+    expect(fromBlank.env.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID).toBeUndefined();
+    expect(fromBlank.env.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET).toBeUndefined();
+
+    // Partial YAML config fails fast
+    const partialYamlIdDir = createTempWorkspace();
+    writeFileSync(
+      join(partialYamlIdDir, 'config/bots.local.yaml'),
+      [
+        'auth:',
+        '  sessionSecret: google-secret-0123456789',
+        'connectors:',
+        '  googleWorkspace:',
+        '    clientId: only-id',
+      ].join('\n'),
+    );
+    expect(() =>
+      loadServerConfig({
+        rootDir: partialYamlIdDir,
+        baseEnv: { NODE_ENV: 'development' },
+      }),
+    ).toThrow(/Invalid server environment configuration.*GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET/);
+
+    // Partial env config fails fast
+    const emptyDir = createTempWorkspace();
+    expect(() =>
+      loadServerConfig({
+        rootDir: emptyDir,
+        baseEnv: {
+          NODE_ENV: 'development',
+          SESSION_SECRET: 'google-secret-0123456789',
+          GOOGLE_WORKSPACE_OAUTH_CLIENT_ID: 'only-env-id',
+        },
+      }),
+    ).toThrow(/Invalid server environment configuration.*GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET/);
+
+    expect(() =>
+      loadServerConfig({
+        rootDir: emptyDir,
+        baseEnv: {
+          NODE_ENV: 'development',
+          SESSION_SECRET: 'google-secret-0123456789',
+          GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: 'only-env-secret',
+        },
+      }),
+    ).toThrow(/Invalid server environment configuration.*GOOGLE_WORKSPACE_OAUTH_CLIENT_ID/);
+
+    // Strict YAML rejects unknown keys under connectors
+    const typoDir = createTempWorkspace();
+    writeFileSync(
+      join(typoDir, 'config/bots.local.yaml'),
+      [
+        'auth:',
+        '  sessionSecret: google-secret-0123456789',
+        'connectors:',
+        '  googleWorkspace:',
+        '    unknownField: nope',
+      ].join('\n'),
+    );
+    expect(() =>
+      loadServerConfig({
+        rootDir: typoDir,
+        baseEnv: { NODE_ENV: 'development' },
+      }),
+    ).toThrow(/Invalid YAML configuration/);
+  });
 });

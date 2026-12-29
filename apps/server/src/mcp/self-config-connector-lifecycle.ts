@@ -263,7 +263,7 @@ export function createSelfConfigConnectorMcpTools(
     ),
     tool(
       'setup_connector',
-      'Add or set up an external remote MCP connector for the user and mount it to a Bot. For built-in no-auth templates (context7) or no-auth URLs, this registers and mounts immediately. For credentialed templates (github, linear, supabase) or custom MCPs requiring a Bearer token/header, this opens a prefilled secure setup dialog directly in the user UI so the user only enters their token and clicks Save (auto-mounted upon save).',
+      'Add or set up an external remote MCP connector for the user and mount it to a Bot. For built-in no-auth templates (context7) or no-auth URLs, this registers and mounts immediately. For OAuth/credentialed templates (notion, sentry, linear, github, supabase, google_calendar, google_gmail) or custom MCPs requiring OAuth or a Bearer token/header, this opens a prefilled secure setup card directly in the user UI so the user can authorize or save credentials (auto-mounted upon completion).',
       SetupConnectorShape,
       async (args) =>
         toMcpResult(await dispatcher.invoke('setup_connector', args)),

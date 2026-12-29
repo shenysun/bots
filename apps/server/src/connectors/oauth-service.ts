@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { McpConnectorDto } from '@bots/protocol';
+import type { McpConnectorDto, OAuthConfiguredProvider } from '@bots/protocol';
 import {
   discoverOAuthServerInfo,
   exchangeAuthorization,
@@ -44,6 +44,7 @@ import { ConnectorValidationError, validateConnectorUrl } from './validation.js'
 export {
   ConnectorOAuthError,
   createSafeOAuthFetch,
+  resolveGoogleWorkspaceOAuthClientFromEnv,
   resolveOAuthRedirectUri,
   type ConnectorOAuthErrorCode,
   type ConnectorOAuthServiceOptions,
@@ -51,6 +52,7 @@ export {
   type OAuthCallbackResult,
   type StartConnectorOAuthInput,
   type StartConnectorOAuthResult,
+  type StaticOAuthClientCredentials,
   type StoredConnectorOAuthState,
   type StoredOAuthTokens,
 } from './oauth-helpers.js';
@@ -68,6 +70,10 @@ export class ConnectorOAuthService {
       options.allowInsecureLocalhost,
       options.fetchFn,
     );
+  }
+
+  getConfiguredOAuthProviders(): readonly OAuthConfiguredProvider[] {
+    return this.options.googleWorkspaceOAuthClient ? ['google_workspace'] : [];
   }
 
   async detectAuthType(url: string): Promise<DetectedMcpAuthType> {
