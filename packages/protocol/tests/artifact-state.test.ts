@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import vm from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ARTIFACT_BRIDGE_CHANNEL,
   ARTIFACT_HTML_CSP,
+  ARTIFACT_SELECTION_MAX_CHARS,
   ARTIFACT_STATE_MAX_BYTES,
   ARTIFACT_STATE_MAX_DEPTH,
   ArtifactBridgeGuestMessageSchema,
@@ -208,5 +210,235 @@ describe('@bots/protocol artifact state & bridge', () => {
     expect(bridgedA.srcdoc).not.toContain('</script><script>alert(1)');
     expect(bridgedA.srcdoc).not.toContain('\u2028');
     expect(bridgedA.srcdoc).not.toContain('\u2029');
+  });
+
+  it('validates selection.changed guest bridge messages and enforces 1,000-char limit', () => {
+    expect(ARTIFACT_SELECTION_MAX_CHARS).toBe(1000);
+
+    const valid = ArtifactBridgeGuestMessageSchema.parse({
+      channel: ARTIFACT_BRIDGE_CHANNEL,
+      type: 'selection.changed',
+      artifactId: 'art-1',
+      nonce: 'nonce-123',
+      text: 'Selected excerpt',
+    });
+    expect(valid).toEqual({
+      channel: ARTIFACT_BRIDGE_CHANNEL,
+      type: 'selection.changed',
+      artifactId: 'art-1',
+      nonce: 'nonce-123',
+      text: 'Selected excerpt',
+    });
+
+    // Empty string (selection cleared) and exact 1,000-char boundary are valid
+    expect(
+      ArtifactBridgeGuestMessageSchema.safeParse({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: 'art-1',
+        nonce: 'nonce-123',
+        text: '',
+      }).success,
+    ).toBe(true);
+    expect(
+      ArtifactBridgeGuestMessageSchema.safeParse({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: 'art-1',
+        nonce: 'nonce-123',
+        text: 'a'.repeat(1000),
+      }).success,
+    ).toBe(true);
+
+    // > 1,000 chars rejected
+    expect(
+      ArtifactBridgeGuestMessageSchema.safeParse({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: 'art-1',
+        nonce: 'nonce-123',
+        text: 'a'.repeat(1001),
+      }).success,
+    ).toBe(false);
+
+    // Wrong channel rejected
+    expect(
+      ArtifactBridgeGuestMessageSchema.safeParse({
+        channel: 'wrong-channel',
+        type: 'selection.changed',
+        artifactId: 'art-1',
+        nonce: 'nonce-123',
+        text: 'hello',
+      }).success,
+    ).toBe(false);
+
+    // Empty nonce or empty artifactId rejected
+    expect(
+      ArtifactBridgeGuestMessageSchema.safeParse({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: 'art-1',
+        nonce: '',
+        text: 'hello',
+      }).success,
+    ).toBe(false);
+    expect(
+      ArtifactBridgeGuestMessageSchema.safeParse({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: '',
+        nonce: 'nonce-123',
+        text: 'hello',
+      }).success,
+    ).toBe(false);
+  });
+
+  function runBridgeScriptInSandbox(srcdoc: string) {
+    const match = /<script>([\s\S]*?)<\/script>/.exec(srcdoc);
+    if (!match?.[1]) {
+      throw new Error('Could not find inline bridge script in srcdoc');
+    }
+
+    const posted: Array<{ message: unknown; targetOrigin: string }> = [];
+    const docListeners = new Map<string, Array<() => void>>();
+    let selectionText = '';
+
+    const parent = {
+      postMessage(message: unknown, targetOrigin: string) {
+        posted.push({ message, targetOrigin });
+      },
+    };
+    const fakeWindow: Record<string, unknown> = {
+      parent,
+      addEventListener() {},
+      getSelection: () => ({ toString: () => selectionText }),
+    };
+    const fakeDocument = {
+      addEventListener(type: string, fn: () => void) {
+        const list = docListeners.get(type) ?? [];
+        list.push(fn);
+        docListeners.set(type, list);
+      },
+    };
+
+    vm.runInNewContext(match[1], {
+      window: fakeWindow,
+      document: fakeDocument,
+      setTimeout,
+      clearTimeout,
+    });
+
+    return {
+      posted,
+      docListeners,
+      setSelection(text: string) {
+        selectionText = text;
+        for (const fn of docListeners.get('selectionchange') ?? []) {
+          fn();
+        }
+      },
+    };
+  }
+
+  it('omits selectionchange listener and emits zero postMessage frames in readonly HTML srcdoc', () => {
+    vi.useFakeTimers();
+    try {
+      const built = buildSandboxedHtmlSrcdoc('<html><head></head><body>Hi</body></html>', {
+        artifactId: 'art-ro',
+        mode: 'readonly',
+      });
+
+      expect(built.srcdoc).not.toContain('selectionchange');
+      expect(built.srcdoc).not.toContain('selection.changed');
+
+      const env = runBridgeScriptInSandbox(built.srcdoc);
+      expect(env.docListeners.get('selectionchange')).toBeUndefined();
+
+      env.setSelection('Selected text');
+      vi.advanceTimersByTime(500);
+      expect(env.posted).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('debounces selectionchange by 150ms, clamps to 1,000 chars, and emits only on real changes in interactive mode', () => {
+    vi.useFakeTimers();
+    try {
+      const built = buildSandboxedHtmlSrcdoc('<html><head></head><body>Hi</body></html>', {
+        artifactId: 'art-int',
+        mode: 'interactive',
+      });
+      const env = runBridgeScriptInSandbox(built.srcdoc);
+      expect(env.docListeners.get('selectionchange')?.length).toBe(1);
+
+      // Whitespace-only selection when initially empty emits nothing
+      env.setSelection('   \n\t  ');
+      vi.advanceTimersByTime(200);
+      expect(env.posted).toEqual([]);
+
+      // Rapid updates within 150ms coalesce to the latest selection
+      env.setSelection('  first  ');
+      vi.advanceTimersByTime(100);
+      expect(env.posted).toEqual([]);
+
+      env.setSelection('  second selection  ');
+      vi.advanceTimersByTime(149);
+      expect(env.posted).toEqual([]);
+
+      vi.advanceTimersByTime(1);
+      expect(env.posted).toEqual([
+        {
+          message: {
+            channel: ARTIFACT_BRIDGE_CHANNEL,
+            type: 'selection.changed',
+            artifactId: 'art-int',
+            nonce: built.nonce,
+            text: 'second selection',
+          },
+          targetOrigin: '*',
+        },
+      ]);
+
+      // Same trimmed selection does not re-emit
+      env.setSelection('\n  second selection \t');
+      vi.advanceTimersByTime(200);
+      expect(env.posted).toHaveLength(1);
+
+      // > 1,000 chars is clamped to 1,000 chars and deduplicated against another > 1,000 string with identical prefix
+      const longPrefix = 'x'.repeat(1000);
+      env.setSelection(`  ${longPrefix}EXTRA_ONE  `);
+      vi.advanceTimersByTime(150);
+      expect(env.posted).toHaveLength(2);
+      expect(env.posted[1]?.message).toEqual({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: 'art-int',
+        nonce: built.nonce,
+        text: longPrefix,
+      });
+
+      env.setSelection(`${longPrefix}EXTRA_TWO`);
+      vi.advanceTimersByTime(150);
+      expect(env.posted).toHaveLength(2);
+
+      // Clearing selection emits empty string once
+      env.setSelection('');
+      vi.advanceTimersByTime(150);
+      expect(env.posted).toHaveLength(3);
+      expect(env.posted[2]?.message).toEqual({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: 'art-int',
+        nonce: built.nonce,
+        text: '',
+      });
+
+      env.setSelection('   ');
+      vi.advanceTimersByTime(150);
+      expect(env.posted).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
