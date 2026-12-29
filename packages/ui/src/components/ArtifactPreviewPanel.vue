@@ -8,10 +8,15 @@ import type {
 } from '@bots/protocol';
 import type { ArtifactPreviewMode } from '../composables/useArtifactPreview.js';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
+import type { ComposerArtifactAnnotationInput } from '../utils/artifactAnnotations.js';
 import {
   ARTIFACT_KIND_LABELS,
   formatArtifactUpdatedAt,
 } from '../utils/artifactCards.js';
+import type { ArtifactSelectionCapture } from '../utils/artifactSelection.js';
+import ArtifactAnnotationBar, {
+  type ArtifactAnnotationDraft,
+} from './ArtifactAnnotationBar.vue';
 import ArtifactPreviewContent from './ArtifactPreviewContent.vue';
 
 export interface ArtifactUnavailableState {
@@ -33,6 +38,8 @@ const props = withDefaults(
     focusTrapPaused?: boolean;
     fallbackTitle?: string;
     fallbackKind?: ArtifactKind;
+    annotationDisabled?: boolean;
+    annotationNotice?: string | null;
     stateSnapshot?: ArtifactStateDto | null;
     onGetState?: (artifactId: string) => Promise<ArtifactStateDto>;
     onPatchState?: (input: {
@@ -49,6 +56,8 @@ const props = withDefaults(
     focusTrapPaused: false,
     fallbackTitle: undefined,
     fallbackKind: undefined,
+    annotationDisabled: false,
+    annotationNotice: null,
     stateSnapshot: null,
     onGetState: undefined,
     onPatchState: undefined,
@@ -60,11 +69,14 @@ const emit = defineEmits<{
   openSidebar: [];
   toggleMobileDrawer: [];
   selectVersion: [version: number];
+  selectionChange: [capture: ArtifactSelectionCapture | null];
+  attachAnnotation: [payload: ComposerArtifactAnnotationInput];
 }>();
 
 const panelRef = ref<HTMLElement | null>(null);
 const viewMode = ref<'preview' | 'source'>('preview');
 const copied = ref(false);
+const capturedSelection = ref<ArtifactSelectionCapture | null>(null);
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
 const isModalMode = computed(() => props.mode === 'modal');
@@ -91,8 +103,40 @@ watch(
   () => {
     viewMode.value = 'preview';
     copied.value = false;
+    capturedSelection.value = null;
   },
 );
+
+watch(
+  () => props.detail?.revision.version,
+  () => {
+    capturedSelection.value = null;
+  },
+);
+
+function handleSelectionChange(capture: ArtifactSelectionCapture | null): void {
+  if (
+    capture === null ||
+    capture.artifactId === props.detail?.artifact.id
+  ) {
+    capturedSelection.value = capture;
+  }
+  emit('selectionChange', capture);
+}
+
+function handleAttachAnnotation(draft: ArtifactAnnotationDraft): void {
+  const detail = props.detail;
+  if (!detail) return;
+  capturedSelection.value = null;
+  emit('attachAnnotation', {
+    artifactId: detail.artifact.id,
+    title: detail.artifact.title,
+    kind: detail.artifact.kind,
+    version: detail.revision.version,
+    ...(draft.quote !== undefined ? { quote: draft.quote } : {}),
+    ...(draft.note !== undefined ? { note: draft.note } : {}),
+  });
+}
 
 const displayTitle = computed(
   () =>
@@ -420,7 +464,21 @@ onBeforeUnmount(() => {
         :state-snapshot="props.stateSnapshot"
         :on-get-state="props.onGetState"
         :on-patch-state="props.onPatchState"
+        @selection-change="handleSelectionChange"
       />
     </div>
+
+    <ArtifactAnnotationBar
+      v-if="props.detail && !props.unavailable"
+      :artifact-id="props.detail.artifact.id"
+      :artifact-version="props.detail.revision.version"
+      :artifact-title="props.detail.artifact.title"
+      :artifact-kind="props.detail.artifact.kind"
+      :selection="capturedSelection"
+      :disabled="props.annotationDisabled"
+      :notice="props.annotationNotice"
+      @attach="handleAttachAnnotation"
+      @clear-quote="capturedSelection = null"
+    />
   </section>
 </template>

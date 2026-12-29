@@ -247,8 +247,12 @@ const liveView = useBrowserLiveView({
         mode="full"
         :preview="artifactPreview"
         :show-sidebar-toggle="isDesktopSidebarCollapsed"
+        :annotation-disabled="artifactStage.isAnnotationAttachDisabled.value"
+        :annotation-notice="artifactStage.annotationNotice.value"
         @open-sidebar="isDesktopSidebarCollapsed = false"
         @toggle-mobile-drawer="overlays.toggleMobileDrawer"
+        @selection-change="artifactStage.handleSelectionChange"
+        @attach-annotation="artifactStage.attachAnnotation"
       />
 
       <ArtifactGalleryView
@@ -310,12 +314,16 @@ const liveView = useBrowserLiveView({
         :voice-stt-enabled="props.state.voiceSttEnabled"
         :transcribe-audio="props.transcribeAudio"
         :slash-context="slashContext"
+        :annotations="artifactStage.activeSessionAnnotations.value"
+        :focus-signal="artifactStage.composerFocusSignal.value"
         :active-artifact-id="artifactPreview.isOpen.value ? artifactPreview.activeArtifactId.value : null"
         :active-artifact-version="artifactPreview.isOpen.value ? artifactPreview.activeVersion.value : null"
         :highlight-message-id="activeHighlightMessageId"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
         @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
+        @remove-annotation="artifactStage.removeActiveSessionAnnotation"
+        @clear-annotations="artifactStage.clearActiveSessionAnnotations"
         @select-session="artifactStage.selectSession"
         @archive-session="(id, archived) => emit('archiveSession', id, archived)"
         @resolve-approval="(p) => props.state.selectedSessionId && emit('resolveApproval', { sessionId: props.state.selectedSessionId, ...p })"
@@ -347,6 +355,10 @@ const liveView = useBrowserLiveView({
       v-if="artifactPreview.isOpen.value && artifactPreview.mode.value !== 'full'"
       :mode="artifactPreview.mode.value"
       :preview="artifactPreview"
+      :annotation-disabled="artifactStage.isAnnotationAttachDisabled.value"
+      :annotation-notice="artifactStage.annotationNotice.value"
+      @selection-change="artifactStage.handleSelectionChange"
+      @attach-annotation="artifactStage.attachAnnotation"
     />
 
     <BrowserLiveViewPanel
