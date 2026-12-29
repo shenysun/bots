@@ -8,14 +8,16 @@ import {
   type Ref,
 } from 'vue';
 import {
+  ARTIFACT_REVISION_CACHE_MAX_BYTES,
   ARTIFACT_REVISION_CACHE_MAX_ENTRIES,
   artifactRevisionCacheKey,
 } from '@bots/client-core';
-import type {
-  ArtifactDetailDto,
-  ArtifactSummaryDto,
-  BotDto,
-  GroupDto,
+import {
+  getArtifactContentByteLength,
+  type ArtifactDetailDto,
+  type ArtifactSummaryDto,
+  type BotDto,
+  type GroupDto,
 } from '@bots/protocol';
 import {
   filterGalleryArtifacts,
@@ -32,10 +34,9 @@ export interface UseArtifactGalleryOptions {
   >;
   readonly bots: () => readonly BotDto[];
   readonly groups: () => readonly GroupDto[];
-  readonly getArtifact?: (
-    artifactId: string,
-    version?: number,
-  ) => Promise<ArtifactDetailDto>;
+  readonly getArtifact?: () =>
+    | ((artifactId: string, version?: number) => Promise<ArtifactDetailDto>)
+    | undefined;
 }
 
 export interface ArtifactGalleryController {
@@ -125,20 +126,34 @@ export function useArtifactGallery(
   }
 
   function recordLocalCover(key: string, content: string): void {
-    const next: Record<string, string> = {};
-    const keys = Object.keys(localCoverCache.value).filter((k) => k !== key);
-    const overflow = Math.max(
-      0,
-      keys.length + 1 - ARTIFACT_REVISION_CACHE_MAX_ENTRIES,
-    );
-    for (let i = overflow; i < keys.length; i += 1) {
-      const k = keys[i]!;
-      const value = localCoverCache.value[k];
-      if (value !== undefined) {
-        next[k] = value;
-      }
+    const entries: Array<[string, string]> = [];
+    let totalBytes = 0;
+
+    for (const [existingKey, existingContent] of Object.entries(
+      localCoverCache.value,
+    )) {
+      if (existingKey === key) continue;
+      entries.push([existingKey, existingContent]);
+      totalBytes += getArtifactContentByteLength(existingContent);
     }
-    next[key] = content;
+    entries.push([key, content]);
+    totalBytes += getArtifactContentByteLength(content);
+
+    let startIndex = 0;
+    while (
+      entries.length - startIndex > 1 &&
+      (entries.length - startIndex > ARTIFACT_REVISION_CACHE_MAX_ENTRIES ||
+        totalBytes > ARTIFACT_REVISION_CACHE_MAX_BYTES)
+    ) {
+      totalBytes -= getArtifactContentByteLength(entries[startIndex]![1]);
+      startIndex += 1;
+    }
+
+    const next: Record<string, string> = {};
+    for (let i = startIndex; i < entries.length; i += 1) {
+      const [entryKey, entryContent] = entries[i]!;
+      next[entryKey] = entryContent;
+    }
     localCoverCache.value = next;
   }
 
@@ -147,7 +162,7 @@ export function useArtifactGallery(
   }
 
   function pumpQueue(): void {
-    const getArtifact = options.getArtifact;
+    const getArtifact = options.getArtifact?.();
     if (!getArtifact || disposed) {
       return;
     }
@@ -205,7 +220,7 @@ export function useArtifactGallery(
   }
 
   function scheduleVisibleFetches(): void {
-    if (!options.getArtifact || disposed) {
+    if (!options.getArtifact?.() || disposed) {
       return;
     }
 
@@ -277,6 +292,15 @@ export function useArtifactGallery(
     }
     scheduleVisibleFetches();
   });
+
+  watch(
+    () => options.getArtifact?.(),
+    (next, prev) => {
+      if (next && next !== prev) {
+        scheduleVisibleFetches();
+      }
+    },
+  );
 
   if (getCurrentScope()) {
     onScopeDispose(() => {

@@ -375,7 +375,7 @@ describe('ChatComposer annotation chips & serialization seam', () => {
     expect(noteOnlyWrapper.emitted('clearAnnotations')).toHaveLength(1);
   });
 
-  it('blocks submit and displays an inline notice when total serialized content exceeds 32,000 characters', async () => {
+  it('blocks submit and displays an inline notice when total serialized content exceeds 32,000 characters, omitting 批注 wording when no annotations are attached', async () => {
     const wrapper = mountComposer({
       annotations: [
         makeAnnotation({
@@ -395,10 +395,23 @@ describe('ChatComposer annotation chips & serialization seam', () => {
 
     const notice = wrapper.get('[data-testid="composer-annotation-overflow-notice"]');
     expect(notice.text()).toContain('32,000');
+    expect(notice.text()).toContain('批注');
     expect((wrapper.get('[data-testid="chat-send-btn"]').element as HTMLButtonElement).disabled).toBe(true);
 
     await wrapper.get('form').trigger('submit');
     expect(wrapper.emitted('sendMessage')).toBeUndefined();
+
+    // Without annotations, overflow notice must NOT mention 批注
+    const plainWrapper = mountComposer({ annotations: [] });
+    await plainWrapper
+      .get('[data-testid="chat-input"]')
+      .setValue('y'.repeat(MAX_CHAT_SEND_CONTENT_CHARS + 1));
+    await flushPromises();
+
+    const plainNotice = plainWrapper.get('[data-testid="composer-annotation-overflow-notice"]');
+    expect(plainNotice.text()).toContain('32,000');
+    expect(plainNotice.text()).not.toContain('批注');
+    expect((plainWrapper.get('[data-testid="chat-send-btn"]').element as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('focuses the composer textarea when focusSignal increments or remounts with pending annotations', async () => {

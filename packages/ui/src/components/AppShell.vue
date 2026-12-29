@@ -251,7 +251,6 @@ const liveView = useBrowserLiveView({
         :annotation-notice="artifactStage.annotationNotice.value"
         @open-sidebar="isDesktopSidebarCollapsed = false"
         @toggle-mobile-drawer="overlays.toggleMobileDrawer"
-        @selection-change="artifactStage.handleSelectionChange"
         @attach-annotation="artifactStage.attachAnnotation"
       />
 
@@ -263,7 +262,7 @@ const liveView = useBrowserLiveView({
         :groups="props.state.groups"
         :get-artifact="props.getArtifact"
         :show-sidebar-toggle="isDesktopSidebarCollapsed"
-        :pinning-artifact-id="artifactPreview.pinningArtifactId.value"
+        :pinning-artifact-ids="artifactPreview.pinningArtifactIds.value"
         :action-error="artifactStage.galleryActionError.value"
         @open-sidebar="isDesktopSidebarCollapsed = false"
         @toggle-mobile-drawer="overlays.toggleMobileDrawer"
@@ -357,7 +356,6 @@ const liveView = useBrowserLiveView({
       :preview="artifactPreview"
       :annotation-disabled="artifactStage.isAnnotationAttachDisabled.value"
       :annotation-notice="artifactStage.annotationNotice.value"
-      @selection-change="artifactStage.handleSelectionChange"
       @attach-annotation="artifactStage.attachAnnotation"
     />
 

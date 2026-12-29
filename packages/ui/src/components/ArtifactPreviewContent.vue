@@ -30,6 +30,7 @@ const props = withDefaults(
     viewMode: 'preview' | 'source';
     title?: string;
     readonly?: boolean;
+    selectionResetSignal?: number;
     stateSnapshot?: ArtifactStateDto | null;
     onGetState?: (artifactId: string) => Promise<ArtifactStateDto>;
     onPatchState?: (input: {
@@ -42,6 +43,7 @@ const props = withDefaults(
     artifactId: undefined,
     title: undefined,
     readonly: false,
+    selectionResetSignal: 0,
     stateSnapshot: null,
     onGetState: undefined,
     onPatchState: undefined,
@@ -127,6 +129,13 @@ watch(
 watch(
   () => props.viewMode,
   () => emitSelection(null),
+);
+
+watch(
+  () => props.selectionResetSignal,
+  () => {
+    activeSelection = null;
+  },
 );
 
 const svgSrcdoc = computed(() =>

@@ -99,9 +99,9 @@ const sourceButtonTitle = computed(() => {
     return `前往来源对话：${sourceInfo.value.label}`;
   }
   if (sourceInfo.value.fallbackBotName) {
-    return `来源对话已删除，将跳转到默认 Bot（${sourceInfo.value.fallbackBotName}）`;
+    return `${sourceInfo.value.label}，将跳转到默认 Bot（${sourceInfo.value.fallbackBotName}）`;
   }
-  return '来源对话已删除，暂无可用默认 Bot';
+  return `${sourceInfo.value.label}，暂无可用默认 Bot`;
 });
 
 const htmlSrcdoc = computed<string | null>(() => {

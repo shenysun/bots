@@ -31,7 +31,7 @@ export type ArtifactItemActionsController = ReturnType<
 >;
 
 export function useArtifactItemActions(options: UseArtifactItemActionsOptions) {
-  const pinningArtifactId = ref<string | null>(null);
+  const pinningArtifactIds = ref<Readonly<Record<string, true>>>({});
   const deleteCandidate = ref<ArtifactSummaryDto | null>(null);
   const deleting = ref(false);
   const deleteError = ref<string | null>(null);
@@ -43,6 +43,10 @@ export function useArtifactItemActions(options: UseArtifactItemActionsOptions) {
   const shareError = ref<string | null>(null);
   let shareSeq = 0;
 
+  function isPinningArtifact(artifactId: string): boolean {
+    return Boolean(pinningArtifactIds.value[artifactId]);
+  }
+
   async function pinArtifactTarget(
     target: ArtifactSummaryDto,
     pinned: boolean,
@@ -51,15 +55,19 @@ export function useArtifactItemActions(options: UseArtifactItemActionsOptions) {
     if (!pinArtifact) {
       throw new Error('暂不支持固定为 Space');
     }
-    if (pinningArtifactId.value === target.id) {
+    if (pinningArtifactIds.value[target.id]) {
       return target;
     }
-    pinningArtifactId.value = target.id;
+    pinningArtifactIds.value = {
+      ...pinningArtifactIds.value,
+      [target.id]: true,
+    };
     try {
       return await pinArtifact(target.id, pinned);
     } finally {
-      if (pinningArtifactId.value === target.id) {
-        pinningArtifactId.value = null;
+      if (pinningArtifactIds.value[target.id]) {
+        const { [target.id]: _removed, ...rest } = pinningArtifactIds.value;
+        pinningArtifactIds.value = rest;
       }
     }
   }
@@ -67,7 +75,7 @@ export function useArtifactItemActions(options: UseArtifactItemActionsOptions) {
   async function togglePin(target?: ArtifactSummaryDto): Promise<void> {
     const current = target ?? options.getFallbackTarget();
     const pinArtifact = options.pinArtifact?.();
-    if (!current || !pinArtifact || pinningArtifactId.value === current.id) {
+    if (!current || !pinArtifact || pinningArtifactIds.value[current.id]) {
       return;
     }
     await pinArtifactTarget(current, !current.pinned);
@@ -150,6 +158,7 @@ export function useArtifactItemActions(options: UseArtifactItemActionsOptions) {
     shareInfo.value = null;
     shareUrl.value = null;
     shareLoading.value = false;
+    shareBusy.value = false;
     shareError.value = null;
   }
 
@@ -162,19 +171,24 @@ export function useArtifactItemActions(options: UseArtifactItemActionsOptions) {
     const target = shareCandidate.value;
     const createShare = options.createArtifactShare?.();
     if (!target || !createShare || shareBusy.value) return;
+    const seq = shareSeq;
     shareBusy.value = true;
     shareError.value = null;
     try {
       const result = await createShare(target.id);
+      if (seq !== shareSeq) return;
       shareInfo.value = result.share;
       shareUrl.value = result.url;
     } catch (err) {
+      if (seq !== shareSeq) return;
       shareError.value =
         err instanceof Error && err.message
           ? err.message
           : '创建分享链接失败，请重试';
     } finally {
-      shareBusy.value = false;
+      if (seq === shareSeq) {
+        shareBusy.value = false;
+      }
     }
   }
 
@@ -182,19 +196,24 @@ export function useArtifactItemActions(options: UseArtifactItemActionsOptions) {
     const target = shareCandidate.value;
     const doRevoke = options.revokeArtifactShare?.();
     if (!target || !doRevoke || shareBusy.value) return;
+    const seq = shareSeq;
     shareBusy.value = true;
     shareError.value = null;
     try {
       await doRevoke(target.id);
+      if (seq !== shareSeq) return;
       shareInfo.value = null;
       shareUrl.value = null;
     } catch (err) {
+      if (seq !== shareSeq) return;
       shareError.value =
         err instanceof Error && err.message
           ? err.message
           : '撤销分享链接失败，请重试';
     } finally {
-      shareBusy.value = false;
+      if (seq === shareSeq) {
+        shareBusy.value = false;
+      }
     }
   }
 
@@ -223,7 +242,8 @@ export function useArtifactItemActions(options: UseArtifactItemActionsOptions) {
   );
 
   return {
-    pinningArtifactId,
+    pinningArtifactIds,
+    isPinningArtifact,
     deleteCandidate,
     deleting,
     deleteError,

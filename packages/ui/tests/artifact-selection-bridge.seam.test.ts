@@ -17,6 +17,7 @@ vi.mock('mermaid', () => ({
 }));
 
 import ArtifactPreviewContent from '../src/components/ArtifactPreviewContent.vue';
+import ArtifactPreviewPanel from '../src/components/ArtifactPreviewPanel.vue';
 
 function extractNonceFromSrcdoc(srcdoc: string): string {
   const match = /"nonce":"([^"]+)"/.exec(srcdoc);
@@ -423,5 +424,121 @@ describe('ArtifactPreviewContent selection capture seam', () => {
     } finally {
       outsideEl.remove();
     }
+  });
+
+  it('allows re-quoting identical text after clearing quote or attaching in split mode for both host DOM and HTML bridge', async () => {
+    const NOW = '2026-04-12T10:00:00.000Z';
+    const mdDetail = {
+      artifact: {
+        id: 'art-md-repeat',
+        title: 'Repeat Markdown',
+        kind: 'markdown' as const,
+        currentVersion: 1,
+        pinned: false,
+        summary: null,
+        sourceSessionId: 'bot-1',
+        creatorBotId: 'bot-1',
+        lastAuthorBotId: 'bot-1',
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      revision: {
+        artifactId: 'art-md-repeat',
+        version: 1,
+        content: '## Section\n\nRepeatable passage',
+        summary: null,
+        authorBotId: 'bot-1',
+        createdAt: NOW,
+      },
+      availableVersions: [1],
+    };
+
+    const mdPanel = mount(ArtifactPreviewPanel, {
+      attachTo: document.body,
+      props: { detail: mdDetail, mode: 'split' },
+    });
+    wrappers.push(mdPanel);
+    await nextTick();
+
+    const paragraph = mdPanel.find('[data-testid="artifact-markdown-view"] p').element;
+    selectTextNodes(findFirstTextNode(paragraph));
+    await nextTick();
+    expect(mdPanel.get('[data-testid="artifact-annotation-quote"]').text()).toContain(
+      'Repeatable passage',
+    );
+
+    // Clear quote, then re-select identical text -> quote must repopulate
+    await mdPanel.get('[data-testid="artifact-annotation-clear-quote-btn"]').trigger('click');
+    expect(mdPanel.find('[data-testid="artifact-annotation-quote"]').exists()).toBe(false);
+
+    selectTextNodes(findFirstTextNode(paragraph));
+    await nextTick();
+    expect(mdPanel.get('[data-testid="artifact-annotation-quote"]').text()).toContain(
+      'Repeatable passage',
+    );
+
+    // Attach annotation in split mode, then re-select identical text -> quote must repopulate again
+    await mdPanel.get('[data-testid="artifact-annotation-submit-btn"]').trigger('click');
+    await nextTick();
+    expect(mdPanel.find('[data-testid="artifact-annotation-editor"]').exists()).toBe(false);
+
+    selectTextNodes(findFirstTextNode(paragraph));
+    await nextTick();
+    expect(mdPanel.get('[data-testid="artifact-annotation-quote"]').text()).toContain(
+      'Repeatable passage',
+    );
+
+    // HTML iframe bridge: clear quote and attach in split mode, then re-emit identical text
+    const htmlDetail = {
+      ...mdDetail,
+      artifact: { ...mdDetail.artifact, id: 'art-html-repeat', kind: 'html' as const },
+      revision: {
+        ...mdDetail.revision,
+        artifactId: 'art-html-repeat',
+        content: '<p>Bridge repeatable</p>',
+      },
+    };
+    const htmlPanel = mount(ArtifactPreviewPanel, {
+      attachTo: document.body,
+      props: { detail: htmlDetail, mode: 'split' },
+    });
+    wrappers.push(htmlPanel);
+    await nextTick();
+
+    const iframe = htmlPanel.get('[data-testid="artifact-html-iframe"]');
+    const nonce = extractNonceFromSrcdoc(iframe.attributes('srcdoc') ?? '');
+    const iframeWin = (iframe.element as HTMLIFrameElement).contentWindow;
+    const emitHtmlSelection = async () => {
+      dispatchBridgeMessage(iframeWin, {
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: 'art-html-repeat',
+        nonce,
+        text: 'Bridge repeatable',
+      });
+      await nextTick();
+    };
+
+    await emitHtmlSelection();
+    expect(htmlPanel.get('[data-testid="artifact-annotation-quote"]').text()).toContain(
+      'Bridge repeatable',
+    );
+
+    await htmlPanel.get('[data-testid="artifact-annotation-clear-quote-btn"]').trigger('click');
+    expect(htmlPanel.find('[data-testid="artifact-annotation-quote"]').exists()).toBe(false);
+
+    await emitHtmlSelection();
+    expect(htmlPanel.get('[data-testid="artifact-annotation-quote"]').text()).toContain(
+      'Bridge repeatable',
+    );
+
+    await htmlPanel.get('[data-testid="artifact-annotation-submit-btn"]').trigger('click');
+    await nextTick();
+    expect(htmlPanel.find('[data-testid="artifact-annotation-editor"]').exists()).toBe(false);
+
+    await emitHtmlSelection();
+    expect(htmlPanel.get('[data-testid="artifact-annotation-quote"]').text()).toContain(
+      'Bridge repeatable',
+    );
   });
 });

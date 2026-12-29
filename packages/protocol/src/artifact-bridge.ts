@@ -68,6 +68,7 @@ export function buildArtifactBridgeScript(params: {
       ? `
 var selTimer=null;
 var lastSel='';
+var sawCollapse=false;
 function readSel(){
   var raw='';
   try{
@@ -78,11 +79,14 @@ function readSel(){
 }
 if(typeof document!=='undefined'&&document&&document.addEventListener){
   document.addEventListener('selectionchange',function(){
+    if(readSel()===''){sawCollapse=true;}
     if(selTimer!==null){clearTimeout(selTimer);}
     selTimer=setTimeout(function(){
       selTimer=null;
       var next=readSel();
-      if(next===lastSel)return;
+      var collapsed=sawCollapse;
+      sawCollapse=false;
+      if(next===lastSel&&!(collapsed&&next!==''))return;
       lastSel=next;
       postToHost({channel:C.channel,type:'selection.changed',artifactId:C.artifactId,nonce:C.nonce,text:next});
     },150);

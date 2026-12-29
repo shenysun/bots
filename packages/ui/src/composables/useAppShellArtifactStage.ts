@@ -6,7 +6,6 @@ import {
   type ComposerArtifactAnnotationInput,
 } from '../utils/artifactAnnotations.js';
 import { resolveEditInChatSessionId } from '../utils/artifactCards.js';
-import type { ArtifactSelectionCapture } from '../utils/artifactSelection.js';
 import {
   useArtifactPreview,
   type OpenArtifactTarget,
@@ -35,10 +34,10 @@ export function useAppShellArtifactStage(
 ) {
   const isGalleryOpen = ref(false);
   const galleryActionError = ref<string | null>(null);
-  const activeSelection = ref<ArtifactSelectionCapture | null>(null);
   const annotationError = ref<string | null>(null);
   const pendingFocusSessionId = ref<string | null>(null);
   const extraFocusSignal = ref(0);
+  let gallerySpaceOpenSeq = 0;
   const stateRef = computed(() => options.props.state);
   const composerAnnotations = useComposerAnnotations();
 
@@ -69,6 +68,7 @@ export function useAppShellArtifactStage(
   }
 
   function openGallery(): void {
+    gallerySpaceOpenSeq += 1;
     if (preview.isOpen.value) {
       preview.closePreview();
     }
@@ -79,6 +79,7 @@ export function useAppShellArtifactStage(
   }
 
   function selectSession(sessionId: string, preserveHighlight = false): void {
+    gallerySpaceOpenSeq += 1;
     isGalleryOpen.value = false;
     galleryActionError.value = null;
     if (preview.mode.value === 'full' || preview.mode.value === 'modal') {
@@ -89,6 +90,7 @@ export function useAppShellArtifactStage(
   }
 
   function selectSpace(artifactId: string): void {
+    gallerySpaceOpenSeq += 1;
     isGalleryOpen.value = false;
     galleryActionError.value = null;
     preview.openSpace(artifactId);
@@ -96,12 +98,14 @@ export function useAppShellArtifactStage(
   }
 
   function openArtifactFromChat(target: OpenArtifactTarget): void {
+    gallerySpaceOpenSeq += 1;
     isGalleryOpen.value = false;
     galleryActionError.value = null;
     preview.openArtifact(target, 'split');
   }
 
   function openGalleryViewer(artifact: ArtifactSummaryDto): void {
+    gallerySpaceOpenSeq += 1;
     galleryActionError.value = null;
     preview.openArtifact(
       {
@@ -119,20 +123,29 @@ export function useAppShellArtifactStage(
   ): Promise<void> {
     galleryActionError.value = null;
     if (artifact.pinned) {
+      gallerySpaceOpenSeq += 1;
       isGalleryOpen.value = false;
       preview.openSpace(artifact.id);
       return;
     }
-    if (preview.pinningArtifactId.value === artifact.id) {
+    if (preview.isPinningArtifact(artifact.id)) {
       return;
     }
+    const seq = ++gallerySpaceOpenSeq;
     try {
       await preview.pinArtifactTarget(artifact, true);
-      if (isGalleryOpen.value) {
+      if (
+        seq === gallerySpaceOpenSeq &&
+        isGalleryOpen.value &&
+        !preview.isOpen.value
+      ) {
         isGalleryOpen.value = false;
         preview.openSpace(artifact.id);
       }
     } catch (err) {
+      if (seq !== gallerySpaceOpenSeq || !isGalleryOpen.value) {
+        return;
+      }
       galleryActionError.value =
         err instanceof Error && err.message
           ? err.message
@@ -152,6 +165,7 @@ export function useAppShellArtifactStage(
       groups: stateRef.value.groups,
     });
     if (!target.sessionId) return;
+    gallerySpaceOpenSeq += 1;
     isGalleryOpen.value = false;
     galleryActionError.value = null;
     options.onSelectSession(target.sessionId, false);
@@ -214,12 +228,6 @@ export function useAppShellArtifactStage(
     () => composerAnnotations.focusSignal.value + extraFocusSignal.value,
   );
 
-  function handleSelectionChange(
-    capture: ArtifactSelectionCapture | null,
-  ): void {
-    activeSelection.value = capture;
-  }
-
   function attachAnnotation(
     payload: ComposerArtifactAnnotationInput,
   ): AddComposerAnnotationResult {
@@ -263,7 +271,6 @@ export function useAppShellArtifactStage(
     }
 
     annotationError.value = null;
-    activeSelection.value = null;
 
     if (currentMode === 'modal' || currentMode === 'full') {
       isGalleryOpen.value = false;
@@ -311,9 +318,6 @@ export function useAppShellArtifactStage(
     ],
     () => {
       annotationError.value = null;
-      if (!preview.isOpen.value) {
-        activeSelection.value = null;
-      }
     },
   );
 
@@ -340,7 +344,6 @@ export function useAppShellArtifactStage(
     preview,
     isGalleryOpen,
     galleryActionError,
-    activeSelection,
     activeSessionAnnotations,
     composerFocusSignal,
     isAnnotationAttachDisabled,
@@ -355,7 +358,6 @@ export function useAppShellArtifactStage(
     shareGalleryArtifact,
     jumpToGallerySource,
     deleteGalleryArtifact,
-    handleSelectionChange,
     attachAnnotation,
     removeActiveSessionAnnotation,
     clearActiveSessionAnnotations,

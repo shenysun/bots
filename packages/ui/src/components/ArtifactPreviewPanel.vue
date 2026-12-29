@@ -77,7 +77,13 @@ const panelRef = ref<HTMLElement | null>(null);
 const viewMode = ref<'preview' | 'source'>('preview');
 const copied = ref(false);
 const capturedSelection = ref<ArtifactSelectionCapture | null>(null);
+const selectionResetSignal = ref(0);
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearCapturedSelection(): void {
+  capturedSelection.value = null;
+  selectionResetSignal.value += 1;
+}
 
 const isModalMode = computed(() => props.mode === 'modal');
 
@@ -103,14 +109,14 @@ watch(
   () => {
     viewMode.value = 'preview';
     copied.value = false;
-    capturedSelection.value = null;
+    clearCapturedSelection();
   },
 );
 
 watch(
   () => props.detail?.revision.version,
   () => {
-    capturedSelection.value = null;
+    clearCapturedSelection();
   },
 );
 
@@ -127,7 +133,7 @@ function handleSelectionChange(capture: ArtifactSelectionCapture | null): void {
 function handleAttachAnnotation(draft: ArtifactAnnotationDraft): void {
   const detail = props.detail;
   if (!detail) return;
-  capturedSelection.value = null;
+  clearCapturedSelection();
   emit('attachAnnotation', {
     artifactId: detail.artifact.id,
     title: detail.artifact.title,
@@ -275,7 +281,7 @@ onBeforeUnmount(() => {
           v-if="props.mode === 'split' || props.mode === 'modal'"
           type="button"
           data-testid="artifact-preview-back-btn"
-          :aria-label="props.mode === 'modal' ? '返回作品库' : '返回对话'"
+          :aria-label="props.mode === 'modal' ? '返回产物库' : '返回对话'"
           class="md:hidden w-9 h-9 rounded-pill inline-flex items-center justify-center text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors shrink-0"
           @click="emit('close')"
         >
@@ -461,6 +467,7 @@ onBeforeUnmount(() => {
         :content="props.detail.revision.content"
         :title="props.detail.artifact.title"
         :view-mode="viewMode"
+        :selection-reset-signal="selectionResetSignal"
         :state-snapshot="props.stateSnapshot"
         :on-get-state="props.onGetState"
         :on-patch-state="props.onPatchState"
@@ -478,7 +485,7 @@ onBeforeUnmount(() => {
       :disabled="props.annotationDisabled"
       :notice="props.annotationNotice"
       @attach="handleAttachAnnotation"
-      @clear-quote="capturedSelection = null"
+      @clear-quote="clearCapturedSelection"
     />
   </section>
 </template>

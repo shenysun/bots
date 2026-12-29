@@ -1,6 +1,7 @@
 import { effectScope, ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ARTIFACT_REVISION_CACHE_MAX_BYTES } from '@bots/client-core';
 import type {
   ArtifactDetailDto,
   ArtifactSummaryDto,
@@ -207,6 +208,13 @@ describe('artifactGallery pure helpers', () => {
       targetSessionId: 'bot-prime',
       fallbackBotName: 'Prime',
     });
+
+    expect(resolveArtifactSourceInfo(null, bots, groups)).toEqual({
+      label: '未关联来源对话',
+      isFallback: true,
+      targetSessionId: 'bot-prime',
+      fallbackBotName: 'Prime',
+    });
   });
 
   it('extracts a compact stripped plain-text excerpt from Markdown without raw syntax', () => {
@@ -297,7 +305,7 @@ describe('useArtifactGallery lazy cover queue & caps', () => {
         artifactRevisionsByKey: () => revisions.value,
         bots: () => [],
         groups: () => [],
-        getArtifact,
+        getArtifact: () => getArtifact,
       }),
     )!;
 
@@ -361,6 +369,41 @@ describe('useArtifactGallery lazy cover queue & caps', () => {
     expect(gallery.mountedHtmlIds.value.size).toBe(8);
     expect(gallery.isHtmlCoverMounted('html-1')).toBe(false);
     expect(gallery.isHtmlCoverMounted('html-9')).toBe(true);
+    scope.stop();
+  });
+
+  it('enforces ARTIFACT_REVISION_CACHE_MAX_BYTES in local cover fallback cache', async () => {
+    const chunkSize = Math.floor(ARTIFACT_REVISION_CACHE_MAX_BYTES / 2) + 1024;
+    const artifacts = [
+      makeArtifact({ id: 'big-1', kind: 'markdown' }),
+      makeArtifact({ id: 'big-2', kind: 'markdown' }),
+      makeArtifact({ id: 'big-3', kind: 'markdown' }),
+    ];
+    const getArtifact = vi.fn(async (artifactId: string) => {
+      const art = artifacts.find((a) => a.id === artifactId)!;
+      return makeDetail(art, artifactId.charAt(4).repeat(chunkSize));
+    });
+
+    const scope = effectScope();
+    const gallery = scope.run(() =>
+      useArtifactGallery({
+        artifacts: () => artifacts,
+        artifactRevisionsByKey: () => ({}),
+        bots: () => [],
+        groups: () => [],
+        getArtifact: () => getArtifact,
+      }),
+    )!;
+
+    for (const art of artifacts) {
+      gallery.setCardVisible(art.id, true);
+      await flushPromises();
+    }
+
+    // 3 entries of > 2 MiB exceed 4 MiB byte cap -> oldest entries evicted
+    expect(gallery.getCoverContent(artifacts[0]!)).toBeNull();
+    expect(gallery.getCoverContent(artifacts[1]!)).toBeNull();
+    expect(gallery.getCoverContent(artifacts[2]!)).not.toBeNull();
     scope.stop();
   });
 });
@@ -474,6 +517,10 @@ describe('ArtifactGalleryView & ArtifactGalleryCard seam', () => {
     wrappers.push(emptyWrapper);
 
     expect(emptyWrapper.find('[data-testid="gallery-empty-state"]').exists()).toBe(true);
+    expect(emptyWrapper.get('[data-testid="artifact-gallery-view"]').attributes('aria-label')).toBe('产物库');
+    expect(emptyWrapper.get('h1').text()).toBe('产物库');
+    expect(emptyWrapper.get('[data-testid="gallery-search-input"]').attributes('aria-label')).toBe('搜索产物');
+    expect(emptyWrapper.text()).not.toContain('作品');
     expect(emptyWrapper.find('[data-testid="gallery-action-error"]').text()).toContain(
       '固定 Space 失败',
     );
@@ -531,7 +578,9 @@ describe('ArtifactGalleryView & ArtifactGalleryCard seam', () => {
 
     // Kind filter causes no-match -> reset restores all
     await wrapper.find('[data-testid="gallery-filter-kind-markdown"]').trigger('click');
-    expect(wrapper.find('[data-testid="gallery-no-match-state"]').exists()).toBe(true);
+    const noMatch = wrapper.get('[data-testid="gallery-no-match-state"]');
+    expect(noMatch.text()).toContain('没有找到匹配的产物');
+    expect(noMatch.text()).not.toContain('作品');
     await wrapper.find('[data-testid="gallery-reset-filters-btn"]').trigger('click');
     expect(wrapper.findAll('[data-artifact-gallery-card="true"]')).toHaveLength(2);
 
@@ -650,10 +699,11 @@ describe('ArtifactGalleryView & ArtifactGalleryCard seam', () => {
     ).toBe(true);
   });
 
-  it('emits quick actions with pinning loading state and default-Bot fallback tooltip for deleted source sessions', async () => {
+  it('emits quick actions with pinning loading state, reactive getArtifact prop, and distinct fallback tooltips for deleted vs null source sessions', async () => {
     const activeArt = makeArtifact({
       id: 'art-active',
       title: 'Active Chart',
+      kind: 'markdown',
       sourceSessionId: 'bot-analyst',
     });
     const orphanedArt = makeArtifact({
@@ -661,27 +711,52 @@ describe('ArtifactGalleryView & ArtifactGalleryCard seam', () => {
       title: 'Orphaned Report',
       sourceSessionId: 'deleted-session',
     });
+    const unlinkedArt = makeArtifact({
+      id: 'art-unlinked',
+      title: 'Unlinked Draft',
+      sourceSessionId: null,
+    });
 
     const wrapper = mount(ArtifactGalleryView, {
       props: {
-        artifacts: [activeArt, orphanedArt],
+        artifacts: [activeArt, orphanedArt, unlinkedArt],
         bots,
         groups,
-        pinningArtifactId: 'art-active',
+        pinningArtifactIds: { 'art-active': true },
       },
     });
     wrappers.push(wrapper);
 
     const activeCard = wrapper.find('[data-testid="gallery-card-art-active"]');
     const orphanCard = wrapper.find('[data-testid="gallery-card-art-orphan"]');
+    const unlinkedCard = wrapper.find('[data-testid="gallery-card-art-unlinked"]');
 
     // Pinning state disables Space button on activeArt
     const activeSpaceBtn = activeCard.find('[data-testid="gallery-card-space-btn"]');
     expect(activeSpaceBtn.attributes('disabled')).toBeDefined();
 
-    // Deleted source session tooltip notes default Bot fallback
+    // Deleted vs null source session tooltips use distinct copy
     const orphanSourceBtn = orphanCard.find('[data-testid="gallery-card-source-btn"]');
-    expect(orphanSourceBtn.attributes('title')).toContain('Prime');
+    expect(orphanSourceBtn.attributes('title')).toBe(
+      '来源对话已删除，将跳转到默认 Bot（Prime）',
+    );
+    const unlinkedSourceBtn = unlinkedCard.find('[data-testid="gallery-card-source-btn"]');
+    expect(unlinkedSourceBtn.attributes('title')).toBe(
+      '未关联来源对话，将跳转到默认 Bot（Prime）',
+    );
+
+    // Reactive getArtifact prop: providing getArtifact later fetches cover for already-visible card
+    io.setIntersecting(activeCard.element, true);
+    await flushPromises();
+    const lateGetArtifact = vi.fn(async () =>
+      makeDetail(activeArt, '# Late Loaded Excerpt'),
+    );
+    await wrapper.setProps({ getArtifact: lateGetArtifact });
+    await flushPromises();
+    expect(lateGetArtifact).toHaveBeenCalledWith('art-active', 1);
+    expect(activeCard.get('[data-testid="gallery-card-markdown-excerpt"]').text()).toContain(
+      'Late Loaded Excerpt',
+    );
 
     // Emit quick actions on orphanCard
     await orphanCard.find('[data-testid="gallery-card-body-btn"]').trigger('click');
