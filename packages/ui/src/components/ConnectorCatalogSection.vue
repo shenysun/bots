@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import {
-  CONNECTOR_CATALOG,
+  GOOGLE_WORKSPACE_PRESETS,
+  STANDALONE_CONNECTOR_CATALOG,
   type ConnectorCatalogTemplate,
 } from '../utils/connectorCatalog.js';
 
@@ -12,8 +14,16 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openCustom: [];
+  openGoogleWorkspace: [];
   selectTemplate: [template: ConnectorCatalogTemplate];
 }>();
+
+const installedWorkspaceCount = computed(
+  () =>
+    GOOGLE_WORKSPACE_PRESETS.filter((preset) =>
+      props.installedSlugs.has(preset.slug),
+    ).length,
+);
 </script>
 
 <template>
@@ -35,7 +45,47 @@ const emit = defineEmits<{
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
       <div
-        v-for="tpl in CONNECTOR_CATALOG"
+        data-testid="connector-template-google_workspace"
+        class="rounded-item border border-hairline bg-code p-3 flex flex-col justify-between gap-2.5"
+      >
+        <div class="space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-ink">Google Workspace</span>
+            <span
+              class="rounded-pill px-1.5 py-0.5 text-[10px]"
+              :class="
+                installedWorkspaceCount > 0
+                  ? 'bg-ok-soft text-ok-foreground'
+                  : 'bg-accent-soft text-accent'
+              "
+            >
+              {{
+                installedWorkspaceCount > 0
+                  ? `已添加 ${installedWorkspaceCount}/${GOOGLE_WORKSPACE_PRESETS.length}`
+                  : 'OAuth 登录'
+              }}
+            </span>
+          </div>
+          <p class="text-[11px] text-ink-secondary leading-relaxed">
+            连接官方 Google Calendar 与 Gmail 远程 MCP，按应用独立授权，默认只读权限。
+          </p>
+        </div>
+        <button
+          type="button"
+          data-testid="connector-template-add-google_workspace"
+          class="w-full rounded-pill py-1.5 text-[11px] font-medium transition-opacity bg-accent text-accent-foreground hover:opacity-90"
+          @click="emit('openGoogleWorkspace')"
+        >
+          {{
+            installedWorkspaceCount >= GOOGLE_WORKSPACE_PRESETS.length
+              ? '管理应用'
+              : '选择应用'
+          }}
+        </button>
+      </div>
+
+      <div
+        v-for="tpl in STANDALONE_CONNECTOR_CATALOG"
         :key="tpl.id"
         :data-testid="`connector-template-${tpl.id}`"
         class="rounded-item border border-hairline bg-code p-3 flex flex-col justify-between gap-2.5"

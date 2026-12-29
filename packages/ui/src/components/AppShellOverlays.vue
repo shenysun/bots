@@ -93,6 +93,7 @@ const props = defineProps<{
     input: ConnectorsOAuthStartParams,
   ) => Promise<ConnectorsOAuthStartResult>;
   revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
+  oauthCallbackOrigin?: string;
   saveConnectorUpdate?: (payload: {
     connectorId: string;
     name?: string;
@@ -292,6 +293,8 @@ const workshopDefaultMountBotIds = computed<readonly string[]>(() => {
   <ConnectorModal
     :open="props.isConnectorModalOpen"
     :connectors="props.state.connectors"
+    :oauth-providers-configured="props.state.oauthProvidersConfigured"
+    :oauth-callback-origin="props.oauthCallbackOrigin"
     :bots="props.state.bots"
     :busy-bot-ids="props.busyConnectorBotIds"
     :set-bot-connectors="props.setBotConnectors"

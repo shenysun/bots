@@ -9,15 +9,18 @@ import type {
   McpConnectorApprovalMode,
   McpConnectorDto,
   McpConnectorTransport,
+  OAuthConfiguredProvider,
 } from '@bots/protocol';
 import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import {
   CONNECTOR_CATALOG,
+  resolveOAuthClientOrigin,
   type ConnectorCatalogTemplate,
 } from '../utils/connectorCatalog.js';
 import ConnectorCardItem from './ConnectorCardItem.vue';
 import ConnectorCatalogSection from './ConnectorCatalogSection.vue';
 import ConnectorFormView from './ConnectorFormView.vue';
+import GoogleWorkspacePickerView from './GoogleWorkspacePickerView.vue';
 
 interface PendingAutoProbe {
   readonly slug?: string;
@@ -29,6 +32,8 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     connectors: readonly McpConnectorDto[];
+    oauthProvidersConfigured?: readonly OAuthConfiguredProvider[];
+    oauthCallbackOrigin?: string;
     bots?: readonly BotDto[];
     busyBotIds?: Readonly<Record<string, boolean>>;
     setBotConnectors?: (botId: string, connectorIds: string[]) => Promise<boolean>;
@@ -58,6 +63,8 @@ const props = withDefaults(
     revokeOAuth?: (connectorId: string) => Promise<void>;
   }>(),
   {
+    oauthProvidersConfigured: () => [],
+    oauthCallbackOrigin: undefined,
     bots: () => [],
     busyBotIds: () => ({}),
     setBotConnectors: undefined,
@@ -100,7 +107,7 @@ const emit = defineEmits<{
 }>();
 
 const dialogRef = ref<HTMLElement | null>(null);
-const mode = ref<'overview' | 'form'>('overview');
+const mode = ref<'overview' | 'form' | 'google_workspace'>('overview');
 const editingConnector = ref<McpConnectorDto | null>(null);
 const activeTemplate = ref<ConnectorCatalogTemplate | null>(null);
 const localError = ref<string | null>(null);
@@ -352,10 +359,7 @@ async function handleQuickTemplate(
     if (startingTemplateId.value) return;
     startingTemplateId.value = template.id;
     try {
-      const clientOrigin =
-        typeof window !== 'undefined' && window.location?.origin
-          ? window.location.origin
-          : undefined;
+      const clientOrigin = resolveOAuthClientOrigin(props.oauthCallbackOrigin);
       const res = await props.startOAuth({
         name: template.name,
         slug: template.slug,
@@ -381,10 +385,7 @@ async function handleQuickTemplate(
 
 async function handleReauthorize(connectorId: string): Promise<void> {
   if (!props.startOAuth) return;
-  const clientOrigin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : undefined;
+  const clientOrigin = resolveOAuthClientOrigin(props.oauthCallbackOrigin);
   const res = await props.startOAuth({
     connectorId,
     ...(clientOrigin ? { clientOrigin } : {}),
@@ -417,7 +418,7 @@ async function handleReauthorize(connectorId: string): Promise<void> {
         >
           <div class="flex items-center gap-2">
             <button
-              v-if="mode === 'form'"
+              v-if="mode !== 'overview'"
               type="button"
               data-testid="connector-modal-back-btn"
               class="rounded-pill px-2 py-1 text-xs text-ink-secondary hover:bg-[var(--glass-item-hover)] hover:text-ink transition-colors"
@@ -427,13 +428,15 @@ async function handleReauthorize(connectorId: string): Promise<void> {
             </button>
             <h2 class="text-sm font-semibold text-ink">
               {{
-                mode === 'form'
-                  ? editingConnector
-                    ? '编辑连接器'
-                    : activeTemplate
-                      ? `连接 ${activeTemplate.name}`
-                      : '添加自定义 MCP'
-                  : '外部连接器 (MCP)'
+                mode === 'google_workspace'
+                  ? 'Google Workspace'
+                  : mode === 'form'
+                    ? editingConnector
+                      ? '编辑连接器'
+                      : activeTemplate
+                        ? `连接 ${activeTemplate.name}`
+                        : '添加自定义 MCP'
+                    : '外部连接器 (MCP)'
               }}
             </h2>
           </div>
@@ -517,9 +520,18 @@ async function handleReauthorize(connectorId: string): Promise<void> {
               :installed-slugs="installedSlugs"
               :starting-template-id="startingTemplateId"
               @open-custom="openCreateForm()"
+              @open-google-workspace="mode = 'google_workspace'"
               @select-template="(tpl) => void handleQuickTemplate(tpl)"
             />
           </template>
+
+          <GoogleWorkspacePickerView
+            v-if="mode === 'google_workspace'"
+            :connectors="props.connectors"
+            :oauth-providers-configured="props.oauthProvidersConfigured"
+            :oauth-callback-origin="props.oauthCallbackOrigin"
+            :start-o-auth="props.startOAuth"
+          />
 
           <div
             v-if="props.pendingSetup && mode === 'form'"
@@ -533,6 +545,8 @@ async function handleReauthorize(connectorId: string): Promise<void> {
             v-if="mode === 'form'"
             :editing-connector="editingConnector"
             :template="activeTemplate"
+            :oauth-providers-configured="props.oauthProvidersConfigured"
+            :oauth-callback-origin="props.oauthCallbackOrigin"
             :test-connector="props.testConnector"
             :startOAuth="props.startOAuth"
             @submit="handleFormSubmit"
