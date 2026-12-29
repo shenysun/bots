@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { TaintSourceSchema, type ChatMessageDto } from '@bots/protocol';
+import {
+  ArtifactKindSchema,
+  TaintSourceSchema,
+  type ArtifactKind,
+  type ChatMessageDto,
+} from '@bots/protocol';
 import {
   HOST_TRANSCRIPT_PROJECT_KEY,
   type InferenceRunRequest,
@@ -133,6 +138,19 @@ function stripRoutineTagForReply(message: string): string {
   return message.replace(ROUTINE_META_PREFIX_RE, '').trim();
 }
 
+function defaultArtifactContent(kind: ArtifactKind, title: string): string {
+  switch (kind) {
+    case 'markdown':
+      return `# ${title}\n\nScripted markdown artifact.`;
+    case 'svg':
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#e2e8f0"/><text x="60" y="45" text-anchor="middle">${title}</text></svg>`;
+    case 'mermaid':
+      return `graph TD\n  A[${title}] --> B[Done]`;
+    case 'html':
+      return `<!doctype html><html><body><h1 data-e2e-artifact="true">${title}</h1></body></html>`;
+  }
+}
+
 function parseDirective(message: string): {
   readonly kind:
     | 'shell'
@@ -152,6 +170,7 @@ function parseDirective(message: string): {
     | 'taint-mcp-call'
     | 'default';
   readonly arg: string;
+  readonly artifactKind?: ArtifactKind;
 } {
   const trimmed = stripRoutineTagForReply(message.trim());
   const shellSecretsMatch = /^\[e2e:shell-secrets\]\s+(.+)$/is.exec(trimmed);
@@ -192,9 +211,21 @@ function parseDirective(message: string): {
       arg: (artifactStateGetMatch[1] ?? '').trim(),
     };
   }
-  const artifactMatch = /^\[e2e:artifact\]\s*(.*)$/is.exec(trimmed);
+  const artifactMatch = /^\[e2e:artifact(?::([a-z]+))?\]\s*(.*)$/is.exec(
+    trimmed,
+  );
   if (artifactMatch) {
-    return { kind: 'artifact', arg: (artifactMatch[1] ?? '').trim() };
+    const rawKind = artifactMatch[1]?.toLowerCase();
+    const parsedKind = rawKind
+      ? ArtifactKindSchema.safeParse(rawKind)
+      : { success: true as const, data: 'html' as const };
+    if (parsedKind.success) {
+      return {
+        kind: 'artifact',
+        artifactKind: parsedKind.data,
+        arg: (artifactMatch[2] ?? '').trim(),
+      };
+    }
   }
   const routineMatch = /^\[e2e:routine-webhook\]\s*(.*)$/is.exec(trimmed);
   if (routineMatch) {
@@ -519,10 +550,9 @@ export class ScriptedInferenceRunner implements InferenceRunner {
       const artifactTools = request.artifactTools;
       const [rawTitle, rawContent] = splitFirstPipe(directive.arg);
       const title = rawTitle || 'E2E Demo Artifact';
-      const content =
-        rawContent ||
-        `<!doctype html><html><body><h1 data-e2e-artifact="true">${title}</h1></body></html>`;
-      const input = { title, kind: 'html' as const, content, pin: false };
+      const artifactKind = directive.artifactKind ?? 'html';
+      const content = rawContent || defaultArtifactContent(artifactKind, title);
+      const input = { title, kind: artifactKind, content, pin: false };
       const executed = yield* executeScriptedTool({
         name: 'mcp__artifacts__artifact_create',
         summary: `artifact_create: ${title}`,
