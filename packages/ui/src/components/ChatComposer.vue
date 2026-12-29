@@ -10,12 +10,19 @@ import { useComposerAttachments } from '../composables/useComposerAttachments.js
 import { useComposerSlashCommands } from '../composables/useComposerSlashCommands.js';
 import { useGroupMentionAutocomplete } from '../composables/useGroupMentionAutocomplete.js';
 import {
+  MAX_CHAT_SEND_CONTENT_CHARS,
+  canSubmitComposerAnnotations,
+  formatComposerAnnotationsMessage,
+  type ComposerArtifactAnnotation,
+} from '../utils/artifactAnnotations.js';
+import {
   EMPTY_COMPOSER_SLASH_CONTEXT,
   type AutocompleteCandidate,
   type ComposerSlashContext,
 } from '../utils/slashCommands.js';
 import AttachmentPreviewStrip from './AttachmentPreviewStrip.vue';
 import BotAvatar from './BotAvatar.vue';
+import ComposerAnnotationStrip from './ComposerAnnotationStrip.vue';
 import ComposerSlashBar from './ComposerSlashBar.vue';
 import ComposerVoiceButton from './ComposerVoiceButton.vue';
 import MentionAutocomplete from './MentionAutocomplete.vue';
@@ -47,10 +54,14 @@ const props = withDefaults(
       options?: TranscribeAudioOptions,
     ) => Promise<VoiceTranscribeResult>;
     slashContext?: ComposerSlashContext;
+    annotations?: readonly ComposerArtifactAnnotation[];
+    focusSignal?: number;
   }>(),
   {
     groupMembers: () => [],
     voiceSttEnabled: false,
+    annotations: () => [],
+    focusSignal: 0,
   },
 );
 
@@ -58,6 +69,8 @@ const emit = defineEmits<{
   sendMessage: [payload: ComposerSendPayload];
   stopRun: [];
   interruptAndSend: [];
+  removeAnnotation: [annotationId: string];
+  clearAnnotations: [];
 }>();
 
 const MAX_TEXTAREA_HEIGHT = 160;
@@ -121,12 +134,27 @@ const isLocalHelpCommand = computed(
   () => draft.value.trim().toLowerCase() === '/help',
 );
 
+const serializedMessageLength = computed(
+  () => formatComposerAnnotationsMessage(props.annotations, draft.value).length,
+);
+
+const isMessageOverLimit = computed(
+  () => serializedMessageLength.value > MAX_CHAT_SEND_CONTENT_CHARS,
+);
+
+const annotationOverflowNotice = computed(() =>
+  isMessageOverLimit.value
+    ? `消息与批注总长度已超过 ${MAX_CHAT_SEND_CONTENT_CHARS.toLocaleString()} 字上限（当前 ${serializedMessageLength.value.toLocaleString()} 字），请删减内容或移除部分批注后再发送。`
+    : null,
+);
+
 const canSend = computed(() => {
   if (isLocalHelpCommand.value) return true;
   if (!props.sessionId || props.wsStatus !== 'connected') return false;
   if (attachments.hasUploadingAttachment.value) return false;
+  if (isMessageOverLimit.value) return false;
   return (
-    draft.value.trim().length > 0 ||
+    canSubmitComposerAnnotations(props.annotations, draft.value) ||
     attachments.readyAttachmentIds.value.length > 0 ||
     Boolean(slash.activeOverrides.value?.skillSlug)
   );
@@ -178,6 +206,17 @@ watch(
   },
 );
 
+watch(
+  () => props.focusSignal,
+  async (next, prev) => {
+    if (next <= 0 || next === prev) return;
+    if (prev === undefined && props.annotations.length === 0) return;
+    await nextTick();
+    textareaRef.value?.focus();
+  },
+  { immediate: true },
+);
+
 function appendVoiceTranscript(text: string): void {
   const existing = draft.value.trimEnd();
   draft.value = existing.length > 0 ? `${existing} ${text}` : text;
@@ -192,15 +231,28 @@ function submitDraft(): void {
   }
   if (!canSend.value) return;
   const attachmentIds = [...attachments.readyAttachmentIds.value];
-  const resolution = slash.resolveSubmit(draft.value, attachmentIds.length > 0);
+  const hasSubmittableAnnotations = canSubmitComposerAnnotations(
+    props.annotations,
+    '',
+  );
+  const resolution = slash.resolveSubmit(
+    draft.value,
+    attachmentIds.length > 0 || hasSubmittableAnnotations,
+  );
   if (resolution.action === 'help' || resolution.action === 'commit_chips') {
     draft.value = '';
     return;
   }
   if (resolution.action === 'noop') return;
 
+  const hadAnnotations = props.annotations.length > 0;
+  const finalContent = hadAnnotations
+    ? formatComposerAnnotationsMessage(props.annotations, resolution.content)
+    : resolution.content;
+  if (finalContent.length > MAX_CHAT_SEND_CONTENT_CHARS) return;
+
   const payload: ComposerSendPayload = {
-    content: resolution.content,
+    content: finalContent,
     ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
     ...mentions.resolveSubmitMentions(resolution.content),
     ...(resolution.turnOverrides
@@ -212,6 +264,9 @@ function submitDraft(): void {
   slash.resetSlash();
   attachments.clearPendingAttachments(false);
   emit('sendMessage', payload);
+  if (hadAnnotations) {
+    emit('clearAnnotations');
+  }
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -312,6 +367,13 @@ function handleKeydown(event: KeyboardEvent): void {
       :active-index="autocompleteActiveIndex"
       :aria-label="autocompleteAriaLabel"
       @select="handleAutocompleteSelect"
+    />
+
+    <!-- Artifact Annotation Context Chips & Overflow Notice -->
+    <ComposerAnnotationStrip
+      :annotations="props.annotations"
+      :overflow-notice="annotationOverflowNotice"
+      @remove="(annotationId) => emit('removeAnnotation', annotationId)"
     />
 
     <!-- Pending Attachments Preview Strip -->
