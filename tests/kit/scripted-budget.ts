@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ModelTier } from '@bots/protocol';
 import {
   buildBudgetStopInfo,
   type InferenceRunRequest,
@@ -18,6 +19,7 @@ export type ParsedBudgetDirective =
       readonly kind: 'budget-config-bot';
       readonly maxSteps?: number | null;
       readonly maxSpendUsd?: number | null;
+      readonly modelTier?: ModelTier | null;
     }
   | {
       readonly kind: 'budget-routine';
@@ -51,6 +53,22 @@ function parseNullableNumber(raw: string | undefined): number | null | undefined
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function parseNullableModelTier(
+  raw: string | undefined,
+): ModelTier | null | undefined {
+  const trimmed = (raw ?? '').trim().toLowerCase();
+  if (!trimmed || trimmed === '-') {
+    return undefined;
+  }
+  if (trimmed === 'null') {
+    return null;
+  }
+  if (trimmed === 'fast' || trimmed === 'balanced' || trimmed === 'deep') {
+    return trimmed;
+  }
+  return undefined;
+}
+
 function parsePositiveInt(
   raw: string | undefined,
   fallback: number,
@@ -70,13 +88,15 @@ export function parseBudgetDirective(
 
   const configBotMatch = /^\[e2e:budget-config-bot\]\s*(.*)$/is.exec(trimmed);
   if (configBotMatch) {
-    const [rawSteps, rawSpend] = (configBotMatch[1] ?? '').split('|');
+    const [rawSteps, rawSpend, rawTier] = (configBotMatch[1] ?? '').split('|');
     const maxSteps = parseNullableNumber(rawSteps);
     const maxSpendUsd = parseNullableNumber(rawSpend);
+    const modelTier = parseNullableModelTier(rawTier);
     return {
       kind: 'budget-config-bot',
       ...(maxSteps !== undefined ? { maxSteps } : {}),
       ...(maxSpendUsd !== undefined ? { maxSpendUsd } : {}),
+      ...(modelTier !== undefined ? { modelTier } : {}),
     };
   }
 
@@ -173,6 +193,9 @@ export async function* executeBudgetDirective(
       ...(directive.maxSpendUsd !== undefined
         ? { maxSpendUsd: directive.maxSpendUsd }
         : {}),
+      ...(directive.modelTier !== undefined
+        ? { modelTier: directive.modelTier }
+        : {}),
     };
     const toolCallId = `call-${randomUUID().slice(0, 8)}`;
     const summary = `update_self_bot: ${JSON.stringify(input)}`;
@@ -200,10 +223,14 @@ export async function* executeBudgetDirective(
       output: outputText,
       isError: !result.ok,
     };
+    const tierSuffix =
+      directive.modelTier !== undefined
+        ? `, modelTier=${String(directive.modelTier)}`
+        : '';
     return {
       stopped: false,
       replyText: result.ok
-        ? `Updated bot budget caps: maxSteps=${String(directive.maxSteps ?? 'unchanged')}, maxSpendUsd=${String(directive.maxSpendUsd ?? 'unchanged')}.`
+        ? `Updated bot budget caps: maxSteps=${String(directive.maxSteps ?? 'unchanged')}, maxSpendUsd=${String(directive.maxSpendUsd ?? 'unchanged')}${tierSuffix}.`
         : `Bot budget update failed (${result.code}): ${result.message}`,
       persistedTools: [
         {

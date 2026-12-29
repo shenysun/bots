@@ -184,6 +184,29 @@ describe('ScriptedInferenceRunner run budget directives', () => {
     );
   });
 
+  it('invokes update_self_bot with optional modelTier when provided to [e2e:budget-config-bot]', async () => {
+    const invoke = vi.fn(async () => ({
+      ok: true,
+      code: 'BOT_UPDATED',
+      message: 'Updated Bot.',
+    }));
+    const runner = new ScriptedInferenceRunner(0);
+    const events = await collectEvents(
+      runner,
+      createRequest('[e2e:budget-config-bot] 6 | 1.50 | deep', invoke),
+    );
+
+    expect(invoke).toHaveBeenCalledWith('update_self_bot', {
+      maxSteps: 6,
+      maxSpendUsd: 1.5,
+      modelTier: 'deep',
+    });
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      'Updated bot budget caps: maxSteps=6, maxSpendUsd=1.5, modelTier=deep.',
+    );
+  });
+
   it('invokes create_routine with budget caps for [e2e:budget-routine]', async () => {
     const invoke = vi.fn(async () => ({
       ok: true,

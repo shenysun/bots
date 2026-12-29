@@ -409,14 +409,16 @@ describe('Primary Seam: Portability HTTP routes (/api/portability/*)', () => {
       );
     }
 
-    // Raw HTTP body exceeding Fastify route-level bodyLimit -> 413
-    const rawLimitRes = await fetch(`${baseUrl}${PORTABILITY_ROUTES.importApply}`, {
+    // Raw HTTP body exceeding Fastify route-level bodyLimit -> 413.
+    // Use Fastify inject to avoid Node undici write-after-413-close ECONNRESET on > 8 MiB sockets.
+    const rawLimitRes = await ctx!.app.inject({
       method: 'POST',
+      url: PORTABILITY_ROUTES.importApply,
       headers: { cookie: target.cookie, 'content-type': 'application/json' },
-      body: `{"content":"${'b'.repeat(PORTABILITY_IMPORT_HTTP_BODY_LIMIT + 1024)}"}`,
+      payload: `{"content":"${'b'.repeat(PORTABILITY_IMPORT_HTTP_BODY_LIMIT + 1024)}"}`,
     });
-    expect(rawLimitRes.status).toBe(413);
-    expect(((await rawLimitRes.json()) as { error: { code: string } }).error.code).toBe(
+    expect(rawLimitRes.statusCode).toBe(413);
+    expect((rawLimitRes.json() as { error: { code: string } }).error.code).toBe(
       'PAYLOAD_TOO_LARGE',
     );
 
