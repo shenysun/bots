@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { SkillDto } from '@bots/protocol';
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import type { MySql2Database } from 'drizzle-orm/mysql2';
-import { botsBotSkills, botsBots, botsSkills, botsUsers } from '../db/schema.js';
+import { botsBotSkills, botsBots, botsSkills } from '../db/schema.js';
 import { toSkillDto } from './mappers.js';
+import { lockUserRow } from './mysql-user-lock.js';
 import {
   assertBotSkillLimit,
   assertSkillUserLimit,
@@ -106,7 +107,7 @@ export class MysqlSkillStore {
     const validated = validateCreateSkillFields(input);
 
     return this.db.transaction(async (tx) => {
-      await this.lockUserRow(tx, input.userId);
+      await lockUserRow(tx, input.userId);
 
       const activeRows = await tx
         .select({ id: botsSkills.id, slug: botsSkills.slug })
@@ -189,7 +190,7 @@ export class MysqlSkillStore {
     const validated = validateUpdateSkillPatch(patch);
 
     return this.db.transaction(async (tx) => {
-      await this.lockUserRow(tx, userId);
+      await lockUserRow(tx, userId);
 
       const rows = await tx
         .select()
@@ -254,7 +255,7 @@ export class MysqlSkillStore {
 
   async delete(skillId: string, userId: string): Promise<DeleteSkillResult> {
     return this.db.transaction(async (tx) => {
-      await this.lockUserRow(tx, userId);
+      await lockUserRow(tx, userId);
 
       const rows = await tx
         .select({ id: botsSkills.id })
@@ -326,7 +327,7 @@ export class MysqlSkillStore {
     skillIds: readonly string[],
   ): Promise<typeof botsBots.$inferSelect | null> {
     return this.db.transaction(async (tx) => {
-      await this.lockUserRow(tx, userId);
+      await lockUserRow(tx, userId);
 
       const botRows = await tx
         .select()
@@ -376,16 +377,6 @@ export class MysqlSkillStore {
 
       return bot;
     });
-  }
-
-  // Serialize per-user skill slug uniqueness and 100/20 cap checks under MySQL REPEATABLE READ.
-  private async lockUserRow(tx: QueryDb, userId: string): Promise<void> {
-    await tx
-      .select({ id: botsUsers.id })
-      .from(botsUsers)
-      .where(eq(botsUsers.id, userId))
-      .for('update')
-      .limit(1);
   }
 
   private async loadMountedBotIdsMap(

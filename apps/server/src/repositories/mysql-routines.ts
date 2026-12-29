@@ -16,8 +16,9 @@ import type {
   RoutineTargetType,
   RoutineTrigger,
 } from '@bots/protocol';
-import { botsRoutines, botsUsers } from '../db/schema.js';
+import { botsRoutines } from '../db/schema.js';
 import { parseOnceRunAt } from '../routines/schedule.js';
+import { lockUserRow } from './mysql-user-lock.js';
 import {
   normalizeMaxStepsInput,
   optionalUsdToSpendCents,
@@ -64,11 +65,11 @@ function parseMentionBotIds(raw: string | null): string[] | undefined {
   return undefined;
 }
 
-function serializeMentionBotIds(ids: readonly string[] | undefined): string | null {
+export function serializeMentionBotIds(ids: readonly string[] | undefined): string | null {
   return ids && ids.length > 0 ? JSON.stringify(ids) : null;
 }
 
-function mapRow(row: typeof botsRoutines.$inferSelect): RoutineRecord {
+export function mapRoutineRow(row: typeof botsRoutines.$inferSelect): RoutineRecord {
   const mentionBotIds = parseMentionBotIds(row.mentionBotIdsJson);
   const trigger: RoutineTrigger =
     row.triggerKind === 'webhook'
@@ -117,7 +118,7 @@ function mapRow(row: typeof botsRoutines.$inferSelect): RoutineRecord {
   };
 }
 
-function triggerToColumns(trigger: RoutineTrigger) {
+export function routineTriggerToColumns(trigger: RoutineTrigger) {
   if (trigger.kind === 'webhook') {
     return {
       triggerKind: 'webhook',
@@ -151,22 +152,13 @@ function triggerToColumns(trigger: RoutineTrigger) {
 type Tx = Parameters<Parameters<MySql2Database['transaction']>[0]>[0];
 type DbOrTx = Tx | MySql2Database;
 
-async function lockUserForQuotaTx(tx: Tx, userId: string): Promise<void> {
-  await tx
-    .select({ id: botsUsers.id })
-    .from(botsUsers)
-    .where(eq(botsUsers.id, userId))
-    .for('update')
-    .limit(1);
-}
-
 async function assertActiveRoutineQuotaTx(
   tx: Tx,
   userId: string,
   options?: { readonly userAlreadyLocked?: boolean },
 ): Promise<void> {
   if (!options?.userAlreadyLocked) {
-    await lockUserForQuotaTx(tx, userId);
+    await lockUserRow(tx, userId);
   }
   const countRows = await tx
     .select({ total: count() })
@@ -220,7 +212,7 @@ export class MysqlRoutineStore implements RoutineStore {
         and(eq(botsRoutines.userId, userId), isNull(botsRoutines.deletedAt)),
       )
       .orderBy(asc(botsRoutines.createdAt));
-    return rows.map(mapRow);
+    return rows.map(mapRoutineRow);
   }
 
   async findRoutineById(routineId: string): Promise<RoutineRecord | null> {
@@ -229,7 +221,7 @@ export class MysqlRoutineStore implements RoutineStore {
       .from(botsRoutines)
       .where(and(eq(botsRoutines.id, routineId), isNull(botsRoutines.deletedAt)))
       .limit(1);
-    return rows[0] ? mapRow(rows[0]) : null;
+    return rows[0] ? mapRoutineRow(rows[0]) : null;
   }
 
   async findRoutineByIdForUser(
@@ -247,7 +239,7 @@ export class MysqlRoutineStore implements RoutineStore {
         ),
       )
       .limit(1);
-    return rows[0] ? mapRow(rows[0]) : null;
+    return rows[0] ? mapRoutineRow(rows[0]) : null;
   }
 
   async countActiveRoutinesByUserId(userId: string): Promise<number> {
@@ -268,7 +260,7 @@ export class MysqlRoutineStore implements RoutineStore {
     const enabled = input.enabled ?? true;
     const now = input.now ?? new Date();
     const id = input.id ?? randomUUID();
-    const trigCols = triggerToColumns(input.trigger);
+    const trigCols = routineTriggerToColumns(input.trigger);
 
     return this.db.transaction(
       async (tx) => {
@@ -305,7 +297,7 @@ export class MysqlRoutineStore implements RoutineStore {
           .from(botsRoutines)
           .where(eq(botsRoutines.id, id))
           .limit(1);
-        return mapRow(inserted[0]!);
+        return mapRoutineRow(inserted[0]!);
       },
       { isolationLevel: 'read committed' },
     );
@@ -321,7 +313,7 @@ export class MysqlRoutineStore implements RoutineStore {
       async (tx) => {
         // Always lock botsUsers before botsRoutines (same order as createRoutine) to avoid deadlocks.
         if (patch.enabled === true) {
-          await lockUserForQuotaTx(tx, userId);
+          await lockUserRow(tx, userId);
         }
         const existingRows = await tx
           .select()
@@ -367,7 +359,7 @@ export class MysqlRoutineStore implements RoutineStore {
             ? { maxSpendCents: optionalUsdToSpendCents(patch.maxSpendUsd) }
             : {}),
           ...(patch.trigger !== undefined
-            ? triggerToColumns(patch.trigger)
+            ? routineTriggerToColumns(patch.trigger)
             : {}),
           ...(patch.webhookTokenHash !== undefined
             ? { webhookTokenHash: patch.webhookTokenHash }
@@ -393,7 +385,7 @@ export class MysqlRoutineStore implements RoutineStore {
           .from(botsRoutines)
           .where(eq(botsRoutines.id, routineId))
           .limit(1);
-        return refreshed[0] ? mapRow(refreshed[0]) : null;
+        return refreshed[0] ? mapRoutineRow(refreshed[0]) : null;
       },
       { isolationLevel: 'read committed' },
     );
@@ -482,7 +474,7 @@ export class MysqlRoutineStore implements RoutineStore {
       )
       .orderBy(asc(botsRoutines.nextRunAt))
       .limit(limit);
-    return rows.map(mapRow);
+    return rows.map(mapRoutineRow);
   }
 
   async claimScheduledRoutine(

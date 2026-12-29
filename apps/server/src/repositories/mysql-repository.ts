@@ -15,10 +15,12 @@ import type {
   ExecutionSecretDto,
   GroupDto,
   McpConnectorDto,
+  PortabilityScope,
   RoutineTargetType,
   SkillDto,
 } from '@bots/protocol';
 import { botsAuthSessions, botsBots, botsUsers } from '../db/schema.js';
+import type { PortabilityWorkspaceSnapshot } from '../portability/types.js';
 import { DEFAULT_PRIME_BOT_CONFIG } from './bot-defaults.js';
 import {
   MySqlChatRunStore,
@@ -38,6 +40,7 @@ import { MysqlConnectorStore } from './mysql-connectors.js';
 import { MysqlDigestSettingsStore } from './mysql-digest.js';
 import { MySqlDesktopHostHelpers } from './mysql-desktop-hosts.js';
 import { MysqlListingStore } from './mysql-listings.js';
+import { MysqlPortabilityStore } from './mysql-portability.js';
 import { MysqlRoutineStore } from './mysql-routines.js';
 import { MySqlSandboxHelpers } from './mysql-sandboxes.js';
 import { MysqlSecretStore } from './mysql-secrets.js';
@@ -45,6 +48,8 @@ import { MysqlSkillStore } from './mysql-skills.js';
 import { MySqlTranscriptHelpers } from './mysql-transcript.js';
 import {
   EmailAlreadyExistsError,
+  type ApplyWorkspaceBundleInput,
+  type ApplyWorkspaceBundleResult,
   type AttachmentRecord,
   type AttachmentScopeType,
   type AuthSessionRecord,
@@ -120,6 +125,7 @@ export class MySqlBotsRepository implements BotsRepository {
   readonly channels: MysqlChannelStore;
   readonly digest: MysqlDigestSettingsStore;
   private readonly listings: MysqlListingStore;
+  private readonly portability: MysqlPortabilityStore;
   private readonly groups: MySqlGroupsStore;
   private readonly chatRuns: MySqlChatRunStore;
 
@@ -139,6 +145,7 @@ export class MySqlBotsRepository implements BotsRepository {
     this.channels = new MysqlChannelStore(this.db);
     this.digest = new MysqlDigestSettingsStore(this.db);
     this.listings = new MysqlListingStore(this.db);
+    this.portability = new MysqlPortabilityStore(this.db);
     this.groups = new MySqlGroupsStore(this.db);
     this.chatRuns = new MySqlChatRunStore(this.db);
   }
@@ -439,4 +446,11 @@ export class MySqlBotsRepository implements BotsRepository {
   publishListing(botId: string, authorUserId: string): Promise<BotListingDetailDto> { return this.listings.publishListing(botId, authorUserId); }
   unpublishListing(listingId: string, userId: string): Promise<void> { return this.listings.unpublishListing(listingId, userId); }
   installListing(listingId: string, installerUserId: string): Promise<InstallListingResult> { return this.listings.installListing(listingId, installerUserId); }
+
+  getPortabilitySnapshot(userId: string, scope: PortabilityScope, botId?: string): Promise<PortabilityWorkspaceSnapshot> {
+    return this.portability.getPortabilitySnapshot(userId, scope, botId);
+  }
+  applyWorkspaceBundle(userId: string, input: ApplyWorkspaceBundleInput): Promise<ApplyWorkspaceBundleResult> {
+    return this.portability.applyWorkspaceBundle(userId, input);
+  }
 }
