@@ -27,3 +27,4 @@ export * from './digest.js';
 export * from './sessions.js';
 export * from './desktop-capture.js';
 export * from './secrets.js';
+export * from './portability.js';
