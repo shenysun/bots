@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  isOfficialGoogleWorkspaceMcpUrl,
   normalizeChallengeOrigin,
   SELF_CONFIG_MCP_SERVER_NAME,
   type ToolCallProjection,
@@ -459,6 +460,11 @@ export async function resolveExternalMcpSetup(
     getTaintSource: () => run.taintTracker.getSource(),
     onExternalContentRead: (source) => {
       run.taintTracker.markTainted(source);
+    },
+    onConnectorToolAllowed: (connector) => {
+      if (isOfficialGoogleWorkspaceMcpUrl(connector.url)) {
+        run.memorySuppressionGuard.suppress();
+      }
     },
     onRequested: (notice) => {
       const toolCallId = findMatchingToolCallId(

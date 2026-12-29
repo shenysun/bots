@@ -15,6 +15,7 @@ import {
   resolveInitialTaintSource,
   TurnTaintTracker,
 } from '../execution/turn-taint.js';
+import { TurnMemorySuppressionGuard } from '../execution/turn-memory-guard.js';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -48,6 +49,7 @@ import {
 } from './run-settlement.js';
 import {
   EMPTY_RUN_PROJECTION,
+  extractSettledRunOutcome,
   mergeProjectionToolCalls,
   stopRunningToolCalls,
   toAssistantMessage,
@@ -60,7 +62,11 @@ import {
 } from './run-turn-approvals.js';
 import { streamRunTurn, type RunTurnDeps } from './run-turn.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
-import type { TrackedRun } from './session-orchestrator-types.js';
+import type {
+  SettledRunContinuation,
+  SettledRunSecurity,
+  TrackedRun,
+} from './session-orchestrator-types.js';
 import { bindTurnAttachments } from './turn-attachments.js';
 import { buildTurnOverrideRuntimeLines } from './turn-overrides.js';
 import type { InferenceStreamEvent } from './types.js';
@@ -155,6 +161,7 @@ export interface CreateInitialGroupRunInput {
   readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
   readonly initialTaintSource?: TaintSource;
+  readonly initialMemoryExtractionSuppressed?: boolean;
   readonly buffer: RunBuffer;
 }
 
@@ -218,6 +225,9 @@ export function createInitialGroupRun(
     controller: new AbortController(),
     taintTracker: new TurnTaintTracker(
       resolveInitialTaintSource(input.routineMeta, input.initialTaintSource),
+    ),
+    memorySuppressionGuard: new TurnMemorySuppressionGuard(
+      input.initialMemoryExtractionSuppressed,
     ),
     buffer: input.buffer,
     projection: EMPTY_RUN_PROJECTION,
@@ -500,20 +510,14 @@ export async function launchGroupChatTurn(input: {
   readonly turnOverrides?: TurnOverrides;
   readonly clientTimezone?: string;
   readonly initialTaintSource?: TaintSource;
+  readonly initialMemoryExtractionSuppressed?: boolean;
   readonly runDeps: RunTurnDeps;
   readonly host: GroupRelayHost;
   readonly onSettled: (
     sessionId: string,
     runId: string,
-    continuation?: {
-      readonly depth: number;
-      readonly botId: string;
-      readonly routineModelTier?: ModelTier | null;
-      readonly routineBudget?: RoutineBudgetOverride;
-      readonly routineMeta?: RoutineTriggerMeta;
-      readonly taintSource?: TaintSource;
-    },
-    taintSource?: TaintSource,
+    continuation?: SettledRunContinuation,
+    security?: SettledRunSecurity,
   ) => void;
 }): Promise<TrackedRun> {
   const { firstBot, responders, history } = input.prepared;
@@ -545,6 +549,7 @@ export async function launchGroupChatTurn(input: {
     turnOverrides: input.turnOverrides,
     clientTimezone: input.clientTimezone,
     initialTaintSource: input.initialTaintSource,
+    initialMemoryExtractionSuppressed: input.initialMemoryExtractionSuppressed,
     buffer,
   });
   let continuationBotId: string | undefined;
@@ -564,24 +569,11 @@ export async function launchGroupChatTurn(input: {
       input.host.logger.error({ err, runId: run.runId }, 'Group chat run crashed');
     })
     .finally(() => {
-      const taintSource = run.taintTracker.getSource();
-      input.onSettled(
-        input.sessionId,
-        run.runId,
-        continuationBotId
-          ? {
-              depth: run.continuationDepth ?? 0,
-              botId: continuationBotId,
-              ...(run.routineModelTier !== undefined
-                ? { routineModelTier: run.routineModelTier }
-                : {}),
-              ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
-              ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
-              ...(taintSource ? { taintSource } : {}),
-            }
-          : undefined,
-        taintSource,
+      const { continuation, security } = extractSettledRunOutcome(
+        run,
+        continuationBotId,
       );
+      input.onSettled(input.sessionId, run.runId, continuation, security);
     });
   return { run, done, groupBaselineCount: history.length };
 }

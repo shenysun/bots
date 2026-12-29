@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { ChatMessageDto, ModelTier, RoutineTriggerMeta, TaintSource, WsMethodMap } from '@bots/protocol';
+import type { ChatMessageDto, RoutineTriggerMeta, WsMethodMap } from '@bots/protocol';
 import { toAttachmentDto, type AttachmentRecord } from '../repositories/attachment-types.js';
 import { AutoContinuationCoordinator, dispatchScopeContinuationTurn } from './auto-continuation.js';
 import { launchGroupChatTurn, prepareGroupRelay } from './group-relay.js';
 import {
   PendingMessageCoordinator,
   type ChatSendInput,
-  type RoutineBudgetOverride,
 } from './pending-messages.js';
 import { RunEventLog, type ChatRunEnvelope } from './run-buffer.js';
 import {
@@ -14,7 +13,7 @@ import {
   type RunFailure, type RunSettlementHost, type TerminalRunStatus,
 } from './run-settlement.js';
 import {
-  applyRunEvent, createActiveRun, enrichRunEvent, toRunEnvelope,
+  applyRunEvent, createActiveRun, enrichRunEvent, extractSettledRunOutcome, toRunEnvelope,
   type ActiveRun, type OpenedRun,
 } from './run-state.js';
 import { deliverRunSubscription, type RunDelivery, type RunSubscriptionSource } from './run-subscription.js';
@@ -22,7 +21,13 @@ import type { RunTurnDeps } from './run-turn.js';
 import { InvalidAttachmentError, InvalidTurnOverrideError, SessionBusyError, SessionNotFoundError } from './session-errors.js';
 import { SessionLeaseManager } from './session-leases.js';
 import { deliverSettledSessionMessages } from './session-messages.js';
-import type { RunSeed, SessionOrchestratorOptions, TrackedRun } from './session-orchestrator-types.js';
+import type {
+  RunSeed,
+  SessionOrchestratorOptions,
+  SettledRunContinuation,
+  SettledRunSecurity,
+  TrackedRun,
+} from './session-orchestrator-types.js';
 import { resolveSessionScope, type SessionScope } from './session-scope.js';
 import { unarchiveSessionIfArchived } from './session-unarchive.js';
 import { resolveEffectiveTimezone } from './system-prompt.js';
@@ -70,9 +75,7 @@ export class SessionOrchestrator {
     this.instanceId = options.instanceId ?? randomUUID();
     this.leases = new SessionLeaseManager(options.leaseTtlMs);
     this.runDeps = buildOrchestratorRunTurnDeps(options, this.leases, (info) =>
-      this.continuation.recordConnectorSetupPrompt(
-        info.userId, info.sessionId, info.botId, info.routineMeta, info.routineModelTier, info.routineBudget, info.taintSource,
-      ),
+      this.continuation.recordConnectorSetupPrompt(info),
     );
     this.pending = new PendingMessageCoordinator({
       registry: options.registry,
@@ -103,7 +106,8 @@ export class SessionOrchestrator {
             this.activeRuns.set(sid, tracked);
             this.publishRunStarted(tracked.run);
           },
-          onSettled: (sid, rid, uid, cont, taint) => this.onRunSettled(sid, rid, uid, cont, taint),
+          onSettled: (sid, rid, uid, cont, security) =>
+            this.onRunSettled(sid, rid, uid, cont, security),
         }),
     });
     this.runSource = {
@@ -305,7 +309,8 @@ export class SessionOrchestrator {
       ...(input.turnOverrides ? { turnOverrides: input.turnOverrides } : {}),
       clientTimezone: resolveEffectiveTimezone(input.clientTimezone),
       runDeps: this.runDeps, host: this.groupRelayHost(),
-      onSettled: (sid, rid, cont, taint) => this.onRunSettled(sid, rid, userId, cont, taint),
+      onSettled: (sid, rid, cont, security) =>
+        this.onRunSettled(sid, rid, userId, cont, security),
     });
     this.activeRuns.set(sessionId, tracked);
     input.onRunClaimed?.(claimed.runId);
@@ -415,20 +420,11 @@ export class SessionOrchestrator {
         this.deps.logger.error({ err, runId: run.runId }, 'Chat run crashed');
       })
       .finally(() => {
-        const taintSource = run.taintTracker.getSource();
-        this.onRunSettled(
-          run.sessionId, run.runId, run.userId,
-          continuationRequested
-            ? {
-                depth: run.continuationDepth ?? 0, botId: run.botId,
-                ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
-                ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
-                ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
-                ...(taintSource ? { taintSource } : {}),
-              }
-            : undefined,
-          taintSource,
+        const { continuation, security } = extractSettledRunOutcome(
+          run,
+          continuationRequested ? run.botId : undefined,
         );
+        this.onRunSettled(run.sessionId, run.runId, run.userId, continuation, security);
       });
     // Tracked before anything is published, so a stop can reach it at once.
     this.activeRuns.set(run.sessionId, { run, done });
@@ -440,18 +436,11 @@ export class SessionOrchestrator {
     sessionId: string,
     runId: string,
     userId: string,
-    continuation?: {
-      readonly depth: number;
-      readonly botId: string;
-      readonly routineModelTier?: ModelTier | null;
-      readonly routineBudget?: RoutineBudgetOverride;
-      readonly routineMeta?: RoutineTriggerMeta;
-      readonly taintSource?: TaintSource;
-    },
-    taintSource?: TaintSource,
+    continuation?: SettledRunContinuation,
+    security?: SettledRunSecurity,
   ): void {
-    if (taintSource) {
-      this.continuation.updatePendingSetupPromptTaint(sessionId, taintSource);
+    if (security && (security.taintSource || security.memoryExtractionSuppressed)) {
+      this.continuation.updatePendingSetupPromptSecurity(sessionId, security);
     }
     if (this.pending.has(sessionId)) {
       this.pending.scheduleDrain(sessionId, runId);
@@ -464,6 +453,7 @@ export class SessionOrchestrator {
         ...(continuation.routineBudget ? { routineBudget: continuation.routineBudget } : {}),
         ...(continuation.routineMeta ? { routineMeta: continuation.routineMeta } : {}),
         ...(continuation.taintSource ? { taintSource: continuation.taintSource } : {}),
+        ...(continuation.memoryExtractionSuppressed ? { memoryExtractionSuppressed: true } : {}),
       });
     }
   }

@@ -5,7 +5,13 @@ import { launchGroupChatTurn, prepareGroupRelay, type GroupRelayHost } from './g
 import type { GroupResponderRouter } from './group-router.js';
 import type { RoutineBudgetOverride } from './pending-messages.js';
 import type { RunTurnDeps } from './run-turn.js';
-import type { RunSeed, TrackedRun } from './session-orchestrator-types.js';
+import type {
+  ConnectorSetupPromptInfo,
+  RunSeed,
+  SettledRunContinuation,
+  SettledRunSecurity,
+  TrackedRun,
+} from './session-orchestrator-types.js';
 import type { SessionScope } from './session-scope.js';
 import { buildBotSystemPrompt } from './system-prompt.js';
 
@@ -45,6 +51,7 @@ export interface AutoContinuationDispatchInput {
   readonly routineBudget?: RoutineBudgetOverride;
   readonly routineMeta?: RoutineTriggerMeta;
   readonly taintSource?: TaintSource;
+  readonly memoryExtractionSuppressed?: boolean;
 }
 
 export interface AutoContinuationHost {
@@ -64,6 +71,7 @@ interface RecordedSetupPrompt {
   readonly routineModelTier?: ModelTier | null;
   readonly routineBudget?: RoutineBudgetOverride;
   readonly taintSource?: TaintSource;
+  readonly memoryExtractionSuppressed?: boolean;
 }
 
 /**
@@ -91,33 +99,42 @@ export class AutoContinuationCoordinator {
     return this.userMessageSeqBySession.get(sessionId) ?? 0;
   }
 
-  recordConnectorSetupPrompt(
-    userId: string,
-    sessionId: string,
-    botId: string,
-    routineMeta?: RoutineTriggerMeta,
-    routineModelTier?: ModelTier | null,
-    routineBudget?: RoutineBudgetOverride,
-    taintSource?: TaintSource,
-  ): void {
-    this.pendingSetupBySession.set(sessionId, {
-      userId,
-      botId,
-      userMessageSeq: this.getUserMessageSeq(sessionId),
-      ...(routineMeta ? { routineMeta } : {}),
-      ...(routineModelTier !== undefined ? { routineModelTier } : {}),
-      ...(routineBudget ? { routineBudget } : {}),
-      ...(taintSource ? { taintSource } : {}),
+  recordConnectorSetupPrompt(info: ConnectorSetupPromptInfo): void {
+    this.pendingSetupBySession.set(info.sessionId, {
+      userId: info.userId,
+      botId: info.botId,
+      userMessageSeq: this.getUserMessageSeq(info.sessionId),
+      ...(info.routineMeta ? { routineMeta: info.routineMeta } : {}),
+      ...(info.routineModelTier !== undefined
+        ? { routineModelTier: info.routineModelTier }
+        : {}),
+      ...(info.routineBudget ? { routineBudget: info.routineBudget } : {}),
+      ...(info.taintSource ? { taintSource: info.taintSource } : {}),
+      ...(info.memoryExtractionSuppressed
+        ? { memoryExtractionSuppressed: true }
+        : {}),
     });
   }
 
-  updatePendingSetupPromptTaint(
+  updatePendingSetupPromptSecurity(
     sessionId: string,
-    taintSource: TaintSource,
+    security: SettledRunSecurity,
   ): void {
     const recorded = this.pendingSetupBySession.get(sessionId);
-    if (recorded && !recorded.taintSource) {
-      this.pendingSetupBySession.set(sessionId, { ...recorded, taintSource });
+    if (!recorded) return;
+    const nextTaint = recorded.taintSource ?? security.taintSource;
+    const nextSuppressed =
+      recorded.memoryExtractionSuppressed === true ||
+      security.memoryExtractionSuppressed === true;
+    if (
+      nextTaint !== recorded.taintSource ||
+      nextSuppressed !== Boolean(recorded.memoryExtractionSuppressed)
+    ) {
+      this.pendingSetupBySession.set(sessionId, {
+        ...recorded,
+        ...(nextTaint ? { taintSource: nextTaint } : {}),
+        ...(nextSuppressed ? { memoryExtractionSuppressed: true } : {}),
+      });
     }
   }
 
@@ -142,6 +159,7 @@ export class AutoContinuationCoordinator {
     readonly routineBudget?: RoutineBudgetOverride;
     readonly routineMeta?: RoutineTriggerMeta;
     readonly taintSource?: TaintSource;
+    readonly memoryExtractionSuppressed?: boolean;
   }): void {
     if (this.disposing || input.depth >= MAX_AUTO_CONTINUATION_DEPTH) {
       return;
@@ -170,6 +188,9 @@ export class AutoContinuationCoordinator {
           ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
           ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
           ...(input.taintSource ? { taintSource: input.taintSource } : {}),
+          ...(input.memoryExtractionSuppressed
+            ? { memoryExtractionSuppressed: true }
+            : {}),
         })
         .catch((err: unknown) => {
           this.host.logger.error(
@@ -224,6 +245,10 @@ export class AutoContinuationCoordinator {
         : undefined;
     const recordedTaintSource =
       recorded && recorded.userId === userId ? recorded.taintSource : undefined;
+    const recordedMemorySuppressed =
+      recorded && recorded.userId === userId
+        ? recorded.memoryExtractionSuppressed
+        : undefined;
     try {
       return await this.host.dispatchContinuationTurn({
         userId,
@@ -239,6 +264,9 @@ export class AutoContinuationCoordinator {
           : {}),
         ...(recordedRoutineMeta ? { routineMeta: recordedRoutineMeta } : {}),
         ...(recordedTaintSource ? { taintSource: recordedTaintSource } : {}),
+        ...(recordedMemorySuppressed
+          ? { memoryExtractionSuppressed: true }
+          : {}),
       });
     } catch (err) {
       this.host.logger.error(
@@ -276,15 +304,8 @@ export async function dispatchScopeContinuationTurn(
       sessionId: string,
       runId: string,
       userId: string,
-      continuation?: {
-        readonly depth: number;
-        readonly botId: string;
-        readonly routineModelTier?: ModelTier | null;
-        readonly routineBudget?: RoutineBudgetOverride;
-        readonly routineMeta?: RoutineTriggerMeta;
-        readonly taintSource?: TaintSource;
-      },
-      taintSource?: TaintSource,
+      continuation?: SettledRunContinuation,
+      security?: SettledRunSecurity,
     ): void;
   },
 ): Promise<boolean> {
@@ -324,10 +345,13 @@ export async function dispatchScopeContinuationTurn(
       ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
       ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
       ...(input.taintSource ? { initialTaintSource: input.taintSource } : {}),
+      ...(input.memoryExtractionSuppressed
+        ? { initialMemoryExtractionSuppressed: true }
+        : {}),
       runDeps: deps.runDeps,
       host: deps.groupRelayHost(),
-      onSettled: (sid, rid, cont, taint) =>
-        deps.onSettled(sid, rid, input.userId, cont, taint),
+      onSettled: (sid, rid, cont, security) =>
+        deps.onSettled(sid, rid, input.userId, cont, security),
     });
     deps.trackAndPublishGroupRun(input.sessionId, tracked);
     return true;
@@ -349,6 +373,9 @@ export async function dispatchScopeContinuationTurn(
     ...(input.routineBudget ? { routineBudget: input.routineBudget } : {}),
     ...(input.routineMeta ? { routineMeta: input.routineMeta } : {}),
     ...(input.taintSource ? { initialTaintSource: input.taintSource } : {}),
+    ...(input.memoryExtractionSuppressed
+      ? { initialMemoryExtractionSuppressed: true }
+      : {}),
     sdkSessionId: scope.botRecord.sdkSessionId,
   });
   return true;
