@@ -1,11 +1,20 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { ArtifactSummaryDto } from '@bots/protocol';
 import type { AppShellProps } from '../components/app-shell-types.js';
+import {
+  MAX_ANNOTATIONS_PER_SESSION,
+  type ComposerArtifactAnnotationInput,
+} from '../utils/artifactAnnotations.js';
 import { resolveEditInChatSessionId } from '../utils/artifactCards.js';
+import type { ArtifactSelectionCapture } from '../utils/artifactSelection.js';
 import {
   useArtifactPreview,
   type OpenArtifactTarget,
 } from './useArtifactPreview.js';
+import {
+  useComposerAnnotations,
+  type AddComposerAnnotationResult,
+} from './useComposerAnnotations.js';
 
 export interface UseAppShellArtifactStageOptions {
   readonly props: AppShellProps;
@@ -26,7 +35,12 @@ export function useAppShellArtifactStage(
 ) {
   const isGalleryOpen = ref(false);
   const galleryActionError = ref<string | null>(null);
+  const activeSelection = ref<ArtifactSelectionCapture | null>(null);
+  const annotationError = ref<string | null>(null);
+  const pendingFocusSessionId = ref<string | null>(null);
+  const extraFocusSignal = ref(0);
   const stateRef = computed(() => options.props.state);
+  const composerAnnotations = useComposerAnnotations();
 
   const preview = useArtifactPreview({
     state: stateRef,
@@ -158,10 +172,179 @@ export function useAppShellArtifactStage(
     preview.requestDelete(artifact);
   }
 
+  const activeAnnotationTargetSessionId = computed<string | null>(() => {
+    if (preview.mode.value === 'split') {
+      return stateRef.value.selectedSessionId;
+    }
+    return preview.editInChatTarget.value.sessionId;
+  });
+
+  const activeTargetAnnotationCount = computed(() =>
+    composerAnnotations.getAnnotationsForSession(
+      activeAnnotationTargetSessionId.value,
+    ).length,
+  );
+
+  const isAnnotationAttachDisabled = computed(
+    () =>
+      activeAnnotationTargetSessionId.value === null ||
+      activeTargetAnnotationCount.value >= MAX_ANNOTATIONS_PER_SESSION,
+  );
+
+  const annotationNotice = computed<string | null>(() => {
+    if (annotationError.value) {
+      return annotationError.value;
+    }
+    if (activeAnnotationTargetSessionId.value === null) {
+      return '暂无可用对话会话';
+    }
+    if (activeTargetAnnotationCount.value >= MAX_ANNOTATIONS_PER_SESSION) {
+      return `当前会话最多附加 ${MAX_ANNOTATIONS_PER_SESSION} 条批注，请先发送或移除已有批注`;
+    }
+    return null;
+  });
+
+  const activeSessionAnnotations = computed(() =>
+    composerAnnotations.getAnnotationsForSession(
+      stateRef.value.selectedSessionId,
+    ),
+  );
+
+  const composerFocusSignal = computed(
+    () => composerAnnotations.focusSignal.value + extraFocusSignal.value,
+  );
+
+  function handleSelectionChange(
+    capture: ArtifactSelectionCapture | null,
+  ): void {
+    activeSelection.value = capture;
+  }
+
+  function attachAnnotation(
+    payload: ComposerArtifactAnnotationInput,
+  ): AddComposerAnnotationResult {
+    const detail = preview.detail.value;
+    const artifact = detail?.artifact ?? null;
+    const currentMode = preview.mode.value;
+
+    const targetSessionId =
+      currentMode === 'split'
+        ? stateRef.value.selectedSessionId
+        : resolveEditInChatSessionId({
+            sourceSessionId: artifact?.sourceSessionId ?? null,
+            bots: stateRef.value.bots,
+            groups: stateRef.value.groups,
+          }).sessionId;
+
+    if (!targetSessionId) {
+      annotationError.value = '暂无可用对话会话';
+      return { ok: false, reason: 'invalid_session' };
+    }
+
+    const mappedInput: ComposerArtifactAnnotationInput = {
+      artifactId: artifact?.id ?? payload.artifactId,
+      title: artifact?.title ?? payload.title,
+      kind: artifact?.kind ?? payload.kind,
+      version: detail?.revision.version ?? payload.version,
+      ...(payload.quote !== undefined ? { quote: payload.quote } : {}),
+      ...(payload.note !== undefined ? { note: payload.note } : {}),
+    };
+
+    const result = composerAnnotations.addAnnotation(
+      targetSessionId,
+      mappedInput,
+    );
+    if (!result.ok) {
+      annotationError.value =
+        result.reason === 'limit_reached'
+          ? `当前会话最多附加 ${MAX_ANNOTATIONS_PER_SESSION} 条批注，请先发送或移除已有批注`
+          : '暂无可用对话会话';
+      return result;
+    }
+
+    annotationError.value = null;
+    activeSelection.value = null;
+
+    if (currentMode === 'modal' || currentMode === 'full') {
+      isGalleryOpen.value = false;
+      galleryActionError.value = null;
+      preview.switchToSplit();
+      if (stateRef.value.selectedSessionId !== targetSessionId) {
+        pendingFocusSessionId.value = targetSessionId;
+      }
+      options.onSelectSession(targetSessionId, false);
+      options.onCloseMobileDrawer();
+    }
+
+    return result;
+  }
+
+  function removeActiveSessionAnnotation(annotationId: string): void {
+    const sessionId = stateRef.value.selectedSessionId;
+    if (!sessionId) return;
+    composerAnnotations.removeAnnotation(sessionId, annotationId);
+    annotationError.value = null;
+  }
+
+  function clearActiveSessionAnnotations(): void {
+    composerAnnotations.clearAnnotationsForSession(
+      stateRef.value.selectedSessionId,
+    );
+    annotationError.value = null;
+  }
+
+  watch(
+    () => stateRef.value.artifacts.map((artifact) => artifact.id).join('\0'),
+    () => {
+      composerAnnotations.pruneDeletedArtifacts(
+        stateRef.value.artifacts.map((artifact) => artifact.id),
+      );
+    },
+  );
+
+  watch(
+    () => [
+      preview.activeArtifactId.value,
+      preview.activeVersion.value,
+      preview.mode.value,
+      preview.isOpen.value,
+    ],
+    () => {
+      annotationError.value = null;
+      if (!preview.isOpen.value) {
+        activeSelection.value = null;
+      }
+    },
+  );
+
+  watch(
+    () => [
+      stateRef.value.selectedSessionId,
+      isGalleryOpen.value,
+      preview.activeSpaceId.value,
+    ],
+    ([selectedSessionId, galleryOpen, activeSpaceId]) => {
+      if (
+        pendingFocusSessionId.value !== null &&
+        selectedSessionId === pendingFocusSessionId.value &&
+        !galleryOpen &&
+        activeSpaceId === null
+      ) {
+        pendingFocusSessionId.value = null;
+        extraFocusSignal.value += 1;
+      }
+    },
+  );
+
   return {
     preview,
     isGalleryOpen,
     galleryActionError,
+    activeSelection,
+    activeSessionAnnotations,
+    composerFocusSignal,
+    isAnnotationAttachDisabled,
+    annotationNotice,
     dismissGalleryActionError,
     openGallery,
     selectSession,
@@ -172,5 +355,9 @@ export function useAppShellArtifactStage(
     shareGalleryArtifact,
     jumpToGallerySource,
     deleteGalleryArtifact,
+    handleSelectionChange,
+    attachAnnotation,
+    removeActiveSessionAnnotation,
+    clearActiveSessionAnnotations,
   };
 }

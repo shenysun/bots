@@ -4,6 +4,8 @@ import type {
   ArtifactPreviewController,
   ArtifactPreviewMode,
 } from '../composables/useArtifactPreview.js';
+import type { ComposerArtifactAnnotationInput } from '../utils/artifactAnnotations.js';
+import type { ArtifactSelectionCapture } from '../utils/artifactSelection.js';
 import ArtifactHeaderActions from './ArtifactHeaderActions.vue';
 import ArtifactPreviewPanel from './ArtifactPreviewPanel.vue';
 
@@ -12,15 +14,21 @@ const props = withDefaults(
     preview: ArtifactPreviewController;
     mode: ArtifactPreviewMode;
     showSidebarToggle?: boolean;
+    annotationDisabled?: boolean;
+    annotationNotice?: string | null;
   }>(),
   {
     showSidebarToggle: false,
+    annotationDisabled: false,
+    annotationNotice: null,
   },
 );
 
 const emit = defineEmits<{
   openSidebar: [];
   toggleMobileDrawer: [];
+  selectionChange: [capture: ArtifactSelectionCapture | null];
+  attachAnnotation: [payload: ComposerArtifactAnnotationInput];
 }>();
 
 const editInChatTitle = computed(() => {
@@ -49,6 +57,8 @@ const hasNestedDialogOpen = computed(
     :unavailable="props.preview.unavailable.value"
     :fallback-title="props.preview.fallbackTitle.value"
     :fallback-kind="props.preview.fallbackKind.value"
+    :annotation-disabled="props.annotationDisabled"
+    :annotation-notice="props.annotationNotice"
     :state-snapshot="props.preview.stateSnapshot.value"
     :on-get-state="props.preview.getState"
     :on-patch-state="props.preview.patchState"
@@ -56,6 +66,8 @@ const hasNestedDialogOpen = computed(
     @open-sidebar="emit('openSidebar')"
     @toggle-mobile-drawer="emit('toggleMobileDrawer')"
     @select-version="props.preview.selectVersion"
+    @selection-change="(capture) => emit('selectionChange', capture)"
+    @attach-annotation="(payload) => emit('attachAnnotation', payload)"
   >
     <template v-if="props.preview.detail.value" #header-actions>
       <ArtifactHeaderActions
