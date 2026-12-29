@@ -142,11 +142,15 @@ const isMessageOverLimit = computed(
   () => serializedMessageLength.value > MAX_CHAT_SEND_CONTENT_CHARS,
 );
 
-const annotationOverflowNotice = computed(() =>
-  isMessageOverLimit.value
-    ? `消息与批注总长度已超过 ${MAX_CHAT_SEND_CONTENT_CHARS.toLocaleString()} 字上限（当前 ${serializedMessageLength.value.toLocaleString()} 字），请删减内容或移除部分批注后再发送。`
-    : null,
-);
+const annotationOverflowNotice = computed(() => {
+  if (!isMessageOverLimit.value) return null;
+  const maxLabel = MAX_CHAT_SEND_CONTENT_CHARS.toLocaleString();
+  const currentLabel = serializedMessageLength.value.toLocaleString();
+  if (props.annotations.length > 0) {
+    return `消息与批注总长度已超过 ${maxLabel} 字上限（当前 ${currentLabel} 字），请删减内容或移除部分批注后再发送。`;
+  }
+  return `消息长度已超过 ${maxLabel} 字符上限（当前 ${currentLabel} 字符），请删减内容后再发送。`;
+});
 
 const canSend = computed(() => {
   if (isLocalHelpCommand.value) return true;

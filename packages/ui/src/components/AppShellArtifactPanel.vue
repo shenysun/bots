@@ -72,7 +72,7 @@ const hasNestedDialogOpen = computed(
     <template v-if="props.preview.detail.value" #header-actions>
       <ArtifactHeaderActions
         :pinned="props.preview.detail.value.artifact.pinned"
-        :pinning="props.preview.pinningArtifactId.value === props.preview.detail.value.artifact.id"
+        :pinning="props.preview.isPinningArtifact(props.preview.detail.value.artifact.id)"
         :mode="props.mode"
         :can-edit-in-chat="props.preview.editInChatTarget.value.sessionId !== null"
         :edit-in-chat-title="editInChatTitle"

@@ -1,8 +1,12 @@
-import type { ArtifactKind } from '@bots/protocol';
+import {
+  ARTIFACT_SELECTION_MAX_CHARS,
+  type ArtifactKind,
+} from '@bots/protocol';
 
 export const MAX_ANNOTATIONS_PER_SESSION = 5;
-export const MAX_ANNOTATION_QUOTE_CHARS = 1000;
+export const MAX_ANNOTATION_QUOTE_CHARS = ARTIFACT_SELECTION_MAX_CHARS;
 export const MAX_ANNOTATION_NOTE_CHARS = 1000;
+// Mirrors `ChatSendParamsSchema` content `.max(32_000)` in `@bots/protocol`.
 export const MAX_CHAT_SEND_CONTENT_CHARS = 32_000;
 
 export interface ComposerArtifactAnnotation {

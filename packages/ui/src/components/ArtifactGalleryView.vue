@@ -21,7 +21,7 @@ const props = withDefaults(
       version?: number,
     ) => Promise<ArtifactDetailDto>;
     showSidebarToggle?: boolean;
-    pinningArtifactId?: string | null;
+    pinningArtifactIds?: Readonly<Record<string, boolean>>;
     actionError?: string | null;
   }>(),
   {
@@ -30,7 +30,7 @@ const props = withDefaults(
     groups: () => [],
     getArtifact: undefined,
     showSidebarToggle: false,
-    pinningArtifactId: null,
+    pinningArtifactIds: () => ({}),
     actionError: null,
   },
 );
@@ -62,14 +62,14 @@ const gallery = useArtifactGallery({
   artifactRevisionsByKey: () => props.artifactRevisionsByKey,
   bots: () => props.bots,
   groups: () => props.groups,
-  getArtifact: props.getArtifact,
+  getArtifact: () => props.getArtifact,
 });
 </script>
 
 <template>
   <section
     data-testid="artifact-gallery-view"
-    aria-label="作品库"
+    aria-label="产物库"
     class="flex-1 min-h-0 flex flex-col bg-canvas text-ink overflow-hidden"
   >
     <!-- Header -->
@@ -120,7 +120,7 @@ const gallery = useArtifactGallery({
         </button>
 
         <h1 class="text-sm md:text-base font-semibold text-ink truncate">
-          作品库
+          产物库
         </h1>
 
         <span
@@ -156,7 +156,7 @@ const gallery = useArtifactGallery({
           v-model="gallery.searchQuery.value"
           type="search"
           data-testid="gallery-search-input"
-          aria-label="搜索作品"
+          aria-label="搜索产物"
           placeholder="搜索标题、摘要、来源对话或 Bot…"
           class="w-full h-9 rounded-pill border border-hairline bg-surface pl-8 pr-3 text-xs text-ink placeholder:text-ink-muted focus:outline-none focus:ring-1 focus:ring-accent"
         />
@@ -238,7 +238,7 @@ const gallery = useArtifactGallery({
         </div>
         <h2 class="text-sm font-semibold text-ink">还没有交互产物</h2>
         <p class="mt-1.5 text-xs text-ink-secondary max-w-sm">
-          在对话中让 Bot 生成 HTML、Markdown、SVG 或 Mermaid 作品后，它们会自动汇聚在这里。
+          在对话中让 Bot 生成 HTML、Markdown、SVG 或 Mermaid 产物后，它们会自动汇聚在这里。
         </p>
       </div>
 
@@ -248,9 +248,9 @@ const gallery = useArtifactGallery({
         data-testid="gallery-no-match-state"
         class="h-full min-h-[260px] flex flex-col items-center justify-center text-center px-4"
       >
-        <h2 class="text-sm font-semibold text-ink">没有找到匹配的作品</h2>
+        <h2 class="text-sm font-semibold text-ink">没有找到匹配的产物</h2>
         <p class="mt-1.5 text-xs text-ink-secondary max-w-sm">
-          可以尝试更换搜索关键词，或清空当前筛选条件查看全部作品。
+          可以尝试更换搜索关键词，或清空当前筛选条件查看全部产物。
         </p>
         <button
           type="button"
@@ -276,7 +276,7 @@ const gallery = useArtifactGallery({
           :groups="props.groups"
           :cover-content="gallery.getCoverContent(artifact)"
           :allow-html-mount="gallery.isHtmlCoverMounted(artifact.id)"
-          :pinning="props.pinningArtifactId === artifact.id"
+          :pinning="Boolean(props.pinningArtifactIds[artifact.id])"
           @visibility-change="gallery.setCardVisible"
           @open-viewer="emit('openViewer', $event)"
           @open-as-space="emit('openAsSpace', $event)"

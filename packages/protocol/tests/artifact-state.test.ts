@@ -437,6 +437,26 @@ describe('@bots/protocol artifact state & bridge', () => {
       env.setSelection('   ');
       vi.advanceTimersByTime(150);
       expect(env.posted).toHaveLength(3);
+
+      // Re-selecting identical text after a quick collapse (< 150ms) still emits selection.changed
+      env.setSelection('repeat passage');
+      vi.advanceTimersByTime(150);
+      expect(env.posted).toHaveLength(4);
+
+      env.setSelection('');
+      vi.advanceTimersByTime(50);
+      env.setSelection('repeat passage');
+      vi.advanceTimersByTime(149);
+      expect(env.posted).toHaveLength(4);
+      vi.advanceTimersByTime(1);
+      expect(env.posted).toHaveLength(5);
+      expect(env.posted[4]?.message).toEqual({
+        channel: ARTIFACT_BRIDGE_CHANNEL,
+        type: 'selection.changed',
+        artifactId: 'art-int',
+        nonce: built.nonce,
+        text: 'repeat passage',
+      });
     } finally {
       vi.useRealTimers();
     }
