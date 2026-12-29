@@ -19,25 +19,37 @@ import type {
   PlannedRoutineTrigger,
 } from './types.js';
 
-function normalizeName(name: string): string {
+export function normalizeName(name: string): string {
   return name.trim().toLowerCase();
 }
 
-function planRoutineTrigger(
-  routine: PortableRoutine,
-  existingRoutine: RoutineRecord | null,
-  action: 'create' | 'update',
-  now: Date,
-  targetName: string,
-  validationErrors: ImportValidationError[],
-  warnings: PortabilityWarning[],
-  webhookChecklist: ImportWebhookChecklistItem[],
-): {
+interface PlanRoutineTriggerInput {
+  readonly routine: PortableRoutine;
+  readonly existingRoutine: RoutineRecord | null;
+  readonly action: 'create' | 'update';
+  readonly now: Date;
+  readonly targetName: string;
+  readonly validationErrors: ImportValidationError[];
+  readonly warnings: PortabilityWarning[];
+  readonly webhookChecklist: ImportWebhookChecklistItem[];
+}
+
+function planRoutineTrigger(input: PlanRoutineTriggerInput): {
   readonly triggerPlan: PlannedRoutineTrigger;
   readonly enabled: boolean;
   readonly disabledReason?: 'new_routine' | 'past_once' | 'schedule_to_webhook';
   readonly requiresWebhookRotation: boolean;
 } {
+  const {
+    routine,
+    existingRoutine,
+    action,
+    now,
+    targetName,
+    validationErrors,
+    warnings,
+    webhookChecklist,
+  } = input;
   if (routine.trigger.kind === 'webhook') {
     if (action === 'update' && existingRoutine?.trigger.kind === 'webhook') {
       return {
@@ -279,16 +291,16 @@ export function planImportedRoutines(
       routinesCreated += 1;
     }
 
-    const triggerOutcome = planRoutineTrigger(
+    const triggerOutcome = planRoutineTrigger({
       routine,
-      matchedRoutine,
+      existingRoutine: matchedRoutine,
       action,
-      input.now,
+      now: input.now,
       targetName,
-      input.validationErrors,
-      input.warnings,
-      input.webhookChecklist,
-    );
+      validationErrors: input.validationErrors,
+      warnings: input.warnings,
+      webhookChecklist: input.webhookChecklist,
+    });
 
     const planItem: ImportRoutinePlanItem = {
       action,

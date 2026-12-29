@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
-import { ClientApiError } from '@bots/client-core';
+import {
+  ClientApiError,
+  previewImport as clientPreviewImport,
+  type DownloadExportBundleResult,
+  type PlatformBridge,
+} from '@bots/client-core';
 import {
   PORTABILITY_MAX_BUNDLE_BYTES,
   type BotDto,
@@ -14,7 +19,10 @@ import AppShell from '../src/components/AppShell.vue';
 import ExportBundleDialog from '../src/components/ExportBundleDialog.vue';
 import ImportBundleDialog from '../src/components/ImportBundleDialog.vue';
 import ProfileDrawer from '../src/components/ProfileDrawer.vue';
-import type { PortabilityActions } from '../src/composables/usePortability.js';
+import {
+  usePortability,
+  type PortabilityActions,
+} from '../src/composables/usePortability.js';
 import { createTestClientState } from './support/test-client-state.js';
 
 const NOW = '2026-12-29T00:00:00.000Z';
@@ -391,6 +399,145 @@ describe('Portability UI Seam', () => {
 
     expect(blockedDialog.querySelectorAll('[data-testid="import-blocker-item"]').length).toBe(2);
     expect((blockedDialog.querySelector('[data-testid="import-apply-btn"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('fences stale export download and import apply settlements after reset or content change', async () => {
+    const createObjectURL = vi.fn(() => 'blob:stale');
+    const revokeObjectURL = vi.fn();
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+    let resolveDownload1!: (value: DownloadExportBundleResult) => void;
+    let rejectDownload2!: (err: unknown) => void;
+    let downloadCall = 0;
+
+    let resolveApply1!: (value: ImportApplyResult) => void;
+    let resolveApply2!: (value: ImportApplyResult) => void;
+    let applyCall = 0;
+
+    const actions = makePortabilityActions({
+      downloadExport: vi.fn<PortabilityActions['downloadExport']>(
+        () =>
+          new Promise<DownloadExportBundleResult>((resolve, reject) => {
+            downloadCall += 1;
+            if (downloadCall === 1) resolveDownload1 = resolve;
+            else rejectDownload2 = reject;
+          }),
+      ),
+      applyImport: vi.fn<PortabilityActions['applyImport']>(
+        () =>
+          new Promise<ImportApplyResult>((resolve) => {
+            applyCall += 1;
+            if (applyCall === 1) resolveApply1 = resolve;
+            else resolveApply2 = resolve;
+          }),
+      ),
+    });
+
+    const state = usePortability(() => actions);
+
+    // 1. Export download fenced against resetExport + newer download
+    await state.loadExportPreview({ scope: 'workspace' });
+    const firstDownload = state.runExportDownload({ scope: 'workspace' });
+    expect(state.exportDownloading.value).toBe(true);
+
+    // Reset while download #1 is in flight, then start download #2
+    state.resetExport();
+    expect(state.exportDownloading.value).toBe(false);
+    await state.loadExportPreview({ scope: 'workspace' });
+    const secondDownload = state.runExportDownload({ scope: 'workspace' });
+    expect(state.exportDownloading.value).toBe(true);
+
+    // Stale download #1 settles: must not trigger blob download or clear download #2's loading flag
+    resolveDownload1({
+      blob: new Blob(['stale'], { type: 'application/yaml' }),
+      text: 'stale',
+      filename: 'stale.yaml',
+      contentType: 'application/yaml',
+    });
+    expect(await firstDownload).toBe(false);
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(clickSpy).not.toHaveBeenCalled();
+    expect(state.exportDownloading.value).toBe(true);
+
+    // Reset while download #2 is in flight, then reject download #2: must not set error
+    state.resetExport();
+    rejectDownload2(new ClientApiError('VALIDATION_ERROR', 'stale error', 422));
+    expect(await secondDownload).toBe(false);
+    expect(state.exportError.value).toBeNull();
+    expect(state.exportDownloading.value).toBe(false);
+
+    // 2. Import apply fenced against setImportContent and resetImport
+    state.setImportContent('schemaVersion: 1\nscope: workspace\n');
+    await state.runImportPreview();
+    const firstApply = state.runImportApply();
+    expect(state.importApplying.value).toBe(true);
+
+    // Replacing content while apply #1 is in flight fences apply #1
+    state.setImportContent('schemaVersion: 1\nscope: bot\n');
+    expect(state.importApplying.value).toBe(false);
+    await state.runImportPreview();
+    const secondApply = state.runImportApply();
+    expect(state.importApplying.value).toBe(true);
+
+    // Stale apply #1 settles: must not write importResult or clear apply #2's flag
+    resolveApply1(makeImportApply({ mode: 'merge' }));
+    expect(await firstApply).toBeNull();
+    expect(state.importResult.value).toBeNull();
+    expect(state.importApplying.value).toBe(true);
+
+    // Reset while apply #2 is in flight: stale apply #2 must also be ignored
+    state.resetImport();
+    resolveApply2(makeImportApply({ mode: 'clone' }));
+    expect(await secondApply).toBeNull();
+    expect(state.importResult.value).toBeNull();
+    expect(state.importApplying.value).toBe(false);
+  });
+
+  it('ImportBundleDialog surfaces > 6 MiB client-side PAYLOAD_TOO_LARGE as a structured blocker without raw Zod JSON', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const bridge: PlatformBridge = {
+      fetch: fetchMock,
+      createWebSocket: () => {
+        throw new Error('not used');
+      },
+      storage: {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
+      randomUUID: () => 'uuid-ui',
+    };
+    const actions = makePortabilityActions({
+      previewImport: (request, options) =>
+        clientPreviewImport('https://api.example.com', bridge, request, options),
+    });
+
+    const wrapper = mount(ImportBundleDialog, {
+      props: { open: true, portability: actions },
+      attachTo: document.body,
+    });
+    wrappers.push(wrapper);
+    await flushPromises();
+
+    const dialog = document.body.querySelector('[data-testid="import-bundle-dialog"]')!;
+    const fileInput = dialog.querySelector('[data-testid="import-file-input"]') as HTMLInputElement;
+    const oversizedText = 'x'.repeat(PORTABILITY_MAX_BUNDLE_BYTES + 64);
+    const file = new File(['placeholder'], 'huge-bundle.yaml', { type: 'application/yaml' });
+    Object.defineProperty(file, 'text', { value: async () => oversizedText });
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+    fileInput.dispatchEvent(new Event('change'));
+    await flushPromises();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    const errorText = dialog.querySelector('[data-testid="import-bundle-error"]')?.textContent ?? '';
+    expect(errorText).toContain('6 MiB');
+    expect(errorText).not.toContain('"code"');
+    const blockers = dialog.querySelectorAll('[data-testid="import-blocker-item"]');
+    expect(blockers.length).toBe(1);
+    expect(blockers[0]?.textContent).toContain('6 MiB');
+    expect((dialog.querySelector('[data-testid="import-apply-btn"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('AppShell wires ProfileDrawer export and AccountSettingsDrawer export/import overlays end-to-end', async () => {

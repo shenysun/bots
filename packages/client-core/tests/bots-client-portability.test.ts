@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   PORTABILITY_MAX_BUNDLE_BYTES,
   PORTABILITY_ROUTES,
+  PortabilityErrorDetailsSchema,
   type ExportPreviewResult,
   type ImportApplyResult,
   type ImportPreviewResult,
@@ -376,6 +377,62 @@ describe('bots-client-portability', () => {
       status: 429,
       details: { retryAfterMs: 3000 },
     });
+  });
+
+  it('rejects > 6 MiB import content client-side with structured PAYLOAD_TOO_LARGE ClientApiError without fetching', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const bridge = makeBridge({ fetchImpl: fetchMock });
+
+    const oversizedAscii = 'a'.repeat(PORTABILITY_MAX_BUNDLE_BYTES + 1);
+    const previewErr = await previewImport('https://api.example.com', bridge, {
+      content: oversizedAscii,
+    }).catch((e: unknown) => e);
+
+    expect(previewErr).toBeInstanceOf(ClientApiError);
+    expect(previewErr).toMatchObject({
+      code: 'PAYLOAD_TOO_LARGE',
+      status: 413,
+    });
+    const parsedPreviewDetails = PortabilityErrorDetailsSchema.parse(
+      (previewErr as ClientApiError).details,
+    );
+    expect(parsedPreviewDetails.limitErrors).toEqual([
+      {
+        code: 'bundle_too_large',
+        message: expect.stringContaining('6 MiB'),
+        actual: PORTABILITY_MAX_BUNDLE_BYTES + 1,
+        limit: PORTABILITY_MAX_BUNDLE_BYTES,
+        unit: 'bytes',
+      },
+    ]);
+
+    // Multi-byte UTF-8: char length < 6 MiB, UTF-8 byte length > 6 MiB
+    const multiByteChars = Math.floor(PORTABILITY_MAX_BUNDLE_BYTES / 3) + 1;
+    const oversizedUtf8 = '中'.repeat(multiByteChars);
+    expect(oversizedUtf8.length).toBeLessThan(PORTABILITY_MAX_BUNDLE_BYTES);
+    const applyErr = await applyImport('https://api.example.com', bridge, {
+      content: oversizedUtf8,
+      mode: 'merge',
+    }).catch((e: unknown) => e);
+
+    expect(applyErr).toBeInstanceOf(ClientApiError);
+    expect(applyErr).toMatchObject({
+      code: 'PAYLOAD_TOO_LARGE',
+      status: 413,
+    });
+    const parsedApplyDetails = PortabilityErrorDetailsSchema.parse(
+      (applyErr as ClientApiError).details,
+    );
+    expect(parsedApplyDetails.limitErrors).toEqual([
+      {
+        code: 'bundle_too_large',
+        message: expect.stringContaining('6 MiB'),
+        actual: multiByteChars * 3,
+        limit: PORTABILITY_MAX_BUNDLE_BYTES,
+        unit: 'bytes',
+      },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('exposes portability methods on BotsClient', async () => {

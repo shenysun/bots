@@ -2,15 +2,18 @@ import {
   ExportPreviewResultSchema,
   ImportApplyResultSchema,
   ImportPreviewResultSchema,
+  PORTABILITY_MAX_BUNDLE_BYTES,
   PORTABILITY_ROUTES,
   PortabilityExportQuerySchema,
   PortabilityImportRequestSchema,
   type ExportPreviewResult,
   type ImportApplyResult,
   type ImportPreviewResult,
+  type PortabilityErrorDetails,
   type PortabilityExportQuery,
   type PortabilityImportRequest,
 } from '@bots/protocol';
+import { ClientApiError } from './auth-client.js';
 import { buildRequestAuth, parseHttpErrorResponse } from './bots-client-http.js';
 import type { PlatformBridge } from './platform-bridge.js';
 
@@ -117,6 +120,24 @@ async function postImportJson(
   request: PortabilityImportRequest,
   options: PortabilityRequestOptions,
 ): Promise<unknown> {
+  if (typeof request.content === 'string') {
+    const byteLength = new TextEncoder().encode(request.content).byteLength;
+    if (byteLength > PORTABILITY_MAX_BUNDLE_BYTES) {
+      const message = `Bundle size (${byteLength} bytes) exceeds the ${PORTABILITY_MAX_BUNDLE_BYTES}-byte (6 MiB) limit.`;
+      const details: PortabilityErrorDetails = {
+        limitErrors: [
+          {
+            code: 'bundle_too_large',
+            message,
+            actual: byteLength,
+            limit: PORTABILITY_MAX_BUNDLE_BYTES,
+            unit: 'bytes',
+          },
+        ],
+      };
+      throw new ClientApiError('PAYLOAD_TOO_LARGE', message, 413, details);
+    }
+  }
   const parsed = PortabilityImportRequestSchema.parse(request);
   const auth = await buildRequestAuth(bridge);
   const response = await bridge.fetch(url, {

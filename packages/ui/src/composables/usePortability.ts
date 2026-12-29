@@ -1,8 +1,9 @@
-import { computed, ref } from 'vue';
-import type {
-  BotsClient,
-  DownloadExportBundleResult,
-  PortabilityRequestOptions,
+import { computed, ref, type Ref } from 'vue';
+import {
+  ClientApiError,
+  type BotsClient,
+  type DownloadExportBundleResult,
+  type PortabilityRequestOptions,
 } from '@bots/client-core';
 import {
   PortabilityErrorDetailsSchema,
@@ -90,12 +91,10 @@ export function formatPortabilityBytes(bytes: number): string {
 export function parsePortabilityErrorDetails(
   err: unknown,
 ): PortabilityErrorDetails | null {
-  if (!err || typeof err !== 'object' || !('details' in err)) {
+  if (!(err instanceof ClientApiError) || err.details === undefined) {
     return null;
   }
-  const parsed = PortabilityErrorDetailsSchema.safeParse(
-    (err as { details?: unknown }).details,
-  );
+  const parsed = PortabilityErrorDetailsSchema.safeParse(err.details);
   return parsed.success ? parsed.data : null;
 }
 
@@ -103,14 +102,12 @@ export function formatPortabilityErrorMessage(
   err: unknown,
   fallback: string,
 ): string {
-  if (err && typeof err === 'object' && 'code' in err) {
-    const code = String((err as { code?: unknown }).code);
-    const msg =
-      err instanceof Error && err.message.trim() ? err.message.trim() : '';
-    if (code === 'PAYLOAD_TOO_LARGE') {
+  if (err instanceof ClientApiError) {
+    const msg = err.message.trim();
+    if (err.code === 'PAYLOAD_TOO_LARGE') {
       return msg || '配置包体积超过 6 MiB 上限，请精简内容或改为单 Bot 导出';
     }
-    if (code === 'RATE_LIMITED') {
+    if (err.code === 'RATE_LIMITED') {
       return msg || '当前已有导入任务正在执行，请稍后重试';
     }
     if (msg) return msg;
@@ -119,6 +116,29 @@ export function formatPortabilityErrorMessage(
     return err.message.trim();
   }
   return fallback;
+}
+
+function recordPortabilityError(
+  err: unknown,
+  fallback: string,
+  targets: {
+    error: Ref<string | null>;
+    findings: Ref<PortabilitySafetyFinding[]>;
+    limitErrors: Ref<PortabilityLimitError[]>;
+    validationErrors?: Ref<ImportValidationError[]>;
+  },
+): void {
+  const details = parsePortabilityErrorDetails(err);
+  if (details?.findings?.length) {
+    targets.findings.value = [...details.findings];
+  }
+  if (details?.limitErrors?.length) {
+    targets.limitErrors.value = [...details.limitErrors];
+  }
+  if (targets.validationErrors && details?.validationErrors?.length) {
+    targets.validationErrors.value = [...details.validationErrors];
+  }
+  targets.error.value = formatPortabilityErrorMessage(err, fallback);
 }
 
 export function usePortability(getActions: () => PortabilityActions | undefined) {
@@ -167,6 +187,7 @@ export function usePortability(getActions: () => PortabilityActions | undefined)
     if (!actions) return;
     const seq = ++exportSeq;
     exportLoading.value = true;
+    exportDownloading.value = false;
     exportError.value = null;
     exportPreview.value = null;
     exportExtraFindings.value = [];
@@ -177,17 +198,11 @@ export function usePortability(getActions: () => PortabilityActions | undefined)
       exportPreview.value = result;
     } catch (err) {
       if (seq !== exportSeq) return;
-      const details = parsePortabilityErrorDetails(err);
-      if (details?.findings?.length) {
-        exportExtraFindings.value = [...details.findings];
-      }
-      if (details?.limitErrors?.length) {
-        exportExtraLimitErrors.value = [...details.limitErrors];
-      }
-      exportError.value = formatPortabilityErrorMessage(
-        err,
-        '加载导出预览失败，请重试',
-      );
+      recordPortabilityError(err, '加载导出预览失败，请重试', {
+        error: exportError,
+        findings: exportExtraFindings,
+        limitErrors: exportExtraLimitErrors,
+      });
     } finally {
       if (seq === exportSeq) {
         exportLoading.value = false;
@@ -199,32 +214,36 @@ export function usePortability(getActions: () => PortabilityActions | undefined)
     query: PortabilityExportQuery,
   ): Promise<boolean> {
     const actions = getActions();
-    if (!actions || exportDownloading.value || exportHasBlockers.value) {
+    if (
+      !actions ||
+      exportLoading.value ||
+      exportDownloading.value ||
+      exportHasBlockers.value
+    ) {
       return false;
     }
+    const seq = ++exportSeq;
     exportDownloading.value = true;
     exportError.value = null;
     exportExtraFindings.value = [];
     exportExtraLimitErrors.value = [];
     try {
       const downloaded = await actions.downloadExport(query);
+      if (seq !== exportSeq) return false;
       triggerBlobDownload(downloaded.blob, downloaded.filename);
       return true;
     } catch (err) {
-      const details = parsePortabilityErrorDetails(err);
-      if (details?.findings?.length) {
-        exportExtraFindings.value = [...details.findings];
-      }
-      if (details?.limitErrors?.length) {
-        exportExtraLimitErrors.value = [...details.limitErrors];
-      }
-      exportError.value = formatPortabilityErrorMessage(
-        err,
-        '导出配置包失败，请重试',
-      );
+      if (seq !== exportSeq) return false;
+      recordPortabilityError(err, '导出配置包失败，请重试', {
+        error: exportError,
+        findings: exportExtraFindings,
+        limitErrors: exportExtraLimitErrors,
+      });
       return false;
     } finally {
-      exportDownloading.value = false;
+      if (seq === exportSeq) {
+        exportDownloading.value = false;
+      }
     }
   }
 
@@ -295,15 +314,21 @@ export function usePortability(getActions: () => PortabilityActions | undefined)
     importFilename.value = filename;
     importModeUserOverridden.value = false;
     importLoading.value = false;
+    importApplying.value = false;
     clearImportPreviewState();
   }
 
   async function loadImportFile(file: File): Promise<boolean> {
+    const seq = ++importSeq;
+    importLoading.value = false;
+    importApplying.value = false;
     try {
       const text = await file.text();
+      if (seq !== importSeq) return false;
       setImportContent(text, file.name);
       return true;
     } catch (err) {
+      if (seq !== importSeq) return false;
       importError.value = formatPortabilityErrorMessage(
         err,
         '读取文件失败，请重试',
@@ -321,6 +346,7 @@ export function usePortability(getActions: () => PortabilityActions | undefined)
     }
     const seq = ++importSeq;
     importLoading.value = true;
+    importApplying.value = false;
     importError.value = null;
     importResult.value = null;
     importExtraFindings.value = [];
@@ -347,20 +373,12 @@ export function usePortability(getActions: () => PortabilityActions | undefined)
     } catch (err) {
       if (seq !== importSeq) return false;
       importPreview.value = null;
-      const details = parsePortabilityErrorDetails(err);
-      if (details?.findings?.length) {
-        importExtraFindings.value = [...details.findings];
-      }
-      if (details?.limitErrors?.length) {
-        importExtraLimitErrors.value = [...details.limitErrors];
-      }
-      if (details?.validationErrors?.length) {
-        importExtraValidationErrors.value = [...details.validationErrors];
-      }
-      importError.value = formatPortabilityErrorMessage(
-        err,
-        '解析或预览导入失败，请检查配置包格式',
-      );
+      recordPortabilityError(err, '解析或预览导入失败，请检查配置包格式', {
+        error: importError,
+        findings: importExtraFindings,
+        limitErrors: importExtraLimitErrors,
+        validationErrors: importExtraValidationErrors,
+      });
       return false;
     } finally {
       if (seq === importSeq) {
@@ -384,12 +402,14 @@ export function usePortability(getActions: () => PortabilityActions | undefined)
     const actions = getActions();
     if (
       !actions ||
+      importLoading.value ||
       importApplying.value ||
       !importPreview.value ||
       importHasBlockers.value
     ) {
       return null;
     }
+    const seq = ++importSeq;
     importApplying.value = true;
     importError.value = null;
     importExtraFindings.value = [];
@@ -400,26 +420,22 @@ export function usePortability(getActions: () => PortabilityActions | undefined)
         content: importContent.value,
         mode: importMode.value,
       });
+      if (seq !== importSeq) return null;
       importResult.value = applied;
       return applied;
     } catch (err) {
-      const details = parsePortabilityErrorDetails(err);
-      if (details?.findings?.length) {
-        importExtraFindings.value = [...details.findings];
-      }
-      if (details?.limitErrors?.length) {
-        importExtraLimitErrors.value = [...details.limitErrors];
-      }
-      if (details?.validationErrors?.length) {
-        importExtraValidationErrors.value = [...details.validationErrors];
-      }
-      importError.value = formatPortabilityErrorMessage(
-        err,
-        '应用导入失败，请重试',
-      );
+      if (seq !== importSeq) return null;
+      recordPortabilityError(err, '应用导入失败，请重试', {
+        error: importError,
+        findings: importExtraFindings,
+        limitErrors: importExtraLimitErrors,
+        validationErrors: importExtraValidationErrors,
+      });
       return null;
     } finally {
-      importApplying.value = false;
+      if (seq === importSeq) {
+        importApplying.value = false;
+      }
     }
   }
 

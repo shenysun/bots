@@ -24,7 +24,10 @@ import {
   hasBlockingPortabilityFindings,
   scanPortableBundle,
 } from './bundle-safety.js';
-import { planImportedRoutines } from './import-routine-planner.js';
+import {
+  normalizeName,
+  planImportedRoutines,
+} from './import-routine-planner.js';
 import type {
   ImportPlan,
   PlannedBotOp,
@@ -37,10 +40,6 @@ const ENTITY_NAME_MAX_LENGTH = 100;
 
 export function getRecommendedImportMode(scope: PortabilityScope): ImportMode {
   return scope === 'bot' ? 'clone' : 'merge';
-}
-
-function normalizeName(name: string): string {
-  return name.trim().toLowerCase();
 }
 
 function allocateUniqueName(

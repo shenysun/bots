@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type {
+  ExecutionSecretTargetScope,
   ImportConnectorChecklistItem,
   ImportSecretChecklistItem,
   ImportWebhookChecklistItem,
@@ -12,7 +13,7 @@ const props = defineProps<{
   testIdPrefix?: string;
 }>();
 
-const SCOPE_LABELS: Record<string, string> = {
+const SCOPE_LABELS: Record<ExecutionSecretTargetScope, string> = {
   both: '云端 + 桌面',
   cloud_sandbox: '仅云端',
   desktop_host: '仅桌面',
