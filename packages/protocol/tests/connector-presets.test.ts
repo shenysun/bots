@@ -5,6 +5,7 @@ import {
   ConnectorsListResultSchema,
   ConnectorsOAuthStartParamsSchema,
   CuratedConnectorPresetIdSchema,
+  ErrorCodeSchema,
   OFFICIAL_GOOGLE_WORKSPACE_MCP_HOSTS,
   OAuthConfiguredProviderSchema,
   RESERVED_MCP_SERVER_SLUGS,
@@ -174,5 +175,12 @@ describe('@bots/protocol connector presets and Google Workspace allowlist', () =
         scope: scope1025,
       }).success,
     ).toBe(false);
+  });
+
+  it('includes OAUTH_CLIENT_NOT_CONFIGURED and DCR_UNSUPPORTED in ErrorCodeSchema', () => {
+    expect(ErrorCodeSchema.parse('OAUTH_CLIENT_NOT_CONFIGURED')).toBe(
+      'OAUTH_CLIENT_NOT_CONFIGURED',
+    );
+    expect(ErrorCodeSchema.parse('DCR_UNSUPPORTED')).toBe('DCR_UNSUPPORTED');
   });
 });
