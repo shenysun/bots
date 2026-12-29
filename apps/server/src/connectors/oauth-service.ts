@@ -2,10 +2,8 @@ import { randomBytes } from 'node:crypto';
 import type { McpConnectorDto, OAuthConfiguredProvider } from '@bots/protocol';
 import {
   discoverOAuthServerInfo,
-  refreshAuthorization,
   startAuthorization,
 } from '@modelcontextprotocol/sdk/client/auth.js';
-import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { McpConnectorRecord } from '../repositories/types.js';
 import {
@@ -17,18 +15,14 @@ import { PendingOAuthFlowStore } from './oauth-flow-store.js';
 import {
   applyGoogleAuthorizationParams,
   resolveAuthorizationScope,
-  resolveEffectiveOAuthClientInformation,
   resolveStartOAuthClient,
-  stripServerDefaultClientSecret,
 } from './oauth-google.js';
 import {
   ConnectorOAuthError,
   broadcastUserConnectorsUpdated,
-  computeExpiresAtMs,
   createSafeOAuthFetch,
   detectRemoteMcpAuthType,
   formatOAuthErrorMessage,
-  markConnectorOAuthStatus,
   readStoredConnectorOAuthState,
   releaseConnectorBotLeases,
   resolveOAuthRedirectUri,
@@ -41,6 +35,7 @@ import {
   type StartConnectorOAuthResult,
   type StoredConnectorOAuthState,
 } from './oauth-helpers.js';
+import { performConnectorTokenRefresh } from './oauth-refresh.js';
 import { ConnectorValidationError, validateConnectorUrl } from './validation.js';
 
 export {
@@ -165,60 +160,100 @@ export class ConnectorOAuthService {
       this.options.allowInsecureLocalhost,
     );
 
-    const nextState: StoredConnectorOAuthState = {
-      ...existingState,
-      authorizationServerUrl: serverInfo.authorizationServerUrl,
-      authorizationServerMetadata: serverInfo.authorizationServerMetadata,
-      resourceMetadata: serverInfo.resourceMetadata,
-      resourceUrl,
-      oauthClientSource,
-      requestedScope: scope,
-      clientInformation: persistableClientInformation,
-      clientRedirectUri: redirectUri,
-      lastError: undefined,
-    };
-
-    const updated = await this.options.repository.updateConnector(
+    const updated = await this.withCallbackWriteLock(
       input.connector.id,
-      input.userId,
-      {
-        authType: 'oauth2',
-        oauthStatus: 'pending',
-        encryptedOAuthState: encryptConnectorSecretJson(
-          nextState,
-          this.options.encryptionKey,
-        ),
+      async () => {
+        this.bumpStateEpoch(input.connector.id);
+        await this.waitForInFlightRefresh(input.connector.id);
+
+        const [latestRecord] =
+          await this.options.repository.listConnectorRecordsByIds(
+            input.userId,
+            [input.connector.id],
+          );
+        const latestState = latestRecord
+          ? this.readOAuthState(latestRecord)
+          : existingState;
+        const persistedEpoch = this.bumpStateEpoch(
+          input.connector.id,
+          latestState.stateEpoch,
+        );
+
+        const hasPriorGrant = Boolean(
+          latestState.grantedContext ||
+            latestState.tokens?.access_token ||
+            latestState.tokens?.refresh_token,
+        );
+        const nextState: StoredConnectorOAuthState = hasPriorGrant
+          ? {
+              ...latestState,
+              stateEpoch: persistedEpoch,
+              lastError: undefined,
+            }
+          : {
+              ...latestState,
+              authorizationServerUrl: serverInfo.authorizationServerUrl,
+              authorizationServerMetadata:
+                serverInfo.authorizationServerMetadata,
+              resourceMetadata: serverInfo.resourceMetadata,
+              resourceUrl,
+              oauthClientSource,
+              requestedScope: scope,
+              clientInformation: persistableClientInformation,
+              clientRedirectUri: redirectUri,
+              stateEpoch: persistedEpoch,
+              lastError: undefined,
+            };
+
+        const saved = await this.options.repository.updateConnector(
+          input.connector.id,
+          input.userId,
+          {
+            authType: 'oauth2',
+            oauthStatus: 'pending',
+            encryptedOAuthState: encryptConnectorSecretJson(
+              nextState,
+              this.options.encryptionKey,
+            ),
+          },
+        );
+        if (!saved) {
+          throw new ConnectorOAuthError(
+            'NOT_AUTHORIZED',
+            'Connector not found',
+          );
+        }
+
+        this.flowStore.save({
+          state,
+          userId: input.userId,
+          connectorId: input.connector.id,
+          connectorName: input.connector.name,
+          codeVerifier,
+          redirectUri,
+          authorizationServerUrl: serverInfo.authorizationServerUrl,
+          authorizationServerMetadata: serverInfo.authorizationServerMetadata,
+          resourceMetadata: serverInfo.resourceMetadata,
+          oauthClientSource,
+          requestedScope: scope,
+          clientInformation: persistableClientInformation,
+          resourceUrl,
+          startedEpoch: persistedEpoch,
+          mountBotId: input.mountBotId,
+          sessionId: input.sessionId,
+          userMessageSeq: input.userMessageSeq,
+        });
+
+        await releaseConnectorBotLeases(
+          this.options,
+          input.userId,
+          input.connector.id,
+        );
+        await broadcastUserConnectorsUpdated(this.options, input.userId);
+        return saved;
       },
     );
-    if (!updated) {
-      throw new ConnectorOAuthError('NOT_AUTHORIZED', 'Connector not found');
-    }
 
-    this.flowStore.save({
-      state,
-      userId: input.userId,
-      connectorId: input.connector.id,
-      connectorName: input.connector.name,
-      codeVerifier,
-      redirectUri,
-      authorizationServerUrl: serverInfo.authorizationServerUrl,
-      authorizationServerMetadata: serverInfo.authorizationServerMetadata,
-      resourceMetadata: serverInfo.resourceMetadata,
-      oauthClientSource,
-      requestedScope: scope,
-      clientInformation: persistableClientInformation,
-      resourceUrl,
-      mountBotId: input.mountBotId,
-      sessionId: input.sessionId,
-      userMessageSeq: input.userMessageSeq,
-    });
-
-    await releaseConnectorBotLeases(
-      this.options,
-      input.userId,
-      input.connector.id,
-    );
-    await broadcastUserConnectorsUpdated(this.options, input.userId);
     return {
       connector: updated,
       authorizationUrl: authorizationUrl.toString(),
@@ -249,16 +284,10 @@ export class ConnectorOAuthService {
       safeFetch: this.safeFetch,
       flow,
       params,
-      bumpStateEpoch: (connectorId) => this.bumpStateEpoch(connectorId),
-      setStateEpoch: (connectorId, epoch) => {
-        this.stateEpochs.set(connectorId, epoch);
-      },
-      waitForInFlightRefresh: async (connectorId) => {
-        const inFlight = this.refreshInFlight.get(connectorId);
-        if (inFlight) {
-          await inFlight.catch(() => undefined);
-        }
-      },
+      bumpStateEpoch: (connectorId, persistedEpoch) =>
+        this.bumpStateEpoch(connectorId, persistedEpoch),
+      waitForInFlightRefresh: (connectorId) =>
+        this.waitForInFlightRefresh(connectorId),
       withCallbackWriteLock: (connectorId, fn) =>
         this.withCallbackWriteLock(connectorId, fn),
     });
@@ -268,18 +297,19 @@ export class ConnectorOAuthService {
     userId: string,
     connectorId: string,
   ): Promise<McpConnectorDto | null> {
-    this.bumpStateEpoch(connectorId);
-    const inFlightRefresh = this.refreshInFlight.get(connectorId);
-    if (inFlightRefresh) {
-      await inFlightRefresh.catch(() => undefined);
-    }
-    return revokeConnectorAuthorization({
-      options: this.options,
-      safeFetch: this.safeFetch,
-      userId,
-      connectorId,
-      broadcastConnectorsUpdated: (uid) =>
-        broadcastUserConnectorsUpdated(this.options, uid),
+    return this.withCallbackWriteLock(connectorId, async () => {
+      this.bumpStateEpoch(connectorId);
+      await this.waitForInFlightRefresh(connectorId);
+      return revokeConnectorAuthorization({
+        options: this.options,
+        safeFetch: this.safeFetch,
+        userId,
+        connectorId,
+        nextStateEpoch: (persistedEpoch) =>
+          this.bumpStateEpoch(connectorId, persistedEpoch),
+        broadcastConnectorsUpdated: (uid) =>
+          broadcastUserConnectorsUpdated(this.options, uid),
+      });
     });
   }
 
@@ -332,145 +362,75 @@ export class ConnectorOAuthService {
     record: McpConnectorRecord,
     oauthState: StoredConnectorOAuthState,
   ): Promise<string> {
-    const pendingCallback = this.callbackWriteLocks.get(record.id);
-    if (pendingCallback) {
-      await pendingCallback;
-      const [latest] = await this.options.repository.listConnectorRecordsByIds(
-        record.userId,
-        [record.id],
+    let currentRecord = record;
+    let currentState = oauthState;
+    let reloadedForStaleEpoch = false;
+
+    while (true) {
+      const pendingWrite = this.callbackWriteLocks.get(currentRecord.id);
+      const isStale = this.isStateEpochStale(
+        currentRecord.id,
+        currentState.stateEpoch ?? 0,
       );
-      if (latest && latest.oauthStatus === 'connected') {
-        const latestState = this.readOAuthState(latest);
-        if (
-          latestState.tokens?.access_token &&
-          !this.isTokenExpiring(latestState.tokens.expires_at)
-        ) {
-          return latestState.tokens.access_token;
-        }
+      if (!pendingWrite && (!isStale || reloadedForStaleEpoch)) {
+        break;
       }
+      if (pendingWrite) {
+        await pendingWrite;
+      } else {
+        reloadedForStaleEpoch = true;
+      }
+      const [latest] = await this.options.repository.listConnectorRecordsByIds(
+        currentRecord.userId,
+        [currentRecord.id],
+      );
+      if (!latest || latest.oauthStatus !== 'connected') {
+        throw new ConnectorOAuthError(
+          'NOT_AUTHORIZED',
+          `连接器「${latest?.name ?? currentRecord.name}」尚未完成 OAuth 授权，请先授权后再试。`,
+        );
+      }
+      const latestState = this.readOAuthState(latest);
+      const latestTokens = latestState.tokens;
+      if (!latestTokens?.access_token) {
+        throw new ConnectorOAuthError(
+          'NOT_AUTHORIZED',
+          `连接器「${latest.name}」尚未完成 OAuth 授权，请先授权后再试。`,
+        );
+      }
+      if (!this.isTokenExpiring(latestTokens.expires_at)) {
+        return latestTokens.access_token;
+      }
+      if (!latestTokens.refresh_token) {
+        throw new ConnectorOAuthError(
+          'TOKEN_EXPIRED',
+          `连接器「${latest.name}」的 OAuth 授权已过期，请重新授权。`,
+        );
+      }
+      currentRecord = latest;
+      currentState = latestState;
     }
 
-    const existing = this.refreshInFlight.get(record.id);
+    const existing = this.refreshInFlight.get(currentRecord.id);
     if (existing) {
       return existing;
     }
-    const promise = this.performTokenRefresh(record, oauthState).finally(() => {
-      if (this.refreshInFlight.get(record.id) === promise) {
-        this.refreshInFlight.delete(record.id);
-      }
-    });
-    this.refreshInFlight.set(record.id, promise);
-    return promise;
-  }
-
-  private async performTokenRefresh(
-    record: McpConnectorRecord,
-    oauthState: StoredConnectorOAuthState,
-  ): Promise<string> {
-    const startEpoch = this.syncStateEpoch(record.id, oauthState.stateEpoch);
-    const refreshToken = oauthState.tokens?.refresh_token;
-    if (!refreshToken || !oauthState.authorizationServerUrl) {
-      await this.markExpiredIfCurrentEpoch(
-        record,
-        startEpoch,
-        'OAuth 授权已过期，请重新授权。',
-      );
-      throw new ConnectorOAuthError(
-        'TOKEN_EXPIRED',
-        `连接器「${record.name}」的 OAuth 授权已过期，请重新授权。`,
-      );
-    }
-
-    let effectiveClientInfo;
-    try {
-      effectiveClientInfo = resolveEffectiveOAuthClientInformation({
-        source: oauthState.oauthClientSource,
-        storedClientInformation: oauthState.clientInformation,
-        googleWorkspaceOAuthClient: this.options.googleWorkspaceOAuthClient,
-        requireConfigured: true,
-      });
-    } catch (err) {
-      if (err instanceof ConnectorOAuthError) {
-        await this.markExpiredIfCurrentEpoch(record, startEpoch, err.message);
-        throw err;
-      }
-      throw err;
-    }
-
-    if (!effectiveClientInfo) {
-      await this.markExpiredIfCurrentEpoch(
-        record,
-        startEpoch,
-        'OAuth 授权已过期，请重新授权。',
-      );
-      throw new ConnectorOAuthError(
-        'TOKEN_EXPIRED',
-        `连接器「${record.name}」的 OAuth 授权已过期，请重新授权。`,
-      );
-    }
-
-    const resource =
-      oauthState.resourceUrl ?? oauthState.resourceMetadata?.resource;
-    let nextTokens: OAuthTokens;
-    try {
-      nextTokens = await refreshAuthorization(
-        oauthState.authorizationServerUrl,
-        {
-          metadata: oauthState.authorizationServerMetadata,
-          clientInformation: effectiveClientInfo,
-          refreshToken,
-          ...(resource ? { resource } : {}),
-          fetchFn: this.safeFetch,
-        },
-      );
-    } catch (err) {
-      const reason = formatOAuthErrorMessage(err, '刷新 OAuth 令牌失败');
-      await this.markExpiredIfCurrentEpoch(record, startEpoch, reason);
-      throw new ConnectorOAuthError(
-        'REFRESH_FAILED',
-        `连接器「${record.name}」刷新 OAuth 令牌失败，请重新授权：${reason}`,
-      );
-    }
-
-    if (this.isStateEpochStale(record.id, startEpoch)) {
-      return nextTokens.access_token;
-    }
-    const [latestRecord] =
-      await this.options.repository.listConnectorRecordsByIds(record.userId, [
-        record.id,
-      ]);
-    const latestState = latestRecord ? this.readOAuthState(latestRecord) : null;
-    if (latestState && (latestState.stateEpoch ?? 0) > startEpoch) {
-      return latestState.tokens?.access_token ?? nextTokens.access_token;
-    }
-
-    const expiresAtMs = computeExpiresAtMs(nextTokens);
-    const updatedState: StoredConnectorOAuthState = {
-      ...oauthState,
-      clientInformation: stripServerDefaultClientSecret(
-        oauthState.oauthClientSource,
-        effectiveClientInfo,
-      ),
-      stateEpoch: startEpoch,
-      tokens: {
-        ...nextTokens,
-        refresh_token: nextTokens.refresh_token ?? refreshToken,
-        ...(expiresAtMs !== undefined ? { expires_at: expiresAtMs } : {}),
+    const promise = performConnectorTokenRefresh({
+      options: this.options,
+      safeFetch: this.safeFetch,
+      record: currentRecord,
+      oauthState: currentState,
+      getStateEpoch: (id) => this.stateEpochs.get(id) ?? 0,
+      setStateEpoch: (id, epoch) => {
+        this.stateEpochs.set(id, epoch);
       },
-      lastError: undefined,
-    };
-
-    await this.options.repository.updateConnector(record.id, record.userId, {
-      oauthStatus: 'connected',
-      oauthExpiresAt:
-        expiresAtMs !== undefined ? new Date(expiresAtMs).toISOString() : null,
-      encryptedOAuthState: encryptConnectorSecretJson(
-        updatedState,
-        this.options.encryptionKey,
-      ),
+    }).finally(() => {
+      if (this.refreshInFlight.get(currentRecord.id) === promise) {
+        this.refreshInFlight.delete(currentRecord.id);
+      }
     });
-    await broadcastUserConnectorsUpdated(this.options, record.userId);
-    return nextTokens.access_token;
+    this.refreshInFlight.set(currentRecord.id, promise);
+    return promise;
   }
 
   private isTokenExpiring(expiresAtMs?: number): boolean {
@@ -499,6 +459,13 @@ export class ConnectorOAuthService {
     return (this.stateEpochs.get(connectorId) ?? 0) > startEpoch;
   }
 
+  private async waitForInFlightRefresh(connectorId: string): Promise<void> {
+    const inFlight = this.refreshInFlight.get(connectorId);
+    if (inFlight) {
+      await inFlight.catch(() => undefined);
+    }
+  }
+
   private async withCallbackWriteLock<T>(
     connectorId: string,
     fn: () => Promise<T>,
@@ -524,32 +491,5 @@ export class ConnectorOAuthService {
 
   private readOAuthState(record: McpConnectorRecord): StoredConnectorOAuthState {
     return readStoredConnectorOAuthState(record, this.options.encryptionKey);
-  }
-
-  private async markExpiredIfCurrentEpoch(
-    record: McpConnectorRecord,
-    startEpoch: number,
-    reason: string,
-  ): Promise<void> {
-    if (this.isStateEpochStale(record.id, startEpoch)) {
-      return;
-    }
-    const [latest] = await this.options.repository.listConnectorRecordsByIds(
-      record.userId,
-      [record.id],
-    );
-    if (latest) {
-      const latestState = this.readOAuthState(latest);
-      if ((latestState.stateEpoch ?? 0) > startEpoch) {
-        return;
-      }
-    }
-    await markConnectorOAuthStatus({
-      options: this.options,
-      userId: record.userId,
-      connectorId: record.id,
-      status: 'expired',
-      reason,
-    });
   }
 }

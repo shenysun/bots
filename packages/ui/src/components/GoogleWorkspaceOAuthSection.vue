@@ -9,10 +9,12 @@ const props = withDefaults(
     clientId: string;
     clientSecret: string;
     isProviderConfigured: boolean;
+    showScopeSelector?: boolean;
     callbackOrigin?: string;
     compact?: boolean;
   }>(),
   {
+    showScopeSelector: true,
     callbackOrigin: undefined,
     compact: false,
   },
@@ -50,6 +52,7 @@ async function copyCallbackUri(): Promise<void> {
   >
     <!-- OAuth Scope Selector (distinct from Bots write_only approvalMode) -->
     <div
+      v-if="props.showScopeSelector"
       data-testid="google-workspace-scope-selector"
       class="rounded-item border border-hairline bg-code p-3 space-y-2"
     >
@@ -169,7 +172,7 @@ async function copyCallbackUri(): Promise<void> {
     >
       <div class="font-medium text-ink">授权前隐私与数据保留说明</div>
       <p>
-        默认申请只读权限；凡调用 Google Workspace 工具的回合，Bots 会自动禁用 Mem0 记忆提取，不将邮件或日程写入长期记忆。请注意：当前对话记录（Transcript）尚未启用全局 30 天自动过期清理（删除 1v1 Bot 亦可能保留历史记录），请按自身合规要求授权使用。
+        <template v-if="props.showScopeSelector">默认申请只读权限；</template>凡调用 Google Workspace 工具的回合，Bots 会自动禁用 Mem0 记忆提取，不将邮件或日程写入长期记忆。请注意：当前对话记录（Transcript）尚未启用全局 30 天自动过期清理（删除 1v1 Bot 亦可能保留历史记录），请按自身合规要求授权使用。
       </p>
     </div>
   </div>

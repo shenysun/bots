@@ -1,4 +1,4 @@
-import type { McpConnectorDto } from '@bots/protocol';
+import { OAUTH_CALLBACK_PATH, type McpConnectorDto } from '@bots/protocol';
 import {
   discoverOAuthServerInfo,
   extractWWWAuthenticateParams,
@@ -20,9 +20,13 @@ import {
   encryptConnectorSecretJson,
 } from './crypto.js';
 import type { PendingOAuthFlowStore } from './oauth-flow-store.js';
+import {
+  resolveEffectiveOAuthClientInformation,
+  stripServerDefaultClientSecret,
+} from './oauth-google.js';
 import { validateConnectorUrl } from './validation.js';
 
-export const OAUTH_CALLBACK_PATH = '/api/connectors/oauth/callback';
+export { OAUTH_CALLBACK_PATH };
 
 export type ConnectorOAuthErrorCode =
   | 'OAUTH_CLIENT_NOT_CONFIGURED'
@@ -351,9 +355,17 @@ export async function markConnectorOAuthStatus(params: {
   readonly status: 'expired' | 'error';
   readonly reason: string;
   readonly emitCompletedFailure?: boolean;
+  readonly stateEpoch?: number;
 }): Promise<void> {
-  const { options, userId, connectorId, status, reason, emitCompletedFailure } =
-    params;
+  const {
+    options,
+    userId,
+    connectorId,
+    status,
+    reason,
+    emitCompletedFailure,
+    stateEpoch,
+  } = params;
   const [current] = await options.repository.listConnectorRecordsByIds(userId, [
     connectorId,
   ]);
@@ -362,7 +374,11 @@ export async function markConnectorOAuthStatus(params: {
     await options.repository.updateConnector(connectorId, userId, {
       oauthStatus: status,
       encryptedOAuthState: encryptConnectorSecretJson(
-        { ...state, lastError: reason },
+        {
+          ...state,
+          lastError: reason,
+          ...(stateEpoch !== undefined ? { stateEpoch } : {}),
+        },
         options.encryptionKey,
       ),
     });
@@ -385,10 +401,17 @@ export async function revokeConnectorAuthorization(params: {
   readonly safeFetch: FetchLike;
   readonly userId: string;
   readonly connectorId: string;
+  readonly nextStateEpoch?: (persistedEpoch?: number) => number;
   readonly broadcastConnectorsUpdated: (userId: string) => Promise<void>;
 }): Promise<McpConnectorDto | null> {
-  const { options, safeFetch, userId, connectorId, broadcastConnectorsUpdated } =
-    params;
+  const {
+    options,
+    safeFetch,
+    userId,
+    connectorId,
+    nextStateEpoch,
+    broadcastConnectorsUpdated,
+  } = params;
   const [record] = await options.repository.listConnectorRecordsByIds(userId, [
     connectorId,
   ]);
@@ -405,16 +428,16 @@ export async function revokeConnectorAuthorization(params: {
       : undefined;
   const tokenToRevoke =
     oauthState.tokens?.refresh_token ?? oauthState.tokens?.access_token;
-  const isServerDefault = oauthState.oauthClientSource === 'server_default';
-  const revokeClientId = isServerDefault
-    ? (options.googleWorkspaceOAuthClient?.clientId ??
-      oauthState.clientInformation?.client_id)
-    : oauthState.clientInformation?.client_id;
-  const revokeClientSecret = isServerDefault
-    ? options.googleWorkspaceOAuthClient?.clientSecret
-    : oauthState.clientInformation &&
-        'client_secret' in oauthState.clientInformation
-      ? oauthState.clientInformation.client_secret
+  const effectiveClient = resolveEffectiveOAuthClientInformation({
+    source: oauthState.oauthClientSource,
+    storedClientInformation: oauthState.clientInformation,
+    googleWorkspaceOAuthClient: options.googleWorkspaceOAuthClient,
+    requireConfigured: false,
+  });
+  const revokeClientId = effectiveClient?.client_id;
+  const revokeClientSecret =
+    effectiveClient && 'client_secret' in effectiveClient
+      ? effectiveClient.client_secret
       : undefined;
 
   await revokeRemoteOAuthToken({
@@ -426,10 +449,13 @@ export async function revokeConnectorAuthorization(params: {
     fetchFn: safeFetch,
   });
 
-  const persistedClientInfo =
-    isServerDefault && oauthState.clientInformation
-      ? { client_id: oauthState.clientInformation.client_id }
-      : oauthState.clientInformation;
+  const persistedClientInfo = stripServerDefaultClientSecret(
+    oauthState.oauthClientSource,
+    oauthState.clientInformation,
+  );
+  const persistedEpoch = nextStateEpoch
+    ? nextStateEpoch(oauthState.stateEpoch)
+    : (oauthState.stateEpoch ?? 0) + 1;
   const updated = await options.repository.updateConnector(
     connectorId,
     userId,
@@ -443,7 +469,7 @@ export async function revokeConnectorAuthorization(params: {
           grantedContext: undefined,
           tokens: undefined,
           lastError: undefined,
-          stateEpoch: (oauthState.stateEpoch ?? 0) + 1,
+          stateEpoch: persistedEpoch,
         },
         options.encryptionKey,
       ),

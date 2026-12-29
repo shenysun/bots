@@ -5,6 +5,8 @@ import type {
   McpConnectorTransport,
 } from './domain.js';
 
+export const OAUTH_CALLBACK_PATH = '/api/connectors/oauth/callback';
+
 export const OAuthConfiguredProviderSchema = z.enum(['google_workspace']);
 export type OAuthConfiguredProvider = z.infer<
   typeof OAuthConfiguredProviderSchema

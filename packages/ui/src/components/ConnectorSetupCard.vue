@@ -15,10 +15,10 @@ import {
 } from '@bots/protocol';
 import {
   CONNECTOR_CATALOG,
+  buildConnectorOAuthStartParams,
   findGoogleWorkspacePresetByUrl,
   isGoogleWorkspaceTemplate,
   normalizeConnectorHeaderValue,
-  resolveOAuthClientOrigin,
 } from '../utils/connectorCatalog.js';
 import ConnectorSetupDetailsFields from './ConnectorSetupDetailsFields.vue';
 import GoogleWorkspaceOAuthSection from './GoogleWorkspaceOAuthSection.vue';
@@ -92,9 +92,7 @@ const oauthClientSecret = ref('');
 const showDetails = ref(false);
 
 const matchedGooglePreset = computed(() =>
-  isGoogleWorkspaceTemplate(preset.value)
-    ? preset.value
-    : findGoogleWorkspacePresetByUrl(url.value),
+  findGoogleWorkspacePresetByUrl(url.value),
 );
 const isGoogleWorkspace = computed(
   () =>
@@ -103,6 +101,9 @@ const isGoogleWorkspace = computed(
 );
 const isGoogleWorkspaceConfigured = computed(() =>
   props.oauthProvidersConfigured.includes('google_workspace'),
+);
+const hasGoogleScopePresets = computed(() =>
+  Boolean(matchedGooglePreset.value?.oauthScopes),
 );
 
 const localError = ref<string | null>(null);
@@ -260,33 +261,30 @@ async function handleStartOAuth(): Promise<void> {
     showDetails.value = true;
     return;
   }
-  const trimmedClientId = oauthClientId.value.trim();
-  const trimmedClientSecret = oauthClientSecret.value.trim();
-  if (isGoogleWorkspace.value && !isGoogleWorkspaceConfigured.value && !trimmedClientId) {
-    localError.value =
-      '当前服务未预配置 Google OAuth，请先填写你的 Google Cloud OAuth Client ID';
+  const prepared = buildConnectorOAuthStartParams({
+    name: trimmedName,
+    slug: slug.value,
+    transport: transport.value,
+    url: trimmedUrl,
+    approvalMode: approvalMode.value,
+    mountBotId: props.setup.botId,
+    sessionId: props.setup.sessionId,
+    isGoogleWorkspace: isGoogleWorkspace.value,
+    isProviderConfigured: isGoogleWorkspaceConfigured.value,
+    matchedGooglePreset: matchedGooglePreset.value ?? undefined,
+    scopeLevel: oauthScopeLevel.value,
+    clientId: oauthClientId.value,
+    clientSecret: oauthClientSecret.value,
+    callbackOrigin: props.oauthCallbackOrigin,
+  });
+  if (!prepared.ok) {
+    localError.value = prepared.error;
     return;
   }
   localError.value = null;
   isStartingOAuth.value = true;
   try {
-    const clientOrigin = resolveOAuthClientOrigin(props.oauthCallbackOrigin);
-    const scope = isGoogleWorkspace.value
-      ? matchedGooglePreset.value?.oauthScopes?.[oauthScopeLevel.value]
-      : undefined;
-    const res = await props.startOAuth({
-      name: trimmedName,
-      ...(slug.value.trim() ? { slug: slug.value.trim() } : {}),
-      transport: transport.value,
-      url: trimmedUrl,
-      approvalMode: approvalMode.value,
-      mountBotId: props.setup.botId,
-      ...(props.setup.sessionId ? { sessionId: props.setup.sessionId } : {}),
-      ...(clientOrigin ? { clientOrigin } : {}),
-      ...(scope ? { scope } : {}),
-      ...(trimmedClientId ? { clientId: trimmedClientId } : {}),
-      ...(trimmedClientSecret ? { clientSecret: trimmedClientSecret } : {}),
-    });
+    const res = await props.startOAuth(prepared.params);
     oauthConnectorId.value = res.connector.id;
     isWaitingOAuth.value = true;
     if (typeof window !== 'undefined') {
@@ -425,6 +423,7 @@ async function handleSubmit(): Promise<void> {
           v-model:client-id="oauthClientId"
           v-model:client-secret="oauthClientSecret"
           :is-provider-configured="isGoogleWorkspaceConfigured"
+          :show-scope-selector="hasGoogleScopePresets"
           :callback-origin="props.oauthCallbackOrigin"
           compact
         />

@@ -13,10 +13,10 @@ import {
   type OAuthConfiguredProvider,
 } from '@bots/protocol';
 import {
+  buildConnectorOAuthStartParams,
   findGoogleWorkspacePresetByUrl,
   isGoogleWorkspaceTemplate,
   normalizeConnectorHeaderValue,
-  resolveOAuthClientOrigin,
   type ConnectorCatalogTemplate,
 } from '../utils/connectorCatalog.js';
 import GoogleWorkspaceOAuthSection from './GoogleWorkspaceOAuthSection.vue';
@@ -80,9 +80,7 @@ const oauthScopeLevel = ref<ConnectorOAuthScopeLevel>('read_only');
 const isStartingOAuth = ref(false);
 
 const matchedGooglePreset = computed(() =>
-  isGoogleWorkspaceTemplate(props.template)
-    ? props.template
-    : findGoogleWorkspacePresetByUrl(url.value),
+  findGoogleWorkspacePresetByUrl(url.value),
 );
 const isGoogleWorkspace = computed(
   () =>
@@ -91,6 +89,9 @@ const isGoogleWorkspace = computed(
 );
 const isGoogleWorkspaceConfigured = computed(() =>
   props.oauthProvidersConfigured.includes('google_workspace'),
+);
+const hasGoogleScopePresets = computed(() =>
+  Boolean(matchedGooglePreset.value?.oauthScopes),
 );
 const showAdvanced = ref(false);
 const headerRows = ref<HeaderRow[]>([]);
@@ -163,47 +164,29 @@ async function handleOAuthStart(): Promise<void> {
     formError.value = '请填写连接器名称与远程 MCP 地址';
     return;
   }
-  const trimmedClientId = oauthClientId.value.trim();
-  const trimmedClientSecret = oauthClientSecret.value.trim();
-  if (
-    isGoogleWorkspace.value &&
-    !props.editingConnector &&
-    !isGoogleWorkspaceConfigured.value &&
-    !trimmedClientId
-  ) {
-    formError.value =
-      '当前服务未预配置 Google OAuth，请先填写你的 Google Cloud OAuth Client ID';
+  const prepared = buildConnectorOAuthStartParams({
+    existingConnectorId: props.editingConnector?.id,
+    name: trimmedName,
+    slug: slug.value,
+    transport: resolvedTransportOverride(),
+    url: trimmedUrl,
+    approvalMode: approvalMode.value,
+    isGoogleWorkspace: isGoogleWorkspace.value,
+    isProviderConfigured: isGoogleWorkspaceConfigured.value,
+    matchedGooglePreset: matchedGooglePreset.value ?? undefined,
+    scopeLevel: oauthScopeLevel.value,
+    clientId: oauthClientId.value,
+    clientSecret: oauthClientSecret.value,
+    callbackOrigin: props.oauthCallbackOrigin,
+  });
+  if (!prepared.ok) {
+    formError.value = prepared.error;
     return;
   }
   formError.value = null;
   isStartingOAuth.value = true;
   try {
-    const clientOrigin = resolveOAuthClientOrigin(props.oauthCallbackOrigin);
-    const scope = isGoogleWorkspace.value
-      ? matchedGooglePreset.value?.oauthScopes?.[oauthScopeLevel.value]
-      : undefined;
-    const transportOverride = resolvedTransportOverride();
-    const res = await props.startOAuth(
-      props.editingConnector
-        ? {
-            connectorId: props.editingConnector.id,
-            ...(clientOrigin ? { clientOrigin } : {}),
-            ...(scope ? { scope } : {}),
-            ...(trimmedClientId ? { clientId: trimmedClientId } : {}),
-            ...(trimmedClientSecret ? { clientSecret: trimmedClientSecret } : {}),
-          }
-        : {
-            name: trimmedName,
-            ...(slug.value.trim() ? { slug: slug.value.trim() } : {}),
-            ...(transportOverride ? { transport: transportOverride } : {}),
-            url: trimmedUrl,
-            approvalMode: approvalMode.value,
-            ...(clientOrigin ? { clientOrigin } : {}),
-            ...(scope ? { scope } : {}),
-            ...(trimmedClientId ? { clientId: trimmedClientId } : {}),
-            ...(trimmedClientSecret ? { clientSecret: trimmedClientSecret } : {}),
-          },
-    );
+    const res = await props.startOAuth(prepared.params);
     if (typeof window !== 'undefined') {
       window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
     }
@@ -327,6 +310,7 @@ async function handleTest(): Promise<void> {
       v-model:client-id="oauthClientId"
       v-model:client-secret="oauthClientSecret"
       :is-provider-configured="isGoogleWorkspaceConfigured"
+      :show-scope-selector="hasGoogleScopePresets"
       :callback-origin="props.oauthCallbackOrigin"
     />
 

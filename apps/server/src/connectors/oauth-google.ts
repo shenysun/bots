@@ -53,17 +53,24 @@ export function resolveAuthorizationScope(options: {
   if (explicit) {
     return explicit;
   }
+  const priorGrant = options.existingState.grantedContext;
+  const priorAuthServer =
+    priorGrant?.authorizationServerUrl ??
+    options.existingState.authorizationServerUrl;
   const sameAuthServer =
-    !options.existingState.authorizationServerUrl ||
-    options.existingState.authorizationServerUrl ===
-      options.authorizationServerUrl;
+    !priorAuthServer || priorAuthServer === options.authorizationServerUrl;
   const priorResource =
+    priorGrant?.resourceUrl ??
     options.existingState.resourceUrl ??
     options.existingState.resourceMetadata?.resource;
   const sameResource =
-    !priorResource || !options.resourceUrl || priorResource === options.resourceUrl;
+    !priorResource ||
+    !options.resourceUrl ||
+    priorResource === options.resourceUrl;
   if (sameAuthServer && sameResource) {
-    const persisted = normalizeScopeString(options.existingState.requestedScope);
+    const persisted = normalizeScopeString(
+      priorGrant?.requestedScope ?? options.existingState.requestedScope,
+    );
     if (persisted) {
       return persisted;
     }
@@ -130,11 +137,17 @@ export async function resolveStartOAuthClient(options: {
 }): Promise<ResolvedStartOAuthClient> {
   // 1. Caller-supplied BYO credentials
   if (options.inputClientId) {
+    const existingStoredSecret =
+      options.existingState.oauthClientSource === 'user_provided' &&
+      options.existingState.clientInformation?.client_id ===
+        options.inputClientId &&
+      'client_secret' in options.existingState.clientInformation
+        ? options.existingState.clientInformation.client_secret
+        : undefined;
+    const effectiveSecret = options.inputClientSecret || existingStoredSecret;
     const clientInformation: OAuthClientInformationMixed = {
       client_id: options.inputClientId,
-      ...(options.inputClientSecret
-        ? { client_secret: options.inputClientSecret }
-        : {}),
+      ...(effectiveSecret ? { client_secret: effectiveSecret } : {}),
     };
     return {
       oauthClientSource: 'user_provided',

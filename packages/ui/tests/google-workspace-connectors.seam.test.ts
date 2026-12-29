@@ -635,4 +635,131 @@ describe('Google Workspace MCP Connectors UI Seam', () => {
       wrapper.find('[data-testid="google-workspace-byo-section"]').exists(),
     ).toBe(false);
   });
+
+  it('allows picker re-auth of an existing BYO connector without re-entering clientId while still requiring clientId for brand-new apps', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const startOAuth = vi.fn(async (_input: unknown) => ({
+      connector: makeGoogleConnector({ oauthStatus: 'pending' }),
+      authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=st-reauth',
+      state: 'st-reauth',
+    }));
+
+    try {
+      const wrapper = mount(ConnectorModal, {
+        props: {
+          open: true,
+          connectors: [
+            makeGoogleConnector({
+              id: 'conn-gcal-err',
+              slug: 'google_calendar',
+              oauthStatus: 'error',
+            }),
+          ],
+          oauthProvidersConfigured: [],
+          oauthCallbackOrigin: 'https://bots.selfhost.dev',
+          startOAuth,
+        },
+      });
+
+      await wrapper
+        .get('[data-testid="connector-template-add-google_workspace"]')
+        .trigger('click');
+
+      // Re-authorizing existing error-state Calendar connector proceeds without re-typing clientId
+      await wrapper
+        .get('[data-testid="google-workspace-connect-google_calendar"]')
+        .trigger('click');
+      await flushPromises();
+
+      expect(startOAuth).toHaveBeenCalledTimes(1);
+      expect(startOAuth).toHaveBeenCalledWith(
+        expect.objectContaining({
+          connectorId: 'conn-gcal-err',
+          clientOrigin: 'https://bots.selfhost.dev',
+          scope: 'https://www.googleapis.com/auth/calendar.readonly',
+        }),
+      );
+      expect(startOAuth.mock.calls[0]?.[0]).not.toHaveProperty('clientId');
+
+      // Brand-new Gmail connector still requires BYO clientId
+      await wrapper
+        .get('[data-testid="google-workspace-connect-google_gmail"]')
+        .trigger('click');
+      await flushPromises();
+
+      expect(startOAuth).toHaveBeenCalledTimes(1);
+      expect(
+        wrapper.get('[data-testid="google-workspace-picker-error"]').text(),
+      ).toContain('Client ID');
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('hides the no-op read-only/read-write scope toggle for manual official Workspace hosts without preset scope bundles (e.g. Drive)', () => {
+    const startOAuth = vi.fn(async () => ({
+      connector: makeGoogleConnector({
+        id: 'conn-drive',
+        name: 'Google Drive',
+        slug: 'google_drive',
+        url: 'https://drivemcp.googleapis.com/mcp/v1self',
+      }),
+      authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=st-drive',
+      state: 'st-drive',
+    }));
+
+    const driveSetup = {
+      requestId: 'req-drive-1',
+      botId: 'bot-prime',
+      name: 'Google Drive',
+      url: 'https://drivemcp.googleapis.com/mcp/v1self',
+      authType: 'oauth2' as const,
+      requiresAuth: true,
+    };
+
+    const card = mount(ConnectorSetupCard, {
+      props: {
+        setup: driveSetup,
+        oauthProvidersConfigured: [],
+        oauthCallbackOrigin: 'https://bots.selfhost.dev',
+        startOAuth,
+        onSave: vi.fn(async () => true),
+      },
+    });
+    expect(
+      card.find('[data-testid="google-workspace-oauth-section"]').exists(),
+    ).toBe(true);
+    expect(
+      card.find('[data-testid="google-workspace-byo-section"]').exists(),
+    ).toBe(true);
+    expect(
+      card.find('[data-testid="google-workspace-retention-notice"]').exists(),
+    ).toBe(true);
+    expect(
+      card.find('[data-testid="google-workspace-scope-selector"]').exists(),
+    ).toBe(false);
+
+    const modal = mount(ConnectorModal, {
+      props: {
+        open: true,
+        connectors: [],
+        oauthProvidersConfigured: [],
+        oauthCallbackOrigin: 'https://bots.selfhost.dev',
+        pendingSetup: driveSetup,
+        startOAuth,
+      },
+    });
+    expect(
+      modal.find('[data-testid="google-workspace-oauth-section"]').exists(),
+    ).toBe(true);
+    expect(
+      modal.find('[data-testid="google-workspace-byo-section"]').exists(),
+    ).toBe(true);
+    expect(
+      modal.find('[data-testid="google-workspace-retention-notice"]').exists(),
+    ).toBe(true);
+    expect(
+      modal.find('[data-testid="google-workspace-scope-selector"]').exists(),
+    ).toBe(false);
+  });
 });

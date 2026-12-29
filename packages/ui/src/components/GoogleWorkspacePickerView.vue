@@ -9,7 +9,7 @@ import type {
 } from '@bots/protocol';
 import {
   GOOGLE_WORKSPACE_PRESETS,
-  resolveOAuthClientOrigin,
+  buildConnectorOAuthStartParams,
   type ConnectorCatalogTemplate,
 } from '../utils/connectorCatalog.js';
 import GoogleWorkspaceOAuthSection from './GoogleWorkspaceOAuthSection.vue';
@@ -50,41 +50,31 @@ const connectorBySlug = computed(() => {
 
 async function handleAuthorize(preset: ConnectorCatalogTemplate): Promise<void> {
   if (!props.startOAuth || startingPresetId.value) return;
-  const trimmedClientId = clientId.value.trim();
-  const trimmedClientSecret = clientSecret.value.trim();
   const existing = connectorBySlug.value.get(preset.slug);
-
-  if (!isProviderConfigured.value && !trimmedClientId) {
-    localError.value =
-      '当前服务未预配置 Google OAuth，请先填写你的 Google Cloud OAuth Client ID';
+  const prepared = buildConnectorOAuthStartParams({
+    existingConnectorId: existing?.id,
+    name: preset.name,
+    slug: preset.slug,
+    transport: preset.transport,
+    url: preset.url,
+    approvalMode: preset.defaultApprovalMode ?? 'write_only',
+    isGoogleWorkspace: true,
+    isProviderConfigured: isProviderConfigured.value,
+    matchedGooglePreset: preset,
+    scopeLevel: scopeLevel.value,
+    clientId: clientId.value,
+    clientSecret: clientSecret.value,
+    callbackOrigin: props.oauthCallbackOrigin,
+  });
+  if (!prepared.ok) {
+    localError.value = prepared.error;
     return;
   }
 
   localError.value = null;
   startingPresetId.value = preset.id;
   try {
-    const clientOrigin = resolveOAuthClientOrigin(props.oauthCallbackOrigin);
-    const scope = preset.oauthScopes?.[scopeLevel.value];
-    const params: ConnectorsOAuthStartParams = existing
-      ? {
-          connectorId: existing.id,
-          ...(clientOrigin ? { clientOrigin } : {}),
-          ...(scope ? { scope } : {}),
-          ...(trimmedClientId ? { clientId: trimmedClientId } : {}),
-          ...(trimmedClientSecret ? { clientSecret: trimmedClientSecret } : {}),
-        }
-      : {
-          name: preset.name,
-          slug: preset.slug,
-          transport: preset.transport,
-          url: preset.url,
-          approvalMode: preset.defaultApprovalMode ?? 'write_only',
-          ...(clientOrigin ? { clientOrigin } : {}),
-          ...(scope ? { scope } : {}),
-          ...(trimmedClientId ? { clientId: trimmedClientId } : {}),
-          ...(trimmedClientSecret ? { clientSecret: trimmedClientSecret } : {}),
-        };
-    const res = await props.startOAuth(params);
+    const res = await props.startOAuth(prepared.params);
     if (typeof window !== 'undefined') {
       window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
     }

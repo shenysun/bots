@@ -1,7 +1,10 @@
 import {
   CURATED_CONNECTOR_PRESETS,
+  OAUTH_CALLBACK_PATH,
   isOfficialGoogleWorkspaceMcpUrl,
   type ConnectorOAuthScopeBundles,
+  type ConnectorOAuthScopeLevel,
+  type ConnectorsOAuthStartParams,
   type CuratedConnectorPresetId,
   type McpConnectorApprovalMode,
   type McpConnectorAuthType,
@@ -9,7 +12,7 @@ import {
   type OAuthConfiguredProvider,
 } from '@bots/protocol';
 
-export const OAUTH_CALLBACK_PATH = '/api/connectors/oauth/callback';
+export { OAUTH_CALLBACK_PATH };
 
 interface ConnectorCatalogUiCopy {
   readonly description: string;
@@ -146,6 +149,80 @@ export function resolveOAuthClientOrigin(
 export function buildOAuthCallbackUri(preferredOrigin?: string): string {
   const origin = resolveOAuthClientOrigin(preferredOrigin);
   return origin ? `${origin}${OAUTH_CALLBACK_PATH}` : OAUTH_CALLBACK_PATH;
+}
+
+export type PreparedConnectorOAuthStart =
+  | { readonly ok: true; readonly params: ConnectorsOAuthStartParams }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Validates Google Workspace BYO credentials and builds the shared
+ * `connectors.oauth.start` payload across picker, modal form, and inline card.
+ */
+export function buildConnectorOAuthStartParams(input: {
+  readonly existingConnectorId?: string;
+  readonly name?: string;
+  readonly slug?: string;
+  readonly transport?: McpConnectorTransport;
+  readonly url?: string;
+  readonly approvalMode?: McpConnectorApprovalMode;
+  readonly mountBotId?: string;
+  readonly sessionId?: string;
+  readonly isGoogleWorkspace: boolean;
+  readonly isProviderConfigured: boolean;
+  readonly matchedGooglePreset?: Pick<ConnectorCatalogTemplate, 'oauthScopes'>;
+  readonly scopeLevel: ConnectorOAuthScopeLevel;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly callbackOrigin?: string;
+}): PreparedConnectorOAuthStart {
+  const trimmedClientId = input.clientId.trim();
+  const trimmedClientSecret = input.clientSecret.trim();
+  if (
+    input.isGoogleWorkspace &&
+    !input.existingConnectorId &&
+    !input.isProviderConfigured &&
+    !trimmedClientId
+  ) {
+    return {
+      ok: false,
+      error:
+        '当前服务未预配置 Google OAuth，请先填写你的 Google Cloud OAuth Client ID',
+    };
+  }
+
+  const clientOrigin = resolveOAuthClientOrigin(input.callbackOrigin);
+  const scope = input.isGoogleWorkspace
+    ? input.matchedGooglePreset?.oauthScopes?.[input.scopeLevel]
+    : undefined;
+  const common = {
+    ...(clientOrigin ? { clientOrigin } : {}),
+    ...(scope ? { scope } : {}),
+    ...(trimmedClientId ? { clientId: trimmedClientId } : {}),
+    ...(trimmedClientSecret ? { clientSecret: trimmedClientSecret } : {}),
+    ...(input.mountBotId ? { mountBotId: input.mountBotId } : {}),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+  };
+
+  if (input.existingConnectorId) {
+    return {
+      ok: true,
+      params: { connectorId: input.existingConnectorId, ...common },
+    };
+  }
+
+  const trimmedSlug = input.slug?.trim();
+  return {
+    ok: true,
+    params: {
+      name: input.name ?? '',
+      ...(trimmedSlug ? { slug: trimmedSlug } : {}),
+      ...(input.transport ? { transport: input.transport } : {}),
+      url: input.url ?? '',
+      approvalMode: input.approvalMode ?? 'write_only',
+      ...common,
+    },
+  };
 }
 
 /**

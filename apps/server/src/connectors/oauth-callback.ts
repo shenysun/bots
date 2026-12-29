@@ -29,8 +29,10 @@ export interface SettleOAuthCallbackDeps {
   readonly safeFetch: FetchLike;
   readonly flow: PendingOAuthFlow;
   readonly params: OAuthCallbackParams;
-  readonly bumpStateEpoch: (connectorId: string) => number;
-  readonly setStateEpoch: (connectorId: string, epoch: number) => void;
+  readonly bumpStateEpoch: (
+    connectorId: string,
+    persistedEpoch?: number,
+  ) => number;
   readonly waitForInFlightRefresh: (connectorId: string) => Promise<void>;
   readonly withCallbackWriteLock: <T>(
     connectorId: string,
@@ -38,10 +40,11 @@ export interface SettleOAuthCallbackDeps {
   ) => Promise<T>;
 }
 
-async function failCallback(
+async function persistCallbackFailure(
   options: ConnectorOAuthServiceOptions,
   flow: PendingOAuthFlow,
   reason: string,
+  stateEpoch: number,
 ): Promise<OAuthCallbackResult> {
   await markConnectorOAuthStatus({
     options,
@@ -50,8 +53,43 @@ async function failCallback(
     status: 'error',
     reason,
     emitCompletedFailure: true,
+    stateEpoch,
   });
   return { ok: false, connectorName: flow.connectorName, error: reason };
+}
+
+function failCallbackLocked(
+  deps: SettleOAuthCallbackDeps,
+  reason: string,
+): Promise<OAuthCallbackResult> {
+  const { options, flow } = deps;
+  return deps.withCallbackWriteLock(flow.connectorId, async () => {
+    deps.bumpStateEpoch(flow.connectorId);
+    await deps.waitForInFlightRefresh(flow.connectorId);
+    const [currentRecord] =
+      await options.repository.listConnectorRecordsByIds(flow.userId, [
+        flow.connectorId,
+      ]);
+    const existingState = currentRecord
+      ? readStoredConnectorOAuthState(currentRecord, options.encryptionKey)
+      : {};
+    if (
+      flow.startedEpoch !== undefined &&
+      currentRecord?.oauthStatus === 'none' &&
+      (existingState.stateEpoch ?? 0) > flow.startedEpoch
+    ) {
+      return {
+        ok: false,
+        connectorName: flow.connectorName,
+        error: '该连接器授权已被撤销，请重新发起授权。',
+      };
+    }
+    const persistedEpoch = deps.bumpStateEpoch(
+      flow.connectorId,
+      existingState.stateEpoch,
+    );
+    return persistCallbackFailure(options, flow, reason, persistedEpoch);
+  });
 }
 
 export async function settleOAuthCallback(
@@ -63,11 +101,11 @@ export async function settleOAuthCallback(
     const message = params.errorDescription
       ? `${params.error}: ${params.errorDescription}`
       : params.error;
-    return failCallback(options, flow, message);
+    return failCallbackLocked(deps, message);
   }
 
   if (!params.code) {
-    return failCallback(options, flow, '授权服务器未返回授权码（code）。');
+    return failCallbackLocked(deps, '授权服务器未返回授权码（code）。');
   }
 
   let effectiveClientInfo;
@@ -79,9 +117,8 @@ export async function settleOAuthCallback(
       requireConfigured: true,
     });
   } catch (err) {
-    return failCallback(
-      options,
-      flow,
+    return failCallbackLocked(
+      deps,
       formatOAuthErrorMessage(err, 'OAuth 客户端未配置'),
     );
   }
@@ -99,9 +136,8 @@ export async function settleOAuthCallback(
       fetchFn: safeFetch,
     });
   } catch (err) {
-    return failCallback(
-      options,
-      flow,
+    return failCallbackLocked(
+      deps,
       formatOAuthErrorMessage(err, '交换 OAuth 访问令牌失败'),
     );
   }
@@ -116,20 +152,19 @@ export async function settleOAuthCallback(
       tokens.scope,
     );
     if (missingScopes.length > 0) {
-      return failCallback(
-        options,
-        flow,
+      return failCallbackLocked(
+        deps,
         `Google 仅授予了部分权限，缺少必需的 scope（${missingScopes.join(', ')}）。请重新授权并勾选全部请求的权限。`,
       );
     }
   }
 
-  // Bump state epoch before awaiting any in-flight refresh so stale refresh
-  // results (success or failure) cannot overwrite this newer callback.
-  const bumpedEpoch = deps.bumpStateEpoch(flow.connectorId);
-  await deps.waitForInFlightRefresh(flow.connectorId);
-
+  // Acquire write lock BEFORE awaiting in-flight refresh and bumping epoch so
+  // no second refresh can slip in between Refresh 1 finishing and persistence.
   return deps.withCallbackWriteLock(flow.connectorId, async () => {
+    deps.bumpStateEpoch(flow.connectorId);
+    await deps.waitForInFlightRefresh(flow.connectorId);
+
     const [currentRecord] =
       await options.repository.listConnectorRecordsByIds(flow.userId, [
         flow.connectorId,
@@ -137,6 +172,22 @@ export async function settleOAuthCallback(
     const existingState = currentRecord
       ? readStoredConnectorOAuthState(currentRecord, options.encryptionKey)
       : {};
+    if (
+      flow.startedEpoch !== undefined &&
+      currentRecord?.oauthStatus === 'none' &&
+      (existingState.stateEpoch ?? 0) > flow.startedEpoch
+    ) {
+      return {
+        ok: false,
+        connectorName: flow.connectorName,
+        error: '该连接器授权已被撤销，请重新发起授权。',
+      };
+    }
+
+    const persistedEpoch = deps.bumpStateEpoch(
+      flow.connectorId,
+      existingState.stateEpoch,
+    );
     const refreshResolution = resolveCallbackRefreshToken({
       isGoogle,
       flow,
@@ -145,14 +196,13 @@ export async function settleOAuthCallback(
       existingState,
     });
     if (!refreshResolution.ok) {
-      return failCallback(options, flow, refreshResolution.error);
+      return persistCallbackFailure(
+        options,
+        flow,
+        refreshResolution.error,
+        persistedEpoch,
+      );
     }
-
-    const persistedEpoch = Math.max(
-      bumpedEpoch,
-      (existingState.stateEpoch ?? 0) + 1,
-    );
-    deps.setStateEpoch(flow.connectorId, persistedEpoch);
 
     const persistableClientInfo = stripServerDefaultClientSecret(
       flow.oauthClientSource,
