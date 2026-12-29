@@ -23,6 +23,7 @@ const props = withDefaults(
     artifacts?: ArtifactSummaryDto[];
     selectedSessionId: string | null;
     activeSpaceId?: string | null;
+    isGalleryOpen?: boolean;
     wsStatus: WsConnectionStatus;
     botStates?: Readonly<Record<string, BotVisualState>>;
     activeBotIdBySessionId?: Readonly<Record<string, string | undefined>>;
@@ -36,6 +37,7 @@ const props = withDefaults(
     groups: () => [],
     artifacts: () => [],
     activeSpaceId: null,
+    isGalleryOpen: false,
     connectorCount: 0,
     routineCount: 0,
     attentionCount: 0,
@@ -46,6 +48,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   selectSearchHit: [payload: { sessionId: string; messageId: string }];
   selectSpace: [artifactId: string];
+  openArtifactGallery: [];
   createGroup: [];
   editGroup: [group: GroupDto];
   archiveSession: [sessionId: string, archived: boolean];
@@ -435,7 +438,8 @@ function sessionStateOf(sessionId: string): BotVisualState {
             :key="item.id"
             :item="item"
             :selected="
-              (item.kind === 'bot' ? !props.activeSpaceId : true) &&
+              !props.activeSpaceId &&
+              !props.isGalleryOpen &&
               item.id === props.selectedSessionId
             "
             :visual-state="sessionStateOf(item.id)"
@@ -465,9 +469,12 @@ function sessionStateOf(sessionId: string): BotVisualState {
     <SidebarFooter
       :user="props.user"
       :ws-status="props.wsStatus"
+      :artifact-count="props.artifacts.length"
+      :is-gallery-open="props.isGalleryOpen"
       :connector-count="props.connectorCount"
       :routine-count="props.routineCount"
       :attention-count="props.attentionCount"
+      @open-artifact-gallery="emit('openArtifactGallery')"
       @open-marketplace="emit('openMarketplace')"
       @open-routines="emit('openRoutines')"
       @open-activity="emit('openActivity')"

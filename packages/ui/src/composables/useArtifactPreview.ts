@@ -1,4 +1,4 @@
-import { computed, ref, watch, type ComputedRef } from 'vue';
+import { computed, ref, watch, type ComputedRef, type Ref } from 'vue';
 import {
   artifactRevisionCacheKey,
   computeRetainedArtifactVersions,
@@ -19,6 +19,9 @@ import {
   resolveEditInChatSessionId,
   shouldAutoOpenArtifactUpdate,
 } from '../utils/artifactCards.js';
+import { useArtifactItemActions } from './useArtifactItemActions.js';
+
+export type ArtifactPreviewMode = 'split' | 'full' | 'modal';
 
 export interface OpenArtifactTarget {
   readonly artifactId: string;
@@ -29,6 +32,7 @@ export interface OpenArtifactTarget {
 
 export interface UseArtifactPreviewOptions {
   readonly state: ComputedRef<ClientState>;
+  readonly isGalleryOpen?: Ref<boolean>;
   readonly getArtifact?: () =>
     | ((artifactId: string, version?: number) => Promise<ArtifactDetailDto>)
     | undefined;
@@ -69,7 +73,7 @@ export type ArtifactPreviewController = ReturnType<typeof useArtifactPreview>;
 
 export function useArtifactPreview(options: UseArtifactPreviewOptions) {
   const isOpen = ref(false);
-  const mode = ref<'split' | 'full'>('split');
+  const mode = ref<ArtifactPreviewMode>('split');
   const activeArtifactId = ref<string | null>(null);
   const activeVersion = ref<number | null>(null);
   const fallbackTitle = ref<string | undefined>(undefined);
@@ -77,17 +81,6 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
   const detail = ref<ArtifactDetailDto | null>(null);
   const loading = ref(false);
   const unavailable = ref<ArtifactUnavailableState | null>(null);
-  const pinningArtifactId = ref<string | null>(null);
-  const deleteCandidate = ref<ArtifactSummaryDto | null>(null);
-  const deleting = ref(false);
-  const deleteError = ref<string | null>(null);
-  const shareCandidate = ref<ArtifactSummaryDto | null>(null);
-  const shareInfo = ref<ArtifactShareDto | null>(null);
-  const shareUrl = ref<string | null>(null);
-  const shareLoading = ref(false);
-  const shareBusy = ref(false);
-  const shareError = ref<string | null>(null);
-  let shareSeq = 0;
 
   const activeSpaceId = computed(() =>
     isOpen.value && mode.value === 'full' ? activeArtifactId.value : null,
@@ -120,6 +113,16 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     };
   });
 
+  const itemActions = useArtifactItemActions({
+    state: options.state,
+    getFallbackTarget: () => liveDetail.value?.artifact ?? null,
+    pinArtifact: options.pinArtifact,
+    deleteArtifact: options.deleteArtifact,
+    getArtifactShare: options.getArtifactShare,
+    createArtifactShare: options.createArtifactShare,
+    revokeArtifactShare: options.revokeArtifactShare,
+  });
+
   let loadSeq = 0;
 
   async function loadRevision(
@@ -146,6 +149,7 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
       void fetchState(artifactId).catch(() => {});
     }
 
+    const fetchArtifact = options.getArtifact?.();
     const targetVersion = version ?? summary?.currentVersion;
     if (targetVersion !== undefined) {
       const cached =
@@ -156,11 +160,14 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
         detail.value = cached;
         activeVersion.value = cached.revision.version;
         loading.value = false;
+        // Route cache hits through getArtifact so client-core refreshes LRU recency
+        if (fetchArtifact) {
+          void fetchArtifact(artifactId, targetVersion).catch(() => {});
+        }
         return;
       }
     }
 
-    const fetchArtifact = options.getArtifact?.();
     if (!fetchArtifact) {
       loading.value = false;
       detail.value = null;
@@ -229,7 +236,7 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
 
   function openArtifact(
     target: OpenArtifactTarget,
-    openMode: 'split' | 'full' = 'split',
+    openMode: ArtifactPreviewMode = 'split',
   ): void {
     options.onWillOpen?.();
     mode.value = openMode;
@@ -276,135 +283,6 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     options.onSelectSession?.(targetId);
   }
 
-  async function togglePin(): Promise<void> {
-    const current = liveDetail.value?.artifact;
-    const pinArtifact = options.pinArtifact?.();
-    if (!current || !pinArtifact || pinningArtifactId.value === current.id) {
-      return;
-    }
-    pinningArtifactId.value = current.id;
-    try {
-      await pinArtifact(current.id, !current.pinned);
-    } finally {
-      if (pinningArtifactId.value === current.id) {
-        pinningArtifactId.value = null;
-      }
-    }
-  }
-
-  function requestDelete(): void {
-    const current = liveDetail.value?.artifact;
-    if (!current) return;
-    deleteError.value = null;
-    deleteCandidate.value = current;
-  }
-
-  function cancelDelete(): void {
-    if (deleting.value) return;
-    deleteError.value = null;
-    deleteCandidate.value = null;
-  }
-
-  async function confirmDelete(): Promise<void> {
-    const target = deleteCandidate.value;
-    const deleteArtifact = options.deleteArtifact?.();
-    if (!target || !deleteArtifact || deleting.value) return;
-    deleting.value = true;
-    deleteError.value = null;
-    try {
-      await deleteArtifact(target.id);
-      deleteCandidate.value = null;
-    } catch (err) {
-      deleteError.value =
-        err instanceof Error && err.message ? err.message : '删除交互产物失败，请重试';
-    } finally {
-      deleting.value = false;
-    }
-  }
-
-  async function openShare(): Promise<void> {
-    const current = liveDetail.value?.artifact;
-    if (!current) return;
-    const seq = ++shareSeq;
-    shareCandidate.value = current;
-    shareInfo.value = null;
-    shareUrl.value = null;
-    shareError.value = null;
-    shareBusy.value = false;
-
-    if (current.kind !== 'html') {
-      shareLoading.value = false;
-      return;
-    }
-
-    const fetchShare = options.getArtifactShare?.();
-    if (!fetchShare) {
-      shareLoading.value = false;
-      return;
-    }
-
-    shareLoading.value = true;
-    try {
-      const share = await fetchShare(current.id);
-      if (seq !== shareSeq) return;
-      shareInfo.value = share;
-    } catch (err) {
-      if (seq !== shareSeq) return;
-      shareError.value =
-        err instanceof Error && err.message ? err.message : '加载分享状态失败，请重试';
-    } finally {
-      if (seq === shareSeq) {
-        shareLoading.value = false;
-      }
-    }
-  }
-
-  function closeShare(): void {
-    if (shareBusy.value) return;
-    shareSeq += 1;
-    shareCandidate.value = null;
-    shareInfo.value = null;
-    shareUrl.value = null;
-    shareLoading.value = false;
-    shareError.value = null;
-  }
-
-  async function createOrRotateShare(): Promise<void> {
-    const target = shareCandidate.value;
-    const createShare = options.createArtifactShare?.();
-    if (!target || !createShare || shareBusy.value) return;
-    shareBusy.value = true;
-    shareError.value = null;
-    try {
-      const result = await createShare(target.id);
-      shareInfo.value = result.share;
-      shareUrl.value = result.url;
-    } catch (err) {
-      shareError.value =
-        err instanceof Error && err.message ? err.message : '创建分享链接失败，请重试';
-    } finally {
-      shareBusy.value = false;
-    }
-  }
-
-  async function revokeShare(): Promise<void> {
-    const target = shareCandidate.value;
-    const doRevoke = options.revokeArtifactShare?.();
-    if (!target || !doRevoke || shareBusy.value) return;
-    shareBusy.value = true;
-    shareError.value = null;
-    try {
-      await doRevoke(target.id);
-      shareInfo.value = null;
-      shareUrl.value = null;
-    } catch (err) {
-      shareError.value =
-        err instanceof Error && err.message ? err.message : '撤销分享链接失败，请重试';
-    } finally {
-      shareBusy.value = false;
-    }
-  }
-
   // Reflect background Routine updates and Space unpinning in real time
   watch(liveSummary, (next, prev) => {
     if (!isOpen.value || !next || !prev || next.id !== prev.id) {
@@ -423,11 +301,14 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
   });
 
   // Auto-open/focus on Desktop ONLY for active run in currently selected session,
-  // and never hijack an open full-width Space view.
+  // and never hijack an open Space, Artifact Gallery, or centered modal viewer.
   watch(
     () => options.state.value.lastArtifactUpdatedEvent,
     (event) => {
-      if (isOpen.value && mode.value === 'full') {
+      if (
+        options.isGalleryOpen?.value ||
+        (isOpen.value && (mode.value === 'full' || mode.value === 'modal'))
+      ) {
         return;
       }
       const s = options.state.value;
@@ -453,7 +334,7 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     },
   );
 
-  // If the currently open artifact is deleted while open, evict it from the preview / Space view
+  // If the currently open artifact is deleted while open, evict it from the preview / Space / modal view
   const openArtifactExists = computed(() => {
     if (!activeArtifactId.value) return false;
     return options.state.value.artifacts.some(
@@ -465,17 +346,7 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     [activeArtifactId, openArtifactExists],
     ([id, exists], [prevId, prevExists]) => {
       if (isOpen.value && id !== null && id === prevId && prevExists && !exists) {
-        if (deleteCandidate.value?.id === id) {
-          deleteCandidate.value = null;
-        }
-        if (shareCandidate.value?.id === id) {
-          shareSeq += 1;
-          shareCandidate.value = null;
-          shareInfo.value = null;
-          shareUrl.value = null;
-          shareLoading.value = false;
-          shareError.value = null;
-        }
+        itemActions.evictDeletedArtifact(id);
         closePreview();
       }
     },
@@ -516,32 +387,15 @@ export function useArtifactPreview(options: UseArtifactPreviewOptions) {
     detail: liveDetail,
     loading,
     unavailable,
-    pinningArtifactId,
-    deleteCandidate,
-    deleting,
-    deleteError,
-    shareCandidate,
-    shareInfo,
-    shareUrl,
-    shareLoading,
-    shareBusy,
-    shareError,
     editInChatTarget,
     openArtifact,
     openSpace,
     switchToSplit,
     editInChat,
-    togglePin,
-    requestDelete,
-    cancelDelete,
-    confirmDelete,
-    openShare,
-    closeShare,
-    createOrRotateShare,
-    revokeShare,
     selectVersion,
     closePreview,
     getState,
     patchState,
+    ...itemActions,
   };
 }
