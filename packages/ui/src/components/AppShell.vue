@@ -145,34 +145,14 @@ const activeActionError = computed<ChatActionError | null>(() =>
 );
 
 const {
-  isMobileDrawerOpen,
-  isProfileDrawerOpen,
-  isSettingsDrawerOpen,
-  isRoutinesDrawerOpen,
-  isActivityDrawerOpen,
-  isConnectorModalOpen,
-  isMarketplaceModalOpen,
-  publishingBotId,
-  skillWorkshopSessionId,
-  isGroupModalOpen,
-  editingGroup,
-  toggleMobileDrawer,
-  toggleProfileDrawer,
-  openSettingsDrawer,
-  toggleSettingsDrawer,
-  openConnectorsModal,
-  openMarketplaceModal,
-  openPublishListingDialog,
-  closePublishListingDialog,
-  openSkillWorkshop,
-  closeSkillWorkshop,
-  openRoutinesDrawer,
-  toggleRoutinesDrawer,
-  toggleActivityDrawer,
-  openCreateGroupModal,
-  openEditGroupModal,
-  forceCloseGroupModal,
-  closeGroupModal,
+  isMobileDrawerOpen, isProfileDrawerOpen, isSettingsDrawerOpen, isRoutinesDrawerOpen,
+  isActivityDrawerOpen, isConnectorModalOpen, isMarketplaceModalOpen, publishingBotId,
+  exportTarget, isImportDialogOpen, skillWorkshopSessionId, isGroupModalOpen, editingGroup,
+  toggleMobileDrawer, toggleProfileDrawer, openSettingsDrawer, toggleSettingsDrawer,
+  openConnectorsModal, openMarketplaceModal, openPublishListingDialog, closePublishListingDialog,
+  openWorkspaceExportDialog, openBotExportDialog, closeExportDialog, openImportDialog, closeImportDialog,
+  openSkillWorkshop, closeSkillWorkshop, openRoutinesDrawer, toggleRoutinesDrawer,
+  toggleActivityDrawer, openCreateGroupModal, openEditGroupModal, forceCloseGroupModal, closeGroupModal,
 } = useAppShellOverlays({
   activeBot,
   isSavingGroup: () => Boolean(props.isSavingGroup),
@@ -498,6 +478,7 @@ const liveView = useBrowserLiveView({
       @archive-session="(id, archived) => emit('archiveSession', id, archived)"
       @open-routines="openRoutinesDrawer"
       @publish-bot="openPublishListingDialog"
+      @export-bot="openBotExportDialog"
       @open-skill-workshop="props.state.selectedSessionId && openSkillWorkshop(props.state.selectedSessionId)"
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
     />
@@ -511,6 +492,9 @@ const liveView = useBrowserLiveView({
       :is-connector-modal-open="isConnectorModalOpen"
       :is-marketplace-modal-open="isMarketplaceModalOpen"
       :publishing-bot-id="publishingBotId"
+      :export-target="exportTarget"
+      :is-import-dialog-open="isImportDialogOpen"
+      :portability-ui="props.portabilityUi"
       :skill-workshop-session-id="skillWorkshopSessionId"
       :is-group-modal-open="isGroupModalOpen"
       :editing-group="editingGroup"
@@ -555,6 +539,10 @@ const liveView = useBrowserLiveView({
       @close-marketplace="isMarketplaceModalOpen = false"
       @open-connectors-from-marketplace="openConnectorsModal"
       @close-publish-listing="closePublishListingDialog"
+      @open-workspace-export="openWorkspaceExportDialog"
+      @open-import-bundle="openImportDialog"
+      @close-export-bundle="closeExportDialog"
+      @close-import-bundle="closeImportDialog"
       @close-skill-workshop="closeSkillWorkshop"
       @close-group="closeGroupModal"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"

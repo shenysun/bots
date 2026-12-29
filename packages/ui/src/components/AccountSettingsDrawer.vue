@@ -24,6 +24,7 @@ import { useDialogFocusTrap } from '../composables/useDialogFocusTrap.js';
 import type { SecretsUiControl } from '../composables/useSecretActions.js';
 import ChannelsSection from './ChannelsSection.vue';
 import MemoryListSection from './MemoryListSection.vue';
+import PortabilitySection from './PortabilitySection.vue';
 import SecretsSection from './SecretsSection.vue';
 import SkillListSection from './SkillListSection.vue';
 import SkillPreviewModal from './SkillPreviewModal.vue';
@@ -89,6 +90,8 @@ const emit = defineEmits<{
   deleteChannel: [channelId: string];
   updateBinding: [input: UpdateChannelBindingInput];
   unbindChannel: [bindingId: string];
+  exportWorkspace: [];
+  importBundle: [];
   logout: [];
 }>();
 
@@ -498,6 +501,14 @@ const wsStatusDotClass = computed(() => {
           :error="props.skillError"
           @preview-skill="(skill) => (previewSkillId = skill.id)"
           @delete-skill="(id) => emit('deleteSkill', id)"
+        />
+      </div>
+
+      <!-- Workspace Bundle Export / Import -->
+      <div class="pt-2 border-t border-hairline">
+        <PortabilitySection
+          @export-workspace="emit('exportWorkspace')"
+          @import-bundle="emit('importBundle')"
         />
       </div>
 

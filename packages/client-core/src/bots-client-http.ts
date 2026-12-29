@@ -32,6 +32,7 @@ export async function parseHttpErrorResponse(
       errResult.data.error.code,
       errResult.data.error.message,
       response.status,
+      errResult.data.error.details,
     );
   }
   const code =

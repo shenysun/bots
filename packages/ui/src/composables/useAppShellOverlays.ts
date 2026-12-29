@@ -1,5 +1,10 @@
 import { ref, type ComputedRef } from 'vue';
-import type { BotDto, GroupDto } from '@bots/protocol';
+import type { BotDto, GroupDto, PortabilityScope } from '@bots/protocol';
+
+export interface ExportOverlayTarget {
+  readonly scope: PortabilityScope;
+  readonly botId?: string;
+}
 
 export interface AppShellOverlayCallbacks {
   readonly activeBot: ComputedRef<BotDto | null>;
@@ -26,6 +31,8 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
   const isConnectorModalOpen = ref(false);
   const isMarketplaceModalOpen = ref(false);
   const publishingBotId = ref<string | null>(null);
+  const exportTarget = ref<ExportOverlayTarget | null>(null);
+  const isImportDialogOpen = ref(false);
   const skillWorkshopSessionId = ref<string | null>(null);
   const isGroupModalOpen = ref(false);
   const editingGroup = ref<GroupDto | null>(null);
@@ -39,6 +46,8 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isConnectorModalOpen.value = false;
     isMarketplaceModalOpen.value = false;
     publishingBotId.value = null;
+    exportTarget.value = null;
+    isImportDialogOpen.value = false;
     skillWorkshopSessionId.value = null;
     if (!callbacks.isSavingGroup()) {
       isGroupModalOpen.value = false;
@@ -99,6 +108,29 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
 
   function closePublishListingDialog(): void {
     publishingBotId.value = null;
+  }
+
+  function openWorkspaceExportDialog(): void {
+    closeAllOverlays();
+    exportTarget.value = { scope: 'workspace' };
+  }
+
+  function openBotExportDialog(botId: string): void {
+    closeAllOverlays();
+    exportTarget.value = { scope: 'bot', botId };
+  }
+
+  function closeExportDialog(): void {
+    exportTarget.value = null;
+  }
+
+  function openImportDialog(): void {
+    closeAllOverlays();
+    isImportDialogOpen.value = true;
+  }
+
+  function closeImportDialog(): void {
+    isImportDialogOpen.value = false;
   }
 
   function openSkillWorkshop(sessionId: string): void {
@@ -172,6 +204,8 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     isConnectorModalOpen,
     isMarketplaceModalOpen,
     publishingBotId,
+    exportTarget,
+    isImportDialogOpen,
     skillWorkshopSessionId,
     isGroupModalOpen,
     editingGroup,
@@ -183,6 +217,11 @@ export function useAppShellOverlays(callbacks: AppShellOverlayCallbacks) {
     openMarketplaceModal,
     openPublishListingDialog,
     closePublishListingDialog,
+    openWorkspaceExportDialog,
+    openBotExportDialog,
+    closeExportDialog,
+    openImportDialog,
+    closeImportDialog,
     openSkillWorkshop,
     closeSkillWorkshop,
     openRoutinesDrawer,
