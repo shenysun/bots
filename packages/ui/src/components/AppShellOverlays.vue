@@ -30,12 +30,16 @@ import type {
   SkillsDraftFromSessionResult,
 } from '@bots/protocol';
 import AccountSettingsDrawer from './AccountSettingsDrawer.vue';
+import type { ExportOverlayTarget } from '../composables/useAppShellOverlays.js';
+import type { PortabilityActions } from '../composables/usePortability.js';
 import type { SecretsUiControl } from '../composables/useSecretActions.js';
 import type { DigestUiState } from './ActivityDigestView.vue';
 import ActivityDrawer from './ActivityDrawer.vue';
 import ConnectorModal from './ConnectorModal.vue';
 import DigestSettingsPanel from './DigestSettingsPanel.vue';
+import ExportBundleDialog from './ExportBundleDialog.vue';
 import GroupModal from './GroupModal.vue';
+import ImportBundleDialog from './ImportBundleDialog.vue';
 import MarketplaceModal from './MarketplaceModal.vue';
 import PublishListingDialog from './PublishListingDialog.vue';
 import RoutinesDrawer, { type RoutineUiFeedback } from './RoutinesDrawer.vue';
@@ -49,6 +53,9 @@ const props = defineProps<{
   isConnectorModalOpen: boolean;
   isMarketplaceModalOpen: boolean;
   publishingBotId: string | null;
+  exportTarget?: ExportOverlayTarget | null;
+  isImportDialogOpen?: boolean;
+  portabilityUi?: PortabilityActions;
   skillWorkshopSessionId?: string | null;
   isGroupModalOpen: boolean;
   editingGroup: GroupDto | null;
@@ -118,6 +125,10 @@ const emit = defineEmits<{
   closeMarketplace: [];
   openConnectorsFromMarketplace: [];
   closePublishListing: [];
+  openWorkspaceExport: [];
+  openImportBundle: [];
+  closeExportBundle: [];
+  closeImportBundle: [];
   closeSkillWorkshop: [];
   closeGroup: [];
   toggleMachineRemoteUse: [machineId: string, enabled: boolean];
@@ -184,6 +195,12 @@ const workshopDefaultMountBotIds = computed<readonly string[]>(() => {
   if (group) return group.memberBotIds;
   const bot = props.state.bots.find((b) => b.id === sessionId);
   return bot ? [bot.id] : [];
+});
+
+const exportBotName = computed(() => {
+  const botId = props.exportTarget?.botId;
+  if (!botId) return null;
+  return props.state.bots.find((b) => b.id === botId)?.name ?? null;
 });
 </script>
 
@@ -286,6 +303,8 @@ const workshopDefaultMountBotIds = computed<readonly string[]>(() => {
     @unbind-channel="(id) => emit('unbindChannel', id)"
     @delete-user-memory="(id) => emit('deleteMemory', { scope: 'user', memoryId: id })"
     @delete-skill="(id) => emit('deleteSkill', id)"
+    @export-workspace="emit('openWorkspaceExport')"
+    @import-bundle="emit('openImportBundle')"
     @logout="emit('logout')"
   />
 
@@ -334,6 +353,21 @@ const workshopDefaultMountBotIds = computed<readonly string[]>(() => {
     :preview-listing="props.previewListing"
     :publish-listing="props.publishListing"
     @close="emit('closePublishListing')"
+  />
+
+  <ExportBundleDialog
+    :open="Boolean(props.exportTarget)"
+    :scope="props.exportTarget?.scope ?? null"
+    :bot-id="props.exportTarget?.botId ?? null"
+    :bot-name="exportBotName"
+    :portability="props.portabilityUi"
+    @close="emit('closeExportBundle')"
+  />
+
+  <ImportBundleDialog
+    :open="Boolean(props.isImportDialogOpen)"
+    :portability="props.portabilityUi"
+    @close="emit('closeImportBundle')"
   />
 
   <SkillWorkshopModal

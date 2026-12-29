@@ -10,6 +10,7 @@ import { DESKTOP_HOST_MODE_KEY, type DesktopHostModeControl } from '../composabl
 import { useChannelActions } from '../composables/useChannelActions.js';
 import { useConnectorActions } from '../composables/useConnectorActions.js';
 import { useDigestActions } from '../composables/useDigestActions.js';
+import { createPortabilityActions } from '../composables/usePortability.js';
 import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useSecretActions } from '../composables/useSecretActions.js';
 import { useTheme } from '../composables/useTheme.js';
@@ -50,6 +51,7 @@ const {
   digestUi, handleRefreshDigest, handleUpdateDigestSettings, handleSendDigestNow,
 } = useDigestActions(() => props.client);
 const { secretsUi } = useSecretActions(() => props.client);
+const portabilityUi = createPortabilityActions(() => props.client);
 const groupError = ref<string | null>(null);
 const isSavingGroup = ref(false);
 const pendingApprovalIds = ref<Readonly<Record<string, boolean>>>({});
@@ -421,6 +423,7 @@ async function handleDeleteMemory(payload: {
     :routine-ui="routineUi"
     :digest-ui="digestUi"
     :secrets-ui="secretsUi"
+    :portability-ui="portabilityUi"
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"

@@ -14,6 +14,10 @@ export { default as GroupModal } from './components/GroupModal.vue';
 export { default as MarkdownContent } from './components/MarkdownContent.vue';
 export { default as MarketplaceModal } from './components/MarketplaceModal.vue';
 export { default as PublishListingDialog } from './components/PublishListingDialog.vue';
+export { default as ExportBundleDialog } from './components/ExportBundleDialog.vue';
+export { default as ImportBundleDialog } from './components/ImportBundleDialog.vue';
+export { default as PortabilitySection } from './components/PortabilitySection.vue';
+export { default as ProfileExportAction } from './components/ProfileExportAction.vue';
 export { default as SidebarContent } from './components/SidebarContent.vue';
 export { default as SidebarFooter } from './components/SidebarFooter.vue';
 export { default as ProfileDrawer } from './components/ProfileDrawer.vue';
@@ -23,6 +27,12 @@ export type { DigestUiState } from './components/ActivityDigestView.vue';
 export { default as DigestSettingsPanel } from './components/DigestSettingsPanel.vue';
 export { default as RoutinesDrawer } from './components/RoutinesDrawer.vue';
 export { useBotsClient } from './composables/useBotsClient.js';
+export {
+  usePortability,
+  createPortabilityActions,
+  type PortabilityActions,
+  type PortabilityClientLike,
+} from './composables/usePortability.js';
 export { useDigestActions, resolveDigestFormTimezone } from './composables/useDigestActions.js';
 export {
   DESKTOP_HOST_MODE_KEY,

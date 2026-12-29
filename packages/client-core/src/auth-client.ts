@@ -15,12 +15,21 @@ import type { PlatformBridge } from './platform-bridge.js';
 export class ClientApiError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
+  readonly details?: unknown;
 
-  constructor(code: ErrorCode, message: string, status: number) {
+  constructor(
+    code: ErrorCode,
+    message: string,
+    status: number,
+    details?: unknown,
+  ) {
     super(message);
     this.name = 'ClientApiError';
     this.code = code;
     this.status = status;
+    if (details !== undefined) {
+      this.details = details;
+    }
   }
 }
 
@@ -154,6 +163,7 @@ export class AuthClient {
           errResult.data.error.code,
           errResult.data.error.message,
           response.status,
+          errResult.data.error.details,
         );
       }
       throw new ClientApiError(
