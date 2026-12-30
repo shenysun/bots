@@ -8,11 +8,15 @@ const props = withDefaults(
   defineProps<{
     user: UserDto;
     wsStatus: WsConnectionStatus;
+    artifactCount?: number;
+    isGalleryOpen?: boolean;
     connectorCount?: number;
     routineCount?: number;
     attentionCount?: number;
   }>(),
   {
+    artifactCount: 0,
+    isGalleryOpen: false,
     connectorCount: 0,
     routineCount: 0,
     attentionCount: 0,
@@ -20,6 +24,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
+  openArtifactGallery: [];
   openMarketplace: [];
   openRoutines: [];
   openActivity: [];
@@ -51,6 +56,38 @@ function statusDotClass(status: WsConnectionStatus): string {
   <div
     class="border-t border-hairline px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-1.5 shrink-0"
   >
+    <button
+      type="button"
+      data-testid="open-artifact-gallery-btn"
+      aria-label="打开产物库"
+      title="浏览并管理全部交互产物"
+      :aria-current="props.isGalleryOpen ? 'page' : undefined"
+      class="liquid-interactive w-full min-h-[40px] flex items-center justify-between gap-2 rounded-item px-2.5 py-1.5 text-left transition-colors duration-200 ease-liquid"
+      :class="
+        props.isGalleryOpen
+          ? 'bg-[image:var(--glass-item-active)] text-ink shadow-glass-sm ring-1 ring-inset ring-white/40 dark:ring-white/10'
+          : 'hover:bg-[var(--glass-item-hover)]'
+      "
+      @click="emit('openArtifactGallery')"
+    >
+      <span class="inline-flex items-center gap-2 text-xs font-medium text-ink">
+        <svg class="w-4 h-4 text-ink-secondary shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="7" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        </svg>
+        <span>产物</span>
+      </span>
+      <span
+        v-if="props.artifactCount > 0"
+        data-testid="sidebar-artifact-count"
+        class="rounded-pill bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent tabular-nums"
+      >
+        {{ props.artifactCount }}
+      </span>
+    </button>
+
     <button
       type="button"
       data-testid="open-marketplace-modal-btn"

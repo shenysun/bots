@@ -64,6 +64,10 @@ _Avoid_: localStorage 缓存, 会话变量, 临时表单数据
 由用户在界面显式确认后创建的、可撤销的匿名只读能力 URL，指向创建时刻冻结的单个 `html` `Artifact` 快照及其 `Artifact State`，不暴露用户会话、未来修改或私有记忆。
 _Avoid_: 公开主页, 实时协同链接, 匿名编辑链接
 
+**Artifact Gallery（产物库）**:
+跨全部 `Thread` 与 `Group` 聚合用户所有 `Artifact` 的统一浏览、检索与筛选视图，提供按需客户端封面预览、直达 `Space` / `Share Link` / 来源会话的快捷入口，以及从居中查看器直接引用或批注并追问至对话输入框的能力。
+_Avoid_: 作品集表, 缩略图服务, 批注管理后台
+
 **Profile Drawer（名片抽屉）**:
 对话界面旁可按需展开的极简状态抽屉，用于查看当前 Bot 的人设摘要、启用能力、已挂载 `MCP Connector` 与 `Skill` 状态、生效执行目标状态，以及管理账号下已登记 Desktop Host 的远程使用授权开关。
 _Avoid_: 设置中心, 配置表单页

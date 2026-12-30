@@ -1,5 +1,6 @@
 import {
   ARTIFACT_MAX_REVISIONS,
+  getArtifactContentByteLength,
   type ArtifactDetailDto,
   type ArtifactShareDto,
   type ArtifactStateDto,
@@ -9,6 +10,9 @@ import {
 } from '@bots/protocol';
 import type { ClientState } from './bots-client-state.js';
 import type { WsClient } from './ws-client.js';
+
+export const ARTIFACT_REVISION_CACHE_MAX_ENTRIES = 24;
+export const ARTIFACT_REVISION_CACHE_MAX_BYTES = 4 * 1024 * 1024;
 
 export interface BotsClientArtifactContext {
   readonly ws: WsClient;
@@ -140,6 +144,35 @@ export function reduceArtifactStateUpdated(
   };
 }
 
+export function reduceArtifactDetailTouched(
+  state: ClientState,
+  artifactId: string,
+  version: number,
+): Partial<ClientState> {
+  const key = artifactRevisionCacheKey(artifactId, version);
+  const existing = state.artifactRevisionsByKey[key];
+  if (!existing) {
+    return {};
+  }
+  const keys = Object.keys(state.artifactRevisionsByKey);
+  if (keys[keys.length - 1] === key) {
+    return {};
+  }
+  const nextCache: Record<string, ArtifactDetailDto> = {};
+  for (const entryKey of keys) {
+    if (entryKey !== key) {
+      const value = state.artifactRevisionsByKey[entryKey];
+      if (value) {
+        nextCache[entryKey] = value;
+      }
+    }
+  }
+  nextCache[key] = existing;
+  return {
+    artifactRevisionsByKey: nextCache,
+  };
+}
+
 export function reduceArtifactDetailCached(
   state: ClientState,
   detail: ArtifactDetailDto,
@@ -148,12 +181,40 @@ export function reduceArtifactDetailCached(
     detail.artifact.id,
     detail.revision.version,
   );
+  const entries: Array<[string, ArtifactDetailDto]> = [];
+  let totalBytes = 0;
+
+  for (const [existingKey, existingDetail] of Object.entries(
+    state.artifactRevisionsByKey,
+  )) {
+    if (existingKey === key) continue;
+    entries.push([existingKey, existingDetail]);
+    totalBytes += getArtifactContentByteLength(existingDetail.revision.content);
+  }
+  entries.push([key, detail]);
+  totalBytes += getArtifactContentByteLength(detail.revision.content);
+
+  // Evict oldest entries first, always retaining the newly inserted entry.
+  let startIndex = 0;
+  while (
+    entries.length - startIndex > 1 &&
+    (entries.length - startIndex > ARTIFACT_REVISION_CACHE_MAX_ENTRIES ||
+      totalBytes > ARTIFACT_REVISION_CACHE_MAX_BYTES)
+  ) {
+    const evicted = entries[startIndex]![1];
+    totalBytes -= getArtifactContentByteLength(evicted.revision.content);
+    startIndex += 1;
+  }
+
+  const nextCache: Record<string, ArtifactDetailDto> = {};
+  for (let i = startIndex; i < entries.length; i += 1) {
+    const [entryKey, entryDetail] = entries[i]!;
+    nextCache[entryKey] = entryDetail;
+  }
+
   return {
     artifacts: upsertArtifactSummary(state.artifacts, detail.artifact),
-    artifactRevisionsByKey: {
-      ...state.artifactRevisionsByKey,
-      [key]: detail,
-    },
+    artifactRevisionsByKey: nextCache,
   };
 }
 
@@ -183,6 +244,14 @@ export async function getArtifactInClient(
         artifactRevisionCacheKey(artifactId, targetVersion)
       ];
     if (cached) {
+      const touchPatch = reduceArtifactDetailTouched(
+        state,
+        artifactId,
+        targetVersion,
+      );
+      if (Object.keys(touchPatch).length > 0) {
+        ctx.updateState(touchPatch);
+      }
       return cached;
     }
   }

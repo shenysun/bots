@@ -14,6 +14,11 @@ import {
   buildSandboxedHtmlSrcdoc,
   buildSandboxedSvgSrcdoc,
 } from '../utils/artifactSandbox.js';
+import {
+  normalizeArtifactSelectionText,
+  readContainedDomSelection,
+  type ArtifactSelectionCapture,
+} from '../utils/artifactSelection.js';
 import { renderMermaidDiagram } from '../utils/renderMermaid.js';
 import MarkdownContent from './MarkdownContent.vue';
 
@@ -25,6 +30,7 @@ const props = withDefaults(
     viewMode: 'preview' | 'source';
     title?: string;
     readonly?: boolean;
+    selectionResetSignal?: number;
     stateSnapshot?: ArtifactStateDto | null;
     onGetState?: (artifactId: string) => Promise<ArtifactStateDto>;
     onPatchState?: (input: {
@@ -37,13 +43,19 @@ const props = withDefaults(
     artifactId: undefined,
     title: undefined,
     readonly: false,
+    selectionResetSignal: 0,
     stateSnapshot: null,
     onGetState: undefined,
     onPatchState: undefined,
   },
 );
 
+const emit = defineEmits<{
+  selectionChange: [capture: ArtifactSelectionCapture | null];
+}>();
+
 const iframeEl = ref<HTMLIFrameElement | null>(null);
+const hostSelectionContainerRef = ref<HTMLElement | null>(null);
 const mermaidSvg = ref<string | null>(null);
 const mermaidError = ref<string | null>(null);
 const mermaidRendering = ref(false);
@@ -55,6 +67,22 @@ const activeNonce = ref<string | null>(null);
 let iframeReady = false;
 let lastSentVersion = -1;
 let writeTimestamps: number[] = [];
+let activeSelection: ArtifactSelectionCapture | null = null;
+
+function emitSelection(next: ArtifactSelectionCapture | null): void {
+  if (activeSelection === null && next === null) return;
+  if (
+    activeSelection !== null &&
+    next !== null &&
+    activeSelection.artifactId === next.artifactId &&
+    activeSelection.text === next.text &&
+    activeSelection.origin === next.origin
+  ) {
+    return;
+  }
+  activeSelection = next;
+  emit('selectionChange', next);
+}
 
 function currentSnapshotFor(id: string): ArtifactStateDto {
   if (props.stateSnapshot && props.stateSnapshot.artifactId === id) {
@@ -91,8 +119,23 @@ function regenerateHtmlDocument(): void {
 // Intentionally does NOT depend on `props.stateSnapshot` so state updates never regenerate srcdoc
 watch(
   () => [props.kind, props.content, props.artifactId, props.readonly] as const,
-  () => regenerateHtmlDocument(),
+  () => {
+    emitSelection(null);
+    regenerateHtmlDocument();
+  },
   { immediate: true },
+);
+
+watch(
+  () => props.viewMode,
+  () => emitSelection(null),
+);
+
+watch(
+  () => props.selectionResetSignal,
+  () => {
+    activeSelection = null;
+  },
 );
 
 const svgSrcdoc = computed(() =>
@@ -140,6 +183,15 @@ async function handleWindowMessage(event: MessageEvent): Promise<void> {
       nonce,
       snapshot: snap,
     });
+    return;
+  }
+
+  if (msg.type === 'selection.changed') {
+    if (props.readonly || props.viewMode !== 'preview' || props.kind !== 'html') {
+      return;
+    }
+    const text = normalizeArtifactSelectionText(msg.text);
+    emitSelection(text ? { artifactId, text, origin: 'bridge' } : null);
     return;
   }
 
@@ -279,14 +331,28 @@ watch(
   },
 );
 
+function handleDocumentSelectionChange(): void {
+  if (props.readonly || !props.artifactId) return;
+  const container = hostSelectionContainerRef.value;
+  if (!container) return;
+  const text = readContainedDomSelection(container, document.getSelection());
+  if (text === undefined) return;
+  emitSelection(
+    text ? { artifactId: props.artifactId, text, origin: 'dom' } : null,
+  );
+}
+
 onMounted(() => {
   window.addEventListener('message', handleWindowMessage);
+  document.addEventListener('selectionchange', handleDocumentSelectionChange);
 });
 
 onBeforeUnmount(() => {
   activeNonce.value = null;
   iframeReady = false;
+  emitSelection(null);
   window.removeEventListener('message', handleWindowMessage);
+  document.removeEventListener('selectionchange', handleDocumentSelectionChange);
 });
 
 watch(
@@ -317,6 +383,7 @@ watch(
   <!-- Raw Source Code View -->
   <div
     v-if="props.viewMode === 'source'"
+    ref="hostSelectionContainerRef"
     data-testid="artifact-source-view"
     class="flex-1 min-h-0 overflow-auto p-4 bg-code"
   >
@@ -351,6 +418,7 @@ watch(
   <!-- Markdown: Reuses existing sanitized MarkdownContent -->
   <div
     v-else-if="props.kind === 'markdown'"
+    ref="hostSelectionContainerRef"
     data-testid="artifact-markdown-view"
     class="flex-1 min-h-0 overflow-y-auto px-5 py-5"
   >
@@ -382,6 +450,7 @@ watch(
     </div>
     <div
       v-else-if="mermaidSvg"
+      ref="hostSelectionContainerRef"
       data-testid="artifact-mermaid-view"
       class="flex-1 flex items-center justify-center [&_svg]:max-w-full [&_svg]:h-auto"
       v-html="mermaidSvg"

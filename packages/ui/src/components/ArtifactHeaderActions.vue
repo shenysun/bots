@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import type { ArtifactPreviewMode } from '../composables/useArtifactPreview.js';
+
 const props = withDefaults(
   defineProps<{
     pinned: boolean;
     pinning?: boolean;
-    mode?: 'split' | 'full';
+    mode?: ArtifactPreviewMode;
     canEditInChat?: boolean;
     editInChatTitle?: string;
   }>(),
@@ -25,7 +27,7 @@ const emit = defineEmits<{
 
 <template>
   <button
-    v-if="props.mode === 'full'"
+    v-if="props.mode === 'full' || props.mode === 'modal'"
     type="button"
     data-testid="artifact-edit-in-chat-btn"
     :disabled="!props.canEditInChat"
