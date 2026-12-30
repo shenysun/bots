@@ -74,11 +74,15 @@ export class InMemoryRoutineStore implements RoutineStore {
   private readonly runsByUser = new Map<string, StoredRoutineRun[]>();
   private readonly userIdByRunId = new Map<string, string>();
 
-  async listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> {
+  listRoutinesByUserIdSync(userId: string): RoutineRecord[] {
     return [...this.recordsById.values()]
       .filter((r) => r.userId === userId && r.deletedAt === null)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .map(cloneRecord);
+  }
+
+  async listRoutinesByUserId(userId: string): Promise<RoutineRecord[]> {
+    return this.listRoutinesByUserIdSync(userId);
   }
 
   async findRoutineById(routineId: string): Promise<RoutineRecord | null> {
@@ -100,7 +104,7 @@ export class InMemoryRoutineStore implements RoutineStore {
     return cloneRecord(record);
   }
 
-  async countActiveRoutinesByUserId(userId: string): Promise<number> {
+  countActiveRoutinesByUserIdSync(userId: string): number {
     let count = 0;
     for (const record of this.recordsById.values()) {
       if (
@@ -114,10 +118,14 @@ export class InMemoryRoutineStore implements RoutineStore {
     return count;
   }
 
-  async createRoutine(input: CreateRoutineInput): Promise<RoutineRecord> {
+  async countActiveRoutinesByUserId(userId: string): Promise<number> {
+    return this.countActiveRoutinesByUserIdSync(userId);
+  }
+
+  createRoutineSync(input: CreateRoutineInput): RoutineRecord {
     const enabled = input.enabled ?? true;
     if (enabled) {
-      const activeCount = await this.countActiveRoutinesByUserId(input.userId);
+      const activeCount = this.countActiveRoutinesByUserIdSync(input.userId);
       if (activeCount >= MAX_ACTIVE_ROUTINES_PER_USER) {
         throw new ActiveRoutineLimitExceededError();
       }
@@ -148,11 +156,15 @@ export class InMemoryRoutineStore implements RoutineStore {
     return cloneRecord(record);
   }
 
-  async updateRoutine(
+  async createRoutine(input: CreateRoutineInput): Promise<RoutineRecord> {
+    return this.createRoutineSync(input);
+  }
+
+  updateRoutineSync(
     routineId: string,
     userId: string,
     patch: UpdateRoutinePatch,
-  ): Promise<RoutineRecord | null> {
+  ): RoutineRecord | null {
     const existing = this.recordsById.get(routineId);
     if (
       !existing ||
@@ -162,7 +174,7 @@ export class InMemoryRoutineStore implements RoutineStore {
       return null;
     }
     if (patch.enabled === true && !existing.enabled) {
-      const activeCount = await this.countActiveRoutinesByUserId(userId);
+      const activeCount = this.countActiveRoutinesByUserIdSync(userId);
       if (activeCount >= MAX_ACTIVE_ROUTINES_PER_USER) {
         throw new ActiveRoutineLimitExceededError();
       }
@@ -197,6 +209,14 @@ export class InMemoryRoutineStore implements RoutineStore {
     };
     this.recordsById.set(routineId, updated);
     return cloneRecord(updated);
+  }
+
+  async updateRoutine(
+    routineId: string,
+    userId: string,
+    patch: UpdateRoutinePatch,
+  ): Promise<RoutineRecord | null> {
+    return this.updateRoutineSync(routineId, userId, patch);
   }
 
   async rotateRoutineWebhookToken(

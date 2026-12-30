@@ -5,70 +5,50 @@ import type {
   BotListingSummaryDto, ChannelBindingDto, ChannelPairingCodeDto, ChatMessageDto,
   ConnectorsOAuthStartParams, ConnectorsOAuthStartResult, ConnectorsTestResult,
   DesktopHostDto, DigestSendNowParams, DigestSendNowResult, DigestSettingsDto,
-  DigestSettingsUpdateParams, ExecutionApprovalDecision, ExecutionSecretDto, ExternalChannelDto,
-  GroupDto, JsonObject, LoginRequest, McpConnectorDto, MemoriesUpdateParams, MemoryDto, MemoryScope,
-  PushCapability, RegisterRequest, RoutineDigestDto, RoutineDto, SkillDto,
+  DigestSettingsUpdateParams, ExecutionApprovalDecision, ExecutionSecretDto, ExportPreviewResult,
+  ExternalChannelDto, GroupDto, ImportApplyResult, ImportPreviewResult, JsonObject, LoginRequest,
+  McpConnectorDto, MemoriesUpdateParams, MemoryDto, MemoryScope, PortabilityExportQuery,
+  PortabilityImportRequest, PushCapability, RegisterRequest, RoutineDigestDto, RoutineDto, SkillDto,
   SkillsCreateParams, SkillsDraftFromSessionParams, SkillsDraftFromSessionResult,
   TurnOverrides, UserDto, VoiceTranscribeResult, WsMethodMap,
 } from '@bots/protocol';
 import { AuthClient, ClientApiError } from './auth-client.js';
 import { refreshActivityInClient, refreshAttentionInClient, refreshPushStatusInClient, subscribeToWebPush, unsubscribeFromWebPush, type PushRegistrationLike, type PushSubscriptionOptions } from './bots-client-activity.js';
 import {
-  createArtifactShareInClient,
-  deleteArtifactInClient,
-  getArtifactInClient,
-  getArtifactShareInClient,
-  getArtifactStateInClient,
-  listArtifactsInClient,
-  patchArtifactStateInClient,
-  pinArtifactInClient,
+  createArtifactShareInClient, deleteArtifactInClient, getArtifactInClient, getArtifactShareInClient,
+  getArtifactStateInClient, listArtifactsInClient, patchArtifactStateInClient, pinArtifactInClient,
   revokeArtifactShareInClient,
 } from './bots-client-artifacts.js';
+import { fetchAttachmentBlobViaBridge, uploadAttachmentViaBridge, type FetchAttachmentBlobResult, type UploadAttachmentOptions, type UploadAttachmentProgress } from './bots-client-attachments.js';
 import {
-  fetchAttachmentBlobViaBridge, uploadAttachmentViaBridge,
-  type FetchAttachmentBlobResult, type UploadAttachmentOptions, type UploadAttachmentProgress,
-} from './bots-client-attachments.js';
-import {
-  createChannelInClient, createChannelPairingCodeInClient,
-  deleteChannelBindingInClient, deleteChannelInClient, listChannelsInClient,
-  testChannelInClient, updateChannelBindingInClient, updateChannelInClient,
-  type CreateChannelInput, type CreateChannelPairingInput,
-  type TestChannelInput, type TestChannelResult,
-  type UpdateChannelBindingInput, type UpdateChannelInput,
+  createChannelInClient, createChannelPairingCodeInClient, deleteChannelBindingInClient,
+  deleteChannelInClient, listChannelsInClient, testChannelInClient, updateChannelBindingInClient,
+  updateChannelInClient, type CreateChannelInput, type CreateChannelPairingInput,
+  type TestChannelInput, type TestChannelResult, type UpdateChannelBindingInput, type UpdateChannelInput,
 } from './bots-client-channels.js';
 import {
   createConnectorInClient, deleteConnectorInClient, refreshConnectorsInClient,
   revokeConnectorOAuthInClient, setBotConnectorsInClient, startConnectorOAuthInClient,
-  testConnectorInClient, updateConnectorInClient,
-  type CreateConnectorInput, type TestConnectorInput, type UpdateConnectorInput,
+  testConnectorInClient, updateConnectorInClient, type CreateConnectorInput,
+  type TestConnectorInput, type UpdateConnectorInput,
 } from './bots-client-connectors.js';
 import { refreshDigestInClient, refreshDigestSettingsInClient, sendDigestNowInClient, updateDigestSettingsInClient } from './bots-client-digest.js';
 import { deleteMemoryInClient, refreshMemoriesInClient, updateMemoryInClient } from './bots-client-memories.js';
 import {
-  createGroupInClient, deleteGroupInClient, refreshGroupsInClient,
-  refreshMachinesInClient, removeMachineInClient, toggleMachineRemoteUseInClient,
-  updateGroupInClient, type BotsClientGroupMachineContext,
+  createGroupInClient, deleteGroupInClient, refreshGroupsInClient, refreshMachinesInClient,
+  removeMachineInClient, toggleMachineRemoteUseInClient, updateGroupInClient,
+  type BotsClientGroupMachineContext,
 } from './bots-client-groups-machines.js';
-import {
-  getListingInClient, installListingInClient, listListingsInClient,
-  previewListingInClient, publishListingInClient, unpublishListingInClient,
-  type InstallListingResult, type ListingsPreviewResult,
-} from './bots-client-listings.js';
-import {
-  clearRotatedRoutineWebhookInClient, deleteRoutineInClient, refreshRoutinesInClient,
-  rotateRoutineWebhookTokenInClient, runRoutineNowInClient,
-  setRoutineWriteGuardInClient, toggleRoutineInClient,
-  type RotatedRoutineWebhookSecret,
-} from './bots-client-routines.js';
-import {
-  createSecretInClient, deleteSecretInClient, listSecretsInClient,
-  setBotSecretsInClient, updateSecretInClient,
-  type CreateSecretInput, type UpdateSecretInput,
-} from './bots-client-secrets.js';
-import {
-  createSkillInClient, deleteSkillInClient, draftSkillFromSessionInClient, refreshSkillsInClient,
-} from './bots-client-skills.js';
+import { getListingInClient, installListingInClient, listListingsInClient, previewListingInClient, publishListingInClient, unpublishListingInClient, type InstallListingResult, type ListingsPreviewResult } from './bots-client-listings.js';
+import { clearRotatedRoutineWebhookInClient, deleteRoutineInClient, refreshRoutinesInClient, rotateRoutineWebhookTokenInClient, runRoutineNowInClient, setRoutineWriteGuardInClient, toggleRoutineInClient, type RotatedRoutineWebhookSecret } from './bots-client-routines.js';
+import { createSecretInClient, deleteSecretInClient, listSecretsInClient, setBotSecretsInClient, updateSecretInClient, type CreateSecretInput, type UpdateSecretInput } from './bots-client-secrets.js';
+import { createSkillInClient, deleteSkillInClient, draftSkillFromSessionInClient, refreshSkillsInClient } from './bots-client-skills.js';
 import { buildBrowserLiveWsUrl } from './browser-live-client.js';
+import {
+  applyImport as applyImportViaBridge, downloadExport as downloadExportViaBridge,
+  previewExport as previewExportViaBridge, previewImport as previewImportViaBridge,
+  type DownloadExportBundleResult, type PortabilityRequestOptions,
+} from './bots-client-portability.js';
 import { transcribeAudioViaBridge, type TranscribeAudioOptions } from './bots-client-voice.js';
 import {
   INITIAL_CLIENT_STATE, applyClientStatePatch, createUnauthenticatedStatePatch,
@@ -86,8 +66,8 @@ import { SessionResynchronizer } from './session-sync.js';
 import { WsClient, WsRpcError, type WsConnectionStatus } from './ws-client.js';
 
 export type {
-  AuthStatus, BotsClientOptions, ClientState, FetchAttachmentBlobResult,
-  RotatedRoutineWebhookSecret, TranscribeAudioOptions,
+  AuthStatus, BotsClientOptions, ClientState, DownloadExportBundleResult, FetchAttachmentBlobResult,
+  PortabilityRequestOptions, RotatedRoutineWebhookSecret, TranscribeAudioOptions,
   UploadAttachmentOptions, UploadAttachmentProgress,
 };
 
@@ -307,6 +287,10 @@ export class BotsClient {
   uploadAttachment(file: Blob, options?: UploadAttachmentOptions): Promise<AttachmentDto> { return uploadAttachmentViaBridge(this.baseUrl, this.bridge, file, options); }
   fetchAttachmentBlob(urlOrId: string, options?: { signal?: AbortSignal }): Promise<FetchAttachmentBlobResult> { return fetchAttachmentBlobViaBridge(this.baseUrl, this.bridge, urlOrId, options); }
   transcribeAudio(audio: Blob, options?: TranscribeAudioOptions): Promise<VoiceTranscribeResult> { return transcribeAudioViaBridge(this.baseUrl, this.bridge, audio, options); }
+  previewExport(query: PortabilityExportQuery, options?: PortabilityRequestOptions): Promise<ExportPreviewResult> { return previewExportViaBridge(this.baseUrl, this.bridge, query, options); }
+  downloadExport(query: PortabilityExportQuery, options?: PortabilityRequestOptions): Promise<DownloadExportBundleResult> { return downloadExportViaBridge(this.baseUrl, this.bridge, query, options); }
+  previewImport(request: PortabilityImportRequest, options?: PortabilityRequestOptions): Promise<ImportPreviewResult> { return previewImportViaBridge(this.baseUrl, this.bridge, request, options); }
+  applyImport(request: PortabilityImportRequest, options?: PortabilityRequestOptions): Promise<ImportApplyResult> { return applyImportViaBridge(this.baseUrl, this.bridge, request, options); }
 
   async selectSession(sessionId: string): Promise<void> {
     if (this.state.selectedSessionId === sessionId) {

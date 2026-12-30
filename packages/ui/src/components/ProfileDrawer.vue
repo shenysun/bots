@@ -11,6 +11,7 @@ import BotAvatar from './BotAvatar.vue';
 import GroupAvatar from './GroupAvatar.vue';
 import MemoryListSection from './MemoryListSection.vue';
 import ProfileArchiveAction from './ProfileArchiveAction.vue';
+import ProfileExportAction from './ProfileExportAction.vue';
 import ProfileConnectorsSection from './ProfileConnectorsSection.vue';
 import ProfileRoutinesSummary from './ProfileRoutinesSummary.vue';
 import ProfileSecretsSection from './ProfileSecretsSection.vue';
@@ -54,6 +55,7 @@ const emit = defineEmits<{
   openSecrets: [];
   openRoutines: [];
   publishBot: [botId: string];
+  exportBot: [botId: string];
   openSkillWorkshop: [];
   archiveSession: [sessionId: string, archived: boolean];
 }>();
@@ -563,6 +565,10 @@ const targetStatusLabel = computed(
         >
           发布为模板
         </button>
+        <ProfileExportAction
+          :archived="Boolean(props.bot.archivedAt)"
+          @export="emit('exportBot', props.bot.id)"
+        />
         <ProfileArchiveAction
           v-if="!props.bot.isDefault"
           :archived="Boolean(props.bot.archivedAt)"

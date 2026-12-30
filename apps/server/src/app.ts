@@ -1,9 +1,7 @@
-import type { ExecutionTargetStatus, HealthResponse, HealthStorageMode } from '@bots/protocol';
+import type { ExecutionTargetStatus, HealthStorageMode } from '@bots/protocol';
 import Fastify, { type FastifyInstance } from 'fastify';
-import fastifyCookie from '@fastify/cookie';
-import fastifyCors from '@fastify/cors';
-import fastifyMultipart from '@fastify/multipart';
 import { AttachmentCleanupSweeper } from './attachments/cleanup.js';
+import { registerPluginsAndRoutes } from './app-routes.js';
 import { createAttachmentStorageFromEnv } from './attachments/factory.js';
 import type { AttachmentStorage } from './attachments/types.js';
 import { WsTicketStore } from './auth/ws-ticket-store.js';
@@ -37,7 +35,6 @@ import { evaluateModelTierPreflightFromEnv, type ModelTierPreflight } from './or
 import type { LoopBreakerThresholds } from './orchestrator/run-budget-guard.js';
 import { SessionOrchestrator } from './orchestrator/session-orchestrator.js';
 import type { InferenceRunner } from './orchestrator/types.js';
-import { InMemoryBotsRepository } from './repositories/memory-repository.js';
 import { InMemoryPushSubscriptionStore } from './repositories/memory-push.js';
 import { MysqlPushSubscriptionStore } from './repositories/mysql-push.js';
 import { MySqlBotsRepository } from './repositories/mysql-repository.js';
@@ -46,19 +43,11 @@ import type { BotsRepository } from './repositories/types.js';
 import { notifyApprovalRequested, notifyRoutineTerminalAlert } from './push/alerts.js';
 import { PushService, type PushSenderFn } from './push/index.js';
 import type { ApprovalAlertNotice } from './orchestrator/run-turn.js';
-import { buildArtifactShareUrl } from './artifacts/share-token.js';
-import { registerArtifactShareRoutes } from './routes/artifact-shares.js';
-import { registerAttachmentRoutes } from './routes/attachments.js';
-import { registerAuthRoutes } from './routes/auth.js';
-import { registerConnectorOAuthRoutes } from './routes/connector-oauth.js';
-import { registerRoutineWebhookRoutes } from './routes/routine-webhooks.js';
-import { registerVoiceRoutes } from './routes/voice.js';
 import { createSttProviderFromEnv, type SttProvider } from './voice/stt-provider.js';
-import { buildWebhookUrl, createDigestWiring, DigestScheduler, RoutineDispatcher, RoutineScheduler, type DigestRuntimeConfig, type RoutineRuntimeConfig } from './routines/index.js';
-import { AnthropicHttpSkillDraftGenerator, type SkillDraftGenerator } from './skills/skill-drafter.js';
+import { buildWebhookUrl, createDigestWiring, DigestScheduler, RoutineDispatcher, RoutineScheduler, type RoutineRuntimeConfig } from './routines/index.js';
+import type { SkillDraftGenerator } from './skills/skill-drafter.js';
 import { BotsSessionStore } from './transcript/session-store.js';
 import { WsConnectionRegistry } from './ws/connection.js';
-import { registerWsGateway } from './ws/gateway.js';
 import { MachineCallCoordinator } from './ws/machine-call-coordinator.js';
 import type { MachineGatewayConfig } from './ws/machine-gateway.js';
 import { MachineRegistry } from './ws/machine-registry.js';
@@ -181,94 +170,6 @@ function createExecutionInfra(
     registry,
   });
   return { cloudSandboxManager, executionTargetRouter };
-}
-
-async function registerPluginsAndRoutes(
-  app: FastifyInstance,
-  ctx: Omit<BotsServerContext, 'app'>,
-  options: BuildServerOptions,
-  routineRuntime: RoutineRuntimeConfig,
-  digestRuntime: DigestRuntimeConfig,
-): Promise<void> {
-  const { env, repository } = options;
-  await app.register(fastifyCookie);
-  await app.register(fastifyMultipart, {
-    limits: {
-      files: 1,
-      fileSize:
-        Math.max(env.ATTACHMENT_MAX_IMAGE_BYTES, env.ATTACHMENT_MAX_FILE_BYTES) +
-        1,
-    },
-  });
-  await app.register(fastifyCors, {
-    origin:
-      env.CORS_ORIGIN ??
-      ((origin, callback) => {
-        callback(null, origin !== 'null');
-      }),
-    credentials: true,
-  });
-  const storageMode: HealthStorageMode =
-    options.storageMode ??
-    (repository instanceof InMemoryBotsRepository ? 'memory' : 'mysql');
-  const buildCommit = options.buildCommit?.trim() || env.BOTS_BUILD_COMMIT;
-
-  app.get('/healthz', async (): Promise<HealthResponse> => ({
-    ok: true,
-    service: 'bots-server',
-    devLoginEnabled: env.ENABLE_DEV_LOGIN && env.NODE_ENV !== 'production',
-    storageMode,
-    ...(buildCommit ? { buildCommit } : {}),
-  }));
-  registerAuthRoutes(app, {
-    env, repository, wsTicketStore: ctx.wsTicketStore, registry: ctx.registry,
-    onSessionRevoked: async (sessionId, reason, userId) => {
-      await ctx.browserLiveSessionManager.revokeByAuthSessionId(sessionId, reason);
-      if (userId) ctx.handoffRegistry.clearAutoHandoffSuppressionsForUser(userId);
-      await options.onSessionRevoked?.(sessionId, reason);
-    },
-    pushService: ctx.pushService,
-  });
-  registerAttachmentRoutes(app, { env, repository, attachmentStorage: ctx.attachmentStorage, nowMs: options.attachmentNowMs });
-  registerVoiceRoutes(app, { env, repository, sttProvider: ctx.sttProvider, nowMs: options.voiceNowMs });
-  registerConnectorOAuthRoutes(app, ctx.connectorOAuthService);
-  await registerRoutineWebhookRoutes(app, { repository, routineDispatcher: ctx.routineDispatcher, routineScheduler: ctx.routineScheduler });
-  registerArtifactShareRoutes(app, { repository });
-  registerWsGateway(app, {
-    repository,
-    wsTicketStore: ctx.wsTicketStore,
-    registry: ctx.registry,
-    machineRegistry: ctx.machineRegistry,
-    machineCallCoordinator: ctx.machineCallCoordinator,
-    approvalCoordinator: ctx.approvalCoordinator,
-    browserLiveSessionManager: ctx.browserLiveSessionManager,
-    machineGatewayConfig: options.machineGatewayConfig,
-    orchestrator: ctx.orchestrator,
-    cloudSandboxManager: ctx.cloudSandboxManager,
-    executionTargetRouter: ctx.executionTargetRouter,
-    connectorEncryptionKey: ctx.connectorEncryptionKey,
-    secretEncryptionKey: ctx.secretEncryptionKey,
-    connectorOAuthService: ctx.connectorOAuthService,
-    memoryProvider: ctx.memoryProvider,
-    attachmentStorage: ctx.attachmentStorage,
-    routineScheduler: ctx.routineScheduler,
-    routineRuntime,
-    digestRuntime,
-    pushService: ctx.pushService,
-    buildArtifactShareUrlForToken: (token: string) =>
-      buildArtifactShareUrl(token, {
-        publicBaseUrl: env.PUBLIC_BASE_URL,
-        fallbackPort: env.PORT,
-      }),
-    telegramClient: ctx.telegramClient,
-    channelBridge: ctx.channelBridge,
-    channelManager: ctx.channelManager,
-    skillDraftGenerator: options.skillDraftGenerator ?? new AnthropicHttpSkillDraftGenerator({ model: env.BOTS_LLM_MODEL, apiKey: env.ANTHROPIC_API_KEY, authToken: env.ANTHROPIC_AUTH_TOKEN, baseUrl: env.ANTHROPIC_BASE_URL }),
-    skillDraftTimeoutMs: options.skillDraftTimeoutMs,
-    voiceSttEnabled: Boolean(ctx.sttProvider),
-    modelTierStatuses: ctx.modelTierPreflight.clientStatus,
-    allowInsecureLocalhost: env.NODE_ENV !== 'production',
-  });
 }
 
 function createServerOrchestrator(

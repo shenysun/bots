@@ -505,3 +505,26 @@ export function formatSafetyBlockedErrorMessage(
   const kinds = [...new Set(findings.map((f) => f.kind))].join(', ');
   return `${subject} contains blocked credentials (${kinds}). Remove sensitive secrets and use placeholders instead.`;
 }
+
+export interface TextSafetyFinding {
+  readonly kind: SkillSafetyKind;
+  readonly severity: 'block' | 'warn';
+  readonly count: number;
+  readonly hint: string;
+}
+
+export function scanTextForSafetyFindings(text: string): TextSafetyFinding[] {
+  if (text.length === 0) return [];
+  const { counts } = processText(text);
+  const findings: TextSafetyFinding[] = [];
+  for (const [kind, count] of counts) {
+    if (count <= 0) continue;
+    findings.push({
+      kind,
+      severity: isBlockingSafetyKind(kind) ? 'block' : 'warn',
+      count,
+      hint: FINDING_HINTS[kind],
+    });
+  }
+  return findings;
+}

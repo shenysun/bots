@@ -14,6 +14,10 @@ _Avoid_: Agent, Assistant, 应用, 智能体配置表
 创作者将某个 Bot 发布到市场后生成的只读快照模板；其他用户安装后会克隆为归属于自己的独立 Bot 实例，互不污染运行状态与对话数据。
 _Avoid_: 共享 Bot 引用, 插件包
 
+**Workspace Bundle（工作区配置包）**:
+归属于用户、以确定性 YAML 文本导出的单个 `Bot` 或完整工作区声明式配置快照（包含 `Bot` 人设与能力、`Model Tier`、`Run Budget`、`Group`、`Skill`、`Routine` 定义及脱敏后的 `MCP Connector` 与 `Execution Secret` 声明），默认剥离凭据、密钥值与私有 `Thread` 记录，用于备份、Git 版本管理与跨部署迁移。
+_Avoid_: 备份压缩包, 数据库导出, 同步镜像
+
 **Model Tier（模型档位）**:
 归属于 `Bot` 或在 `Routine` 上覆盖的粗粒度推理档位（`fast`、`balanced`、`deep`），由服务端配置映射为具体模型标识，未设置或未配置映射时回退至全局默认模型。
 _Avoid_: 原始模型 ID, LLM 参数表单, 温度预设

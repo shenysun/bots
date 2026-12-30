@@ -73,8 +73,15 @@ import type {
   UpdateSkillPatch,
 } from './skill-types.js';
 import type { InstallListingResult, ListingStore } from './listing-types.js';
+import type {
+  ApplyWorkspaceBundleInput,
+  ApplyWorkspaceBundleResult,
+  PortabilityStore,
+} from './portability-types.js';
 
 export type {
+  ApplyWorkspaceBundleInput,
+  ApplyWorkspaceBundleResult,
   ArtifactStore,
   AttachmentRecord,
   AttachmentScopeType,
@@ -109,6 +116,7 @@ export type {
   ListingStore,
   PatchArtifactStateInput,
   PatchArtifactStateResult,
+  PortabilityStore,
   RecordDigestDeliveryOutcomeInput,
   RecordRoutineOutcomeInput,
   RecordRoutineRunInput,
@@ -159,6 +167,12 @@ export {
   ListingSecretBlockedError,
   ListingSourceBotNotFoundError,
 } from './listing-types.js';
+export {
+  PortabilityArchivedBotError,
+  PortabilityImportBlockedError,
+  PortabilitySecretBlockedError,
+  PortabilitySourceBotNotFoundError,
+} from './portability-types.js';
 
 export interface UserRecord extends UserDto {
   passwordHash: string;
@@ -350,7 +364,8 @@ export interface BotsRepository
     SkillStore,
     SecretStore,
     RoutineStore,
-    ListingStore {
+    ListingStore,
+    PortabilityStore {
   readonly channels: ChannelStore;
   readonly digest: DigestSettingsStore;
   createUserWithDefaultBot(

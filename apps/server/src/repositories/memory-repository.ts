@@ -12,9 +12,11 @@ import type {
   ExecutionSecretDto,
   GroupDto,
   McpConnectorDto,
+  PortabilityScope,
   RoutineTargetType,
   SkillDto,
 } from '@bots/protocol';
+import type { PortabilityWorkspaceSnapshot } from '../portability/types.js';
 import {
   InMemoryChatRunStore,
   type ChatRunRecord,
@@ -32,6 +34,7 @@ import { InMemoryConnectorStore } from './memory-connectors.js';
 import { InMemoryDesktopHostStore } from './memory-desktop-hosts.js';
 import { InMemoryDigestSettingsStore } from './memory-digest.js';
 import { InMemoryListingStore } from './memory-listings.js';
+import { InMemoryPortabilityStore } from './memory-portability.js';
 import { InMemoryRoutineStore } from './memory-routines.js';
 import { InMemorySandboxStore } from './memory-sandboxes.js';
 import { InMemorySecretStore } from './memory-secrets.js';
@@ -39,6 +42,8 @@ import { InMemorySkillStore } from './memory-skills.js';
 import { InMemoryTranscriptStore } from './memory-transcript.js';
 import {
   EmailAlreadyExistsError,
+  type ApplyWorkspaceBundleInput,
+  type ApplyWorkspaceBundleResult,
   type AttachmentRecord,
   type AttachmentScopeType,
   type AuthSessionRecord,
@@ -114,6 +119,7 @@ export class InMemoryBotsRepository implements BotsRepository {
   readonly channels: InMemoryChannelStore;
   readonly digest = new InMemoryDigestSettingsStore();
   private readonly listings: InMemoryListingStore;
+  private readonly portability: InMemoryPortabilityStore;
   private readonly transcript = new InMemoryTranscriptStore();
   private readonly sessionIdByTokenHash = new Map<string, string>();
   private readonly groups: InMemoryGroupsStore;
@@ -156,6 +162,31 @@ export class InMemoryBotsRepository implements BotsRepository {
       createDerivedBotSync: (input) => this.createDerivedBotSync(input),
       createSkillSync: (input) => this.skills.create(input),
       hydrateBotDto: (botId, userId) => this.bots.findByIdForUser(botId, userId),
+    });
+    this.portability = new InMemoryPortabilityStore({
+      listBotsByUserId: (userId) => this.bots.listByUserId(userId),
+      findBotForUser: (botId, userId) => this.bots.findByIdForUser(botId, userId),
+      createDerivedBotSync: (input) => this.createDerivedBotSync(input),
+      updateBotSync: (botId, userId, patch) => this.bots.update(botId, userId, patch),
+      listSkillsByUserId: (userId) => this.skills.listByUserId(userId),
+      listSkillsByIds: (userId, ids) => this.skills.listByIds(userId, ids),
+      createSkillSync: (input) => this.skills.create(input),
+      updateSkillSync: (skillId, userId, patch) =>
+        this.skills.update(skillId, userId, patch),
+      setBotSkillIdsSync: (botId, userId, skillIds) =>
+        this.skills.setBotSkillIds(botId, userId, skillIds),
+      listGroupsByUserId: (userId) => this.groups.listByUserId(userId),
+      createGroupSync: (input) => this.groups.create(input),
+      updateGroupSync: (groupId, userId, patch) =>
+        this.groups.update(groupId, userId, patch),
+      listRoutinesByUserIdSync: (userId) =>
+        this.routines.listRoutinesByUserIdSync(userId),
+      createRoutineSync: (input) => this.routines.createRoutineSync(input),
+      updateRoutineSync: (routineId, userId, patch) =>
+        this.routines.updateRoutineSync(routineId, userId, patch),
+      listConnectorsByUserId: (userId) => this.connectors.listByUserId(userId),
+      listSecretsByUserId: (userId) => this.secrets.listByUserId(userId),
+      listSecretsByIds: (userId, ids) => this.secrets.listByIds(userId, ids),
     });
   }
 
@@ -456,4 +487,11 @@ export class InMemoryBotsRepository implements BotsRepository {
   async publishListing(botId: string, authorUserId: string): Promise<BotListingDetailDto> { return this.listings.publishListing(botId, authorUserId); }
   async unpublishListing(listingId: string, userId: string): Promise<void> { this.listings.unpublishListing(listingId, userId); }
   async installListing(listingId: string, installerUserId: string): Promise<InstallListingResult> { return this.listings.installListing(listingId, installerUserId); }
+
+  async getPortabilitySnapshot(userId: string, scope: PortabilityScope, botId?: string): Promise<PortabilityWorkspaceSnapshot> {
+    return this.portability.getPortabilitySnapshot(userId, scope, botId);
+  }
+  async applyWorkspaceBundle(userId: string, input: ApplyWorkspaceBundleInput): Promise<ApplyWorkspaceBundleResult> {
+    return this.portability.applyWorkspaceBundle(userId, input);
+  }
 }

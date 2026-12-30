@@ -15,7 +15,6 @@ import {
   botsBots,
   botsMcpConnectors,
   botsSkills,
-  botsUsers,
 } from '../db/schema.js';
 import {
   assertListingSnapshotSafe,
@@ -32,6 +31,7 @@ import {
   type InstallListingResult,
 } from './listing-types.js';
 import { parseTargetPreference, toBotDto, toMcpConnectorDto, toSkillDto } from './mappers.js';
+import { lockUserRow } from './mysql-user-lock.js';
 import { SkillLimitExceededError } from './skill-types.js';
 
 type QueryDb = Pick<MySql2Database, 'select'>;
@@ -68,7 +68,7 @@ export class MysqlListingStore {
     authorUserId: string,
   ): Promise<BotListingDetailDto> {
     return this.db.transaction(async (tx) => {
-      const authorRow = await this.lockUserRow(tx, authorUserId);
+      const authorRow = await lockUserRow(tx, authorUserId);
       const snapshot = await this.buildSnapshotForBot(tx, botId, authorUserId);
       assertListingSnapshotSafe(snapshot);
 
@@ -131,7 +131,7 @@ export class MysqlListingStore {
   ): Promise<InstallListingResult> {
     return this.db.transaction(async (tx) => {
       // Same concurrency primitive as MysqlSkillStore: serialize per-user quota and slug allocation.
-      await this.lockUserRow(tx, installerUserId);
+      await lockUserRow(tx, installerUserId);
 
       const listingRows = await tx
         .select()
@@ -235,19 +235,6 @@ export class MysqlListingStore {
         recommendedConnectors,
       };
     });
-  }
-
-  private async lockUserRow(
-    tx: QueryDb,
-    userId: string,
-  ): Promise<{ id: string; displayName: string } | null> {
-    const rows = await tx
-      .select({ id: botsUsers.id, displayName: botsUsers.displayName })
-      .from(botsUsers)
-      .where(eq(botsUsers.id, userId))
-      .for('update')
-      .limit(1);
-    return rows[0] ?? null;
   }
 
   private async buildSnapshotForBot(

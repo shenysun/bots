@@ -16,6 +16,10 @@ export type {
   InferenceRunner,
   InferenceStreamEvent,
 } from './orchestrator/types.js';
+export {
+  parsePortableBundleText,
+  serializePortableBundleYaml,
+} from './portability/index.js';
 export { InMemoryBotsRepository } from './repositories/memory-repository.js';
 export {
   HOST_TRANSCRIPT_PROJECT_KEY,

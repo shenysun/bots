@@ -40,6 +40,7 @@ import type {
   VoiceTranscribeResult,
 } from '@bots/protocol';
 import type { DigestUiState } from './ActivityDigestView.vue';
+import type { PortabilityActions } from '../composables/usePortability.js';
 import type { SecretsUiControl } from '../composables/useSecretActions.js';
 import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
 import type { InlineConnectorSavePayload } from './ConnectorSetupCard.vue';
@@ -69,6 +70,7 @@ export interface AppShellProps {
   routineUi?: RoutineUiFeedback;
   digestUi?: DigestUiState;
   secretsUi?: SecretsUiControl;
+  portabilityUi?: PortabilityActions;
   testConnector?: (
     input:
       | { connectorId: string }
