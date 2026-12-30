@@ -14,6 +14,7 @@ import type {
   ToolCallProjection,
   VoiceTranscribeResult,
 } from '@bots/protocol';
+import type { ComposerArtifactAnnotation } from './artifactAnnotations.js';
 import { extractArtifactToolCards } from './artifactCards.js';
 import type { BotVisualState } from './botVisualState.js';
 import type { ComposerSlashContext } from './slashCommands.js';
@@ -52,6 +53,8 @@ export interface ChatStageProps {
     options?: TranscribeAudioOptions,
   ) => Promise<VoiceTranscribeResult>;
   slashContext?: ComposerSlashContext;
+  annotations?: readonly ComposerArtifactAnnotation[];
+  focusSignal?: number;
   activeArtifactId?: string | null;
   activeArtifactVersion?: number | null;
   highlightMessageId?: string | null;

@@ -669,3 +669,95 @@ describe('ScriptedInferenceRunner delete_path directive', () => {
     );
   });
 });
+
+describe('ScriptedInferenceRunner [e2e:artifact] directives', () => {
+  it('defaults [e2e:artifact] without kind suffix to html for backward compatibility', async () => {
+    const invokeArtifact = vi.fn(async () => ({
+      ok: true,
+      message: 'Created artifact.',
+    }));
+    const runner = new ScriptedInferenceRunner(0);
+    const events = await collectEvents(
+      runner,
+      createRequest(
+        '[e2e:artifact] Legacy Card | <h1>Hello</h1>',
+        vi.fn(async () => ({ ok: true, code: 'OK', message: 'ok' })),
+        { artifactTools: { invoke: invokeArtifact } },
+      ),
+    );
+
+    expect(invokeArtifact).toHaveBeenCalledWith('artifact_create', {
+      title: 'Legacy Card',
+      kind: 'html',
+      content: '<h1>Hello</h1>',
+      pin: false,
+    });
+    const completed = events.find((e) => e.type === 'completed');
+    expect(completed?.type === 'completed' && completed.message.content).toBe(
+      'Created artifact "Legacy Card".',
+    );
+  });
+
+  it('supports markdown, svg, and mermaid kinds via [e2e:artifact:<kind>] while preserving pipes and newlines in content', async () => {
+    const invokeArtifact = vi.fn(async () => ({
+      ok: true,
+      message: 'Created artifact.',
+    }));
+    const runner = new ScriptedInferenceRunner(0);
+    const selfConfigInvoke = vi.fn(async () => ({
+      ok: true,
+      code: 'OK',
+      message: 'ok',
+    }));
+
+    const mdContent = '# Release Spec\n\n| Col A | Col B |\n| --- | --- |';
+    await collectEvents(
+      runner,
+      createRequest(
+        `[e2e:artifact:markdown] Launch Doc | ${mdContent}`,
+        selfConfigInvoke,
+        { artifactTools: { invoke: invokeArtifact } },
+      ),
+    );
+
+    const svgContent =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24"/></svg>';
+    await collectEvents(
+      runner,
+      createRequest(
+        `[e2e:artifact:svg] Status Icon | ${svgContent}`,
+        selfConfigInvoke,
+        { artifactTools: { invoke: invokeArtifact } },
+      ),
+    );
+
+    const mermaidContent = 'graph TD\n  A[Start] --> B[Ship]';
+    await collectEvents(
+      runner,
+      createRequest(
+        `[e2e:artifact:mermaid] Ship Flow | ${mermaidContent}`,
+        selfConfigInvoke,
+        { artifactTools: { invoke: invokeArtifact } },
+      ),
+    );
+
+    expect(invokeArtifact).toHaveBeenNthCalledWith(1, 'artifact_create', {
+      title: 'Launch Doc',
+      kind: 'markdown',
+      content: mdContent,
+      pin: false,
+    });
+    expect(invokeArtifact).toHaveBeenNthCalledWith(2, 'artifact_create', {
+      title: 'Status Icon',
+      kind: 'svg',
+      content: svgContent,
+      pin: false,
+    });
+    expect(invokeArtifact).toHaveBeenNthCalledWith(3, 'artifact_create', {
+      title: 'Ship Flow',
+      kind: 'mermaid',
+      content: mermaidContent,
+      pin: false,
+    });
+  });
+});

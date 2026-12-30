@@ -72,7 +72,7 @@ export type {
 };
 
 export class BotsClient {
-  private readonly baseUrl: string;
+  readonly baseUrl: string;
   private readonly bridge: PlatformBridge;
   private readonly auth: AuthClient;
   readonly ws: WsClient;
@@ -484,7 +484,7 @@ export class BotsClient {
   private applyWsStatus(wsStatus: WsConnectionStatus): void {
     if (wsStatus !== 'connected') {
       this.machinesLoaded = false;
-      this.updateState({ wsStatus, voiceSttEnabled: false });
+      this.updateState({ wsStatus, voiceSttEnabled: false, oauthProvidersConfigured: [] });
       return;
     }
     this.updateState({ wsStatus });

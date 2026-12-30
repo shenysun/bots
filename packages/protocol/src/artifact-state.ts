@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const ARTIFACT_STATE_MAX_BYTES = 64 * 1024;
 export const ARTIFACT_STATE_MAX_DEPTH = 8;
 export const ARTIFACT_STATE_MAX_WRITES_PER_SECOND = 20;
+export const ARTIFACT_SELECTION_MAX_CHARS = 1000;
 export const ARTIFACT_BRIDGE_CHANNEL = 'bots-state' as const;
 
 const utf8Encoder = new TextEncoder();
@@ -229,6 +230,13 @@ export const ArtifactBridgeGuestMessageSchema = z.discriminatedUnion('type', [
     nonce: z.string().min(1),
     patch: ArtifactStateObjectSchema,
     expectedVersion: z.number().int().nonnegative().optional(),
+  }),
+  z.object({
+    channel: z.literal(ARTIFACT_BRIDGE_CHANNEL),
+    type: z.literal('selection.changed'),
+    artifactId: z.string().min(1),
+    nonce: z.string().min(1),
+    text: z.string().max(ARTIFACT_SELECTION_MAX_CHARS),
   }),
 ]);
 

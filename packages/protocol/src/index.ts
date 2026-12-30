@@ -12,6 +12,7 @@ export * from './egress.js';
 export * from './machine.js';
 export * from './self-config.js';
 export * from './mcp.js';
+export * from './connector-presets.js';
 export * from './target-routing.js';
 export * from './artifacts.js';
 export * from './artifact-state.js';

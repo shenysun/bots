@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OAuthConfiguredProviderSchema } from './connector-presets.js';
 import {
   BotDtoSchema,
   McpConnectorApprovalModeSchema,
@@ -16,6 +17,9 @@ export const ConnectorsListParamsSchema = z.object({}).optional();
 
 export const ConnectorsListResultSchema = z.object({
   connectors: z.array(McpConnectorDtoSchema),
+  oauthProvidersConfigured: z
+    .array(OAuthConfiguredProviderSchema)
+    .optional(),
 });
 
 export const ConnectorsCreateParamsSchema = z.object({
@@ -112,7 +116,7 @@ export const ConnectorsOAuthStartParamsSchema = z.union([
     mountBotId: z.string().trim().min(1).optional(),
     sessionId: z.string().trim().min(1).optional(),
     clientOrigin: z.string().trim().min(1).max(256).optional(),
-    scope: z.string().trim().max(512).optional(),
+    scope: z.string().trim().max(1024).optional(),
     clientId: z.string().trim().min(1).max(512).optional(),
     clientSecret: z.string().trim().max(512).optional(),
   }),
@@ -134,7 +138,7 @@ export const ConnectorsOAuthStartParamsSchema = z.union([
     mountBotId: z.string().trim().min(1).optional(),
     sessionId: z.string().trim().min(1).optional(),
     clientOrigin: z.string().trim().min(1).max(256).optional(),
-    scope: z.string().trim().max(512).optional(),
+    scope: z.string().trim().max(1024).optional(),
     clientId: z.string().trim().min(1).max(512).optional(),
     clientSecret: z.string().trim().max(512).optional(),
   }),

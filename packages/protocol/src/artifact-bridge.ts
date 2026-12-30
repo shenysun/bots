@@ -1,5 +1,6 @@
 import {
   ARTIFACT_BRIDGE_CHANNEL,
+  ARTIFACT_SELECTION_MAX_CHARS,
   createEmptyArtifactState,
   type ArtifactStateDto,
 } from './artifact-state.js';
@@ -61,6 +62,37 @@ export function buildArtifactBridgeScript(params: {
     initialSnapshot:
       params.initialSnapshot ?? createEmptyArtifactState(params.artifactId),
   });
+
+  const selectionListener =
+    params.mode === 'interactive'
+      ? `
+var selTimer=null;
+var lastSel='';
+var sawCollapse=false;
+function readSel(){
+  var raw='';
+  try{
+    var s=window.getSelection?window.getSelection():null;
+    raw=s?String(s.toString()||''):'';
+  }catch(_){raw='';}
+  return raw.trim().slice(0,${ARTIFACT_SELECTION_MAX_CHARS});
+}
+if(typeof document!=='undefined'&&document&&document.addEventListener){
+  document.addEventListener('selectionchange',function(){
+    if(readSel()===''){sawCollapse=true;}
+    if(selTimer!==null){clearTimeout(selTimer);}
+    selTimer=setTimeout(function(){
+      selTimer=null;
+      var next=readSel();
+      var collapsed=sawCollapse;
+      sawCollapse=false;
+      if(next===lastSel&&!(collapsed&&next!==''))return;
+      lastSel=next;
+      postToHost({channel:C.channel,type:'selection.changed',artifactId:C.artifactId,nonce:C.nonce,text:next});
+    },150);
+  });
+}`
+      : '';
 
   const body = `(function(){
 var C=${config};
@@ -170,7 +202,7 @@ window.botsState={
   get:get,
   patch:patch,
   subscribe:subscribe
-};
+};${selectionListener}
 })();`;
 
   return `<script>${body}</script>`;

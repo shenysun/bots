@@ -1,10 +1,13 @@
 import {
   ARTIFACT_MAX_REVISIONS,
+  getArtifactContentByteLength,
   type ArtifactDetailDto,
   type ArtifactSummaryDto,
 } from '@bots/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ARTIFACT_REVISION_CACHE_MAX_BYTES,
+  ARTIFACT_REVISION_CACHE_MAX_ENTRIES,
   artifactRevisionCacheKey,
   deleteArtifactInClient,
   getArtifactInClient,
@@ -16,6 +19,8 @@ import {
   createArtifactShareInClient,
   revokeArtifactShareInClient,
   reduceArtifactDeleted,
+  reduceArtifactDetailCached,
+  reduceArtifactDetailTouched,
   reduceArtifactStateUpdated,
   reduceArtifactUpdated,
 } from '../src/bots-client-artifacts.js';
@@ -345,5 +350,127 @@ describe('@bots/client-core artifacts store', () => {
 
     const revoked = await revokeArtifactShareInClient(harness.ctx, 'art-1');
     expect(revoked).toEqual({ revoked: true, artifactId: 'art-1' });
+  });
+
+  it('evicts oldest revisions when exceeding 24 entries after caching 60+ distinct artifacts', () => {
+    expect(ARTIFACT_REVISION_CACHE_MAX_ENTRIES).toBe(24);
+    expect(ARTIFACT_REVISION_CACHE_MAX_BYTES).toBe(4 * 1024 * 1024);
+
+    let state: ClientState = { ...INITIAL_CLIENT_STATE };
+    for (let i = 1; i <= 65; i += 1) {
+      const prevCache = state.artifactRevisionsByKey;
+      const summary = makeSummary({
+        id: `art-${i}`,
+        title: `Artifact ${i}`,
+        updatedAt: `2026-04-01T00:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.000Z`,
+      });
+      const detail = makeDetail(summary, `<p>body-${i}</p>`, [1]);
+      const patch = reduceArtifactDetailCached(state, detail);
+      state = { ...state, ...patch };
+      expect(state.artifactRevisionsByKey).not.toBe(prevCache);
+      expect(Object.keys(state.artifactRevisionsByKey).length).toBeLessThanOrEqual(
+        ARTIFACT_REVISION_CACHE_MAX_ENTRIES,
+      );
+    }
+
+    const keys = Object.keys(state.artifactRevisionsByKey);
+    expect(keys).toHaveLength(24);
+    expect(keys[0]).toBe('art-42:1');
+    expect(keys.at(-1)).toBe('art-65:1');
+    expect(state.artifactRevisionsByKey['art-1:1']).toBeUndefined();
+    expect(state.artifactRevisionsByKey['art-41:1']).toBeUndefined();
+    expect(state.artifactRevisionsByKey['art-65:1']?.revision.content).toBe(
+      '<p>body-65</p>',
+    );
+  });
+
+  it('evicts oldest revisions to stay within 4 MiB UTF-8 byte cap while always retaining the newly inserted entry', () => {
+    let state: ClientState = { ...INITIAL_CLIENT_STATE };
+    // Each revision is ~240 KiB of multi-byte UTF-8 (3 bytes per char * 81920 = 245,760 bytes)
+    const multiByteChunk = '中'.repeat(81_920);
+    expect(getArtifactContentByteLength(multiByteChunk)).toBe(245_760);
+
+    for (let i = 1; i <= 22; i += 1) {
+      const summary = makeSummary({
+        id: `big-${i}`,
+        updatedAt: `2026-04-01T00:00:${String(i).padStart(2, '0')}.000Z`,
+      });
+      const detail = makeDetail(summary, multiByteChunk, [1]);
+      state = { ...state, ...reduceArtifactDetailCached(state, detail) };
+      const totalBytes = Object.values(state.artifactRevisionsByKey).reduce(
+        (sum, entry) => sum + getArtifactContentByteLength(entry.revision.content),
+        0,
+      );
+      expect(totalBytes).toBeLessThanOrEqual(ARTIFACT_REVISION_CACHE_MAX_BYTES);
+    }
+
+    // 4 MiB / 245,760 bytes = 17.06 -> at most 17 entries fit within 4 MiB
+    const keys = Object.keys(state.artifactRevisionsByKey);
+    expect(keys.length).toBe(17);
+    expect(keys[0]).toBe('big-6:1');
+    expect(keys.at(-1)).toBe('big-22:1');
+  });
+
+  it('refreshes LRU recency on reduceArtifactDetailTouched and on getArtifactInClient cache hits', async () => {
+    const summaries = Array.from({ length: 26 }, (_, idx) => {
+      const n = idx + 1;
+      return makeSummary({
+        id: `art-${n}`,
+        title: `Artifact ${n}`,
+        updatedAt: `2026-04-01T00:00:${String(n).padStart(2, '0')}.000Z`,
+      });
+    });
+
+    const harness = createStoreHarness(async (method, params) => {
+      if (method === 'artifacts.get') {
+        const { artifactId } = params as { artifactId: string };
+        const summary = summaries.find((s) => s.id === artifactId)!;
+        return makeDetail(summary, `<p>${artifactId}</p>`, [1]);
+      }
+      throw new Error(`Unexpected method: ${method}`);
+    });
+    harness.ctx.updateState({ artifacts: summaries });
+
+    // Fill cache to exact capacity (art-1 .. art-24)
+    for (let i = 0; i < 24; i += 1) {
+      await getArtifactInClient(harness.ctx, `art-${i + 1}`);
+    }
+    expect(harness.call).toHaveBeenCalledTimes(24);
+
+    // Cache hit on oldest entry (art-1) via getArtifactInClient refreshes its LRU recency
+    const beforeTouchCache = harness.getState().artifactRevisionsByKey;
+    const hit = await getArtifactInClient(harness.ctx, 'art-1');
+    expect(hit.revision.content).toBe('<p>art-1</p>');
+    expect(harness.call).toHaveBeenCalledTimes(24);
+    expect(harness.getState().artifactRevisionsByKey).not.toBe(beforeTouchCache);
+    expect(Object.keys(harness.getState().artifactRevisionsByKey).at(-1)).toBe(
+      'art-1:1',
+    );
+
+    // Direct touch on art-2 moves it to MRU as well; touching a missing or already-MRU entry is a no-op
+    expect(reduceArtifactDetailTouched(harness.getState(), 'missing', 1)).toEqual(
+      {},
+    );
+    expect(reduceArtifactDetailTouched(harness.getState(), 'art-1', 1)).toEqual(
+      {},
+    );
+    harness.ctx.updateState(
+      reduceArtifactDetailTouched(harness.getState(), 'art-2', 1),
+    );
+    expect(Object.keys(harness.getState().artifactRevisionsByKey).at(-1)).toBe(
+      'art-2:1',
+    );
+
+    // Fetching art-25 and art-26 evicts art-3 and art-4 (now oldest), retaining touched art-1 and art-2
+    await getArtifactInClient(harness.ctx, 'art-25');
+    await getArtifactInClient(harness.ctx, 'art-26');
+    const finalCache = harness.getState().artifactRevisionsByKey;
+    expect(Object.keys(finalCache)).toHaveLength(24);
+    expect(finalCache['art-1:1']).toBeDefined();
+    expect(finalCache['art-2:1']).toBeDefined();
+    expect(finalCache['art-3:1']).toBeUndefined();
+    expect(finalCache['art-4:1']).toBeUndefined();
+    expect(finalCache['art-25:1']).toBeDefined();
+    expect(finalCache['art-26:1']).toBeDefined();
   });
 });

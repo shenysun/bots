@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
 import { HandoffRegistry } from '../src/execution/handoff-registry.js';
 import { createHandoffTeardownWiring } from '../src/execution/handoff-teardown.js';
+import { TurnMemorySuppressionGuard } from '../src/execution/turn-memory-guard.js';
 import { TurnTaintTracker } from '../src/execution/turn-taint.js';
 import { ExecutionTargetError, type ExecutionTarget } from '../src/execution/types.js';
 import { createComputerToolDispatcher } from '../src/mcp/computer-mcp.js';
@@ -49,6 +50,7 @@ function makeOpenedRun(kind: 'cloud_sandbox' | 'desktop_host'): OpenedRun {
     userMessage: { id: 'msg-1', role: 'user', content: 'hi', createdAt: now },
     controller,
     taintTracker: new TurnTaintTracker(),
+    memorySuppressionGuard: new TurnMemorySuppressionGuard(),
     buffer: {} as OpenedRun['buffer'],
     projection: EMPTY_RUN_PROJECTION,
     sdkSessionId: 'sdk-1',

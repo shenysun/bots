@@ -5,6 +5,7 @@ import { parseServerEnv } from '../src/config/env.js';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
 import { HandoffRegistry } from '../src/execution/handoff-registry.js';
 import { createHandoffTeardownWiring } from '../src/execution/handoff-teardown.js';
+import { TurnMemorySuppressionGuard } from '../src/execution/turn-memory-guard.js';
 import { TurnTaintTracker } from '../src/execution/turn-taint.js';
 import type { ExecutionTarget } from '../src/execution/types.js';
 import {
@@ -437,6 +438,7 @@ describe('spec-127 handoff lifecycle review fixes', () => {
       userMessage: { id: 'm1', role: 'user', content: 'hi', createdAt: now },
       controller: new AbortController(),
       taintTracker: new TurnTaintTracker(),
+      memorySuppressionGuard: new TurnMemorySuppressionGuard(),
       buffer: {} as OpenedRun['buffer'],
       projection: EMPTY_RUN_PROJECTION,
       sdkSessionId: 'sdk-1',

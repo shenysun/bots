@@ -1,29 +1,25 @@
 import { randomBytes } from 'node:crypto';
-import type { McpConnectorDto } from '@bots/protocol';
+import type { McpConnectorDto, OAuthConfiguredProvider } from '@bots/protocol';
 import {
   discoverOAuthServerInfo,
-  exchangeAuthorization,
-  refreshAuthorization,
-  registerClient,
   startAuthorization,
 } from '@modelcontextprotocol/sdk/client/auth.js';
-import type {
-  OAuthClientInformationMixed,
-  OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
-import {
-  ConnectorNotFoundError,
-  type McpConnectorRecord,
-} from '../repositories/types.js';
+import type { McpConnectorRecord } from '../repositories/types.js';
 import {
   decryptConnectorHeaders,
   encryptConnectorSecretJson,
 } from './crypto.js';
+import { settleOAuthCallback } from './oauth-callback.js';
 import { PendingOAuthFlowStore } from './oauth-flow-store.js';
 import {
+  applyGoogleAuthorizationParams,
+  resolveAuthorizationScope,
+  resolveStartOAuthClient,
+} from './oauth-google.js';
+import {
   ConnectorOAuthError,
-  computeExpiresAtMs,
+  broadcastUserConnectorsUpdated,
   createSafeOAuthFetch,
   detectRemoteMcpAuthType,
   formatOAuthErrorMessage,
@@ -39,19 +35,24 @@ import {
   type StartConnectorOAuthResult,
   type StoredConnectorOAuthState,
 } from './oauth-helpers.js';
+import { performConnectorTokenRefresh } from './oauth-refresh.js';
 import { ConnectorValidationError, validateConnectorUrl } from './validation.js';
 
 export {
   ConnectorOAuthError,
   createSafeOAuthFetch,
+  resolveGoogleWorkspaceOAuthClientFromEnv,
   resolveOAuthRedirectUri,
   type ConnectorOAuthErrorCode,
   type ConnectorOAuthServiceOptions,
   type OAuthCallbackParams,
   type OAuthCallbackResult,
+  type OAuthClientSource,
   type StartConnectorOAuthInput,
   type StartConnectorOAuthResult,
+  type StaticOAuthClientCredentials,
   type StoredConnectorOAuthState,
+  type StoredOAuthGrantContext,
   type StoredOAuthTokens,
 } from './oauth-helpers.js';
 
@@ -61,6 +62,8 @@ export class ConnectorOAuthService {
   private readonly flowStore: PendingOAuthFlowStore;
   private readonly safeFetch: FetchLike;
   private readonly refreshInFlight = new Map<string, Promise<string>>();
+  private readonly callbackWriteLocks = new Map<string, Promise<void>>();
+  private readonly stateEpochs = new Map<string, number>();
 
   constructor(private readonly options: ConnectorOAuthServiceOptions) {
     this.flowStore = options.flowStore ?? new PendingOAuthFlowStore();
@@ -68,6 +71,10 @@ export class ConnectorOAuthService {
       options.allowInsecureLocalhost,
       options.fetchFn,
     );
+  }
+
+  getConfiguredOAuthProviders(): readonly OAuthConfiguredProvider[] {
+    return this.options.googleWorkspaceOAuthClient ? ['google_workspace'] : [];
   }
 
   async detectAuthType(url: string): Promise<DetectedMcpAuthType> {
@@ -108,53 +115,32 @@ export class ConnectorOAuthService {
       );
     }
 
-    const scope =
-      input.scope ??
-      serverInfo.resourceMetadata?.scopes_supported?.join(' ') ??
-      undefined;
+    const resourceUrl = serverInfo.resourceMetadata?.resource;
+    const scope = resolveAuthorizationScope({
+      inputScope: input.scope,
+      existingState,
+      authorizationServerUrl: serverInfo.authorizationServerUrl,
+      resourceUrl,
+      resourceMetadata: serverInfo.resourceMetadata,
+    });
 
-    let clientInformation: OAuthClientInformationMixed;
-    if (input.clientId) {
-      clientInformation = {
-        client_id: input.clientId,
-        ...(input.clientSecret ? { client_secret: input.clientSecret } : {}),
-      };
-    } else if (
-      existingState.clientInformation &&
-      existingState.authorizationServerUrl === serverInfo.authorizationServerUrl &&
-      existingState.clientRedirectUri === redirectUri
-    ) {
-      clientInformation = existingState.clientInformation;
-    } else {
-      try {
-        clientInformation = await registerClient(
-          serverInfo.authorizationServerUrl,
-          {
-            metadata: serverInfo.authorizationServerMetadata,
-            clientMetadata: {
-              client_name: 'Bots',
-              redirect_uris: [redirectUri],
-              grant_types: ['authorization_code', 'refresh_token'],
-              response_types: ['code'],
-              token_endpoint_auth_method: 'none',
-            },
-            ...(scope ? { scope } : {}),
-            fetchFn: this.safeFetch,
-          },
-        );
-      } catch (err) {
-        if (err instanceof ConnectorValidationError) {
-          throw err;
-        }
-        throw new ConnectorOAuthError(
-          'DCR_UNSUPPORTED',
-          '该 MCP 服务不支持动态客户端注册（DCR），请在高级选项中填写 Client ID 或改用手动粘贴 Token 模式。',
-        );
-      }
-    }
+    const {
+      oauthClientSource,
+      clientInformation,
+      persistableClientInformation,
+    } = await resolveStartOAuthClient({
+      inputClientId: input.clientId,
+      inputClientSecret: input.clientSecret,
+      existingState,
+      authorizationServerUrl: serverInfo.authorizationServerUrl,
+      authorizationServerMetadata: serverInfo.authorizationServerMetadata,
+      redirectUri,
+      scope,
+      googleWorkspaceOAuthClient: this.options.googleWorkspaceOAuthClient,
+      fetchFn: this.safeFetch,
+    });
 
     const state = randomBytes(24).toString('base64url');
-    const resourceUrl = serverInfo.resourceMetadata?.resource;
     const { authorizationUrl, codeVerifier } = await startAuthorization(
       serverInfo.authorizationServerUrl,
       {
@@ -166,6 +152,7 @@ export class ConnectorOAuthService {
         ...(resourceUrl ? { resource: resourceUrl } : {}),
       },
     );
+    applyGoogleAuthorizationParams(authorizationUrl);
 
     // Ensure authorization endpoint itself is safe before sending it to the browser.
     validateConnectorUrl(
@@ -173,55 +160,100 @@ export class ConnectorOAuthService {
       this.options.allowInsecureLocalhost,
     );
 
-    const nextState: StoredConnectorOAuthState = {
-      ...existingState,
-      authorizationServerUrl: serverInfo.authorizationServerUrl,
-      authorizationServerMetadata: serverInfo.authorizationServerMetadata,
-      resourceMetadata: serverInfo.resourceMetadata,
-      clientInformation,
-      clientRedirectUri: redirectUri,
-      lastError: undefined,
-    };
-
-    const updated = await this.options.repository.updateConnector(
+    const updated = await this.withCallbackWriteLock(
       input.connector.id,
-      input.userId,
-      {
-        authType: 'oauth2',
-        oauthStatus: 'pending',
-        encryptedOAuthState: encryptConnectorSecretJson(
-          nextState,
-          this.options.encryptionKey,
-        ),
+      async () => {
+        this.bumpStateEpoch(input.connector.id);
+        await this.waitForInFlightRefresh(input.connector.id);
+
+        const [latestRecord] =
+          await this.options.repository.listConnectorRecordsByIds(
+            input.userId,
+            [input.connector.id],
+          );
+        const latestState = latestRecord
+          ? this.readOAuthState(latestRecord)
+          : existingState;
+        const persistedEpoch = this.bumpStateEpoch(
+          input.connector.id,
+          latestState.stateEpoch,
+        );
+
+        const hasPriorGrant = Boolean(
+          latestState.grantedContext ||
+            latestState.tokens?.access_token ||
+            latestState.tokens?.refresh_token,
+        );
+        const nextState: StoredConnectorOAuthState = hasPriorGrant
+          ? {
+              ...latestState,
+              stateEpoch: persistedEpoch,
+              lastError: undefined,
+            }
+          : {
+              ...latestState,
+              authorizationServerUrl: serverInfo.authorizationServerUrl,
+              authorizationServerMetadata:
+                serverInfo.authorizationServerMetadata,
+              resourceMetadata: serverInfo.resourceMetadata,
+              resourceUrl,
+              oauthClientSource,
+              requestedScope: scope,
+              clientInformation: persistableClientInformation,
+              clientRedirectUri: redirectUri,
+              stateEpoch: persistedEpoch,
+              lastError: undefined,
+            };
+
+        const saved = await this.options.repository.updateConnector(
+          input.connector.id,
+          input.userId,
+          {
+            authType: 'oauth2',
+            oauthStatus: 'pending',
+            encryptedOAuthState: encryptConnectorSecretJson(
+              nextState,
+              this.options.encryptionKey,
+            ),
+          },
+        );
+        if (!saved) {
+          throw new ConnectorOAuthError(
+            'NOT_AUTHORIZED',
+            'Connector not found',
+          );
+        }
+
+        this.flowStore.save({
+          state,
+          userId: input.userId,
+          connectorId: input.connector.id,
+          connectorName: input.connector.name,
+          codeVerifier,
+          redirectUri,
+          authorizationServerUrl: serverInfo.authorizationServerUrl,
+          authorizationServerMetadata: serverInfo.authorizationServerMetadata,
+          resourceMetadata: serverInfo.resourceMetadata,
+          oauthClientSource,
+          requestedScope: scope,
+          clientInformation: persistableClientInformation,
+          resourceUrl,
+          startedEpoch: persistedEpoch,
+          mountBotId: input.mountBotId,
+          sessionId: input.sessionId,
+          userMessageSeq: input.userMessageSeq,
+        });
+
+        await releaseConnectorBotLeases(
+          this.options,
+          input.userId,
+          input.connector.id,
+        );
+        await broadcastUserConnectorsUpdated(this.options, input.userId);
+        return saved;
       },
     );
-    if (!updated) {
-      throw new ConnectorOAuthError('NOT_AUTHORIZED', 'Connector not found');
-    }
 
-    this.flowStore.save({
-      state,
-      userId: input.userId,
-      connectorId: input.connector.id,
-      connectorName: input.connector.name,
-      codeVerifier,
-      redirectUri,
-      authorizationServerUrl: serverInfo.authorizationServerUrl,
-      authorizationServerMetadata: serverInfo.authorizationServerMetadata,
-      resourceMetadata: serverInfo.resourceMetadata,
-      clientInformation,
-      resourceUrl,
-      mountBotId: input.mountBotId,
-      sessionId: input.sessionId,
-      userMessageSeq: input.userMessageSeq,
-    });
-
-    await releaseConnectorBotLeases(
-      this.options,
-      input.userId,
-      input.connector.id,
-    );
-    await this.broadcastConnectorsUpdated(input.userId);
     return {
       connector: updated,
       authorizationUrl: authorizationUrl.toString(),
@@ -247,137 +279,37 @@ export class ConnectorOAuthService {
       };
     }
 
-    if (params.error) {
-      const message = params.errorDescription
-        ? `${params.error}: ${params.errorDescription}`
-        : params.error;
-      await this.markConnectorError(flow.userId, flow.connectorId, message);
-      return {
-        ok: false,
-        connectorName: flow.connectorName,
-        error: message,
-      };
-    }
-
-    if (!params.code) {
-      const message = '授权服务器未返回授权码（code）。';
-      await this.markConnectorError(flow.userId, flow.connectorId, message);
-      return {
-        ok: false,
-        connectorName: flow.connectorName,
-        error: message,
-      };
-    }
-
-    let tokens: OAuthTokens;
-    try {
-      tokens = await exchangeAuthorization(flow.authorizationServerUrl, {
-        metadata: flow.authorizationServerMetadata,
-        clientInformation: flow.clientInformation,
-        authorizationCode: params.code,
-        codeVerifier: flow.codeVerifier,
-        redirectUri: flow.redirectUri,
-        ...(flow.resourceUrl ? { resource: flow.resourceUrl } : {}),
-        fetchFn: this.safeFetch,
-      });
-    } catch (err) {
-      const message = formatOAuthErrorMessage(err, '交换 OAuth 访问令牌失败');
-      await this.markConnectorError(flow.userId, flow.connectorId, message);
-      return {
-        ok: false,
-        connectorName: flow.connectorName,
-        error: message,
-      };
-    }
-
-    const expiresAtMs = computeExpiresAtMs(tokens);
-    const nextState: StoredConnectorOAuthState = {
-      authorizationServerUrl: flow.authorizationServerUrl,
-      authorizationServerMetadata: flow.authorizationServerMetadata,
-      resourceMetadata: flow.resourceMetadata,
-      clientInformation: flow.clientInformation,
-      clientRedirectUri: flow.redirectUri,
-      tokens: {
-        ...tokens,
-        ...(expiresAtMs !== undefined ? { expires_at: expiresAtMs } : {}),
-      },
-    };
-
-    const updatedConnector = await this.options.repository.updateConnector(
-      flow.connectorId,
-      flow.userId,
-      {
-        authType: 'oauth2',
-        oauthStatus: 'connected',
-        oauthExpiresAt:
-          expiresAtMs !== undefined ? new Date(expiresAtMs).toISOString() : null,
-        encryptedOAuthState: encryptConnectorSecretJson(
-          nextState,
-          this.options.encryptionKey,
-        ),
-      },
-    );
-
-    let shouldBroadcastBotsUpdated = false;
-    if (flow.mountBotId && updatedConnector) {
-      let updatedBot = null;
-      try {
-        updatedBot = await this.options.repository.attachConnectorToBot(
-          flow.mountBotId,
-          flow.userId,
-          flow.connectorId,
-        );
-      } catch (err) {
-        if (!(err instanceof ConnectorNotFoundError)) throw err;
-      }
-      shouldBroadcastBotsUpdated = updatedBot !== null;
-    }
-
-    if (updatedConnector) {
-      await releaseConnectorBotLeases(
-        this.options,
-        flow.userId,
-        flow.connectorId,
-      );
-    }
-    if (shouldBroadcastBotsUpdated) {
-      const bots = await this.options.repository.listBotsByUserId(flow.userId);
-      this.options.registry.broadcastToUser(flow.userId, 'bots.updated', {
-        bots,
-      });
-    }
-    await this.broadcastConnectorsUpdated(flow.userId);
-    this.options.registry.broadcastToUser(
-      flow.userId,
-      'connectors.oauth.completed',
-      {
-        connectorId: flow.connectorId,
-        ok: true,
-      },
-    );
-    if (flow.mountBotId) {
-      void this.options.onConnectorSetupCompleted?.({
-        userId: flow.userId,
-        sessionId: flow.sessionId ?? flow.mountBotId,
-        botId: flow.mountBotId,
-        connectorName: flow.connectorName,
-        expectedUserMessageSeq: flow.userMessageSeq,
-      });
-    }
-
-    return { ok: true, connectorName: flow.connectorName };
+    return settleOAuthCallback({
+      options: this.options,
+      safeFetch: this.safeFetch,
+      flow,
+      params,
+      bumpStateEpoch: (connectorId, persistedEpoch) =>
+        this.bumpStateEpoch(connectorId, persistedEpoch),
+      waitForInFlightRefresh: (connectorId) =>
+        this.waitForInFlightRefresh(connectorId),
+      withCallbackWriteLock: (connectorId, fn) =>
+        this.withCallbackWriteLock(connectorId, fn),
+    });
   }
 
   async revokeAuthorization(
     userId: string,
     connectorId: string,
   ): Promise<McpConnectorDto | null> {
-    return revokeConnectorAuthorization({
-      options: this.options,
-      safeFetch: this.safeFetch,
-      userId,
-      connectorId,
-      broadcastConnectorsUpdated: (uid) => this.broadcastConnectorsUpdated(uid),
+    return this.withCallbackWriteLock(connectorId, async () => {
+      this.bumpStateEpoch(connectorId);
+      await this.waitForInFlightRefresh(connectorId);
+      return revokeConnectorAuthorization({
+        options: this.options,
+        safeFetch: this.safeFetch,
+        userId,
+        connectorId,
+        nextStateEpoch: (persistedEpoch) =>
+          this.bumpStateEpoch(connectorId, persistedEpoch),
+        broadcastConnectorsUpdated: (uid) =>
+          broadcastUserConnectorsUpdated(this.options, uid),
+      });
     });
   }
 
@@ -412,15 +344,8 @@ export class ConnectorOAuthService {
       );
     }
 
-    const isExpiring =
-      typeof tokens.expires_at === 'number' &&
-      tokens.expires_at <= Date.now() + TOKEN_EXPIRY_SKEW_MS;
-
-    if (!isExpiring) {
-      return {
-        ...baseHeaders,
-        Authorization: `Bearer ${tokens.access_token}`,
-      };
+    if (!this.isTokenExpiring(tokens.expires_at)) {
+      return { ...baseHeaders, Authorization: `Bearer ${tokens.access_token}` };
     }
 
     const refreshedAccessToken = await this.refreshAccessTokenSingleFlight(
@@ -437,146 +362,134 @@ export class ConnectorOAuthService {
     record: McpConnectorRecord,
     oauthState: StoredConnectorOAuthState,
   ): Promise<string> {
-    const existing = this.refreshInFlight.get(record.id);
+    let currentRecord = record;
+    let currentState = oauthState;
+    let reloadedForStaleEpoch = false;
+
+    while (true) {
+      const pendingWrite = this.callbackWriteLocks.get(currentRecord.id);
+      const isStale = this.isStateEpochStale(
+        currentRecord.id,
+        currentState.stateEpoch ?? 0,
+      );
+      if (!pendingWrite && (!isStale || reloadedForStaleEpoch)) {
+        break;
+      }
+      if (pendingWrite) {
+        await pendingWrite;
+      } else {
+        reloadedForStaleEpoch = true;
+      }
+      const [latest] = await this.options.repository.listConnectorRecordsByIds(
+        currentRecord.userId,
+        [currentRecord.id],
+      );
+      if (!latest || latest.oauthStatus !== 'connected') {
+        throw new ConnectorOAuthError(
+          'NOT_AUTHORIZED',
+          `连接器「${latest?.name ?? currentRecord.name}」尚未完成 OAuth 授权，请先授权后再试。`,
+        );
+      }
+      const latestState = this.readOAuthState(latest);
+      const latestTokens = latestState.tokens;
+      if (!latestTokens?.access_token) {
+        throw new ConnectorOAuthError(
+          'NOT_AUTHORIZED',
+          `连接器「${latest.name}」尚未完成 OAuth 授权，请先授权后再试。`,
+        );
+      }
+      if (!this.isTokenExpiring(latestTokens.expires_at)) {
+        return latestTokens.access_token;
+      }
+      if (!latestTokens.refresh_token) {
+        throw new ConnectorOAuthError(
+          'TOKEN_EXPIRED',
+          `连接器「${latest.name}」的 OAuth 授权已过期，请重新授权。`,
+        );
+      }
+      currentRecord = latest;
+      currentState = latestState;
+    }
+
+    const existing = this.refreshInFlight.get(currentRecord.id);
     if (existing) {
       return existing;
     }
-    const promise = this.performTokenRefresh(record, oauthState).finally(() => {
-      this.refreshInFlight.delete(record.id);
+    const promise = performConnectorTokenRefresh({
+      options: this.options,
+      safeFetch: this.safeFetch,
+      record: currentRecord,
+      oauthState: currentState,
+      getStateEpoch: (id) => this.stateEpochs.get(id) ?? 0,
+      setStateEpoch: (id, epoch) => {
+        this.stateEpochs.set(id, epoch);
+      },
+    }).finally(() => {
+      if (this.refreshInFlight.get(currentRecord.id) === promise) {
+        this.refreshInFlight.delete(currentRecord.id);
+      }
     });
-    this.refreshInFlight.set(record.id, promise);
+    this.refreshInFlight.set(currentRecord.id, promise);
     return promise;
   }
 
-  private async performTokenRefresh(
-    record: McpConnectorRecord,
-    oauthState: StoredConnectorOAuthState,
-  ): Promise<string> {
-    const refreshToken = oauthState.tokens?.refresh_token;
-    if (
-      !refreshToken ||
-      !oauthState.authorizationServerUrl ||
-      !oauthState.clientInformation
-    ) {
-      await this.markConnectorExpired(
-        record.userId,
-        record.id,
-        'OAuth 授权已过期，请重新授权。',
-      );
-      throw new ConnectorOAuthError(
-        'TOKEN_EXPIRED',
-        `连接器「${record.name}」的 OAuth 授权已过期，请重新授权。`,
-      );
+  private isTokenExpiring(expiresAtMs?: number): boolean {
+    return (
+      typeof expiresAtMs === 'number' &&
+      expiresAtMs <= Date.now() + TOKEN_EXPIRY_SKEW_MS
+    );
+  }
+
+  private syncStateEpoch(connectorId: string, persistedEpoch?: number): number {
+    const current = Math.max(
+      this.stateEpochs.get(connectorId) ?? 0,
+      persistedEpoch ?? 0,
+    );
+    this.stateEpochs.set(connectorId, current);
+    return current;
+  }
+
+  private bumpStateEpoch(connectorId: string, persistedEpoch?: number): number {
+    const next = this.syncStateEpoch(connectorId, persistedEpoch) + 1;
+    this.stateEpochs.set(connectorId, next);
+    return next;
+  }
+
+  private isStateEpochStale(connectorId: string, startEpoch: number): boolean {
+    return (this.stateEpochs.get(connectorId) ?? 0) > startEpoch;
+  }
+
+  private async waitForInFlightRefresh(connectorId: string): Promise<void> {
+    const inFlight = this.refreshInFlight.get(connectorId);
+    if (inFlight) {
+      await inFlight.catch(() => undefined);
     }
+  }
 
-    let nextTokens: OAuthTokens;
-    try {
-      nextTokens = await refreshAuthorization(
-        oauthState.authorizationServerUrl,
-        {
-          metadata: oauthState.authorizationServerMetadata,
-          clientInformation: oauthState.clientInformation,
-          refreshToken,
-          ...(oauthState.resourceMetadata?.resource
-            ? { resource: oauthState.resourceMetadata.resource }
-            : {}),
-          fetchFn: this.safeFetch,
-        },
-      );
-    } catch (err) {
-      const reason = formatOAuthErrorMessage(err, '刷新 OAuth 令牌失败');
-      await this.markConnectorExpired(record.userId, record.id, reason);
-      throw new ConnectorOAuthError(
-        'REFRESH_FAILED',
-        `连接器「${record.name}」刷新 OAuth 令牌失败，请重新授权：${reason}`,
-      );
-    }
-
-    const expiresAtMs = computeExpiresAtMs(nextTokens);
-    const updatedState: StoredConnectorOAuthState = {
-      ...oauthState,
-      tokens: {
-        ...nextTokens,
-        refresh_token: nextTokens.refresh_token ?? refreshToken,
-        ...(expiresAtMs !== undefined ? { expires_at: expiresAtMs } : {}),
-      },
-      lastError: undefined,
-    };
-
-    await this.options.repository.updateConnector(record.id, record.userId, {
-      oauthStatus: 'connected',
-      oauthExpiresAt:
-        expiresAtMs !== undefined ? new Date(expiresAtMs).toISOString() : null,
-      encryptedOAuthState: encryptConnectorSecretJson(
-        updatedState,
-        this.options.encryptionKey,
-      ),
+  private async withCallbackWriteLock<T>(
+    connectorId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.callbackWriteLocks.get(connectorId);
+    let release!: () => void;
+    const lock = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    await this.broadcastConnectorsUpdated(record.userId);
-    return nextTokens.access_token;
+    this.callbackWriteLocks.set(connectorId, lock);
+    try {
+      if (previous) {
+        await previous;
+      }
+      return await fn();
+    } finally {
+      release();
+      if (this.callbackWriteLocks.get(connectorId) === lock) {
+        this.callbackWriteLocks.delete(connectorId);
+      }
+    }
   }
 
   private readOAuthState(record: McpConnectorRecord): StoredConnectorOAuthState {
     return readStoredConnectorOAuthState(record, this.options.encryptionKey);
-  }
-
-  private async markConnectorExpired(
-    userId: string,
-    connectorId: string,
-    reason: string,
-  ): Promise<void> {
-    const records = await this.options.repository.listConnectorRecordsByIds(
-      userId,
-      [connectorId],
-    );
-    const current = records[0];
-    if (!current) return;
-    const state = this.readOAuthState(current);
-    await this.options.repository.updateConnector(connectorId, userId, {
-      oauthStatus: 'expired',
-      encryptedOAuthState: encryptConnectorSecretJson(
-        { ...state, lastError: reason },
-        this.options.encryptionKey,
-      ),
-    });
-    await releaseConnectorBotLeases(this.options, userId, connectorId);
-    await this.broadcastConnectorsUpdated(userId);
-  }
-
-  private async markConnectorError(
-    userId: string,
-    connectorId: string,
-    reason: string,
-  ): Promise<void> {
-    const records = await this.options.repository.listConnectorRecordsByIds(
-      userId,
-      [connectorId],
-    );
-    const current = records[0];
-    if (current) {
-      const state = this.readOAuthState(current);
-      await this.options.repository.updateConnector(connectorId, userId, {
-        oauthStatus: 'error',
-        encryptedOAuthState: encryptConnectorSecretJson(
-          { ...state, lastError: reason },
-          this.options.encryptionKey,
-        ),
-      });
-    }
-    await releaseConnectorBotLeases(this.options, userId, connectorId);
-    await this.broadcastConnectorsUpdated(userId);
-    this.options.registry.broadcastToUser(userId, 'connectors.oauth.completed', {
-      connectorId,
-      ok: false,
-      error: reason,
-    });
-  }
-
-  private async broadcastConnectorsUpdated(userId: string): Promise<void> {
-    const connectors =
-      await this.options.repository.listConnectorsByUserId(userId);
-    this.options.registry.broadcastToUser(userId, 'connectors.updated', {
-      connectors,
-    });
   }
 }

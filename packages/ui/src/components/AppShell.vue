@@ -1,12 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { hasSettledMessages, type UpdateChannelBindingInput } from '@bots/client-core';
-import type {
-  BotDto, DigestSettingsUpdateParams, ExecutionApprovalDecision,
-  McpConnectorApprovalMode, McpConnectorTransport, MemoryScope,
-} from '@bots/protocol';
+import { hasSettledMessages } from '@bots/client-core';
+import type { BotDto } from '@bots/protocol';
+import { useAppShellArtifactStage } from '../composables/useAppShellArtifactStage.js';
 import { useAppShellOverlays } from '../composables/useAppShellOverlays.js';
-import { useArtifactPreview } from '../composables/useArtifactPreview.js';
 import { useBrowserLiveView } from '../composables/useBrowserLiveView.js';
 import { useGroupModalActions } from '../composables/useGroupModalActions.js';
 import { usePointerSheen } from '../composables/usePointerSheen.js';
@@ -16,12 +13,13 @@ import {
   resolveRunVisualState, type BotVisualState,
 } from '../utils/botVisualState.js';
 import { buildComposerSlashContext } from '../utils/slashCommands.js';
-import type { AppShellProps } from './app-shell-types.js';
+import type { AppShellEmits, AppShellProps } from './app-shell-types.js';
 import AppShellArtifactPanel from './AppShellArtifactPanel.vue';
 import AppShellOverlays from './AppShellOverlays.vue';
 import AppShellSidebar from './AppShellSidebar.vue';
 import AppTopBar from './AppTopBar.vue';
 import ArtifactDeleteDialog from './ArtifactDeleteDialog.vue';
+import ArtifactGalleryView from './ArtifactGalleryView.vue';
 import ArtifactShareDialog from './ArtifactShareDialog.vue';
 import BrowserLiveViewPanel from './BrowserLiveViewPanel.vue';
 import ChatStage, { type ChatActionError, type SendMessagePayload } from './ChatStage.vue';
@@ -29,48 +27,7 @@ import ConnectorSetupCard, { type InlineConnectorSavePayload } from './Connector
 import ProfileDrawer from './ProfileDrawer.vue';
 
 const props = defineProps<AppShellProps>();
-
-const emit = defineEmits<{
-  selectSession: [sessionId: string];
-  archiveSession: [sessionId: string, archived: boolean];
-  sendMessage: [sessionId: string, payload: SendMessagePayload];
-  stopRun: [sessionId: string];
-  interruptAndSend: [sessionId: string];
-  resolveApproval: [payload: { sessionId: string; runId: string; approvalId: string; decision: ExecutionApprovalDecision }];
-  retryActionError: [sessionId: string];
-  dismissActionError: [sessionId: string];
-  createGroup: [payload: { name: string; description: string; memberBotIds: string[]; onSuccess?: () => void }];
-  updateGroup: [payload: { groupId: string; name: string; description: string; memberBotIds: string[]; onSuccess?: () => void }];
-  deleteGroup: [payload: { groupId: string; onSuccess?: () => void }];
-  clearGroupError: [];
-  toggleMachineRemoteUse: [machineId: string, enabled: boolean];
-  removeMachine: [machineId: string];
-  toggleChannel: [channelId: string, enabled: boolean];
-  deleteChannel: [channelId: string];
-  updateBinding: [input: UpdateChannelBindingInput];
-  unbindChannel: [bindingId: string];
-  createConnector: [payload: { name: string; slug?: string; transport?: McpConnectorTransport; url: string; headers?: Record<string, string>; approvalMode: McpConnectorApprovalMode; mountBotId?: string }];
-  updateConnector: [payload: { connectorId: string; name?: string; transport?: McpConnectorTransport; url?: string; headers?: Record<string, string>; approvalMode?: McpConnectorApprovalMode; enabled?: boolean; onSuccess?: () => void }];
-  deleteConnector: [connectorId: string];
-  clearPendingConnectorSetup: [];
-  refreshRoutines: [];
-  refreshActivity: [];
-  refreshDigest: [windowHours: number];
-  updateDigestSettings: [params: DigestSettingsUpdateParams];
-  sendDigestNow: [windowHours: number];
-  togglePush: [enabled: boolean];
-  toggleRoutineWriteGuard: [enabled: boolean];
-  toggleRoutine: [routineId: string, enabled: boolean];
-  runRoutineNow: [routineId: string];
-  rotateRoutineWebhook: [routineId: string];
-  dismissRotatedWebhook: [];
-  deleteRoutine: [routineId: string];
-  refreshMemories: [payload: { scope: MemoryScope; botId?: string }];
-  deleteMemory: [payload: { scope: MemoryScope; memoryId: string; botId?: string }];
-  refreshSkills: [];
-  deleteSkill: [skillId: string];
-  logout: [];
-}>();
+const emit = defineEmits<AppShellEmits>();
 
 const shellRootRef = ref<HTMLElement | null>(null);
 const isDesktopSidebarCollapsed = ref(false);
@@ -82,12 +39,8 @@ const activeHighlightMessageId = computed(() =>
     : null,
 );
 
-const enabledConnectorCount = computed(
-  () => props.state.connectors.filter((c) => c.enabled).length,
-);
-const enabledRoutineCount = computed(
-  () => props.state.routines.filter((r) => r.enabled).length,
-);
+const enabledConnectorCount = computed(() => props.state.connectors.filter((c) => c.enabled).length);
+const enabledRoutineCount = computed(() => props.state.routines.filter((r) => r.enabled).length);
 const attentionCount = computed(() => props.state.attentionItems.length);
 
 usePointerSheen(shellRootRef);
@@ -101,59 +54,32 @@ const { doneBySessionId, markManualStop } = useSessionDoneFeedback({
 });
 
 const botById = computed(() => new Map(props.state.bots.map((b) => [b.id, b])));
-const activeBot = computed(
-  () => props.state.bots.find((b) => b.id === props.state.selectedSessionId) ?? null,
-);
-const activeGroup = computed(
-  () => props.state.groups.find((g) => g.id === props.state.selectedSessionId) ?? null,
-);
+const activeBot = computed(() => props.state.bots.find((b) => b.id === props.state.selectedSessionId) ?? null);
+const activeGroup = computed(() => props.state.groups.find((g) => g.id === props.state.selectedSessionId) ?? null);
 const activeGroupMembers = computed<BotDto[]>(() =>
   (activeGroup.value?.memberBotIds ?? [])
     .map((id) => botById.value.get(id))
     .filter((b): b is BotDto => b !== undefined),
 );
-const slashContext = computed(() =>
-  buildComposerSlashContext(props.state, activeBot.value, activeGroupMembers.value),
-);
+const slashContext = computed(() => buildComposerSlashContext(props.state, activeBot.value, activeGroupMembers.value));
 const activeMessages = computed(() =>
-  props.state.selectedSessionId
-    ? (props.state.messagesBySessionId[props.state.selectedSessionId] ?? [])
-    : [],
+  props.state.selectedSessionId ? (props.state.messagesBySessionId[props.state.selectedSessionId] ?? []) : [],
 );
-const canSaveAsSkill = computed(() =>
-  hasSettledMessages(props.state, props.state.selectedSessionId),
-);
+const canSaveAsSkill = computed(() => hasSettledMessages(props.state, props.state.selectedSessionId));
 const activeRun = computed(() =>
-  props.state.selectedSessionId
-    ? props.state.activeRunBySessionId[props.state.selectedSessionId]
-    : undefined,
+  props.state.selectedSessionId ? props.state.activeRunBySessionId[props.state.selectedSessionId] : undefined,
 );
 const activePendingMessage = computed(() =>
-  props.state.selectedSessionId
-    ? (props.state.pendingMessageBySessionId[props.state.selectedSessionId] ?? null)
-    : null,
+  props.state.selectedSessionId ? (props.state.pendingMessageBySessionId[props.state.selectedSessionId] ?? null) : null,
 );
 const activeChatError = computed(() =>
-  props.state.selectedSessionId
-    ? (props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null)
-    : null,
+  props.state.selectedSessionId ? (props.state.chatErrorBySessionId[props.state.selectedSessionId] ?? null) : null,
 );
 const activeActionError = computed<ChatActionError | null>(() =>
-  props.state.selectedSessionId
-    ? (props.actionErrorBySessionId?.[props.state.selectedSessionId] ?? null)
-    : null,
+  props.state.selectedSessionId ? (props.actionErrorBySessionId?.[props.state.selectedSessionId] ?? null) : null,
 );
 
-const {
-  isMobileDrawerOpen, isProfileDrawerOpen, isSettingsDrawerOpen, isRoutinesDrawerOpen,
-  isActivityDrawerOpen, isConnectorModalOpen, isMarketplaceModalOpen, publishingBotId,
-  exportTarget, isImportDialogOpen, skillWorkshopSessionId, isGroupModalOpen, editingGroup,
-  toggleMobileDrawer, toggleProfileDrawer, openSettingsDrawer, toggleSettingsDrawer,
-  openConnectorsModal, openMarketplaceModal, openPublishListingDialog, closePublishListingDialog,
-  openWorkspaceExportDialog, openBotExportDialog, closeExportDialog, openImportDialog, closeImportDialog,
-  openSkillWorkshop, closeSkillWorkshop, openRoutinesDrawer, toggleRoutinesDrawer,
-  toggleActivityDrawer, openCreateGroupModal, openEditGroupModal, forceCloseGroupModal, closeGroupModal,
-} = useAppShellOverlays({
+const overlays = useAppShellOverlays({
   activeBot,
   isSavingGroup: () => Boolean(props.isSavingGroup),
   onClearGroupError: () => emit('clearGroupError'),
@@ -167,7 +93,7 @@ const {
 });
 
 watch(() => activeBot.value?.id, (botId, prevBotId) => {
-  if (isProfileDrawerOpen.value && botId && botId !== prevBotId) {
+  if (overlays.isProfileDrawerOpen.value && botId && botId !== prevBotId) {
     emit('refreshMemories', { scope: 'bot', botId });
   }
 });
@@ -180,21 +106,20 @@ const updateBotMemoryHandler = computed(() => {
     : undefined;
 });
 
-const artifactPreview = useArtifactPreview({
-  state: computed(() => props.state),
-  getArtifact: () => props.getArtifact,
-  pinArtifact: () => props.pinArtifact,
-  deleteArtifact: () => props.deleteArtifact,
-  getArtifactState: () => props.getArtifactState,
-  patchArtifactState: () => props.patchArtifactState,
-  getArtifactShare: () => props.getArtifactShare,
-  createArtifactShare: () => props.createArtifactShare,
-  revokeArtifactShare: () => props.revokeArtifactShare,
-  onWillOpen: () => {
-    isProfileDrawerOpen.value = false;
+const artifactStage = useAppShellArtifactStage({
+  props,
+  onCloseProfileDrawer: () => {
+    overlays.isProfileDrawerOpen.value = false;
   },
-  onSelectSession: (sessionId) => emit('selectSession', sessionId),
+  onCloseMobileDrawer: () => {
+    overlays.isMobileDrawerOpen.value = false;
+  },
+  onSelectSession: (sessionId, preserveHighlight = false) => {
+    if (!preserveHighlight) pendingHighlight.value = null;
+    emit('selectSession', sessionId);
+  },
 });
+const artifactPreview = artifactStage.preview;
 
 const activeSessionVisualState = computed<BotVisualState>(() => {
   const sessionId = props.state.selectedSessionId;
@@ -222,23 +147,9 @@ const activeBotIdBySessionId = computed(() =>
   buildActiveBotIdBySessionId(props.state.activeRunBySessionId),
 );
 
-function handleSelectSession(sessionId: string, preserveHighlight = false): void {
-  if (!preserveHighlight) pendingHighlight.value = null;
-  if (artifactPreview.mode.value === 'full') {
-    artifactPreview.closePreview();
-  }
-  emit('selectSession', sessionId);
-  isMobileDrawerOpen.value = false;
-}
-
 function handleSelectSearchHit(payload: { sessionId: string; messageId: string }): void {
   pendingHighlight.value = payload;
-  handleSelectSession(payload.sessionId, true);
-}
-
-function handleSelectSpace(artifactId: string): void {
-  artifactPreview.openSpace(artifactId);
-  isMobileDrawerOpen.value = false;
+  artifactStage.selectSession(payload.sessionId, true);
 }
 
 function handleSendMessage(payload: SendMessagePayload): void {
@@ -275,7 +186,7 @@ const { handleGroupSubmit, handleGroupDelete } = useGroupModalActions({
   onCreateGroup: (p) => emit('createGroup', p),
   onUpdateGroup: (p) => emit('updateGroup', p),
   onDeleteGroup: (p) => emit('deleteGroup', p),
-  onSuccess: forceCloseGroupModal,
+  onSuccess: overlays.forceCloseGroupModal,
 });
 
 const liveView = useBrowserLiveView({
@@ -301,27 +212,29 @@ const liveView = useBrowserLiveView({
     <AppShellSidebar
       :state="props.state"
       :is-desktop-collapsed="isDesktopSidebarCollapsed"
-      :is-mobile-open="isMobileDrawerOpen"
+      :is-mobile-open="overlays.isMobileDrawerOpen.value"
       :active-space-id="artifactPreview.activeSpaceId.value"
+      :is-gallery-open="artifactStage.isGalleryOpen.value"
       :session-visual-states-by-id="sessionVisualStatesById"
       :active-bot-id-by-session-id="activeBotIdBySessionId"
       :connector-count="enabledConnectorCount"
       :routine-count="enabledRoutineCount"
       :attention-count="attentionCount"
       :search-sessions="props.searchSessions"
-      @select-session="handleSelectSession"
+      @select-session="artifactStage.selectSession"
       @select-search-hit="handleSelectSearchHit"
-      @select-space="handleSelectSpace"
-      @create-group="openCreateGroupModal"
-      @edit-group="openEditGroupModal"
+      @select-space="artifactStage.selectSpace"
+      @open-artifact-gallery="artifactStage.openGallery"
+      @create-group="overlays.openCreateGroupModal"
+      @edit-group="overlays.openEditGroupModal"
       @archive-session="(id, archived) => emit('archiveSession', id, archived)"
-      @open-marketplace="openMarketplaceModal"
-      @open-connectors="openConnectorsModal"
-      @open-routines="toggleRoutinesDrawer"
-      @open-activity="toggleActivityDrawer"
-      @open-settings="toggleSettingsDrawer"
+      @open-marketplace="overlays.openMarketplaceModal"
+      @open-connectors="overlays.openConnectorsModal"
+      @open-routines="overlays.toggleRoutinesDrawer"
+      @open-activity="overlays.toggleActivityDrawer"
+      @open-settings="overlays.toggleSettingsDrawer"
       @logout="emit('logout')"
-      @close-mobile="isMobileDrawerOpen = false"
+      @close-mobile="overlays.isMobileDrawerOpen.value = false"
     />
 
     <!-- Main Stage -->
@@ -334,8 +247,31 @@ const liveView = useBrowserLiveView({
         mode="full"
         :preview="artifactPreview"
         :show-sidebar-toggle="isDesktopSidebarCollapsed"
+        :annotation-disabled="artifactStage.isAnnotationAttachDisabled.value"
+        :annotation-notice="artifactStage.annotationNotice.value"
         @open-sidebar="isDesktopSidebarCollapsed = false"
-        @toggle-mobile-drawer="toggleMobileDrawer"
+        @toggle-mobile-drawer="overlays.toggleMobileDrawer"
+        @attach-annotation="artifactStage.attachAnnotation"
+      />
+
+      <ArtifactGalleryView
+        v-else-if="artifactStage.isGalleryOpen.value"
+        :artifacts="props.state.artifacts"
+        :artifact-revisions-by-key="props.state.artifactRevisionsByKey"
+        :bots="props.state.bots"
+        :groups="props.state.groups"
+        :get-artifact="props.getArtifact"
+        :show-sidebar-toggle="isDesktopSidebarCollapsed"
+        :pinning-artifact-ids="artifactPreview.pinningArtifactIds.value"
+        :action-error="artifactStage.galleryActionError.value"
+        @open-sidebar="isDesktopSidebarCollapsed = false"
+        @toggle-mobile-drawer="overlays.toggleMobileDrawer"
+        @dismiss-action-error="artifactStage.dismissGalleryActionError()"
+        @open-viewer="artifactStage.openGalleryViewer"
+        @open-as-space="artifactStage.openGalleryAsSpace"
+        @share="artifactStage.shareGalleryArtifact"
+        @jump-to-source="artifactStage.jumpToGallerySource"
+        @delete="artifactStage.deleteGalleryArtifact"
       />
 
       <template v-else>
@@ -346,16 +282,14 @@ const liveView = useBrowserLiveView({
         :active-run-bot-id="activeRun?.botId ?? null"
         :active-session-visual-state="activeSessionVisualState"
         :is-desktop-sidebar-collapsed="isDesktopSidebarCollapsed"
-        :is-context-drawer-open="isProfileDrawerOpen"
+        :is-context-drawer-open="overlays.isProfileDrawerOpen.value"
         :attention-count="attentionCount"
         :can-save-as-skill="canSaveAsSkill"
-        @toggle-mobile-drawer="toggleMobileDrawer"
-        @toggle-desktop-sidebar="
-          isDesktopSidebarCollapsed = !isDesktopSidebarCollapsed
-        "
-        @open-presence="toggleProfileDrawer"
-        @open-activity="toggleActivityDrawer"
-        @open-skill-workshop="props.state.selectedSessionId && openSkillWorkshop(props.state.selectedSessionId)"
+        @toggle-mobile-drawer="overlays.toggleMobileDrawer"
+        @toggle-desktop-sidebar="isDesktopSidebarCollapsed = !isDesktopSidebarCollapsed"
+        @open-presence="overlays.toggleProfileDrawer"
+        @open-activity="overlays.toggleActivityDrawer"
+        @open-skill-workshop="props.state.selectedSessionId && overlays.openSkillWorkshop(props.state.selectedSessionId)"
       />
 
       <!-- Streaming Chat Stage -->
@@ -379,20 +313,24 @@ const liveView = useBrowserLiveView({
         :voice-stt-enabled="props.state.voiceSttEnabled"
         :transcribe-audio="props.transcribeAudio"
         :slash-context="slashContext"
+        :annotations="artifactStage.activeSessionAnnotations.value"
+        :focus-signal="artifactStage.composerFocusSignal.value"
         :active-artifact-id="artifactPreview.isOpen.value ? artifactPreview.activeArtifactId.value : null"
         :active-artifact-version="artifactPreview.isOpen.value ? artifactPreview.activeVersion.value : null"
         :highlight-message-id="activeHighlightMessageId"
         @send-message="handleSendMessage"
         @stop-run="handleStopRun"
         @interrupt-and-send="() => props.state.selectedSessionId && emit('interruptAndSend', props.state.selectedSessionId)"
-        @select-session="handleSelectSession"
+        @remove-annotation="artifactStage.removeActiveSessionAnnotation"
+        @clear-annotations="artifactStage.clearActiveSessionAnnotations"
+        @select-session="artifactStage.selectSession"
         @archive-session="(id, archived) => emit('archiveSession', id, archived)"
         @resolve-approval="(p) => props.state.selectedSessionId && emit('resolveApproval', { sessionId: props.state.selectedSessionId, ...p })"
         @open-live-view="liveView.open"
         @retry-action-error="() => props.state.selectedSessionId && emit('retryActionError', props.state.selectedSessionId)"
         @dismiss-action-error="() => props.state.selectedSessionId && emit('dismissActionError', props.state.selectedSessionId)"
         @clear-highlight="pendingHighlight = null"
-        @open-artifact="artifactPreview.openArtifact"
+        @open-artifact="artifactStage.openArtifactFromChat"
       >
         <template #inline-card>
           <ConnectorSetupCard
@@ -400,6 +338,8 @@ const liveView = useBrowserLiveView({
             :setup="activeInlineConnectorSetup"
             :error="props.connectorError"
             :oauth-result="props.state.lastConnectorOAuthResult"
+            :oauth-providers-configured="props.state.oauthProvidersConfigured"
+            :oauth-callback-origin="props.oauthCallbackOrigin"
             :dismiss-signal="userSendCount"
             :test-connector="props.testConnector"
             :startOAuth="props.startConnectorOAuth"
@@ -411,11 +351,14 @@ const liveView = useBrowserLiveView({
       </template>
     </main>
 
-    <!-- Sandboxed Artifact Split-Screen Preview (Desktop md+) / Full-Screen Sheet (Mobile < md) -->
+    <!-- Sandboxed Artifact Split-Screen Preview / Centered Modal Viewer -->
     <AppShellArtifactPanel
-      v-if="artifactPreview.isOpen.value && artifactPreview.mode.value === 'split'"
-      mode="split"
+      v-if="artifactPreview.isOpen.value && artifactPreview.mode.value !== 'full'"
+      :mode="artifactPreview.mode.value"
       :preview="artifactPreview"
+      :annotation-disabled="artifactStage.isAnnotationAttachDisabled.value"
+      :annotation-notice="artifactStage.annotationNotice.value"
+      @attach-annotation="artifactStage.attachAnnotation"
     />
 
     <BrowserLiveViewPanel
@@ -466,38 +409,38 @@ const liveView = useBrowserLiveView({
       :memory-error="props.memoryError"
       :deleting-memory-ids="props.deletingMemoryIds"
       :update-bot-memory="updateBotMemoryHandler"
-      :open="isProfileDrawerOpen"
+      :open="overlays.isProfileDrawerOpen.value"
       :can-save-as-skill="canSaveAsSkill"
       :execution-target-status="props.state.executionTargetStatus"
       :model-tier-statuses="props.state.modelTierStatuses"
-      @close="isProfileDrawerOpen = false"
-      @edit-group="openEditGroupModal"
-      @select-session="handleSelectSession"
-      @open-connectors="openConnectorsModal"
-      @open-secrets="openSettingsDrawer"
+      @close="overlays.isProfileDrawerOpen.value = false"
+      @edit-group="overlays.openEditGroupModal"
+      @select-session="artifactStage.selectSession"
+      @open-connectors="overlays.openConnectorsModal"
+      @open-secrets="overlays.openSettingsDrawer"
       @archive-session="(id, archived) => emit('archiveSession', id, archived)"
-      @open-routines="openRoutinesDrawer"
-      @publish-bot="openPublishListingDialog"
-      @export-bot="openBotExportDialog"
-      @open-skill-workshop="props.state.selectedSessionId && openSkillWorkshop(props.state.selectedSessionId)"
+      @open-routines="overlays.openRoutinesDrawer"
+      @publish-bot="overlays.openPublishListingDialog"
+      @export-bot="overlays.openBotExportDialog"
+      @open-skill-workshop="props.state.selectedSessionId && overlays.openSkillWorkshop(props.state.selectedSessionId)"
       @delete-bot-memory="(id) => activeBot && emit('deleteMemory', { scope: 'bot', botId: activeBot.id, memoryId: id })"
     />
 
     <!-- Global Overlays (Routines, Account Settings, Connectors, Group Modal) -->
     <AppShellOverlays
       :state="props.state"
-      :is-settings-drawer-open="isSettingsDrawerOpen"
-      :is-routines-drawer-open="isRoutinesDrawerOpen"
-      :is-activity-drawer-open="isActivityDrawerOpen"
-      :is-connector-modal-open="isConnectorModalOpen"
-      :is-marketplace-modal-open="isMarketplaceModalOpen"
-      :publishing-bot-id="publishingBotId"
-      :export-target="exportTarget"
-      :is-import-dialog-open="isImportDialogOpen"
+      :is-settings-drawer-open="overlays.isSettingsDrawerOpen.value"
+      :is-routines-drawer-open="overlays.isRoutinesDrawerOpen.value"
+      :is-activity-drawer-open="overlays.isActivityDrawerOpen.value"
+      :is-connector-modal-open="overlays.isConnectorModalOpen.value"
+      :is-marketplace-modal-open="overlays.isMarketplaceModalOpen.value"
+      :publishing-bot-id="overlays.publishingBotId.value"
+      :export-target="overlays.exportTarget.value"
+      :is-import-dialog-open="overlays.isImportDialogOpen.value"
       :portability-ui="props.portabilityUi"
-      :skill-workshop-session-id="skillWorkshopSessionId"
-      :is-group-modal-open="isGroupModalOpen"
-      :editing-group="editingGroup"
+      :skill-workshop-session-id="overlays.skillWorkshopSessionId.value"
+      :is-group-modal-open="overlays.isGroupModalOpen.value"
+      :editing-group="overlays.editingGroup.value"
       :machine-error="props.machineError"
       :channel-error="props.channelError"
       :test-channel="props.testChannel"
@@ -526,25 +469,26 @@ const liveView = useBrowserLiveView({
       :save-connector-update="props.saveConnectorUpdate"
       :start-connector-o-auth="props.startConnectorOAuth"
       :revoke-connector-o-auth="props.revokeConnectorOAuth"
+      :oauth-callback-origin="props.oauthCallbackOrigin"
       :list-listings="props.listListings"
       :get-listing="props.getListing"
       :preview-listing="props.previewListing"
       :publish-listing="props.publishListing"
       :unpublish-listing="props.unpublishListing"
       :install-listing="props.installListing"
-      @close-settings="isSettingsDrawerOpen = false"
-      @close-routines="isRoutinesDrawerOpen = false"
-      @close-activity="isActivityDrawerOpen = false"
-      @close-connectors="isConnectorModalOpen = false"
-      @close-marketplace="isMarketplaceModalOpen = false"
-      @open-connectors-from-marketplace="openConnectorsModal"
-      @close-publish-listing="closePublishListingDialog"
-      @open-workspace-export="openWorkspaceExportDialog"
-      @open-import-bundle="openImportDialog"
-      @close-export-bundle="closeExportDialog"
-      @close-import-bundle="closeImportDialog"
-      @close-skill-workshop="closeSkillWorkshop"
-      @close-group="closeGroupModal"
+      @close-settings="overlays.isSettingsDrawerOpen.value = false"
+      @close-routines="overlays.isRoutinesDrawerOpen.value = false"
+      @close-activity="overlays.isActivityDrawerOpen.value = false"
+      @close-connectors="overlays.isConnectorModalOpen.value = false"
+      @close-marketplace="overlays.isMarketplaceModalOpen.value = false"
+      @open-connectors-from-marketplace="overlays.openConnectorsModal"
+      @close-publish-listing="overlays.closePublishListingDialog"
+      @open-workspace-export="overlays.openWorkspaceExportDialog"
+      @open-import-bundle="overlays.openImportDialog"
+      @close-export-bundle="overlays.closeExportDialog"
+      @close-import-bundle="overlays.closeImportDialog"
+      @close-skill-workshop="overlays.closeSkillWorkshop"
+      @close-group="overlays.closeGroupModal"
       @toggle-machine-remote-use="(id, enabled) => emit('toggleMachineRemoteUse', id, enabled)"
       @remove-machine="(id) => emit('removeMachine', id)"
       @toggle-channel="(id, enabled) => emit('toggleChannel', id, enabled)"
@@ -565,8 +509,8 @@ const liveView = useBrowserLiveView({
       @rotate-routine-webhook="(id) => emit('rotateRoutineWebhook', id)"
       @dismiss-rotated-webhook="emit('dismissRotatedWebhook')"
       @delete-routine="(id) => emit('deleteRoutine', id)"
-      @jump-to-routine-target="(id) => { isRoutinesDrawerOpen = false; handleSelectSession(id); }"
-      @jump-to-activity-session="(id) => { isActivityDrawerOpen = false; handleSelectSession(id); }"
+      @jump-to-routine-target="(id) => { overlays.isRoutinesDrawerOpen.value = false; artifactStage.selectSession(id); }"
+      @jump-to-activity-session="(id) => { overlays.isActivityDrawerOpen.value = false; artifactStage.selectSession(id); }"
       @resolve-approval="(p) => emit('resolveApproval', p)"
       @toggle-push="(enabled) => emit('togglePush', enabled)"
       @submit-group="handleGroupSubmit"

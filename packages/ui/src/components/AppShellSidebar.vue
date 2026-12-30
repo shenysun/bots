@@ -11,6 +11,7 @@ const props = defineProps<{
   isDesktopCollapsed: boolean;
   isMobileOpen: boolean;
   activeSpaceId?: string | null;
+  isGalleryOpen?: boolean;
   sessionVisualStatesById: Readonly<Record<string, BotVisualState>>;
   activeBotIdBySessionId: Readonly<Record<string, string | undefined>>;
   connectorCount: number;
@@ -23,6 +24,7 @@ const emit = defineEmits<{
   selectSession: [sessionId: string];
   selectSearchHit: [payload: { sessionId: string; messageId: string }];
   selectSpace: [artifactId: string];
+  openArtifactGallery: [];
   createGroup: [];
   editGroup: [group: GroupDto];
   archiveSession: [sessionId: string, archived: boolean];
@@ -69,6 +71,7 @@ useDialogFocusTrap({
         :artifacts="props.state.artifacts"
         :selected-session-id="props.state.selectedSessionId"
         :active-space-id="props.activeSpaceId ?? null"
+        :is-gallery-open="props.isGalleryOpen ?? false"
         :ws-status="props.state.wsStatus"
         :bot-states="props.sessionVisualStatesById"
         :active-bot-id-by-session-id="props.activeBotIdBySessionId"
@@ -79,6 +82,7 @@ useDialogFocusTrap({
         @select-session="(id) => emit('selectSession', id)"
         @select-search-hit="(p) => emit('selectSearchHit', p)"
         @select-space="(id) => emit('selectSpace', id)"
+        @open-artifact-gallery="emit('openArtifactGallery')"
         @create-group="emit('createGroup')"
         @edit-group="(g) => emit('editGroup', g)"
         @archive-session="(id, archived) => emit('archiveSession', id, archived)"
@@ -126,6 +130,7 @@ useDialogFocusTrap({
       :artifacts="props.state.artifacts"
       :selected-session-id="props.state.selectedSessionId"
       :active-space-id="props.activeSpaceId ?? null"
+      :is-gallery-open="props.isGalleryOpen ?? false"
       :ws-status="props.state.wsStatus"
       :bot-states="props.sessionVisualStatesById"
       :active-bot-id-by-session-id="props.activeBotIdBySessionId"
@@ -137,6 +142,7 @@ useDialogFocusTrap({
       @select-session="(id) => emit('selectSession', id)"
       @select-search-hit="(p) => emit('selectSearchHit', p)"
       @select-space="(id) => emit('selectSpace', id)"
+      @open-artifact-gallery="emit('openArtifactGallery')"
       @create-group="emit('createGroup')"
       @edit-group="(g) => emit('editGroup', g)"
       @archive-session="(id, archived) => emit('archiveSession', id, archived)"

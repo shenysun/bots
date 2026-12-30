@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { provide, ref } from 'vue';
+import { computed, provide, ref } from 'vue';
 import type { BotsClient, FetchAttachmentBlobResult, UploadAttachmentOptions } from '@bots/client-core';
 import type {
   AttachmentDto, ExecutionApprovalDecision,
@@ -15,6 +15,7 @@ import { useRoutineActions } from '../composables/useRoutineActions.js';
 import { useSecretActions } from '../composables/useSecretActions.js';
 import { useTheme } from '../composables/useTheme.js';
 import { useWorkspaceSkills } from '../composables/useWorkspaceSkills.js';
+import { resolveOAuthClientOrigin } from '../utils/connectorCatalog.js';
 import AppShell from './AppShell.vue';
 import AuthView from './AuthView.vue';
 import type { ChatActionError, SendMessagePayload } from './ChatStage.vue';
@@ -28,6 +29,9 @@ if (props.desktopHostMode) {
 
 useTheme();
 const state = useBotsClient(props.client);
+const oauthCallbackOrigin = computed(() =>
+  resolveOAuthClientOrigin(props.client.baseUrl),
+);
 const machineError = ref<string | null>(null);
 const memoryError = ref<string | null>(null);
 const deletingMemoryIds = ref<Readonly<Record<string, boolean>>>({});
@@ -427,6 +431,7 @@ async function handleDeleteMemory(payload: {
     :test-connector="handleTestConnector"
     :startConnectorOAuth="handleStartConnectorOAuth"
     :revokeConnectorOAuth="handleRevokeConnectorOAuth"
+    :oauth-callback-origin="oauthCallbackOrigin"
     :save-inline-connector="handleCreateConnector"
     :save-connector-update="handleUpdateConnector"
     :group-error="groupError"

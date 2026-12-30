@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
   ChatMessageDto,
-  ModelTier,
-  RoutineTriggerMeta,
   RunBudgetStopInfo,
   TaintSource,
 } from '@bots/protocol';
@@ -42,8 +40,8 @@ import {
   computeAllowedTools,
   computeDisallowedTools,
 } from './claude-sdk-runner.js';
-import type { RoutineBudgetOverride } from './pending-messages.js';
 import type { LoopBreakerThresholds } from './run-budget-guard.js';
+import type { ConnectorSetupPromptInfo } from './session-orchestrator-types.js';
 import {
   mergeProjectionToolCalls,
   toAssistantMessage,
@@ -113,15 +111,7 @@ export interface RunTurnDeps extends InterruptedTurnDeps {
   readonly loopThresholds?: LoopBreakerThresholds;
   readonly logger?: FastifyBaseLogger;
   readonly onApprovalRequested?: (notice: ApprovalAlertNotice) => void;
-  readonly onConnectorSetupPrompted?: (info: {
-    userId: string;
-    sessionId: string;
-    botId: string;
-    routineMeta?: RoutineTriggerMeta;
-    routineModelTier?: ModelTier | null;
-    routineBudget?: RoutineBudgetOverride;
-    taintSource?: TaintSource;
-  }) => void;
+  readonly onConnectorSetupPrompted?: (info: ConnectorSetupPromptInfo) => void;
 }
 
 type WithRun<Outcome, Run> = Outcome & {
@@ -421,6 +411,7 @@ function buildTurnRunnerInput(
     },
     onConnectorSetupPrompted: (info: { sessionId: string; botId: string }) => {
       const taintSource = run.taintTracker.getSource();
+      const memoryExtractionSuppressed = run.memorySuppressionGuard.isSuppressed();
       deps.onConnectorSetupPrompted?.({
         userId: run.userId,
         ...info,
@@ -428,6 +419,7 @@ function buildTurnRunnerInput(
         ...(run.routineModelTier !== undefined ? { routineModelTier: run.routineModelTier } : {}),
         ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
         ...(taintSource ? { taintSource } : {}),
+        ...(memoryExtractionSuppressed ? { memoryExtractionSuppressed: true } : {}),
       });
     },
     ...(guardRoutineWrite ? { guardRoutineWrite } : {}),

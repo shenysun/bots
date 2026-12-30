@@ -48,6 +48,8 @@ const emit = defineEmits<{
   sendMessage: [payload: SendMessagePayload];
   stopRun: [];
   interruptAndSend: [];
+  removeAnnotation: [annotationId: string];
+  clearAnnotations: [];
   selectSession: [sessionId: string];
   archiveSession: [sessionId: string, archived: boolean];
   resolveApproval: [
@@ -526,9 +528,13 @@ watch(
         :voice-stt-enabled="props.voiceSttEnabled"
         :transcribe-audio="props.transcribeAudio"
         :slash-context="props.slashContext"
+        :annotations="props.annotations"
+        :focus-signal="props.focusSignal"
         @send-message="(payload) => emit('sendMessage', payload)"
         @stop-run="emit('stopRun')"
         @interrupt-and-send="emit('interruptAndSend')"
+        @remove-annotation="(annotationId) => emit('removeAnnotation', annotationId)"
+        @clear-annotations="emit('clearAnnotations')"
       />
 
       <!-- Fullscreen Image Lightbox -->

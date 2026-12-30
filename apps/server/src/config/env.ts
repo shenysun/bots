@@ -202,6 +202,8 @@ const BaseEnvSchema = z.object({
   PUSH_VAPID_PUBLIC_KEY: z.string().trim().min(1).optional(),
   PUSH_VAPID_PRIVATE_KEY: z.string().trim().min(1).optional(),
   PUSH_VAPID_SUBJECT: z.string().trim().min(1).optional(),
+  GOOGLE_WORKSPACE_OAUTH_CLIENT_ID: z.string().trim().min(1).optional(),
+  GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET: z.string().trim().min(1).optional(),
 });
 
 export type ServerEnv = z.infer<typeof BaseEnvSchema>;
@@ -272,6 +274,21 @@ export function parseServerEnv(
         path: ['VOICE_STT_API_KEY'],
         message:
           'Either VOICE_STT_API_KEY or VOICE_STT_BASE_URL is required when VOICE_STT_PROVIDER is "openai_compatible"',
+      });
+    }
+    if (
+      Boolean(env.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID) !==
+      Boolean(env.GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [
+          env.GOOGLE_WORKSPACE_OAUTH_CLIENT_ID
+            ? 'GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET'
+            : 'GOOGLE_WORKSPACE_OAUTH_CLIENT_ID',
+        ],
+        message:
+          'GOOGLE_WORKSPACE_OAUTH_CLIENT_ID and GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET must both be set or both omitted',
       });
     }
   }).safeParse(rawEnv);

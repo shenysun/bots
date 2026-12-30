@@ -1,19 +1,27 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type {
-  ConnectorsOAuthCompletedPayload,
-  ConnectorsOAuthStartParams,
-  ConnectorsOAuthStartResult,
-  ConnectorsSetupRequestedPayload,
-  ConnectorsTestResult,
-  McpConnectorApprovalMode,
-  McpConnectorAuthType,
-  McpConnectorTransport,
+import {
+  isOfficialGoogleWorkspaceMcpUrl,
+  type ConnectorOAuthScopeLevel,
+  type ConnectorsOAuthCompletedPayload,
+  type ConnectorsOAuthStartParams,
+  type ConnectorsOAuthStartResult,
+  type ConnectorsSetupRequestedPayload,
+  type ConnectorsTestResult,
+  type McpConnectorApprovalMode,
+  type McpConnectorAuthType,
+  type McpConnectorTransport,
+  type OAuthConfiguredProvider,
 } from '@bots/protocol';
 import {
   CONNECTOR_CATALOG,
+  buildConnectorOAuthStartParams,
+  findGoogleWorkspacePresetByUrl,
+  isGoogleWorkspaceTemplate,
   normalizeConnectorHeaderValue,
 } from '../utils/connectorCatalog.js';
+import ConnectorSetupDetailsFields from './ConnectorSetupDetailsFields.vue';
+import GoogleWorkspaceOAuthSection from './GoogleWorkspaceOAuthSection.vue';
 
 export interface InlineConnectorSavePayload {
   name: string;
@@ -31,6 +39,8 @@ const props = withDefaults(
     setup: ConnectorsSetupRequestedPayload;
     error?: string | null;
     oauthResult?: ConnectorsOAuthCompletedPayload | null;
+    oauthProvidersConfigured?: readonly OAuthConfiguredProvider[];
+    oauthCallbackOrigin?: string;
     dismissSignal?: number;
     settledAutoDismissMs?: number;
     testConnector?: (input: {
@@ -46,6 +56,8 @@ const props = withDefaults(
   {
     error: null,
     oauthResult: null,
+    oauthProvidersConfigured: () => [],
+    oauthCallbackOrigin: undefined,
     dismissSignal: 0,
     settledAutoDismissMs: 4000,
     testConnector: undefined,
@@ -74,7 +86,25 @@ const headerKey = ref('Authorization');
 const tokenValue = ref('');
 const approvalMode = ref<McpConnectorApprovalMode>('write_only');
 const authMode = ref<McpConnectorAuthType>('headers');
+const oauthScopeLevel = ref<ConnectorOAuthScopeLevel>('read_only');
+const oauthClientId = ref('');
+const oauthClientSecret = ref('');
 const showDetails = ref(false);
+
+const matchedGooglePreset = computed(() =>
+  findGoogleWorkspacePresetByUrl(url.value),
+);
+const isGoogleWorkspace = computed(
+  () =>
+    isGoogleWorkspaceTemplate(preset.value) ||
+    isOfficialGoogleWorkspaceMcpUrl(url.value),
+);
+const isGoogleWorkspaceConfigured = computed(() =>
+  props.oauthProvidersConfigured.includes('google_workspace'),
+);
+const hasGoogleScopePresets = computed(() =>
+  Boolean(matchedGooglePreset.value?.oauthScopes),
+);
 
 const localError = ref<string | null>(null);
 const isTesting = ref(false);
@@ -146,6 +176,9 @@ watch(
     tokenValue.value = '';
     approvalMode.value = 'write_only';
     authMode.value = props.setup.authType ?? tpl?.authType ?? 'headers';
+    oauthScopeLevel.value = 'read_only';
+    oauthClientId.value = '';
+    oauthClientSecret.value = '';
     showDetails.value = !hasPrefilledEndpoint.value;
     localError.value = null;
     testResult.value = null;
@@ -228,23 +261,30 @@ async function handleStartOAuth(): Promise<void> {
     showDetails.value = true;
     return;
   }
+  const prepared = buildConnectorOAuthStartParams({
+    name: trimmedName,
+    slug: slug.value,
+    transport: transport.value,
+    url: trimmedUrl,
+    approvalMode: approvalMode.value,
+    mountBotId: props.setup.botId,
+    sessionId: props.setup.sessionId,
+    isGoogleWorkspace: isGoogleWorkspace.value,
+    isProviderConfigured: isGoogleWorkspaceConfigured.value,
+    matchedGooglePreset: matchedGooglePreset.value ?? undefined,
+    scopeLevel: oauthScopeLevel.value,
+    clientId: oauthClientId.value,
+    clientSecret: oauthClientSecret.value,
+    callbackOrigin: props.oauthCallbackOrigin,
+  });
+  if (!prepared.ok) {
+    localError.value = prepared.error;
+    return;
+  }
   localError.value = null;
   isStartingOAuth.value = true;
   try {
-    const clientOrigin =
-      typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : undefined;
-    const res = await props.startOAuth({
-      name: trimmedName,
-      ...(slug.value.trim() ? { slug: slug.value.trim() } : {}),
-      transport: transport.value,
-      url: trimmedUrl,
-      approvalMode: approvalMode.value,
-      mountBotId: props.setup.botId,
-      ...(props.setup.sessionId ? { sessionId: props.setup.sessionId } : {}),
-      ...(clientOrigin ? { clientOrigin } : {}),
-    });
+    const res = await props.startOAuth(prepared.params);
     oauthConnectorId.value = res.connector.id;
     isWaitingOAuth.value = true;
     if (typeof window !== 'undefined') {
@@ -365,9 +405,33 @@ async function handleSubmit(): Promise<void> {
         </button>
       </div>
 
-      <!-- OAuth 2.1 Mode -->
+      <!-- Google Workspace OAuth Mode -->
       <div
-        v-if="authMode === 'oauth2' && props.startOAuth"
+        v-if="authMode === 'oauth2' && props.startOAuth && isGoogleWorkspace"
+        data-testid="connector-inline-oauth-panel"
+        class="space-y-2.5"
+      >
+        <div
+          v-if="isWaitingOAuth"
+          data-testid="connector-inline-oauth-waiting"
+          class="rounded-item bg-accent-soft/45 px-3 py-2 text-[11.5px] text-ink-secondary"
+        >
+          已打开浏览器授权页，完成授权后将自动加密保存并挂载…
+        </div>
+        <GoogleWorkspaceOAuthSection
+          v-model:scope-level="oauthScopeLevel"
+          v-model:client-id="oauthClientId"
+          v-model:client-secret="oauthClientSecret"
+          :is-provider-configured="isGoogleWorkspaceConfigured"
+          :show-scope-selector="hasGoogleScopePresets"
+          :callback-origin="props.oauthCallbackOrigin"
+          compact
+        />
+      </div>
+
+      <!-- Generic OAuth 2.1 Mode -->
+      <div
+        v-else-if="authMode === 'oauth2' && props.startOAuth"
         data-testid="connector-inline-oauth-panel"
         class="rounded-item bg-accent-soft/45 px-3 py-2.5 text-[11.5px] text-ink-secondary flex items-center justify-between gap-3"
       >
@@ -405,50 +469,14 @@ async function handleSubmit(): Promise<void> {
       </div>
 
       <!-- Optional Endpoint / Advanced Disclosure -->
-      <div v-if="showDetails" class="space-y-2 pt-1 border-t border-hairline">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input
-            v-model="name"
-            data-testid="connector-inline-name-input"
-            type="text"
-            placeholder="连接器名称"
-            class="rounded-control border border-hairline bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
-          />
-          <input
-            v-model="headerKey"
-            data-testid="connector-inline-header-key-input"
-            type="text"
-            placeholder="Header 键名（如 Authorization）"
-            class="rounded-control border border-hairline bg-panel px-2.5 py-1.5 text-xs text-ink font-mono focus:outline-none"
-          />
-        </div>
-        <div class="grid grid-cols-4 gap-2">
-          <select
-            v-model="transport"
-            data-testid="connector-inline-transport-select"
-            class="rounded-control border border-hairline bg-panel px-2 py-1.5 text-xs text-ink focus:outline-none"
-          >
-            <option value="http">HTTP</option>
-            <option value="sse">SSE</option>
-          </select>
-          <input
-            v-model="url"
-            data-testid="connector-inline-url-input"
-            type="url"
-            placeholder="https://mcp.example.com/mcp"
-            class="col-span-3 rounded-control border border-hairline bg-panel px-2.5 py-1.5 text-xs text-ink font-mono focus:outline-none focus:ring-1 focus:ring-accent"
-          />
-        </div>
-        <select
-          v-model="approvalMode"
-          data-testid="connector-inline-approval-select"
-          class="w-full rounded-control border border-hairline bg-panel px-2.5 py-1.5 text-xs text-ink focus:outline-none"
-        >
-          <option value="write_only">审批策略：写操作需审批（推荐）</option>
-          <option value="always_ask">审批策略：每次均需审批</option>
-          <option value="auto_allow">审批策略：自动放行</option>
-        </select>
-      </div>
+      <ConnectorSetupDetailsFields
+        v-if="showDetails"
+        v-model:name="name"
+        v-model:header-key="headerKey"
+        v-model:transport="transport"
+        v-model:url="url"
+        v-model:approval-mode="approvalMode"
+      />
 
       <!-- Error / Probe Status -->
       <div
@@ -512,7 +540,11 @@ async function handleSubmit(): Promise<void> {
                 ? '正在发起授权…'
                 : isWaitingOAuth
                   ? '重新打开授权页'
-                  : `前往 ${name || '服务商'} 授权并挂载`
+                  : isGoogleWorkspace
+                    ? isGoogleWorkspaceConfigured
+                      ? '一键 OAuth 授权并挂载'
+                      : '使用自定义凭据授权并挂载'
+                    : `前往 ${name || '服务商'} 授权并挂载`
             }}
           </button>
           <button
