@@ -113,11 +113,14 @@ export async function settleCompletedRun(
   schedulePostTurnMemoryExtraction(host, run, settledMessage);
 }
 
-function schedulePostTurnMemoryExtraction(
+export function schedulePostTurnMemoryExtraction(
   host: RunSettlementHost,
   run: OpenedRun,
   message: ChatMessageDto,
 ): void {
+  if (run.memorySuppressionGuard.isSuppressed()) {
+    return;
+  }
   const provider = host.runDeps.memoryProvider;
   if (!provider || provider.kind === 'disabled' || provider.kind === 'in_memory') {
     return;

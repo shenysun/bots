@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import type {
-  ConnectorsOAuthStartParams,
-  ConnectorsOAuthStartResult,
-  ConnectorsTestResult,
-  McpConnectorApprovalMode,
-  McpConnectorAuthType,
-  McpConnectorDto,
-  McpConnectorTransport,
+import { computed, ref, watch } from 'vue';
+import {
+  isOfficialGoogleWorkspaceMcpUrl,
+  type ConnectorOAuthScopeLevel,
+  type ConnectorsOAuthStartParams,
+  type ConnectorsOAuthStartResult,
+  type ConnectorsTestResult,
+  type McpConnectorApprovalMode,
+  type McpConnectorAuthType,
+  type McpConnectorDto,
+  type McpConnectorTransport,
+  type OAuthConfiguredProvider,
 } from '@bots/protocol';
 import {
+  buildConnectorOAuthStartParams,
+  findGoogleWorkspacePresetByUrl,
+  isGoogleWorkspaceTemplate,
   normalizeConnectorHeaderValue,
   type ConnectorCatalogTemplate,
 } from '../utils/connectorCatalog.js';
+import GoogleWorkspaceOAuthSection from './GoogleWorkspaceOAuthSection.vue';
 
 interface HeaderRow {
   key: string;
@@ -21,18 +28,30 @@ interface HeaderRow {
 
 type FormTransport = 'auto' | McpConnectorTransport;
 
-const props = defineProps<{
-  editingConnector?: McpConnectorDto | null;
-  template?: ConnectorCatalogTemplate | null;
-  testConnector?: (input: {
-    transport?: McpConnectorTransport;
-    url: string;
-    headers?: Record<string, string>;
-  }) => Promise<ConnectorsTestResult>;
-  startOAuth?: (
-    input: ConnectorsOAuthStartParams,
-  ) => Promise<ConnectorsOAuthStartResult>;
-}>();
+const props = withDefaults(
+  defineProps<{
+    editingConnector?: McpConnectorDto | null;
+    template?: ConnectorCatalogTemplate | null;
+    oauthProvidersConfigured?: readonly OAuthConfiguredProvider[];
+    oauthCallbackOrigin?: string;
+    testConnector?: (input: {
+      transport?: McpConnectorTransport;
+      url: string;
+      headers?: Record<string, string>;
+    }) => Promise<ConnectorsTestResult>;
+    startOAuth?: (
+      input: ConnectorsOAuthStartParams,
+    ) => Promise<ConnectorsOAuthStartResult>;
+  }>(),
+  {
+    editingConnector: null,
+    template: null,
+    oauthProvidersConfigured: () => [],
+    oauthCallbackOrigin: undefined,
+    testConnector: undefined,
+    startOAuth: undefined,
+  },
+);
 
 const emit = defineEmits<{
   submit: [
@@ -57,7 +76,23 @@ const approvalMode = ref<McpConnectorApprovalMode>('write_only');
 const authType = ref<McpConnectorAuthType>('headers');
 const oauthClientId = ref('');
 const oauthClientSecret = ref('');
+const oauthScopeLevel = ref<ConnectorOAuthScopeLevel>('read_only');
 const isStartingOAuth = ref(false);
+
+const matchedGooglePreset = computed(() =>
+  findGoogleWorkspacePresetByUrl(url.value),
+);
+const isGoogleWorkspace = computed(
+  () =>
+    isGoogleWorkspaceTemplate(props.template) ||
+    isOfficialGoogleWorkspaceMcpUrl(url.value),
+);
+const isGoogleWorkspaceConfigured = computed(() =>
+  props.oauthProvidersConfigured.includes('google_workspace'),
+);
+const hasGoogleScopePresets = computed(() =>
+  Boolean(matchedGooglePreset.value?.oauthScopes),
+);
 const showAdvanced = ref(false);
 const headerRows = ref<HeaderRow[]>([]);
 const formError = ref<string | null>(null);
@@ -93,6 +128,7 @@ watch(
     }
     oauthClientId.value = '';
     oauthClientSecret.value = '';
+    oauthScopeLevel.value = 'read_only';
     isStartingOAuth.value = false;
   },
   { immediate: true },
@@ -128,41 +164,29 @@ async function handleOAuthStart(): Promise<void> {
     formError.value = '请填写连接器名称与远程 MCP 地址';
     return;
   }
+  const prepared = buildConnectorOAuthStartParams({
+    existingConnectorId: props.editingConnector?.id,
+    name: trimmedName,
+    slug: slug.value,
+    transport: resolvedTransportOverride(),
+    url: trimmedUrl,
+    approvalMode: approvalMode.value,
+    isGoogleWorkspace: isGoogleWorkspace.value,
+    isProviderConfigured: isGoogleWorkspaceConfigured.value,
+    matchedGooglePreset: matchedGooglePreset.value ?? undefined,
+    scopeLevel: oauthScopeLevel.value,
+    clientId: oauthClientId.value,
+    clientSecret: oauthClientSecret.value,
+    callbackOrigin: props.oauthCallbackOrigin,
+  });
+  if (!prepared.ok) {
+    formError.value = prepared.error;
+    return;
+  }
   formError.value = null;
   isStartingOAuth.value = true;
   try {
-    const clientOrigin =
-      typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
-        : undefined;
-    const transportOverride = resolvedTransportOverride();
-    const res = await props.startOAuth(
-      props.editingConnector
-        ? {
-            connectorId: props.editingConnector.id,
-            ...(clientOrigin ? { clientOrigin } : {}),
-            ...(oauthClientId.value.trim()
-              ? { clientId: oauthClientId.value.trim() }
-              : {}),
-            ...(oauthClientSecret.value.trim()
-              ? { clientSecret: oauthClientSecret.value.trim() }
-              : {}),
-          }
-        : {
-            name: trimmedName,
-            ...(slug.value.trim() ? { slug: slug.value.trim() } : {}),
-            ...(transportOverride ? { transport: transportOverride } : {}),
-            url: trimmedUrl,
-            approvalMode: approvalMode.value,
-            ...(clientOrigin ? { clientOrigin } : {}),
-            ...(oauthClientId.value.trim()
-              ? { clientId: oauthClientId.value.trim() }
-              : {}),
-            ...(oauthClientSecret.value.trim()
-              ? { clientSecret: oauthClientSecret.value.trim() }
-              : {}),
-          },
-    );
+    const res = await props.startOAuth(prepared.params);
     if (typeof window !== 'undefined') {
       window.open(res.authorizationUrl, '_blank', 'noopener,noreferrer');
     }
@@ -280,8 +304,18 @@ async function handleTest(): Promise<void> {
       />
     </div>
 
+    <GoogleWorkspaceOAuthSection
+      v-if="authType === 'oauth2' && props.startOAuth && isGoogleWorkspace"
+      v-model:scope-level="oauthScopeLevel"
+      v-model:client-id="oauthClientId"
+      v-model:client-secret="oauthClientSecret"
+      :is-provider-configured="isGoogleWorkspaceConfigured"
+      :show-scope-selector="hasGoogleScopePresets"
+      :callback-origin="props.oauthCallbackOrigin"
+    />
+
     <div
-      v-if="authType === 'oauth2' && props.startOAuth"
+      v-else-if="authType === 'oauth2' && props.startOAuth"
       data-testid="connector-oauth-hint"
       class="rounded-item border border-hairline bg-code p-3 space-y-2 text-[11px] text-ink-secondary"
     >

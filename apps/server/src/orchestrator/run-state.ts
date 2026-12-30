@@ -16,6 +16,7 @@ import {
   resolveInitialTaintSource,
   TurnTaintTracker,
 } from '../execution/turn-taint.js';
+import { TurnMemorySuppressionGuard } from '../execution/turn-memory-guard.js';
 import {
   toAttachmentDto,
   type AttachmentRecord,
@@ -40,6 +41,10 @@ import {
   toAssistantMessage,
   upsertRunningToolCall,
 } from './run-projection-helpers.js';
+import type {
+  SettledRunContinuation,
+  SettledRunSecurity,
+} from './session-orchestrator-types.js';
 import type { InferenceStreamEvent } from './types.js';
 
 export { mergeProjectionToolCalls, stopRunningToolCalls, toAssistantMessage };
@@ -85,6 +90,8 @@ export interface ActiveRun {
   readonly controller: AbortController;
   /** Run-scoped taint tracker shared across tool calls and responders in this turn. */
   readonly taintTracker: TurnTaintTracker;
+  /** Run-scoped guard suppressing automatic post-turn memory extraction on Google Workspace turns. */
+  readonly memorySuppressionGuard: TurnMemorySuppressionGuard;
   /** Buffer of the run's published events, numbered by `seq`. */
   readonly buffer: RunBuffer;
   readonly sdkSessionId: string | null;
@@ -129,15 +136,27 @@ export const EMPTY_RUN_PROJECTION: RunProjection = {
 export function createActiveRun(
   seed: Omit<
     ActiveRun,
-    'userMessage' | 'controller' | 'buffer' | 'projection' | 'taintTracker'
+    | 'userMessage'
+    | 'controller'
+    | 'buffer'
+    | 'projection'
+    | 'taintTracker'
+    | 'memorySuppressionGuard'
   > & {
     readonly userMessageId?: string;
     readonly routineMeta?: RoutineTriggerMeta;
     readonly initialTaintSource?: TaintSource;
+    readonly initialMemoryExtractionSuppressed?: boolean;
   },
   buffer: RunBuffer,
 ): ActiveRun {
-  const { userMessageId, routineMeta, initialTaintSource, ...rest } = seed;
+  const {
+    userMessageId,
+    routineMeta,
+    initialTaintSource,
+    initialMemoryExtractionSuppressed,
+    ...rest
+  } = seed;
   const isContinuation = (seed.continuationDepth ?? 0) > 0;
   const attachmentDtos = seed.attachments?.map(toAttachmentDto);
   const modelPrompt = isContinuation
@@ -163,9 +182,41 @@ export function createActiveRun(
     taintTracker: new TurnTaintTracker(
       resolveInitialTaintSource(routineMeta, initialTaintSource),
     ),
+    memorySuppressionGuard: new TurnMemorySuppressionGuard(
+      initialMemoryExtractionSuppressed,
+    ),
     buffer,
     projection: EMPTY_RUN_PROJECTION,
   };
+}
+
+/** Reads final run-scoped security latches and optional continuation metadata at settlement. */
+export function extractSettledRunOutcome(
+  run: ActiveRun,
+  continuationBotId?: string,
+): {
+  readonly continuation?: SettledRunContinuation;
+  readonly security: SettledRunSecurity;
+} {
+  const taintSource = run.taintTracker.getSource();
+  const memoryExtractionSuppressed = run.memorySuppressionGuard.isSuppressed();
+  const security: SettledRunSecurity = {
+    ...(taintSource ? { taintSource } : {}),
+    ...(memoryExtractionSuppressed ? { memoryExtractionSuppressed: true } : {}),
+  };
+  const continuation: SettledRunContinuation | undefined = continuationBotId
+    ? {
+        depth: run.continuationDepth ?? 0,
+        botId: continuationBotId,
+        ...(run.routineModelTier !== undefined
+          ? { routineModelTier: run.routineModelTier }
+          : {}),
+        ...(run.routineBudget ? { routineBudget: run.routineBudget } : {}),
+        ...(run.routineMeta ? { routineMeta: run.routineMeta } : {}),
+        ...security,
+      }
+    : undefined;
+  return { continuation, security };
 }
 
 function upsertSubagent(

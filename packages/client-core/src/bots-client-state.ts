@@ -18,6 +18,7 @@ import {
   type McpConnectorDto,
   type MemoryDto,
   type ModelTierStatuses,
+  type OAuthConfiguredProvider,
   type PushCapability,
   type RoutineDigestDto,
   type RoutineDto,
@@ -49,6 +50,7 @@ export interface ClientState extends RunSyncState {
   machines: DesktopHostDto[];
   channels: readonly ExternalChannelDto[];
   connectors: McpConnectorDto[];
+  oauthProvidersConfigured: OAuthConfiguredProvider[];
   secrets: ExecutionSecretDto[];
   skills: SkillDto[];
   routines: RoutineDto[];
@@ -113,6 +115,7 @@ export const INITIAL_CLIENT_STATE: ClientState = {
   machines: [],
   channels: [],
   connectors: [],
+  oauthProvidersConfigured: [],
   secrets: [],
   skills: [],
   routines: [],
@@ -432,6 +435,7 @@ export function createUnauthenticatedStatePatch(): Partial<ClientState> {
     machines: [],
     channels: [],
     connectors: [],
+    oauthProvidersConfigured: [],
     secrets: [],
     skills: [],
     routines: [],

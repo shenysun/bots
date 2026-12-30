@@ -1,4 +1,4 @@
-# ADR-0029: Artifact Gallery Client Covers, Bounded Revision Cache, and Interactive Selection Bridge
+# ADR-0030: Artifact Gallery Client Covers, Bounded Revision Cache, and Interactive Selection Bridge
 
 ## Context
 

@@ -7,6 +7,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { deriveConnectorEncryptionKey, encryptConnectorHeaders } from '../src/connectors/crypto.js';
 import { ApprovalCoordinator } from '../src/execution/approval-coordinator.js';
+import { TurnMemorySuppressionGuard } from '../src/execution/turn-memory-guard.js';
 import { TurnTaintTracker } from '../src/execution/turn-taint.js';
 import { ClaudeSdkInferenceRunner, type SdkQueryFn } from '../src/orchestrator/claude-sdk-runner.js';
 import type { ActiveRun, OpenedRun } from '../src/orchestrator/run-state.js';
@@ -31,12 +32,16 @@ function createSink() {
   return { sink, events };
 }
 
-function createFakeRun(taintTracker = new TurnTaintTracker()): OpenedRun {
+function createFakeRun(
+  taintTracker = new TurnTaintTracker(),
+  memorySuppressionGuard = new TurnMemorySuppressionGuard(),
+): OpenedRun {
   return {
     userId: 'u-1',
     sessionId: 's-1',
     runId: 'r-1',
     taintTracker,
+    memorySuppressionGuard,
     bot: {
       id: 'b-1',
       connectorIds: ['c-1'],
