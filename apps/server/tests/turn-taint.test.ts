@@ -1,5 +1,6 @@
 import type { BotDto } from '@bots/protocol';
 import { describe, expect, it } from 'vitest';
+import { TurnMemorySuppressionGuard } from '../src/execution/turn-memory-guard.js';
 import { TurnTaintTracker } from '../src/execution/turn-taint.js';
 import { RunBuffer } from '../src/orchestrator/run-buffer.js';
 import {
@@ -109,10 +110,25 @@ describe('run-state taint handle and approval event propagation', () => {
       {
         ...baseSeed,
         initialTaintSource: 'browser',
+        initialMemoryExtractionSuppressed: true,
       },
       new RunBuffer(16),
     );
     expect(seeded.taintTracker.getSource()).toBe('browser');
+    expect(clean.memorySuppressionGuard.isSuppressed()).toBe(false);
+    expect(seeded.memorySuppressionGuard.isSuppressed()).toBe(true);
+  });
+
+  it('latches TurnMemorySuppressionGuard monotonically across shared references', () => {
+    const guard = new TurnMemorySuppressionGuard();
+    expect(guard.isSuppressed()).toBe(false);
+    guard.suppress();
+    expect(guard.isSuppressed()).toBe(true);
+    guard.suppress();
+    expect(guard.isSuppressed()).toBe(true);
+
+    const preSuppressed = new TurnMemorySuppressionGuard(true);
+    expect(preSuppressed.isSuppressed()).toBe(true);
   });
 
   it('propagates optional taintSource through applyRunEvent and toRunEnvelope', () => {

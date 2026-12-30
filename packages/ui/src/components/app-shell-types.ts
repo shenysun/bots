@@ -78,6 +78,7 @@ export interface AppShellProps {
     input: ConnectorsOAuthStartParams,
   ) => Promise<ConnectorsOAuthStartResult>;
   revokeConnectorOAuth?: (connectorId: string) => Promise<void>;
+  oauthCallbackOrigin?: string;
   saveInlineConnector?: (payload: InlineConnectorSavePayload) => Promise<boolean>;
   saveConnectorUpdate?: (payload: {
     connectorId: string;

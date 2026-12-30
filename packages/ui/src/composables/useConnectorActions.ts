@@ -7,6 +7,7 @@ import type {
   McpConnectorApprovalMode,
   McpConnectorTransport,
 } from '@bots/protocol';
+import { resolveOAuthClientOrigin } from '../utils/connectorCatalog.js';
 
 export interface CreateConnectorActionPayload {
   readonly name: string;
@@ -49,10 +50,7 @@ export function useConnectorActions(getClient: () => BotsClient) {
     try {
       const created = await getClient().createConnector(payload);
       if (created.authType === 'oauth2' && created.oauthStatus !== 'connected') {
-        const clientOrigin =
-          typeof window !== 'undefined' && window.location?.origin
-            ? window.location.origin
-            : undefined;
+        const clientOrigin = resolveOAuthClientOrigin(getClient().baseUrl);
         const started = await getClient().startConnectorOAuth({
           connectorId: created.id,
           ...(payload.mountBotId ? { mountBotId: payload.mountBotId } : {}),

@@ -22,8 +22,16 @@ export type TestConnectorInput = WsMethodMap['connectors.test']['params'];
 export async function refreshConnectorsInClient(
   ctx: BotsClientConnectorContext,
 ): Promise<McpConnectorDto[]> {
-  const { connectors } = await ctx.ws.call('connectors.list', {});
-  ctx.updateState({ connectors });
+  const { connectors, oauthProvidersConfigured } = await ctx.ws.call(
+    'connectors.list',
+    {},
+  );
+  ctx.updateState({
+    connectors,
+    oauthProvidersConfigured: oauthProvidersConfigured
+      ? [...oauthProvidersConfigured]
+      : [],
+  });
   return connectors;
 }
 

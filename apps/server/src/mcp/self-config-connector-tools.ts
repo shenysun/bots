@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CuratedConnectorPresetIdSchema,
   McpConnectorAuthTypeSchema,
   McpConnectorTransportSchema,
-  type McpConnectorAuthType,
+  findCuratedConnectorPreset,
 } from '@bots/protocol';
 import { z } from 'zod';
 import { detectRemoteMcpAuthType } from '../connectors/oauth-helpers.js';
@@ -17,73 +18,6 @@ import type {
   SelfConfigToolResult,
 } from './self-config-mcp.js';
 
-interface BuiltinConnectorPreset {
-  readonly id: string;
-  readonly name: string;
-  readonly slug: string;
-  readonly transport: 'http' | 'sse';
-  readonly url: string;
-  readonly authType: McpConnectorAuthType;
-  readonly requiresAuth: boolean;
-}
-
-const BUILTIN_PRESETS: Readonly<Record<string, BuiltinConnectorPreset>> = {
-  context7: {
-    id: 'context7',
-    name: 'Context7',
-    slug: 'context7',
-    transport: 'http',
-    url: 'https://mcp.context7.com/mcp',
-    authType: 'headers',
-    requiresAuth: false,
-  },
-  notion: {
-    id: 'notion',
-    name: 'Notion',
-    slug: 'notion',
-    transport: 'http',
-    url: 'https://mcp.notion.com/mcp',
-    authType: 'oauth2',
-    requiresAuth: true,
-  },
-  sentry: {
-    id: 'sentry',
-    name: 'Sentry',
-    slug: 'sentry',
-    transport: 'http',
-    url: 'https://mcp.sentry.dev/mcp',
-    authType: 'oauth2',
-    requiresAuth: true,
-  },
-  linear: {
-    id: 'linear',
-    name: 'Linear',
-    slug: 'linear',
-    transport: 'http',
-    url: 'https://mcp.linear.app/mcp',
-    authType: 'oauth2',
-    requiresAuth: true,
-  },
-  github: {
-    id: 'github',
-    name: 'GitHub',
-    slug: 'github',
-    transport: 'http',
-    url: 'https://api.githubcopilot.com/mcp/',
-    authType: 'headers',
-    requiresAuth: true,
-  },
-  supabase: {
-    id: 'supabase',
-    name: 'Supabase',
-    slug: 'supabase',
-    transport: 'http',
-    url: 'https://mcp.supabase.com/mcp',
-    authType: 'headers',
-    requiresAuth: true,
-  },
-};
-
 export const ListConnectorsShape = {};
 
 export const SetBotConnectorsShape = {
@@ -93,9 +27,7 @@ export const SetBotConnectorsShape = {
 };
 
 export const SetupConnectorShape = {
-  templateId: z
-    .enum(['context7', 'notion', 'sentry', 'linear', 'github', 'supabase'])
-    .optional(),
+  templateId: CuratedConnectorPresetIdSchema.optional(),
   name: z.string().trim().min(1).max(100).optional(),
   slug: z.string().trim().min(1).max(64).optional(),
   transport: McpConnectorTransportSchema.optional(),
@@ -247,7 +179,7 @@ export async function handleSetupConnector(
   }
 
   const preset = parsed.data.templateId
-    ? BUILTIN_PRESETS[parsed.data.templateId]
+    ? findCuratedConnectorPreset(parsed.data.templateId)
     : undefined;
   const targetBotId = parsed.data.botId ?? ctx.currentBotId;
   const name = parsed.data.name ?? preset?.name;
@@ -340,7 +272,7 @@ export async function handleSetupConnector(
       url: validatedUrl,
       encryptedHeaders: '',
       headerKeys: [],
-      approvalMode: 'write_only',
+      approvalMode: preset?.defaultApprovalMode ?? 'write_only',
       enabled: true,
     });
     const connectors = await ctx.repository.listConnectorsByUserId(ctx.userId);
@@ -389,7 +321,7 @@ export async function handleSetupConnector(
   return {
     ok: true,
     code: 'CONNECTOR_SETUP_PROMPTED',
-    message: `Displayed an inline connector setup card directly above the composer${name ? ` prefilled for "${name}"` : ''}. ${authSummary} Remember: remote HTTP/SSE MCP supports OAuth 2.1 (PKCE + DCR) and API Token/Header auth; local stdio MCP is not supported.`,
+    message: `Displayed an inline connector setup card directly above the composer${name ? ` prefilled for "${name}"` : ''}. ${authSummary} Remember: remote HTTP/SSE MCP supports OAuth 2.1 (PKCE with DCR or configured/BYO OAuth client) and API Token/Header auth; local stdio MCP is not supported.`,
     data: { requestId, templateId: preset?.id, name, botId: targetBotId, authType },
   };
 }

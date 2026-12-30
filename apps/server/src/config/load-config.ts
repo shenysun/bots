@@ -189,6 +189,18 @@ const BotsYamlConfigSchema = z
       })
       .strict()
       .optional(),
+    connectors: z
+      .object({
+        googleWorkspace: z
+          .object({
+            clientId: OptionalNonEmptyStringSchema,
+            clientSecret: OptionalNonEmptyStringSchema,
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -385,6 +397,10 @@ function yamlConfigToEnvMap(
       config.security?.autoApproveAll !== undefined
         ? String(config.security.autoApproveAll)
         : undefined,
+    GOOGLE_WORKSPACE_OAUTH_CLIENT_ID:
+      config.connectors?.googleWorkspace?.clientId,
+    GOOGLE_WORKSPACE_OAUTH_CLIENT_SECRET:
+      config.connectors?.googleWorkspace?.clientSecret,
   };
 }
 

@@ -29,6 +29,8 @@ export const ErrorCodeSchema = z.enum([
   'ARTIFACT_STATE_CONFLICT',
   'ARTIFACT_SHARE_NOT_FOUND',
   'ARTIFACT_SHARE_UNSUPPORTED_KIND',
+  'OAUTH_CLIENT_NOT_CONFIGURED',
+  'DCR_UNSUPPORTED',
 ]);
 
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;

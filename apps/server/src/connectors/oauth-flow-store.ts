@@ -3,6 +3,7 @@ import type {
   OAuthClientInformationMixed,
   OAuthProtectedResourceMetadata,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
+import type { OAuthClientSource } from './oauth-helpers.js';
 
 export const DEFAULT_OAUTH_FLOW_TTL_MS = 10 * 60 * 1000;
 
@@ -16,8 +17,11 @@ export interface PendingOAuthFlow {
   readonly authorizationServerUrl: string;
   readonly authorizationServerMetadata?: AuthorizationServerMetadata;
   readonly resourceMetadata?: OAuthProtectedResourceMetadata;
+  readonly oauthClientSource: OAuthClientSource;
+  readonly requestedScope?: string;
   readonly clientInformation: OAuthClientInformationMixed;
   readonly resourceUrl?: string;
+  readonly startedEpoch?: number;
   readonly mountBotId?: string;
   readonly sessionId?: string;
   readonly userMessageSeq?: number;

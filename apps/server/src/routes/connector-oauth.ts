@@ -1,3 +1,4 @@
+import { OAUTH_CALLBACK_PATH } from '@bots/protocol';
 import type { FastifyInstance } from 'fastify';
 import type { ConnectorOAuthService } from '../connectors/oauth-service.js';
 
@@ -65,7 +66,7 @@ export function registerConnectorOAuthRoutes(
       error?: string;
       error_description?: string;
     };
-  }>('/api/connectors/oauth/callback', async (request, reply) => {
+  }>(OAUTH_CALLBACK_PATH, async (request, reply) => {
     const query = request.query ?? {};
     const result = await oauthService.handleCallback({
       state: typeof query.state === 'string' ? query.state : undefined,

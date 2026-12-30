@@ -30,6 +30,7 @@ export interface ExternalMcpApprovalContext {
   ) => boolean | undefined | Promise<boolean | undefined>;
   readonly getTaintSource?: () => TaintSource | undefined;
   readonly onExternalContentRead?: (source: TaintSource) => void;
+  readonly onConnectorToolAllowed?: (connector: McpConnectorRecord) => void;
   readonly onRequested: (notice: {
     approvalId: string;
     category: 'external_mcp';
@@ -198,6 +199,7 @@ export function createExternalMcpCanUseTool(
     let taintSource = ctx.getTaintSource?.();
     if (!taintSource && connector.approvalMode === 'auto_allow') {
       ctx.onExternalContentRead?.('external_mcp');
+      ctx.onConnectorToolAllowed?.(connector);
       return { behavior: 'allow', updatedInput: input };
     }
     if (!taintSource && connector.approvalMode === 'write_only') {
@@ -211,6 +213,7 @@ export function createExternalMcpCanUseTool(
       taintSource = ctx.getTaintSource?.();
       if (!taintSource && isExternalMcpToolReadOnly(toolName, readOnlyHint)) {
         ctx.onExternalContentRead?.('external_mcp');
+        ctx.onConnectorToolAllowed?.(connector);
         return { behavior: 'allow', updatedInput: input };
       }
     }
@@ -256,6 +259,7 @@ export function createExternalMcpCanUseTool(
         },
       });
       ctx.onExternalContentRead?.('external_mcp');
+      ctx.onConnectorToolAllowed?.(connector);
       return { behavior: 'allow', updatedInput: input };
     } catch (err) {
       return {
