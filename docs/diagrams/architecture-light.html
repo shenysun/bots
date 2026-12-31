@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bots Runtime Architecture</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: 28px;
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Secure Paved Road</p>
+    <h1>Bots Decoupled Runtime &amp; Trust Boundaries</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 516" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bots-architecture-light-title bots-architecture-light-desc">
+        <title id="bots-architecture-light-title">Bots Decoupled Runtime and Trust Boundaries</title>
+        <desc id="bots-architecture-light-desc">Architecture showing Web, Desktop, and Omnichannel clients connecting over a multiplexed WebSocket gateway to a cloud reasoning brain whose direct host execution is disabled, routing all side-effect tools through a policy and approval gate to an E2B cloud sandbox or a desktop host connected via a reverse machine bridge.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+          </marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+          </marker>
+        </defs>
+
+        <!-- Background -->
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Trust Zone 1: Clients -->
+        <rect x="40" y="48" width="168" height="420" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="96" y="52" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="124" y="61" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.14em">CLIENTS</text>
+
+        <!-- Trust Zone 2: Cloud Control Plane -->
+        <rect x="264" y="48" width="384" height="420" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="396" y="52" width="120" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="456" y="61" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.14em">CLOUD CONTROL PLANE</text>
+
+        <!-- Trust Zone 3: Remote Execution -->
+        <rect x="716" y="48" width="204" height="420" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="764" y="52" width="108" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="818" y="61" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.14em">REMOTE EXECUTION</text>
+
+        <!-- Connectors (drawn before nodes) -->
+        <!-- 1. Web & Desktop -> WS Gateway -->
+        <line x1="196" y1="132" x2="276" y2="132" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+
+        <!-- 2. Omnichannel -> WS Gateway -->
+        <path d="M 196,352 H 208 Q 216,352 216,344 V 168 Q 216,160 224,160 H 276"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 3. WS Gateway -> MySQL & Storage (state before broadcast) -->
+        <line x1="344" y1="176" x2="344" y2="316" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 4. WS Gateway -> Cloud Brain (primary flow) -->
+        <line x1="420" y1="132" x2="492" y2="132" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 5. Cloud Brain -> Policy Gate (primary MCP tool routing) -->
+        <line x1="564" y1="176" x2="564" y2="316" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 6. Forbidden path: Cloud Brain direct host/target bypass blocked at trust boundary -->
+        <line x1="636" y1="140" x2="684" y2="140" stroke="#bf4520" stroke-width="1.2" stroke-dasharray="4,3"/>
+        <line x1="684" y1="132" x2="684" y2="148" stroke="#bf4520" stroke-width="1.4"/>
+        <line x1="690" y1="135" x2="700" y2="145" stroke="#bf4520" stroke-width="1.4"/>
+        <line x1="700" y1="135" x2="690" y2="145" stroke="#bf4520" stroke-width="1.4"/>
+
+        <!-- 7. Policy Gate -> WS Gateway (in-band approval broadcast) -->
+        <path d="M 520,316 V 212 Q 520,204 512,204 H 464 Q 456,204 456,196 V 168 Q 456,160 448,160 H 420"
+              fill="none" stroke="#bf4520" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 8. Policy Gate -> E2B Cloud Sandbox -->
+        <path d="M 636,336 H 676 Q 684,336 684,328 V 248 Q 684,240 692,240 H 810 Q 818,240 818,232 V 176"
+              fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 9. Policy Gate -> Desktop Host (approved MCP dispatch) -->
+        <line x1="636" y1="360" x2="728" y2="360" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 10. Desktop Host -> WS Gateway (outbound reverse Machine Bridge) -->
+        <path d="M 818,388 V 432 Q 818,440 810,440 H 464 Q 456,440 456,432 V 268 Q 456,260 448,260 H 400 Q 392,260 392,252 V 176"
+              fill="none" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
+
+        <!-- Arrow labels (opaque paper mask, 8px gap from connector) -->
+        <rect x="208" y="112" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="236" y="121" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">WSS · SEQ</text>
+
+        <rect x="224" y="208" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="246" y="217" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">INBOUND</text>
+
+        <rect x="272" y="268" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="304" y="277" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">STATE FIRST</text>
+
+        <rect x="432" y="112" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="456" y="121" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">RUN TURN</text>
+
+        <rect x="572" y="244" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="600" y="253" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">MCP TOOLS</text>
+
+        <rect x="640" y="120" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="678" y="129" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">NO HOST EXEC</text>
+
+        <rect x="464" y="220" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="488" y="229" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">APPROVAL</text>
+
+        <rect x="724" y="220" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="754" y="229" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">E2B + SSRF</text>
+
+        <rect x="644" y="368" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="682" y="377" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">MCP DISPATCH</text>
+
+        <rect x="532" y="420" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="564" y="429" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.06em">/WS/MACHINE</text>
+
+        <!-- Nodes (drawn after arrows) -->
+        <!-- Node 1: Web & Desktop -->
+        <rect x="52" y="104" width="144" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="52" y="104" width="144" height="72" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="60" y="112" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="74" y="121" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.08em">APP</text>
+        <text x="124" y="146" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif"
+              text-anchor="middle">Web &amp; Desktop</text>
+        <text x="124" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle">Vue 3 · Electron</text>
+
+        <!-- Node 2: Omnichannel -->
+        <rect x="52" y="316" width="144" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="52" y="316" width="144" height="72" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="60" y="324" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="74" y="333" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <text x="124" y="358" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif"
+              text-anchor="middle">Omnichannel</text>
+        <text x="124" y="374" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle">IM · webhooks</text>
+
+        <!-- Node 3: WS Gateway -->
+        <rect x="276" y="104" width="144" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="276" y="104" width="144" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="284" y="112" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="296" y="121" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.08em">GW</text>
+        <text x="348" y="146" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif"
+              text-anchor="middle">WS Gateway</text>
+        <text x="348" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle">Fastify · /ws · seq</text>
+
+        <!-- Node 4: Cloud Brain (focal #1) -->
+        <rect x="492" y="104" width="144" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="492" y="104" width="144" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="500" y="112" width="32" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
+        <text x="516" y="121" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.08em">BRAIN</text>
+        <text x="564" y="146" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif"
+              text-anchor="middle">Cloud Brain</text>
+        <text x="564" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle">Agent SDK · caps</text>
+
+        <!-- Node 5: MySQL & Storage -->
+        <rect x="276" y="316" width="144" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="276" y="316" width="144" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="284" y="324" width="24" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="296" y="333" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="348" y="358" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif"
+              text-anchor="middle">MySQL &amp; Storage</text>
+        <text x="348" y="374" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle">Drizzle · S3 / OSS</text>
+
+        <!-- Node 6: Policy Gate (focal #2 / privileged gate) -->
+        <rect x="492" y="316" width="144" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="492" y="316" width="144" height="72" rx="6" fill="rgba(191,69,32,0.05)" stroke="rgba(191,69,32,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
+        <rect x="500" y="324" width="28" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
+        <text x="514" y="333" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.08em">GATE</text>
+        <text x="564" y="358" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif"
+              text-anchor="middle">Policy Gate</text>
+        <text x="564" y="374" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle">MCP · taint · mask</text>
+
+        <!-- Node 7: E2B Cloud Sandbox -->
+        <rect x="728" y="104" width="180" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="728" y="104" width="180" height="72" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="736" y="112" width="36" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="754" y="121" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.08em">CLOUD</text>
+        <text x="818" y="146" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif"
+              text-anchor="middle">E2B Cloud Sandbox</text>
+        <text x="818" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle">sandbox · browser · SSRF</text>
+
+        <!-- Node 8: Desktop Host -->
+        <rect x="728" y="316" width="180" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="728" y="316" width="180" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="736" y="324" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="752" y="333" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.08em">HOST</text>
+        <text x="818" y="358" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif"
+              text-anchor="middle">Desktop Host</text>
+        <text x="818" y="374" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle">tray · local · trash-del</text>
+
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
