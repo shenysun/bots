@@ -21,8 +21,5 @@ tests/models/.tools/
 tests/models/specs/*_TTrace_*
 .claude/*
 !.claude/skills/
-.claude/skills/*
-!.claude/skills/verify
-!.claude/skills/deploy
 .agents/*
 !.agents/skills/
