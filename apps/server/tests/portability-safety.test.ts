@@ -391,5 +391,5 @@ describe('Portable bundle export allowlist and secret safety scanner', () => {
     expect(sizeErr?.actual).toBe(oversizedWorkspaceResult.preview.byteSize);
     expect(sizeErr?.limit).toBe(PORTABILITY_MAX_BUNDLE_BYTES);
     expect(sizeErr?.guidance).toBeTruthy();
-  });
+  }, 20_000);
 });

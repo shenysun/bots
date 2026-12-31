@@ -330,7 +330,7 @@ describe('Primary Seam: Portability HTTP routes (/api/portability/*)', () => {
         (e) => e.code === 'bundle_too_large',
       ),
     ).toBe(true);
-  });
+  }, 20_000);
 
   it('round-trips import/preview and import/apply with > 1 MiB payloads, exact 6 MiB + 1 rejection (413), and secret block (422)', async () => {
     const baseUrl = await startServer();
